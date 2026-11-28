@@ -190,7 +190,7 @@ export async function startApiServer(options: ApiServerOptions): Promise<ApiServ
     ((message: string): void => {
       console.warn(message);
     });
-  let token = await ensureToken(paths.tokenFile);
+  let token = await ensureToken(paths.tokenFile, log);
   let port = 0;
   const policy: AuthPolicy = {
     get port() {

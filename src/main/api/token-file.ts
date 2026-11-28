@@ -3,10 +3,10 @@
 // when damaged.
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import { renameWithRetry } from '../hooks/install';
+import { isBusy, renameWithRetry } from '../hooks/install';
 import { TOKEN_PATTERN } from './auth';
 
 const run = promisify(execFile);
@@ -51,15 +51,37 @@ async function writeToken(file: string, token = randomBytes(32).toString('hex'))
   return token;
 }
 
+/** Removes `<file>.*.tmp` left behind when a process crashed before its rename. */
+async function removeLeftoverTemps(file: string): Promise<void> {
+  const dir = dirname(file);
+  const prefix = `${basename(file)}.`;
+  const names = await readdir(dir).catch(() => [] as string[]);
+  const leftovers = names.filter((name) => name.startsWith(prefix) && name.endsWith('.tmp'));
+  await Promise.all(leftovers.map((name) => rm(join(dir, name), { force: true })));
+}
+
 /**
- * Returns the stored token, creating it on first use (or when the file is damaged). A copied or
- * restored data folder may carry a wider ACL, so the stored token is written again through a
- * restricted temp file instead of restricting the file in place, which would widen it to the
- * folder's inherited ACL for a moment (see restrictToCurrentUser).
+ * Returns the stored token, creating it on first use (or when the file is damaged). Runs once at
+ * start. A copied or restored data folder may carry a wider ACL, so the stored token is written
+ * again through a restricted temp file instead of restricting the file in place, which would
+ * widen it to the folder's inherited ACL for a moment (see restrictToCurrentUser). If another
+ * process keeps the file busy, the existing file stays as it is and `warn` says so, so the API
+ * still starts.
  */
-export async function ensureToken(file: string): Promise<string> {
+export async function ensureToken(
+  file: string,
+  warn: (message: string) => void = () => undefined,
+): Promise<string> {
+  await removeLeftoverTemps(file);
   const stored = await readToken(file);
-  return writeToken(file, stored ?? undefined);
+  if (stored === null) return writeToken(file);
+  try {
+    return await writeToken(file, stored);
+  } catch (error) {
+    if (!isBusy(error)) throw error;
+    warn(`Could not rewrite the API token file, kept the existing one: ${String(error)}`);
+    return stored;
+  }
 }
 
 /** Replaces the token with a new one. */

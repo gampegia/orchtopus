@@ -16,7 +16,8 @@ export interface HookFileSource {
   helperBundle: string;
 }
 
-function isBusy(error: unknown): boolean {
+/** True for the errors Windows gives while another process holds a file for a moment. */
+export function isBusy(error: unknown): boolean {
   const code = (error as { code?: unknown }).code;
   return code === 'EPERM' || code === 'EBUSY' || code === 'EACCES';
 }

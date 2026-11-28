@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   writeFileSync,
 } from 'node:fs';
@@ -246,6 +247,38 @@ describe('token file', () => {
     },
     30_000,
   );
+
+  it.runIf(process.platform === 'win32')(
+    'keeps the existing token file and warns when the rename stays blocked',
+    async () => {
+      const file = temp.file('api-token');
+      const token = 'd'.repeat(64);
+      writeFileSync(file, token);
+      let fd: number | undefined;
+      beforeRename.run = (to) => {
+        fd = openSync(to, 'r');
+      };
+      const warn = vi.fn<(message: string) => void>();
+      try {
+        expect(await ensureToken(file, warn)).toBe(token);
+      } finally {
+        if (fd !== undefined) closeSync(fd);
+      }
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(readFileSync(file, 'utf8')).toBe(token);
+      expect(readdirSync(temp.dir).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+    },
+    30_000,
+  );
+
+  it('removes temp files a crashed process left behind on start', async () => {
+    const file = temp.file('api-token');
+    writeFileSync(`${file}.1234.0123456789abcdef.tmp`, 'e'.repeat(64));
+    writeFileSync(temp.file('other.tmp'), 'keep');
+    const token = await ensureToken(file);
+    expect(readFileSync(file, 'utf8')).toBe(token);
+    expect(readdirSync(temp.dir).sort()).toEqual(['api-token', 'other.tmp']);
+  });
 
   it.runIf(process.platform === 'win32')(
     'restrictToCurrentUser ignores whoami and icacls found earlier on PATH',
