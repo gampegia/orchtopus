@@ -194,6 +194,7 @@ From the fix-wave Defer list and the 47 non-blocking findings of the final revie
 - Startup: mutating routes are live before poll and resume (answer 503 until ready, or serialize `session.open`); the data-folder character check runs after `session.created` (move it into validation).
 - Session self-approval: a session can read `<data>\api-token` and edit its own settings and hook files (add deny rules `Read(<data>/api-token)` and `Edit(<data>/**)`); raw terminal input can answer Claude Code's own permission prompt (gate it on the PermissionRequest hook and the hold button, own capability for terminal input).
 - Git and paths: `git fetch` without `--`, no refusal of a leading `-` in branch or remote names; Windows device names (`aux`, `nul`, `com1`) pass `validateTaskName`; inspect and add check `DRIVE_PATH` on the input string, not the realpath (symlink to a UNC share); `where claude` searches the current folder first.
+- Token file: the empty temp file starts with the data folder's inherited ACL, so a principal that folder allows can open it before `restrictToCurrentUser` and read the token through that handle later (Windows checks access only on open). It matters only for a data folder with a wider ACL. Fix: a `<data>\secret\` folder restricted once with an inheritable user-only ACE (`*SID:(OI)(CI)F`), with the temp file created there.
 - Stored data: the first prompt stays verbatim in `action.started` params in state.db; raw `error.message` and CLI stderr in logs need a shared redaction helper.
 
 **M2: UX, renderer and docs**
