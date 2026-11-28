@@ -1,10 +1,12 @@
 // The per-installation API token: 32 random bytes as hex in <data>\api-token, readable only by
-// the current user (Windows ACL). Created once, replaced only by renewToken or when damaged.
+// the current user (Windows ACL). The value is created once and replaced only by renewToken or
+// when damaged.
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
+import { renameWithRetry } from '../hooks/install';
 import { TOKEN_PATTERN } from './auth';
 
 const run = promisify(execFile);
@@ -27,13 +29,11 @@ async function readToken(file: string): Promise<string | null> {
 }
 
 /**
- * Writes a new token through a temp file that is created empty, restricted to the current user
+ * Writes the token through a temp file that is created empty, restricted to the current user
  * and only then filled, so the token is never readable by others, not even for a moment.
- * The temp file must not exist yet ('wx'): a pre-created one could carry someone else's owner
- * or explicit ACEs, which the restriction would not remove.
+ * The temp file must not exist yet ('wx'): a pre-created one could carry someone else's owner.
  */
-async function writeToken(file: string): Promise<string> {
-  const token = randomBytes(32).toString('hex');
+async function writeToken(file: string, token = randomBytes(32).toString('hex')): Promise<string> {
   await mkdir(dirname(file), { recursive: true });
   // A random part, so a temp file a crashed process left behind never blocks a later write
   // (its pid may be reused).
@@ -43,7 +43,8 @@ async function writeToken(file: string): Promise<string> {
     await restrictToCurrentUser(temp);
     // 'r+' overwrites in place and keeps the restricted DACL.
     await writeFile(temp, token, { encoding: 'utf8', flag: 'r+' });
-    await rename(temp, file);
+    // A hook helper reading the token holds the file open for a moment, which blocks a rename.
+    await renameWithRetry(temp, file);
   } finally {
     await rm(temp, { force: true });
   }
@@ -51,14 +52,14 @@ async function writeToken(file: string): Promise<string> {
 }
 
 /**
- * Returns the stored token, creating it on first use (or when the file is damaged). An existing
- * file is restricted again, since a copied or restored data folder may carry a wider ACL.
+ * Returns the stored token, creating it on first use (or when the file is damaged). A copied or
+ * restored data folder may carry a wider ACL, so the stored token is written again through a
+ * restricted temp file instead of restricting the file in place, which would widen it to the
+ * folder's inherited ACL for a moment (see restrictToCurrentUser).
  */
 export async function ensureToken(file: string): Promise<string> {
   const stored = await readToken(file);
-  if (stored === null) return writeToken(file);
-  await restrictToCurrentUser(file);
-  return stored;
+  return writeToken(file, stored ?? undefined);
 }
 
 /** Replaces the token with a new one. */
@@ -77,13 +78,18 @@ async function currentUserSid(): Promise<string> {
 }
 
 /**
- * Removes inherited permissions and grants full control to the current user only.
- * No-op outside Windows, where the file is created with mode 0600.
+ * Leaves one ACE on the file: full control for the current user. No-op outside Windows, where
+ * the file is created with mode 0600.
+ *
+ * `/inheritance:r /grant:r` alone keeps explicit ACEs of others: a copied file's, or the ones a
+ * new file gets from the process token's default DACL (SYSTEM, Administrators) when its folder
+ * has no inheritable ACEs. `/reset` first drops all explicit ACEs. Between the two calls the
+ * file carries the folder's inherited ACL, so call this only on a file that holds no secret yet.
  */
 export async function restrictToCurrentUser(file: string): Promise<void> {
   if (process.platform !== 'win32') return;
   const sid = await currentUserSid();
-  await run(systemTool('icacls.exe'), [file, '/inheritance:r', '/grant:r', `*${sid}:F`], {
-    windowsHide: true,
-  });
+  const icacls = systemTool('icacls.exe');
+  await run(icacls, [file, '/reset'], { windowsHide: true });
+  await run(icacls, [file, '/inheritance:r', '/grant:r', `*${sid}:F`], { windowsHide: true });
 }

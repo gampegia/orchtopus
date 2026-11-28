@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { userInfo } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +16,8 @@ import { ensureToken, renewToken, restrictToCurrentUser } from './token-file';
 
 /** ACEs of each file at the moment non-empty data was written to it through fs/promises. */
 const aclAtWrite = vi.hoisted(() => new Map<string, string[]>());
+/** Runs once right before the next rename through fs/promises, then clears itself. */
+const beforeRename = vi.hoisted(() => ({ run: null as ((to: string) => void) | null }));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
@@ -25,6 +35,12 @@ vi.mock('node:fs/promises', async (importOriginal) => {
         aclAtWrite.set(path, existsSync(path) ? acesOf(path) : ['(missing: inherited ACL)']);
       }
       return actual.writeFile(...args);
+    },
+    rename: async (...args: Parameters<typeof actual.rename>) => {
+      const hook = beforeRename.run;
+      beforeRename.run = null;
+      hook?.(String(args[1]));
+      return actual.rename(...args);
     },
   };
 });
@@ -45,9 +61,28 @@ function acesOf(file: string): string[] {
     .filter((line) => /:\(/.test(line));
 }
 
+/** Adds an explicit (not inherited) ACE that lets Everyone read the file. */
+function grantEveryoneRead(file: string): void {
+  execFileSync(icaclsExe, [file, '/grant', '*S-1-1-0:R'], { encoding: 'utf8' });
+}
+
+/**
+ * Makes a folder whose only ACE is the current user's and is not inheritable. New files in it
+ * get the process token's default DACL as explicit ACEs (SYSTEM and Administrators too), as in
+ * the temp folder of a CI runner.
+ */
+function folderWithoutInheritableAces(dir: string): void {
+  mkdirSync(dir);
+  const whoami = join(icaclsExe, '..', 'whoami.exe');
+  const csv = execFileSync(whoami, ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' });
+  const sid = /"(S-1-[0-9-]+)"/.exec(csv)?.[1] ?? '';
+  execFileSync(icaclsExe, [dir, '/inheritance:r', '/grant:r', `*${sid}:F`], { encoding: 'utf8' });
+}
+
 beforeEach(() => {
   temp = makeTempDir();
   aclAtWrite.clear();
+  beforeRename.run = null;
 });
 
 afterEach(() => {
@@ -131,6 +166,85 @@ describe('token file', () => {
       expect(aces[0]?.toLowerCase()).toContain(userInfo().username.toLowerCase());
       expect(aces[0]).toContain('(F)');
     },
+  );
+
+  it.runIf(process.platform === 'win32')(
+    'restrictToCurrentUser removes explicit ACEs of other users',
+    async () => {
+      const file = temp.file('probe');
+      writeFileSync(file, 'x');
+      grantEveryoneRead(file);
+      await restrictToCurrentUser(file);
+      const aces = acesOf(file);
+      expect(aces).toHaveLength(1);
+      expect(aces[0]?.toLowerCase()).toContain(userInfo().username.toLowerCase());
+    },
+    30_000,
+  );
+
+  it.runIf(process.platform === 'win32')(
+    'restrictToCurrentUser removes the default-DACL ACEs a file gets in a folder without inheritable ACEs',
+    async () => {
+      const dir = temp.file('no-inherit');
+      folderWithoutInheritableAces(dir);
+      const file = join(dir, 'probe');
+      writeFileSync(file, 'x');
+      expect(acesOf(file).length).toBeGreaterThan(1);
+      await restrictToCurrentUser(file);
+      const aces = acesOf(file);
+      expect(aces).toHaveLength(1);
+      expect(aces[0]?.toLowerCase()).toContain(userInfo().username.toLowerCase());
+    },
+    30_000,
+  );
+
+  it.runIf(process.platform === 'win32')(
+    'restricts an existing token file with explicit ACEs without exposing it in between',
+    async () => {
+      const file = temp.file('api-token');
+      const token = 'b'.repeat(64);
+      writeFileSync(file, token);
+      grantEveryoneRead(file);
+      expect(await ensureToken(file)).toBe(token);
+      // The stored token is written again through a temp file that is restricted while empty.
+      const temps = [...aclAtWrite.keys()].filter((path) => path.startsWith(`${file}.`));
+      expect(temps).toHaveLength(1);
+      expect(aclAtWrite.get(temps[0] ?? '')).toHaveLength(1);
+      expect(readFileSync(file, 'utf8')).toBe(token);
+      const aces = acesOf(file);
+      expect(aces).toHaveLength(1);
+      expect(aces[0]?.toLowerCase()).toContain(userInfo().username.toLowerCase());
+    },
+    30_000,
+  );
+
+  it.runIf(process.platform === 'win32')(
+    'returns the stored token while a hook helper holds the file open for a moment',
+    async () => {
+      const file = temp.file('api-token');
+      const token = 'c'.repeat(64);
+      writeFileSync(file, token);
+      // An open handle blocks a rename onto the file on Windows (EPERM). It is opened right
+      // before the rename and closed shortly after.
+      let release: NodeJS.Timeout | undefined;
+      let fd: number | undefined;
+      beforeRename.run = (to) => {
+        const opened = openSync(to, 'r');
+        fd = opened;
+        release = setTimeout(() => {
+          closeSync(opened);
+          fd = undefined;
+        }, 100);
+      };
+      try {
+        expect(await ensureToken(file)).toBe(token);
+      } finally {
+        clearTimeout(release);
+        if (fd !== undefined) closeSync(fd);
+      }
+      expect(readFileSync(file, 'utf8')).toBe(token);
+    },
+    30_000,
   );
 
   it.runIf(process.platform === 'win32')(
