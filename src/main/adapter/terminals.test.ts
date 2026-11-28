@@ -1,6 +1,6 @@
 // Terminal registry, the /v1/terminals/<id> stream and the trust terminal routes. The adapter
 // is a stub whose handles are scripted, so the tests control output and exits.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -424,7 +424,11 @@ describe('trust terminal routes', () => {
     expect(res.status).toBe(200);
     const { terminalId } = (await res.json()) as { terminalId: string };
     expect(registry.get(terminalId)).toBeDefined();
-    expect(openPlain).toHaveBeenCalledWith(dir, { cols: 120, rows: 30 });
+    // The route opens the real path, so an 8.3 short temp path (as on CI runners) is expanded.
+    expect(openPlain).toHaveBeenCalledTimes(1);
+    const [opened, size] = openPlain.mock.calls[0] ?? [];
+    expect(realpathSync.native(String(opened))).toBe(realpathSync.native(dir));
+    expect(size).toEqual({ cols: 120, rows: 30 });
   });
 
   it.each([
