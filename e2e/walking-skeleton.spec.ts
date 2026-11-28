@@ -4,7 +4,7 @@
 // and removing a session while keeping its branch.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import Database from 'better-sqlite3';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -392,7 +392,8 @@ test('starts upload-fix with a first prompt and shows live output and running wi
   expect(existsSync(worktree)).toBe(true);
   expect(git(worktree, ['branch', '--show-current'])).toBe('orch/upload-fix');
   const session = await sessionByTask('upload-fix');
-  expect(resolve(session.worktreePath)).toBe(resolve(worktree));
+  // Real paths: the app expands an 8.3 short temp path (as on CI runners).
+  expect(realpathSync.native(session.worktreePath)).toBe(realpathSync.native(worktree));
 
   // The new session is selected and its live terminal shows the turn in progress.
   await expect(header()).toContainText('upload-fix');
