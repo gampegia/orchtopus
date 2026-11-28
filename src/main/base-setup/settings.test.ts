@@ -165,7 +165,7 @@ describe('hookInvocation', () => {
   );
 
   it('accepts a launcher path with spaces, dots, dashes and non-Latin letters', () => {
-    const fine = { ...paths, launcher: 'C:\\Users\\Zoë O.-Brien\\Orchtopus\\bin\\hook.cmd' };
+    const fine = { ...paths, launcher: 'C:\\Users\\acme-é O.-test\\Orchtopus\\bin\\hook.cmd' };
     expect(hookInvocation(fine, 'C:\\Windows').args('state')).toEqual([
       '/d',
       '/c',
