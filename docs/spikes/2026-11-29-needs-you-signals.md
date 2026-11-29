@@ -20,8 +20,8 @@ Confounds:
 | 1 | `Notification` in `--bg` sessions | `permission_prompt` (about 6 s after the prompt) and `idle_prompt` (about 60 s after `Stop`) fire, attached or not. No other type seen | Too slow and too coarse for the inbox; use them only as a cross-check. Cards come from `PermissionRequest` |
 | 2 | "Claude asked a question" | `AskUserQuestion` arrives as `PreToolUse` and `PermissionRequest` with the full questions and options, and the http hook can answer it. A question in text shows only as `Stop` plus `agents` `blocked / idle` | Question card with options from `PermissionRequest`; text question from `blocked / idle` after `Stop` |
 | 3 | Stale `working`, start grace | After a normal `Stop`: `done / idle` 0.6 to 1.0 s later (10 of 10). After Esc and after a `Stop`-hook continuation, `working / idle` stays (9 of 9; 8 of 10). At start, `working` without status for about 1 s and `working / idle` for about 0.7 s (9 of 10 starts) | `status: idle` means "not running"; the turn's end comes from `Stop`. Start grace until the first `UserPromptSubmit`, at most 10 s |
-| 4 | Card closing while the http hook waits | Terminal "Yes": `PostToolUse` 0.6 s later, and **the held http request stays open until the hook timeout** (600 s, 3 of 3). Esc or "No": the request is closed within 0.14 s, no hook event follows (4 of 4) | Close the card on `PostToolUse` or on the closed request, whichever comes first |
-| 5 | Long tool call, long model turn | 3-minute tool call: no hook, no status line run, `agents` `working / busy` throughout. `refreshInterval: 5` keeps the status line running every 5 to 6 s. A text turn sends `MessageDisplay` every 2.7 s at most | "Stalled" must not count time inside an open tool call or a running background task; `MessageDisplay` is the heartbeat of a model turn |
+| 4 | Card closing while the http hook waits | Terminal "Yes": `agents` `working / busy` 0.4 to 0.8 s later, `PostToolUse` when the tool ends, and **the held http request stays open until the hook timeout** (600 s, 3 of 3). Esc or "No": the request is closed within 0.14 s, no hook event follows (4 of 4) | Close the card on the closed request or on `agents` leaving `blocked / waiting`, whichever comes first; `PostToolUse` confirms |
+| 5 | Long tool call, long model turn | 3-minute tool call: no hook, no status line run, `agents` `working / busy` throughout. `refreshInterval: 5` keeps the status line running every 5 to 6 s. A text turn sends `MessageDisplay` every 2.7 s at most | "Stalled" only while `status: busy`, not inside a tool call's own limit or while a background task runs; `MessageDisplay` is the heartbeat of a model turn |
 
 Not a question in the brief, found on the way: **`claude agents --json` itself takes 0.3 to 4.9 s per call under this load** (median 0.46 s, 6 % of polls over 2 s), and up to 12.2 s in one burst. Polling alone cannot meet the 2 s requirement; hooks must be the primary path.
 
@@ -29,7 +29,7 @@ Not a question in the brief, found on the way: **`claude agents --json` itself t
 
 Settings: one command hook without matcher on `Notification` (all types), from `--settings`.
 
-Observed, 25 `Notification` inputs over 30 sessions:
+Observed, 27 `Notification` inputs over 30 sessions (11 `permission_prompt`, 16 `idle_prompt`):
 
 | `notification_type` | `message` | Fires | Delay after the cause | Attached / unattached |
 |---|---|---|---|---|
@@ -144,20 +144,21 @@ Setup: the receiver held every `PermissionRequest` of one attached session (poli
 
 | Answer in the terminal | Samples | Receiver | Hook events that followed | `agents` |
 |---|---|---|---|---|
-| Enter (option 1, "Yes") | 3 | **request stays open**; closed by Claude Code at 599.9 s (the hook's `timeout: 600`), 3 of 3 | `PostToolUse` 0.57 to 0.69 s after the key, `PostToolBatch`, `MessageDisplay`, `Stop` | `working / busy`, then `done / idle` |
+| Enter (option 1, "Yes") | 3 | **request stays open**; closed by Claude Code at 599.9 s (the hook's `timeout: 600`), 3 of 3 | `PostToolUse` 0.57 to 0.69 s after the key, `PostToolBatch`, `MessageDisplay`, `Stop` | `working / busy` 0.36 to 0.83 s after the key (3 of 3), then `done / idle` |
 | Esc | 3 | `client-closed` 55 to 136 ms after the key | none | `working / idle` (stale, Q3) |
 | "No" (option 4: three times down, Enter) | 1 | `client-closed` about 30 ms after Enter | none | `working / idle` |
 
 `PostToolUse` has `tool_use_id`; `PermissionRequest` has none but shares `prompt_id`, `tool_name` and `tool_input` with the `PreToolUse` 0.07 to 1.8 s before it (median 0.12 s, n = 28), which has the `tool_use_id` (Observed). No `PermissionDenied` (Docs: only for auto-mode classifier denials) and no `PostToolUseFailure` fired. Not tested: the hook answering after the terminal already answered.
 
-For the adapter: a card closes on the first of
+For the adapter: a card closes on the first of these signals. Whichever arrives first wins; later ones only confirm:
 
 1. our own answer (we sent the decision),
-2. `PostToolUse` with the `tool_use_id` of the `PreToolUse` that preceded the request (terminal "Yes"; the request stays open, so Orchtopus must end it itself),
-3. the held request closed by Claude Code (terminal Esc or "No"; label "answered in the terminal: not allowed"),
-4. a later `UserPromptSubmit` or `Stop` of the same session (fallback).
+2. the held request closed by Claude Code (terminal Esc or "No"; label "answered in the terminal: not allowed"; 0.03 to 0.14 s),
+3. `agents --json` leaving `blocked / waiting`: to `working / busy` means "allowed in the terminal" (0.36 to 0.83 s after the key here; up to about 5 s when a poll is slow); to `status: idle` means "not allowed",
+4. `PostToolUse` with the `tool_use_id` of the `PreToolUse` that preceded the request (terminal "Yes"). It fires only when the tool finishes: 0.6 s for these short commands, but for a 3-minute command (Q5) it would keep the card open for minutes. It is a confirmation, not the closing signal,
+5. a later `UserPromptSubmit` or `Stop` of the same session (fallback).
 
-After case 2 the receiver should answer or drop the still-open request at once, or each "Yes" in the terminal leaves one connection open for up to 600 s.
+When the card closes by 3 or 4, the receiver must end the still-open request at once, or each "Yes" in the terminal leaves one connection open for up to 600 s. End it with an empty 200 (no decision): whether a decision sent after the terminal answered has any effect was not tested (Inferred).
 
 ## Q5. Long tool call and long model turn
 
@@ -176,7 +177,7 @@ Without the `timeout` parameter (`q5b`, `refresh` settings): the call ended afte
 
 A reasoning-heavy turn at `--effort high` (one deviation from haiku/low, to look for a silent thinking phase) answered in 6 s; no long thinking phase was produced.
 
-For the adapter: a session is not stalled while a tool call is open (`PreToolUse` without its `PostToolUse`) or a background task runs (`Stop.background_tasks` with `status: "running"`), even with no event for minutes. During a model turn `MessageDisplay` arrives every few seconds. The status line keeps running during a tool call only with `refreshInterval`; that proves the CLI process is alive, not that the tool makes progress.
+For the adapter: a session is not stalled while a tool call runs within its own limit (`PreToolUse` without its `PostToolUse`) or a background task runs (`Stop.background_tasks` with `status: "running"`), even with no event for minutes. During a model turn `MessageDisplay` arrives every few seconds. The status line keeps running during a tool call only with `refreshInterval`; that proves the CLI process is alive, not that the tool makes progress.
 
 ## Recommended state rules for M2
 
@@ -184,22 +185,22 @@ Signals by reason (all Observed unless marked):
 
 | Inbox reason | Raise on | Visible after the cause | Close on |
 |---|---|---|---|
-| Permission | `PermissionRequest` http hook, `tool_name` not `AskUserQuestion` | 0.07 to 1.8 s after `PreToolUse` (median 0.12 s) | Q4 list: our answer, `PostToolUse` (same `tool_use_id`), request closed by Claude Code, later `UserPromptSubmit` / `Stop` |
-| Question from Claude (tool) | `PermissionRequest` with `tool_name: "AskUserQuestion"`; show `questions[].question`, `options[].label` and `description` | same | `PostToolUse` with `answers`, or the request closed |
+| Permission | `PermissionRequest` http hook, `tool_name` not `AskUserQuestion` | 0.07 to 1.8 s after `PreToolUse` (median 0.12 s) | Q4 list, first signal wins: our answer, request closed by Claude Code, `agents` leaving `blocked / waiting`, `PostToolUse` (same `tool_use_id`), later `UserPromptSubmit` / `Stop` |
+| Question from Claude (tool) | `PermissionRequest` with `tool_name: "AskUserQuestion"`; show `questions[].question`, `options[].label` and `description` | same | the Q4 list; here `PostToolUse` (with `answers`) comes 0.1 to 0.2 s after the answer |
 | Question from Claude (text) | `Stop` (`stop_hook_active` false, `background_tasks` empty), then `agents` `blocked / idle`; text from `last_assistant_message` | 0.7 to 2.4 s after `Stop` (agents poll) | next `UserPromptSubmit` |
 | Interrupted by the user | permission card closed by Claude Code (Esc / No) and no `PostToolUse`; backup: `agents` `working / idle` with no `Stop` since the last `UserPromptSubmit` | 0.06 to 0.14 s (closed request); 0.5 to 2 s (agents) | next `UserPromptSubmit` |
 | Done | `Stop` with empty `background_tasks` and no continuation from our own `Stop` hook | at once | next `UserPromptSubmit` |
 | Waiting for a background task (not "needs you") | `Stop` with a `running` entry in `background_tasks` | at once | `UserPromptSubmit` with `<task-notification>`, then `Stop` with empty `background_tasks` |
-| Probably stalled | see the rule below | | any hook event |
+| Probably stalled | see rule 6 | | any hook event, or `status` leaving `busy` |
 
 State rules:
 
 1. Hooks are the primary path; `agents --json` reconciles. Every hook updates the session at once; `agents --json` fills gaps (a missed hook, the app restarted) and supplies `blocked / idle`.
-2. A turn runs from `UserPromptSubmit` to `Stop`. When our own `Stop` hook continues the turn (D4), the turn ends at the `Stop` with `stop_hook_active: true`, whatever `agents` says.
+2. A turn runs from `UserPromptSubmit` to `Stop`, or until `status` leaves `busy` without a `Stop` (Esc, rule 4). When our own `Stop` hook continues the turn (D4), the turn ends at the `Stop` with `stop_hook_active: true`, whatever `agents` says.
 3. `status` from `agents --json` decides "busy or not"; `state: working` with `status: idle` is not "working". Exception: start grace (rule 5).
-4. Esc leaves no hook trace. A session with `status: idle`, no `Stop` since its last `UserPromptSubmit` and no open card is "interrupted" (show it as idle with that label, not as working).
+4. Esc leaves no hook trace. A session with `status: idle`, no `Stop` since its last `UserPromptSubmit` and no open card is "interrupted" (show it as idle with that label, not as working). `status` leaving `busy` also closes any open tool call of that turn; no `PostToolUse` will come.
 5. Start grace: from the `claude --bg` call until the first `UserPromptSubmit` (or `Stop`), show "starting", whatever `agents` says. Upper bound 10 s; after that, without `SessionStart`, show "did not start" (red, with label).
-6. Probably stalled: `status: busy` (or a turn open by rule 2), **and** no hook event (including `MessageDisplay`) for the stalled threshold (concept default 10 min), **and** no open tool call, **and** no `running` background task. For an open tool call, start counting only after the call's own limit: `tool_input.timeout` if set, else 120 s (Docs: default 2 min, ceiling 10 min). Other tools than Bash have no limit in the docs; for them use the threshold from `PreToolUse` (Inferred).
+6. Probably stalled: `status: busy` in `agents --json` (only this; an interrupted session is idle and never stalled), **and** no hook event (including `MessageDisplay`) for the stalled threshold (concept default 10 min), **and** no `running` background task. While a tool call is open, the threshold counts from the end of the call's own limit, not from its `PreToolUse`: for Bash `tool_input.timeout` if set, else 120 s (Docs: default 2 min, ceiling 10 min). Other tools have no limit in the docs; for them the threshold counts from `PreToolUse` (Inferred).
 
 Timing constants, each with its measurement:
 
@@ -212,7 +213,7 @@ Timing constants, each with its measurement:
 | Stalled threshold | 10 min (concept default), counted as in rule 6 | 3-minute tool call: 181 s without any event; text turn: `MessageDisplay` gap at most 2.7 s |
 | Bash call limit | `tool_input.timeout`, else 120 s | moved to background at 120.0 s (`timedOutAfterMs: 120000`) |
 | `Notification` cross-check | `permission_prompt` 6 s, `idle_prompt` 60 s | 6.06 to 7.00 s (n = 11); 60.3 to 62.5 s (n = 16) |
-| Held http request after a terminal "Yes" | end it when `PostToolUse` arrives | otherwise open until the hook timeout, 599.9 s (3 of 3) |
+| Held http request after a terminal "Yes" | end it (empty 200) when the card closes: `agents` leaving `blocked / waiting` or `PostToolUse` | otherwise open until the hook timeout, 599.9 s (3 of 3); `agents` showed `working / busy` 0.36 to 0.83 s after the key |
 
 The activity window of 3 s from status line runs (EV-H9) breaks with `refreshInterval`: the status line then runs every few seconds while idle too. Keep `refreshInterval` unset, or drop the status line from the activity rule (Inferred from the `refresh` runs, which logged status line runs while idle).
 
@@ -246,8 +247,8 @@ Proposed for `docs/evidence/claude-code-setup.md` (the lead merges them):
 | EV-H9 (update) | **State detection timings for M2, measured.** Poll `agents --json` back to back, one call at a time (a call takes 0.3 to 4.9 s, median 0.46 s, once 12 s); hooks are the primary path because polling cannot keep the 2 s requirement under load. No stale-after-`Stop` timer: the turn ends at `Stop`, and `status: idle` means not running (`working / idle` stays after Esc and after a `Stop`-hook continuation). Start grace until the first `UserPromptSubmit`, at most 10 s (observed 2.9 to 4.2 s). | spike `docs/spikes/2026-11-29-needs-you-signals.md` (Q3) | M-O | 2026-11-29 |
 | EV-H11 | **Cards come from the `PermissionRequest` http hook, not from `Notification`.** `PermissionRequest` arrives 0.12 s (median) after `PreToolUse`; `Notification` `permission_prompt` only after 6 s and without the tool. | spike (Q1, Q4); hooks page | M-O, D | 2026-11-29 |
 | EV-H12 | **`AskUserQuestion` is a question card with options and can be answered from it:** `PermissionRequest` with `tool_name: "AskUserQuestion"` carries `questions[]`; `decision.behavior: "allow"` with `updatedInput.answers` answers it. A question in text shows as `Stop` plus `agents` `blocked / idle`. | spike (Q2); hooks page | M-O, D | 2026-11-29 |
-| EV-H13 | **A card closes on our answer, `PostToolUse` of the same `tool_use_id`, or the held request closed by Claude Code.** A terminal "Yes" leaves the held request open until the hook timeout, so Orchtopus ends it on `PostToolUse`. | spike (Q4) | M-O | 2026-11-29 |
-| EV-H14 | **Stalled = busy, no hook event (`MessageDisplay` included) for 10 min, no open tool call, no running background task;** an open Bash call counts only after its own timeout (default 120 s). No `refreshInterval` on the status line (it breaks the activity window). | spike (Q5); tools reference | M-O, D | 2026-11-29 |
+| EV-H13 | **A card closes on the first of: our answer, the held request closed by Claude Code (terminal Esc or No), `agents --json` leaving `blocked / waiting` (terminal Yes: `working / busy` within 0.4 to 0.8 s), `PostToolUse` of the same `tool_use_id` (only when the tool finishes, so a confirmation).** A terminal "Yes" leaves the held request open until the hook timeout, so Orchtopus ends it when the card closes. | spike (Q4, Q5) | M-O | 2026-11-29 |
+| EV-H14 | **Stalled = `status: busy`, no hook event (`MessageDisplay` included) for 10 min, no running background task;** while a Bash call is open, the 10 min count from the end of its own timeout (default 120 s); `status` leaving `busy` (Esc) ends the open call and the turn. No `refreshInterval` on the status line (it breaks the activity window). | spike (Q3, Q5); tools reference | M-O, D | 2026-11-29 |
 
 ## Runs
 

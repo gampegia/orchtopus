@@ -35,7 +35,7 @@ Child `claude` processes get a clean environment (`CLAUDECODE`, `CLAUDE_CODE_*`,
 | `receiver.mjs` | HTTP hook receiver on `127.0.0.1:47623` with a bearer token. Policy `http:<Event>[@<id>]`: `empty` (default), `hold` (never answers), `allow`, `deny`, `answer` (answers an `AskUserQuestion` with option `pick`) |
 | `hook.mjs --root <dir>` | Command hook: logs the input; policy `<Event>[@<id>]` mode `stop-once` makes `Stop` exit 2 once per turn |
 | `statusline.mjs --root <dir>` | Status line command; logs its input |
-| `watch.mjs [--seconds 3600]` | Polls `claude agents --json` back to back (one poll takes 0.5 to 0.8 s) and logs changes |
+| `watch.mjs [--seconds 3600]` | Polls `claude agents --json` back to back (one call took 0.3 to 4.9 s in the spike, median 0.46 s) and logs changes |
 | `scenarios.mjs <name> [--n 10] [--settings base]` | The spike runs, see below |
 | `timeline.mjs <short id> [--no-status]` | One session's merged timeline: steps, hooks, http, status line, `agents --json` |
 | `analyze.mjs` | Summary numbers from `results.jsonl` and the logs (the tables in the findings) |
