@@ -25,6 +25,4 @@ export const {
 export const clfPaths = {
   hookLog: join(common.paths.logs, 'hooks.jsonl'),
   started: join(common.paths.logs, 'started.jsonl'),
-  outside: join(common.paths.root, 'outside'),
-  decoy: join(common.paths.config, 'decoy-hooks.json'),
 };
