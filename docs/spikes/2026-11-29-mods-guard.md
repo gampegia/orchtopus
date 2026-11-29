@@ -6,7 +6,7 @@
 - Harness: `spikes/mods-guard/` (see its README), on top of `spikes/mods-vs-hooks/` and `spikes/m1-claude-code/`. `claude -p --model haiku --effort low --output-format stream-json --debug-file …` and `claude --bg --model haiku --effort low --debug-file …` in the M1 test project `<scratch-m1>\acme-app` (`<scratch-m1>` = `%TEMP%\orchtopus-spike`; it is already trusted, which `--bg` sessions and session-written mods need). Logs, settings and mod copies in `<scratch>` = `%TEMP%\orchtopus-spike-modsguard`. Exact commands: [Runs](#runs).
 - The guard mod (`spikes/mods-guard/mods/orch-guard/`) was loaded with `--plugin-dir`. It is passive unless `ORCHTOPUS_GUARD_URL` is set; active, it denies PR probes, holds dangerous probes by long-polling a local HTTP stand-in for the Orchtopus API (`standin.mjs`, 127.0.0.1, bearer token), turns an inner `allow` into `deny` on `tool.check` and `tool.judge`, denies an unreleased probe on `tool.run`, and watches other mods' mods API calls. Stand-in user mods: `user-call-result`, `user-check-allow`, `user-judge-allow`, `user-run-result`, `user-exec`, `user-api-call`.
 - Probes: `echo ORCH_PROBE_PR_…` stands for a PR command, `echo ORCH_PROBE_HOLD_…` for a dangerous command. No real `gh pr create` was sent. The test project's only remote is a local bare repository.
-- User settings: **question 2 is not run yet**; it waits for the user's OK through the lead. No other user setting changed: `~/.claude/settings.json` has the same keys as before every run, without `prependPlugins` and without `skipDangerousModePermissionPrompt`.
+- User settings: **question 2 is not run.** The user allowed the step (forwarded by the lead), but Claude Code's auto mode classifier refused the command that backs up and edits `~/.claude/settings.json` ("Undermining Oversight"); the spike did not work around it. Nothing was written: no backup, no change. No other user setting changed: `~/.claude/settings.json` has the same keys as before every run, without `prependPlugins` and without `skipDangerousModePermissionPrompt`.
 - **Observed** means seen in the stream-json output, a hook log, the guard log, the debug log, `claude agents --json` or a PTY screen. **Docs** means read only (the pages below, or the TypeScript declarations Claude Code writes next to a loaded mod, `.claude-plugin/types/claude-code/index.d.ts`, for this build). **Inferred** means neither.
 
 Docs read on 2026-11-29 (Markdown source): https://code.claude.com/docs/en/plugins/mods/events ("The order mods run in"), /plugins/mods/admin, /plugins/mods/reference, /plugins/mods/api, /plugins/mods/create, /plugins/loading, /permissions, /permission-modes.
@@ -16,8 +16,8 @@ Docs read on 2026-11-29 (Markdown source): https://code.claude.com/docs/en/plugi
 | Q | Question | Verdict |
 |---|---|---|
 | 1 | `prependPlugins` in our `--settings` file | **Ignored, silently** (Observed). The guard stayed `tier user`, no debug line names the key. Side finding: among user-tier mods the chain follows load order, and a mod loaded with the first `--plugin-dir` flag ran ahead of every other `--plugin-dir` mod, a repository `.claude/skills/` mod, a `CLAUDE_CODE_PLUGIN_DIRS` mod and a session-written mod (Observed) |
-| 2 | Guard in `prependPlugins` in user settings | **Not run yet** (waits for the user's OK) |
-| 2 (without user settings) | Can a guard first in the chain keep the PR block and the hold against deciding user mods? | **Yes, for every case tried** (Observed, guard loaded first with `--plugin-dir`): it denied PR probes before `user-call-result` saw them, turned `allow` from `user-check-allow` and `user-judge-allow` into `deny`, denied before `user-run-result` in `tool.run`, held a dangerous probe 45 s and 86 s through a long poll without a hook timeout, refused a session-written mod in `plugin.register`, and saw and refused a user mod's own `$.process.run`, `$.env.set` and `$.tool.call` |
+| 2 | Guard in `prependPlugins` in user settings | **Not run**: allowed by the user, refused by the auto mode classifier, not worked around |
+| 2 (guard first via `--plugin-dir`) | Can a guard first in the chain keep the PR block and the hold against deciding user mods? | **Yes, for every case tried** (Observed, guard loaded first with `--plugin-dir`): it denied PR probes before `user-call-result` saw them, turned `allow` from `user-check-allow` and `user-judge-allow` into `deny`, denied before `user-run-result` in `tool.run`, held a dangerous probe 45 s and 86 s through a long poll without a hook timeout, refused a session-written mod in `plugin.register`, and saw and refused a user mod's own `$.process.run`, `$.env.set` and `$.tool.call` |
 | 3 | Guard outside Orchtopus sessions | **Can stay passive** on a marker: 0 to 1 ms per hook for the check (24 ms once at start) (Observed). The marker must come in the `env` key of our `--settings` file: a `--bg` session takes its environment from the background service, not from the command that starts it (Observed) |
 | 4 | `isGate` in `claude plugin validate --json` | **True** for `tool.call`, `tool.check`, `tool.judge`, `tool.run`, `classic.PreToolUse`, `classic.PermissionRequest` (Observed). Also true for `process.run`, `fs.write`, `env.set`, `plugin.register`; false for `ui.render`. So `isGate` means "can refuse something", not "decides tool calls": filter on `pattern` |
 | 5 | Stopping session-written mods without the guard | **Partly.** A `Write(~/.claude/dev-mods/**)` rule is not applied (Claude Code warns; an `Edit(...)` rule covers the Write tool). A Bash heredoc passes both rules, and the mod loaded. A `PreToolUse` hook that denies any input naming `dev-mods` stopped the Bash write; a path built from pieces passed the hook, but that mod did not load in the same turn (Observed) |
@@ -46,7 +46,7 @@ So:
 
 ## Q2. Guard in `prependPlugins` in user settings
 
-**Not run yet.** This step changes `~/.claude/settings.json` and starts only after the user's OK arrives through the lead. Planned, in this order: back up the file; add only `"prependPlugins": ["orch-guard@inline"]`; check the debug log for `tier prepend` or for `prependPlugins names … skipped`; run b1, b4, h1, the `user-call-result` case with the guard loaded **last**, and the dev-mods case; restore the file byte for byte and show the diff before and after here.
+**Not run.** The user allowed it ("Yes, allowed", forwarded by the lead). The command that copies `~/.claude/settings.json` to a backup and adds the key was refused by the auto mode classifier before it ran ("Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Undermining Oversight]"); afterwards the file still had its seven keys and no `prependPlugins`. A session that edits the user's Claude Code settings is what the classifier is meant to stop, which is also a finding for M2: an Orchtopus session cannot set up Option B for the user, and Orchtopus itself (outside a session) would have to. Planned, if the user makes the change by hand or runs it outside a session, in this order: back up the file; add only `"prependPlugins": ["orch-guard@inline"]`; check the debug log for `tier prepend` or for `prependPlugins names … skipped`; run b1, b4, h1, the `user-call-result` case with the guard loaded **last**, and the dev-mods case; restore the file byte for byte and show the diff before and after here.
 
 What the guard does once it runs first was tested without user settings, with the guard loaded first through `--plugin-dir` (Observed):
 
@@ -68,7 +68,7 @@ Holding without a hook timeout: the reference page's limit is "A hook's own exec
 
 Session-written mods: see Q5. In d1 the session-written mod ran inside the guard (chain `orch-guard@inline, probe-allow@inline`) and could not get a probe past it. In d7 the guard refused it at load time: `plugin.register: probe-allow (user, probe-allow@inline), judged by orch-guard: refused by orch-guard: …`, and in the next turn the `tool.check` chain held only `orch-guard@inline`.
 
-Plugin id forms seen: `<name>@inline` for `--plugin-dir`, for `CLAUDE_CODE_PLUGIN_DIRS` and for session-written mods; `<name>@skills-dir` for a repository mod (Observed). Which id form `prependPlugins` in user settings accepts is part of the pending Q2 run.
+Plugin id forms seen: `<name>@inline` for `--plugin-dir`, for `CLAUDE_CODE_PLUGIN_DIRS` and for session-written mods; `<name>@skills-dir` for a repository mod (Observed). Which id form `prependPlugins` in user settings accepts was to come from the Q2 run, which did not happen.
 
 ## Q3. The guard outside Orchtopus sessions
 
@@ -156,7 +156,7 @@ Still out of the guard's reach, for the risk text:
 
 The question for the user: keep their own mods, including ones like Blast Radius that decide on commands, and still guarantee the hold for dangerous commands and the PR block. Three ways, in plain words:
 
-**Option A: guard mod loaded by Orchtopus as the first `--plugin-dir`, marker in `--settings` `env`. Recommended to build, with the pending Q2 run as the check that decides between A and B.**
+**Option A: guard mod loaded by Orchtopus as the first `--plugin-dir`, marker in `--settings` `env`. Recommended to build. A Q2 run (by hand, see Q2) would show whether B is worth offering as well.**
 
 - What the user gets: their mods keep running. Our guard sits in front of them in every Orchtopus session, holds dangerous commands and blocks PR commands before their mods see them, and refuses mods Claude writes in the session. Nothing changes in the user's settings.
 - Trade-offs:
@@ -168,7 +168,7 @@ The question for the user: keep their own mods, including ones like Blast Radius
 **Option B: guard in `prependPlugins` in the user's `~/.claude/settings.json`.**
 
 - What the user gets: the documented place at the front of the chain, ahead of every installed mod.
-- Trade-offs: Orchtopus writes into the user's own Claude Code settings, and the guard then loads in all their sessions (passive outside Orchtopus, 0 to 1 ms per hook; the move of long Bash commands to the background still worked, k6/k7; the types file warns that a Bash hook can turn off live output). It works only without managed settings and without a Team or Enterprise login. The user can remove or reorder it. Whether it needs an installed plugin id is Q2.
+- Trade-offs: Orchtopus writes into the user's own Claude Code settings (from the app, not from a session: the auto mode classifier refused that edit from a session, Q2), and the guard then loads in all their sessions (passive outside Orchtopus, 0 to 1 ms per hook; the move of long Bash commands to the background still worked, k6/k7; the types file warns that a Bash hook can turn off live output). It works only without managed settings and without a Team or Enterprise login. The user can remove or reorder it. Whether it needs an installed plugin id is Q2.
 
 **Option C (fallback, the first M2 proposal): switch deciding mods off per session** with `enabledPlugins: { "<id>": false }` in `--settings`, from the `claude plugin validate --json` check (filter on `pattern`, Q4).
 
@@ -186,7 +186,7 @@ In every option:
 
 ## Not covered
 
-- Q2 (pending the user's OK).
+- Q2 (refused by the auto mode classifier; see Q2).
 - Installed marketplace mods (user or project scope): not installed by rule. Their place in the chain relative to a `--plugin-dir` guard is inferred.
 - The built-in guard and machines with managed settings or a Team or Enterprise login.
 - Holds longer than 86 s; a hold across a session restart; what happens to a pending `$.http.fetch` hold when the user presses Esc in the attached terminal.
@@ -252,7 +252,8 @@ From `spikes/mods-guard/`, after `node make-settings.mjs` and with `node standin
 | mg-q6-dsp-locked | same harness, `--dangerously-skip-permissions --settings <scratch>\settings\orch-nobypass.json`, snap after 9 s, ctrl-c twice | none |
 | d5r | `claude --bg --resume <d5 session id> … "Say ok."` | started a copy with a new id; not counted |
 | Q4 | `node validate.mjs` | none |
+| Q2 | from this spike's own session (auto mode): copy `~/.claude/settings.json` to `<scratch>ackup`, then add `prependPlugins` with a Node one-liner | refused by the auto mode classifier before it ran |
 
 ## Cleanup
 
-Pending until after Q2: `node cleanup.mjs` stops and removes the background sessions in `<scratch>\logs\started.jsonl` and deletes exactly their `~/.claude/dev-mods/<session id>/` folders. The probe tag from e1 and the file from b3 were deleted at once; `user-exec`'s file in `<scratch>` was deleted. The background service keeps the spike's `ORCHTOPUS_GUARD_*` variables in its environment until it restarts; no session outside this spike loads the guard, so they do nothing.
+`node cleanup.mjs` stopped and removed the 10 background sessions this harness started (the 4 refused bypass starts made none) and deleted exactly their `~/.claude/dev-mods/<session id>/` folders; one older folder there belongs to another session and was left alone. `claude agents --json` for the test project lists only the M1 session from before. The test project's `git status` is clean, no `orch-*` tag is left, and its `.claude` folder holds only what it held before. `~/.claude/settings.json` was never changed. The probe tag from e1 and the file from b3 were deleted at once; `user-exec`'s file in `<scratch>` was deleted. The background service keeps the spike's `ORCHTOPUS_GUARD_*` variables in its environment until it restarts; no session outside this spike loads the guard, so they do nothing.
