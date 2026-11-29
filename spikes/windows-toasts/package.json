@@ -1,0 +1,13 @@
+{
+  "name": "spike-windows-toasts",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Throwaway spike: Windows toasts from Electron. Not part of the app build.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "45.5.0"
+  }
+}
