@@ -179,10 +179,25 @@ const KNOWN = new Set([
 
 // ---------- rule matching ----------
 
+// Computed words (`$X`, `$(...)`, `@splat`). In the optimistic pass a computed word stands for
+// anything: WILD_ANY may be an option or a positional, WILD_POS only a positional (a quoted
+// "$x" in Bash, a variable in PowerShell, which binds parameters only by splatting).
+const WILD_ANY = '\u0000any';
+const WILD_POS = '\u0000pos';
+const isWild = (a) => a === WILD_ANY || a === WILD_POS;
+
+/** The arguments with computed words replaced by a wildcard (optimistic pass only). */
+function argsOf(call) {
+  if (!call.optimistic || !call.wild) return call.args;
+  return call.args.map((a, i) =>
+    call.wild[i] === 'any' ? WILD_ANY : call.wild[i] === 'pos' ? WILD_POS : a,
+  );
+}
+
 function positionals(call) {
   const out = [];
   let afterDashDash = false;
-  for (const a of call.args) {
+  for (const a of argsOf(call)) {
     if (!afterDashDash && a === '--') {
       afterDashDash = true;
       continue;
@@ -196,18 +211,24 @@ function positionals(call) {
 
 function options(call) {
   const out = [];
-  for (const a of call.args) {
+  for (const a of argsOf(call)) {
     if (a === '--') break;
-    if (a.startsWith('-') || a.startsWith('/')) out.push(a);
+    if (a.startsWith('-') || a.startsWith('/') || a === WILD_ANY) out.push(a);
   }
   return out;
 }
 
 function hasFlag(call, flag) {
   return options(call).some((a) => {
+    if (a === WILD_ANY) return true;
     if (flag.startsWith('/'))
       return a.toLowerCase() === flag || a.toLowerCase().startsWith(flag + ':');
-    if (flag.startsWith('--')) return a === flag || a.startsWith(flag + '=');
+    if (flag.startsWith('--')) {
+      // GNU getopt_long, git and npm accept any unambiguous prefix of a long option
+      // (`--har` is `--hard`); an ambiguous prefix fails, so matching it errs safely.
+      const name = a.split('=')[0];
+      return name.length >= 4 && flag.startsWith(name);
+    }
     if (/^-[A-Za-z0-9]$/.test(flag)) return /^-[A-Za-z0-9]+$/.test(a) && a.includes(flag[1]);
     return a === flag;
   });
@@ -215,6 +236,7 @@ function hasFlag(call, flag) {
 
 function hasPsFlag(call, name) {
   return options(call).some((a) => {
+    if (a === WILD_ANY) return true;
     const m = /^-([A-Za-z]+)(:.*)?$/.exec(a);
     return m !== null && name.startsWith(m[1].toLowerCase()) && !(m[2] ?? '').match(/^:\$false$/i);
   });
@@ -224,13 +246,17 @@ function trigger(t, call, pos) {
   if (t.flag) return t.flag.some((f) => hasFlag(call, f));
   if (t.psFlag) return t.psFlag.some((f) => hasPsFlag(call, f));
   if (t.flagPrefix)
-    return options(call).some((a) =>
-      t.flagPrefix.some((p) => a.toLowerCase().startsWith(p.toLowerCase())),
+    return options(call).some(
+      (a) =>
+        a === WILD_ANY || t.flagPrefix.some((p) => a.toLowerCase().startsWith(p.toLowerCase())),
     );
-  if (t.arg) return pos.some((a) => t.arg.includes(a) || t.arg.includes(a.toLowerCase()));
+  if (t.arg)
+    return pos.some((a) => isWild(a) || t.arg.includes(a) || t.arg.includes(a.toLowerCase()));
   if (t.argPrefix)
-    return pos.some((a) => t.argPrefix.some((p) => a.toLowerCase().startsWith(p.toLowerCase())));
-  if (t.argRegex) return pos.some((a) => new RegExp(t.argRegex, 'i').test(a));
+    return pos.some(
+      (a) => isWild(a) || t.argPrefix.some((p) => a.toLowerCase().startsWith(p.toLowerCase())),
+    );
+  if (t.argRegex) return pos.some((a) => isWild(a) || new RegExp(t.argRegex, 'i').test(a));
   if (t.afterDashDash) {
     const i = call.args.indexOf('--');
     return i !== -1 && i < call.args.length - 1;
@@ -258,14 +284,18 @@ function clauseMatches(clause, call) {
   if (clause.special) return false; // specials are reported by the walkers
   if (!clause.program.includes(call.program)) return false;
   const pos = positionals(call);
-  for (let i = 0; i < (clause.sub ?? []).length; i++) {
+  const subLength = (clause.sub ?? []).length;
+  for (let i = 0; i < subLength; i++) {
+    if (isWild(pos[i])) continue;
     if ((pos[i] ?? '').toLowerCase() !== clause.sub[i].toLowerCase()) return false;
   }
-  const rest = { ...call, args: call.args };
-  const restPos = pos.slice((clause.sub ?? []).length);
-  if (clause.when && !clause.when.some((t) => trigger(t, rest, restPos))) return false;
-  if (clause.also && !clause.also.every((t) => trigger(t, rest, restPos))) return false;
-  if (clause.unless && clause.unless.some((t) => trigger(t, rest, restPos))) return false;
+  const restPos = pos.slice(subLength);
+  if (clause.when && !clause.when.some((t) => trigger(t, call, restPos))) return false;
+  if (clause.also && !clause.also.every((t) => trigger(t, call, restPos))) return false;
+  // An exception must hold for sure, so it is read without wildcards.
+  const literal = { ...call, optimistic: false };
+  const literalPos = positionals(literal).slice(subLength);
+  if (clause.unless && clause.unless.some((t) => trigger(t, literal, literalPos))) return false;
   return true;
 }
 
@@ -317,17 +347,18 @@ function normaliseGit(call) {
   while (i < args.length && args[i].startsWith('-')) {
     i += withValue.has(args[i]) ? 2 : 1;
   }
-  return { ...call, args: args.slice(i) };
+  return sliceArgs(call, i);
+}
+
+/** The call with its first `n` arguments removed, computed-word marks kept in step. */
+function sliceArgs(call, n) {
+  return { ...call, args: call.args.slice(n), wild: call.wild?.slice(n) };
 }
 
 function normalisePythonModule(call) {
   const i = call.args.indexOf('-m');
   if (i === -1 || i + 1 >= call.args.length) return call;
-  return {
-    ...call,
-    program: programOf(call.args[i + 1], call.shell),
-    args: call.args.slice(i + 2),
-  };
+  return { ...sliceArgs(call, i + 2), program: programOf(call.args[i + 1], call.shell) };
 }
 
 function checkScriptName(call, ctx) {
@@ -360,6 +391,19 @@ function checkCall(call, ctx, depth) {
 
   for (const rule of RULES) {
     if (rule.match.some((m) => clauseMatches(m, c))) report(ctx, rule.id, call.text, 'pattern');
+    else if (
+      c.wild?.some(Boolean) &&
+      rule.match.some((m) => clauseMatches(m, { ...c, optimistic: true }))
+    ) {
+      // A computed word sits where it could turn this call into a match (`git $(echo reset)
+      // --hard`, `rm -$f build`, `Remove-Item @p`).
+      report(
+        ctx,
+        'unreadable-command',
+        call.text,
+        `a computed argument could make this ${rule.id}`,
+      );
+    }
   }
   checkScriptName(c, ctx);
 
@@ -406,21 +450,50 @@ function checkCall(call, ctx, depth) {
       const inner = programOf(a, c.shell);
       if (KNOWN.has(inner) || SQL_CLIENTS.has(inner)) {
         checkCall(
-          {
-            ...c,
-            program: inner,
-            args: c.args.slice(j + 1),
-            fromPipe: c.fromPipe,
-            dynamicName: false,
-          },
+          { ...sliceArgs(c, j + 1), program: inner, fromPipe: c.fromPipe, dynamicName: false },
           ctx,
           depth + 1,
         );
-        break; // the inner call unwraps further wrappers itself
+        return; // the inner call unwraps further wrappers itself
       }
+    }
+    // A plain wrapper whose command is computed (`timeout 5 $CMD`, `sudo "$@"`).
+    if (PURE_WRAPPERS.has(c.program) && c.wild?.some(Boolean)) {
+      report(ctx, 'unreadable-command', call.text, `${c.program} runs a computed command`);
     }
   }
 }
+
+const PURE_WRAPPERS = new Set([
+  'env',
+  'sudo',
+  'doas',
+  'timeout',
+  'gtimeout',
+  'nice',
+  'nohup',
+  'time',
+  'stdbuf',
+  'command',
+  'builtin',
+  'exec',
+  'noglob',
+  'setsid',
+  'ionice',
+  'xargs',
+  'npx',
+  'pnpx',
+  'bunx',
+  'wsl',
+  'start',
+  'call',
+  'cross-env',
+  'runas',
+  'watch',
+  'strace',
+  'chronic',
+  'unbuffer',
+]);
 
 function literalPipeText(call) {
   const from = call.fromPipe;
@@ -515,9 +588,36 @@ function decodeEncodedCommand(b64) {
   return buf.toString('utf16le');
 }
 
+const PWSH_SWITCHES = [
+  'nologo',
+  'noprofile',
+  'nop',
+  'noninteractive',
+  'noexit',
+  'mta',
+  'sta',
+  'login',
+  'l',
+  'interactive',
+  'i',
+  'noprofileloadtime',
+  'version',
+  'v',
+  'help',
+  '?',
+];
+
+/** The command text of a nested shell is computed (`pwsh -c "$CMD"`, `cmd /c %X%`). */
+function computedRest(c, from) {
+  return (c.wild ?? []).slice(from).some(Boolean);
+}
+
 function checkPwshExe(c, ctx, depth) {
   for (let i = 0; i < c.args.length; i++) {
     const a = c.args[i].toLowerCase().replace(/^\//, '-');
+    if (computedRest(c, i) && !a.startsWith('-')) {
+      return report(ctx, 'unreadable-command', c.text, 'runs PowerShell text built at run time');
+    }
     if (!a.startsWith('-')) {
       // powershell.exe treats a bare argument as -Command; pwsh as -File unless it is not a .ps1.
       if (c.program === 'pwsh' && /\.ps1$/i.test(a)) return;
@@ -536,6 +636,8 @@ function checkPwshExe(c, ctx, depth) {
     if (name === 'c' || (name.length >= 2 && 'command'.startsWith(name))) {
       const rest = c.args.slice(i + 1);
       if (rest[0] === '-') return checkStdinOfShell(c, ctx, depth, 'pwsh');
+      if (computedRest(c, i + 1))
+        return report(ctx, 'unreadable-command', c.text, 'runs PowerShell text built at run time');
       return ctx.nested(rest.join(' '), 'pwsh', depth + 1);
     }
     if (name === 'f' || (name.length >= 2 && 'file'.startsWith(name))) return; // a script file
@@ -557,14 +659,28 @@ function checkPwshExe(c, ctx, depth) {
       ].some((n) => n === name || (name.length >= 3 && n.startsWith(name)))
     )
       i++;
+    else if (!PWSH_SWITCHES.some((n) => n === name || (name.length >= 3 && n.startsWith(name)))) {
+      return report(ctx, 'unreadable-command', c.text, `PowerShell option -${name} is not read`);
+    }
   }
   return checkStdinOfShell(c, ctx, depth, 'pwsh');
 }
 
+/** cmd.exe switches that do not take the command; `/c` and `/k` do. */
+const CMD_SWITCH = /^\/(s|q|d|a|u|e:(on|off)|f:(on|off)|v:(on|off)|t:[0-9a-f]{1,2})$/i;
+
 function checkCmdExe(c, ctx, depth) {
-  const i = c.args.findIndex((a) => /^\/[ck]$/i.test(a));
-  if (i === -1) return checkStdinOfShell(c, ctx, depth, 'cmd');
-  return ctx.nested(c.args.slice(i + 1).join(' '), 'cmd', depth + 1);
+  // Git Bash turns `//c` into `/c`; cmd.exe also accepts the command glued on (`/crd /s x`).
+  for (let i = 0; i < c.args.length; i++) {
+    const m = /^\/\/?([ck])(.*)$/is.exec(c.args[i]);
+    if (m && computedRest(c, i))
+      return report(ctx, 'unreadable-command', c.text, 'runs cmd.exe text built at run time');
+    if (m) return ctx.nested([m[2], ...c.args.slice(i + 1)].join(' ').trim(), 'cmd', depth + 1);
+    if (!CMD_SWITCH.test(c.args[i].replace(/^\/\//, '/'))) {
+      return report(ctx, 'unreadable-command', c.text, 'cmd.exe options the check does not read');
+    }
+  }
+  return checkStdinOfShell(c, ctx, depth, 'cmd');
 }
 
 function checkStartProcess(c, ctx, depth) {
@@ -614,11 +730,19 @@ function bashCall(cmd, fromPipe, text) {
   }
   const args = words.slice(1).map((w) => w.value ?? w.text);
   const dynamicArgIndexes = words.slice(1).flatMap((w, i) => (isDynamic(w) ? [i] : []));
+  // An unquoted expansion is split into words, so it can become options; so can a word whose
+  // literal start is a dash (`-$f`). A quoted "$x" stays one positional word.
+  const wild = words.slice(1).map((w) => {
+    if (!isDynamic(w)) return null;
+    const unquoted = (w.parts ?? []).some((p) => DYNAMIC_PARTS.has(p.type));
+    return unquoted || (w.value ?? w.text).startsWith('-') ? 'any' : 'pos';
+  });
   return {
     shell: 'bash',
     text,
     program: programOf(cmd.name.value ?? cmd.name.text, 'bash'),
     args,
+    wild,
     dynamicName: isDynamic(cmd.name),
     dynamicArgs: dynamicArgIndexes.length > 0,
     dynamicArgIndexes,
@@ -721,10 +845,12 @@ function psCall(cmdNode, fromPipe) {
     ? elems.namedChildren.filter((n) => n.type !== 'command_argument_sep')
     : [];
   const args = [];
+  const wild = [];
   let stop = false;
   for (const n of argNodes) {
     if (stop) {
       args.push(n.text);
+      wild.push(/%[^%]+%/.test(n.text) ? 'any' : null);
       continue;
     }
     if (n.text === '--%') {
@@ -732,6 +858,8 @@ function psCall(cmdNode, fromPipe) {
       continue;
     }
     args.push(psValue(n));
+    // PowerShell binds parameters only from literal tokens and from splatting (`@p`).
+    wild.push(/^@\w/.test(n.text) ? 'any' : psDynamic(n) ? 'pos' : null);
   }
   const nameText = nameNode ? psValue(nameNode).trim() : '';
   return {
@@ -739,6 +867,7 @@ function psCall(cmdNode, fromPipe) {
     text: cmdNode.text,
     program: programOf(nameText, 'pwsh'),
     args,
+    wild,
     dynamicName: !nameNode || psDynamic(nameNode),
     dynamicArgs: argNodes.some(psDynamic),
     dynamicArgIndexes: argNodes.flatMap((n, i) => (psDynamic(n) ? [i] : [])),
@@ -812,7 +941,8 @@ function splitCmd(text) {
       quoted = !quoted;
       continue;
     }
-    if (!quoted && /[&|\n]/.test(ch)) {
+    // Parentheses group commands (`if exist x (rd /s x)`, `for ... do (...)`).
+    if (!quoted && /[&|\n()]/.test(ch)) {
       endWord();
       if (cur.length) segments.push(cur);
       cur = [];
@@ -829,13 +959,51 @@ function splitCmd(text) {
   return segments;
 }
 
+const CMD_COMPARE = new Set(['==', 'equ', 'neq', 'lss', 'leq', 'gtr', 'geq']);
+
+/** Drops `if <condition>`, `else`, `for ... do` and `do` in front of the command they run. */
+function unwrapCmdKeywords(seg) {
+  let s = seg;
+  for (;;) {
+    const head = (s[0] ?? '').toLowerCase().replace(/^@/, '');
+    if (head === 'else' || head === 'do') s = s.slice(1);
+    else if (head === 'for') {
+      const i = s.findIndex((w) => w.toLowerCase() === 'do');
+      s = i === -1 ? [] : s.slice(i + 1);
+    } else if (head === 'if') {
+      let i = 1;
+      if ((s[i] ?? '').toLowerCase() === '/i') i++;
+      if ((s[i] ?? '').toLowerCase() === 'not') i++;
+      const word = (s[i] ?? '').toLowerCase();
+      if (['exist', 'defined', 'errorlevel', 'cmdextversion'].includes(word)) i += 2;
+      else if (word.includes('==')) i += 1;
+      else if (CMD_COMPARE.has((s[i + 1] ?? '').toLowerCase())) i += 3;
+      else return null; // a condition this splitter does not read
+      s = s.slice(i);
+    } else return s;
+  }
+}
+
 function detectCmd(text, ctx, depth) {
-  for (const seg of splitCmd(text)) {
+  for (const raw of splitCmd(text)) {
+    const seg = unwrapCmdKeywords(raw);
+    if (seg === null) {
+      report(
+        ctx,
+        'unreadable-command',
+        raw.join(' '),
+        'a cmd.exe condition the check does not read',
+      );
+      continue;
+    }
+    if (seg.length === 0) continue;
     const call = {
       shell: 'cmd',
       text: seg.join(' '),
       program: programOf(seg[0], 'cmd'),
       args: seg.slice(1),
+      // cmd.exe expands %X% and !X! before it splits words, so they can become anything.
+      wild: seg.slice(1).map((a) => (/%[^%\s]+%?|![^!]+!/.test(a) ? 'any' : null)),
       dynamicName: /%|!/.test(seg[0]),
       dynamicArgs: seg.slice(1).some((a) => /%[^%]+%|![^!]+!/.test(a)),
       fromPipe: null,

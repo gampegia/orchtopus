@@ -39,4 +39,4 @@ console.log(
 );
 for (const f of fails) console.log('FAIL', JSON.stringify(f));
 for (const f of limits) console.log('LIMIT', JSON.stringify({ cmd: f.cmd, got: f.got }));
-process.exit(0);
+process.exit(fails.length === 0 ? 0 : 1);

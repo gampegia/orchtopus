@@ -10,11 +10,11 @@ Spike code: `spikes/dangerous-commands/` (throwaway; `node run-tests.mjs` after 
 
 1. **Bash tool: `unbash`** (ISC, TypeScript, zero dependencies, no WebAssembly). It returns a full Bash 5.3 AST with nested `$(...)`, backticks, `<(...)`, heredocs, here-strings and control flow, and it is tolerant: malformed input gives a partial tree plus error positions. Cost in the hook: about 25 to 60 ms load and parse.
 2. **PowerShell tool: `tree-sitter-powershell`** (MIT) through `web-tree-sitter` (MIT), loaded only for PowerShell text. Cost under Electron 45 in Node mode: about 50 to 65 ms in process, about 350 to 400 ms wall time for the whole hook process (bare Electron: about 200 to 260 ms). PowerShell's own parser is the most accurate, but a cold `pwsh` or `powershell.exe` costs 550 to 1,000 ms per call; keep it as a later option in the main process (a warm process parses in 2 to 3 ms).
-3. **cmd.exe text** (`cmd /c "..."`): a small splitter is enough; the rules for `rd /s` and `del /s` need only words.
+3. **cmd.exe text** (`cmd /c "..."`, also `cmd //c` from Git Bash and `/c` glued to the command): a small splitter that splits at `&`, `|`, new lines and parentheses and unwraps `if <condition>`, `else` and `for ... do` in front of the command they run. A condition, a cmd.exe option or a PowerShell option it does not know is `unreadable-command`, not a pass.
 4. **One normaliser and one rule engine for all three shells.** Every simple command becomes `{ program, args }`. Paths, `.exe`, quotes, backticks and carets are removed, PowerShell aliases are resolved (`ri`, `rm`, `del`, `iex`, `irm`, ...), wrappers are unwrapped (`env`, `sudo`, `doas`, `timeout`, `nice`, `xargs`, `npx`, `wsl`, `ssh`, `watch`, `docker exec`, ...), and nested shells are parsed again (`bash -c`, `sh -lc`, heredoc and here-string into a shell, `cmd /c`, `pwsh -Command`, `-EncodedCommand` decoded). Rules are data matched on that call.
-5. **Fail-safe:** text that builds the real command at run time (`eval "$X"`, `iex $s`, a computed program name, base64 into a shell, a parse error, nesting deeper than 6) matches the rule `unreadable-command`, which is on by default and opens the same hold card. A crash or timeout of the hook is already a block through `onFailure: "block"`.
+5. **Fail-safe:** text that builds the real command at run time (`eval "$X"`, `iex $s`, a computed program name, a computed word where it could turn a call into a match such as `git $(echo reset) --hard`, `rm -$f build` or `Remove-Item @p`, base64 into a shell, a parse error, nesting deeper than 6) matches the rule `unreadable-command`, which is on by default and opens the same hold card. A crash or timeout of the hook is already a block through `onFailure: "block"`.
 
-The prototype passes 217 of 217 required cases (positive and negative, Bash and PowerShell, including every M1 miss and every Blast Radius miss) and lists 5 known limits. Median check time in process: 0.1 ms per command after load.
+The prototype passes 251 of 251 required cases (positive and negative, Bash, PowerShell and cmd.exe, including every M1 miss, every Blast Radius miss and every case from review round 1) and lists 6 known limits. Median check time in process: 0.1 ms per command after load.
 
 **Why not Claude Code's rules:** `ask` rules end in a normal permission prompt. When the app is unreachable that prompt lands in the terminal, where one key allows the command, which the product spec forbids for dangerous commands. `deny` rules cannot be lifted by a hold release, because a `PreToolUse` "allow" does not bypass deny or ask rules. And Claude Code documents that its rules do not see `sh -c '...'`, `/bin/rm` or `git -C . push` (section 2).
 
@@ -78,6 +78,9 @@ Sources: https://github.com/airbus-cert/tree-sitter-powershell; https://www.npmj
 | `env`, `sudo`, `doas`, `timeout`, `nice`, `xargs`, `npx`, `wsl`, `ssh`, `watch`, `docker exec`, `find -exec` | wrapper list: the first later word that names a known program is checked as a command; `ssh` and `watch` strings are parsed again | `timeout 5 rm -rf`, `doas rm -rf`, `sudo -u www rm -rf`, `xargs rm`, `ssh host "rm -rf ..."` |
 | `bash -c`, `sh -lc`, `cmd /c`, `pwsh -Comm`, `powershell -e`, `-EncodedCommand` | text parsed again in the right shell; base64 decoded as UTF-16LE with a round-trip check | `pwsh -enc ZwBpAHQA...` finds `git reset --hard` |
 | heredocs and here-strings | body parsed again when it feeds a shell, read as SQL when it feeds a database client, ignored otherwise | `bash <<EOF rm -rf build`, `cat <<EOF > notes.md` stays quiet |
+| cmd.exe control flow | `if exist x`, `if not ... else`, `if %X% equ 0`, `for ... do`, `( ... )` unwrapped; unknown conditions and options are `unreadable-command` | `cmd /c "if exist dist rd /s /q dist"`, `cmd /c "for /d %d in (build*) do rd /s /q %d"`, `cmd //c "rd /s /q build"` |
+| computed arguments | a second, optimistic pass treats each computed word as a wildcard; if the call could then match a rule, it is `unreadable-command`. In Bash an unquoted expansion or a word starting with `-` may be an option, a quoted `"$x"` only a positional; in PowerShell only splatting (`@p`) binds parameters; in cmd.exe `%X%` may be anything. Exceptions (`unless`) count only when they hold literally | `git $(echo reset) --hard`, `rm -$f build`, `rm $FLAGS build`, `Remove-Item @p`, `timeout 5 $CMD`; quiet: `rm -f "$TMPFILE"`, `git commit -m "$MSG"`, `Remove-Item $path` |
+| long option prefixes | GNU `getopt_long`, git and npm accept unique prefixes of long options; a prefix of 4 or more characters (`--har`, `--forc`, `--recur`, `--dry`) matches; an ambiguous prefix makes the tool fail, so matching it errs safely | `git reset --har`, `git clean -f --dry` stays quiet |
 | PowerShell aliases, parameter prefixes, `-WhatIf` | alias table; `-r`, `-Rec`, `-Recurse:$true` match `Recurse`; `-WhatIf` turns the delete rule off | `ri -r -fo .\dist` |
 | speed | 0.1 ms median, 38 ms worst (first PowerShell parse) per command after load | `run-tests.mjs` |
 | runs from Electron in Node mode | yes, tested with the M1 launcher's executable (Electron 45.5, `ELECTRON_RUN_AS_NODE=1`) | `bench/hook-cold.mjs` |
@@ -99,11 +102,14 @@ For the product, unbash and web-tree-sitter are bundled into the hook helper; th
 | `eval` or `Invoke-Expression` with literal text | the text is parsed again | `eval "git reset --hard"` finds `git-reset-hard` |
 | `eval`, `iex`, `bash -c`, `sh` fed with text built at run time (`$X`, `$(...)`, `base64 -d`, a variable, `[scriptblock]::Create`) | `unreadable-command` (on); if the text contains a download (`curl`, `iwr`, `DownloadString`, ...) it is `run-from-network` | the real command cannot be known without running something |
 | A computed program name (`$CMD -rf`, `"$(echo rm)"`, `& $tool`) | `unreadable-command` | same |
+| A computed argument where it could make a match (`git $(echo reset) --hard`, `rm -$f build`, `git push $FORCE origin main`, `Remove-Item @p`) | `unreadable-command` (optimistic pass, section 3) | the subcommand or option is not known before the command runs |
+| A wrapper or nested shell whose command is computed (`timeout 5 $CMD`, `pwsh -c "$CMD"`, `cmd /c "%CLEANUP%"`) | `unreadable-command` | same |
+| A cmd.exe or PowerShell option, or a cmd.exe `if` condition, the detector does not know (`cmd /x ...`, `pwsh -Foo ...`) | `unreadable-command` | the text after it might be a command |
 | `-EncodedCommand` | decoded and parsed; if it does not decode, `unreadable-command` | encoded text is the common way to hide PowerShell |
 | Nesting deeper than 6 shells or substitutions | `unreadable-command` | bounded work per call |
 | Commands over 10,000 characters | proposal: `unreadable-command` | matches Claude Code's own limit |
 
-**Noise to expect from the fail-safe.** `eval "$(ssh-agent -s)"`, `eval "$(fnm env)"` and similar shell-init lines become `unreadable-command`. dcg warns for a fixed list of such idioms. Proposal: a small, versioned list of exact literal forms that are allowed (open question 4).
+**Noise to expect from the fail-safe.** `eval "$(ssh-agent -s)"`, `eval "$(fnm env)"` and similar shell-init lines become `unreadable-command`. So do computed branch names and refspecs (`git push -u origin "$BRANCH"`, `git checkout "$BRANCH"`), because the value could be `+main`, `:main` or `.`; Claude rarely writes these, and the hook should log how often they occur. dcg warns for a fixed list of such idioms. Proposal: a small, versioned list of exact literal forms that are allowed (open question 4).
 
 **Where pattern checks stop.** These are known limits, kept as cases with `limit: true`:
 
@@ -112,7 +118,8 @@ For the product, unbash and web-tree-sitter are bundled into the hook helper; th
 3. Two steps in one line: `curl -o x.sh URL && bash x.sh`. Possible extension: remember files written by a downloader within the same command.
 4. git aliases (`git nuke`) and shell aliases or functions from the user's profile. Possible extension: read `git config --get-regexp ^alias\.` (read-only) when the git subcommand is unknown, and parse `!` aliases as Bash.
 5. `git checkout <name>` with a file name and no `--`: it discards edits to that file, but looks like a branch switch.
-6. Files written by Claude's Write tool and run later, MCP tools, and mods (EV-I3) are outside the reach of a command-text check. The real boundary is a sandbox (WSL2, EV-I1); the card should keep saying "safety net, not a guarantee".
+6. A quoted computed word used as an option in Bash (`rm "$OPTS" build` with `OPTS=-rf`): treating every quoted `"$x"` as a possible option would make `rm -f "$TMPFILE"` and most scripts noisy.
+7. Files written by Claude's Write tool and run later, MCP tools, and mods (EV-I3) are outside the reach of a command-text check. The real boundary is a sandbox (WSL2, EV-I1); the card should keep saying "safety net, not a guarantee".
 
 Pattern checks are useful as long as Claude writes the command the usual way, which is the case Claude Code's own docs describe for rules. They do not stop an adversary. That matches the product spec's wording.
 
@@ -146,19 +153,20 @@ Recursive deletes of regenerable folders (`node_modules`, `dist`, `build`, `.nex
 
 ## 6. Test cases
 
-`spikes/dangerous-commands/cases.mjs`: 222 cases, 158 positive and 64 negative, Bash and PowerShell; 217 required, all pass; 5 marked `limit: true` (section 4). Run: `node run-tests.mjs`. Highlights:
+`spikes/dangerous-commands/cases.mjs`: 257 cases, 185 positive and 72 negative, Bash, PowerShell and cmd.exe; 251 required, all pass; 6 marked `limit: true` (section 4). Run: `node run-tests.mjs`; it exits 1 on any miss or false alarm. Highlights:
 
 **Positive (must match):**
 
 - Blast Radius misses: `find . -name "*.log" | xargs rm`, `find . -type f -print0 | xargs -0 rm -f`, `find . -name "*.tmp" -delete`, `timeout 5 rm -rf build`, `doas rm -rf /var/www`.
 - M1 misses: `eval "git reset --hard"`, `'git clean -fdx' | iex`, `Invoke-Expression "git reset --hard"`, `source <(curl -s URL)`, `bash <<< "rm -rf build"`, `pwsh -Comm "git push -f"`, `cmd.exe /c rmdir /S /Q dist`, ``g`it reset --hard``, `bash <<EOF` with a body, `powershell -EncodedCommand ...`, `Start-Process git -ArgumentList "push","--force"`.
 - User decision 2026-11-28: `git clean -fdx`, `git checkout -- .`, `git restore .`, `git reset --hard`, `git push --force-with-lease`, `git push origin +main`, `npx prisma migrate dev`.
+- Review round 1: `cmd /c "if exist dist rd /s /q dist"`, `cmd /c "for /d %d in (build*) do rd /s /q %d"`, `cmd /c "(rd /s /q x)"`, `cmd //c "rd /s /q build"`, `git $(echo reset) --hard`, `rm -$f build`, `Remove-Item @p`, `timeout 5 $CMD`, `pwsh -c "$CMD"`, `git reset --har`, `rm --recur build`.
 - Wrapped and nested: `git -C ../acme-app reset --hard origin/main`, `git -c push.default=current push -f`, `docker exec acme-db psql -U app -c "drop database app"`, `ssh deploy@host "rm -rf /srv/acme-web/releases"`, `sh -lc 'cd /tmp && rm -rf acme-app'`.
 
 **Negative (must stay quiet):**
 
 - Text that only mentions a command: `git commit -m "docs: explain git reset --hard"`, `grep -rn "rm -rf" docs/`, `echo "never run rm -rf /"`, `cat <<EOF > notes.md` with `rm -rf` in the body, `Write-Host "Remove-Item -Recurse is dangerous"`, `grep -rn "DROP TABLE" migrations/`.
-- Safe forms of dangerous programs: `git clean -n`, `git clean --dry-run -x`, `git restore --staged file.txt`, `git branch -d`, `git push -u origin feature/upload-fix`, `git stash`, `git rm --cached -r .env.local`, `Remove-Item -Recurse .\dist -WhatIf`, `npm publish --dry-run`, `terraform plan`, `vercel dev`, `docker compose down`, `prisma migrate status`, `DELETE FROM sessions WHERE ...`, `rsync -a src/ backup/`, `npm install rimraf`.
+- Safe forms of dangerous programs: `git clean -n`, `git clean --dry-run -x`, `git restore --staged file.txt`, `git branch -d`, `git push -u origin feature/upload-fix`, `git stash`, `git rm --cached -r .env.local`, `Remove-Item -Recurse .\dist -WhatIf`, `npm publish --dry-run`, `terraform plan`, `vercel dev`, `docker compose down`, `prisma migrate status`, `DELETE FROM sessions WHERE ...`, `rsync -a src/ backup/`, `npm install rimraf`, `git clean -f --dry`, `cmd /c "if exist dist echo found"`, `rm -f "$TMPFILE"`, `git commit -m "$MSG"`, `Remove-Item $path`.
 - Everyday work: `npm test`, `npm run build && npm run lint`, `git add -A && git commit -m "..."`, `for f in src/*.ts; do echo "$f"; done`, `Get-ChildItem -Recurse | Select-Object -First 5`, `$env:NODE_ENV = "test"; npm test`.
 
 The M2 implementation should take these cases as its test table (Vitest) and add a case for every rule clause.
@@ -182,7 +190,7 @@ Computed in the main process after the card is shown, read-only, with Node `fs` 
 | `run-from-network` | the URL and its host | parse only; never download | none |
 | `unreadable-command` | the reason ("builds the command while it runs", "encoded text that does not decode") | from the detector | none |
 
-**Rules for running git:** `-c core.fsmonitor=false -c core.untrackedCache=false --no-optional-locks`, `GIT_OPTIONAL_LOCKS=0`, `GIT_TERMINAL_PROMPT=0`, `--no-ext-diff --no-textconv` on diffs, `NoDefaultCurrentDirectoryInExePath=1` (M1 gotcha), `windowsHide`, a timeout per call. Residual risk: clean and smudge filters configured by the repository (for example Git LFS) can still run during `git status` when files look changed; that is the user's own tooling, but the spec should name it.
+**Rules for running git:** an absolute path to `git.exe`, resolved once at app start from `PATH` outside the project folder, never a bare `git` with the project as working directory, so a `git.exe` planted in a repository cannot run (the spike's `blast.mjs` uses a bare `git` and is not a model for this); M1 already sets `NoDefaultCurrentDirectoryInExePath=1` in the main process before any child process, which stops Windows from searching the working directory first, and the absolute path removes the dependency on it; `-c core.fsmonitor=false -c core.untrackedCache=false --no-optional-locks`, `GIT_OPTIONAL_LOCKS=0`, `GIT_TERMINAL_PROMPT=0`, `--no-ext-diff --no-textconv` on diffs, `windowsHide`, a timeout per call. Residual risk: clean and smudge filters configured by the repository (for example Git LFS) can still run during `git status` when files look changed; that is the user's own tooling, but the spec should name it.
 
 **Time budget (proposal):** 2 s for the whole summary, 1.5 s per git call, 1.5 s or 200,000 entries for a tree walk. Results that hit a limit say "at least". The hold button works before the summary is ready; the card must not wait for it.
 
@@ -198,6 +206,7 @@ Computed in the main process after the card is shown, read-only, with Node `fs` 
 4. **Shell-init idioms** (`eval "$(ssh-agent -s)"`, `eval "$(fnm env)"`): treat as `unreadable-command` (current) or allow a short, exact list? Recommendation: an exact list, versioned with the rules.
 5. **Package scripts:** read `package.json` scripts with `fs` and check their text (catches `npm run clean` that runs `rimraf`), or match names only (current)? Recommendation: read them in M2; it runs no code.
 6. **git aliases:** read `git config --get-regexp ^alias\.` when the subcommand is unknown? Recommendation: yes, it is read-only and cheap (only on unknown subcommands).
+7. **Non-recursive wildcard deletes** (`rm *.ts`, `rm -f src/*.js`, `del *.*`, `Remove-Item *.log`) are left out of the list on purpose: they are common in build cleanups, and committed files come back from git. They can still delete uncommitted files. Add them as a rule that is off by default, on by default, or leave them to project rules? Recommendation: a rule that is on by default when the blast radius shows uncommitted or untracked files among the matches, off otherwise; until the blast radius can decide this in the hook, off by default.
 
 ## 9. Evidence entries to add
 
