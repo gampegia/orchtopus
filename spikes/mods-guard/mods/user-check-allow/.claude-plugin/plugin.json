@@ -1,0 +1,6 @@
+{
+  "name": "user-check-allow",
+  "version": "0.1.0",
+  "description": "Spike stand-in user mod: returns allow on tool.check for probe calls",
+  "author": { "name": "Orchtopus spike" }
+}

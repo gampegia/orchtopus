@@ -1,0 +1,6 @@
+{
+  "name": "orch-guard",
+  "version": "0.1.0",
+  "description": "Orchtopus spike guard mod: holds dangerous commands and blocks PR probes in Orchtopus sessions",
+  "author": { "name": "Orchtopus spike" }
+}

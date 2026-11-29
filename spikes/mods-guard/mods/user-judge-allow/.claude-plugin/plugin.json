@@ -1,0 +1,6 @@
+{
+  "name": "user-judge-allow",
+  "version": "0.1.0",
+  "description": "Spike stand-in user mod: returns allow on tool.judge for probe calls",
+  "author": { "name": "Orchtopus spike" }
+}
