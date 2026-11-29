@@ -218,11 +218,20 @@ function options(call) {
   return out;
 }
 
+/** `/s/q` → `/s`, `/q`; any other word is returned as it is. */
+function splitSwitches(word) {
+  return /^(\/[^/\s]+){2,}$/.test(word) ? word.split(/(?=\/)/) : [word];
+}
+
 function hasFlag(call, flag) {
   return options(call).some((a) => {
     if (a === WILD_ANY) return true;
-    if (flag.startsWith('/'))
-      return a.toLowerCase() === flag || a.toLowerCase().startsWith(flag + ':');
+    if (flag.startsWith('/')) {
+      // cmd.exe tools accept switches written together (`/s/q`).
+      return splitSwitches(a).some(
+        (s) => s.toLowerCase() === flag || s.toLowerCase().startsWith(flag + ':'),
+      );
+    }
     if (flag.startsWith('--')) {
       // GNU getopt_long, git and npm accept any unambiguous prefix of a long option
       // (`--har` is `--hard`); an ambiguous prefix fails, so matching it errs safely.
@@ -385,6 +394,18 @@ function checkCall(call, ctx, depth) {
     return report(ctx, 'unreadable-command', call.text, 'nested deeper than the check reads');
   if (call.dynamicName)
     return report(ctx, 'unreadable-command', call.text, 'the program name is computed at run time');
+  // Aliases defined on the command line or in the environment run whatever they name
+  // (`git -c alias.x='reset --hard' x`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_KEY_0`).
+  if (
+    call.program === 'git' &&
+    call.args.some(
+      (a, i) =>
+        /^(-c)?alias\./i.test(a) &&
+        (a.startsWith('-c') || /^(-c|--config-env)$/.test(call.args[i - 1] ?? '')),
+    )
+  ) {
+    return report(ctx, 'unreadable-command', call.text, 'defines a git alias inline');
+  }
   let c = call;
   if (c.program === 'git') c = normaliseGit(c);
   if (INTERPRETERS.has(c.program) && c.args.includes('-m')) c = normalisePythonModule(c);
@@ -671,13 +692,20 @@ const CMD_SWITCH = /^\/(s|q|d|a|u|e:(on|off)|f:(on|off)|v:(on|off)|t:[0-9a-f]{1,
 
 function checkCmdExe(c, ctx, depth) {
   // Git Bash turns `//c` into `/c`; cmd.exe also accepts the command glued on (`/crd /s x`).
+  // Switches may also be written together (`/s/c`).
   for (let i = 0; i < c.args.length; i++) {
-    const m = /^\/\/?([ck])(.*)$/is.exec(c.args[i]);
-    if (m && computedRest(c, i))
-      return report(ctx, 'unreadable-command', c.text, 'runs cmd.exe text built at run time');
-    if (m) return ctx.nested([m[2], ...c.args.slice(i + 1)].join(' ').trim(), 'cmd', depth + 1);
-    if (!CMD_SWITCH.test(c.args[i].replace(/^\/\//, '/'))) {
-      return report(ctx, 'unreadable-command', c.text, 'cmd.exe options the check does not read');
+    const parts = splitSwitches(c.args[i].replace(/^\/\//, '/'));
+    for (let k = 0; k < parts.length; k++) {
+      const m = /^\/([ck])(.*)$/is.exec(parts[k]);
+      if (m && computedRest(c, i))
+        return report(ctx, 'unreadable-command', c.text, 'runs cmd.exe text built at run time');
+      if (m) {
+        const rest = [m[2], ...parts.slice(k + 1), ...c.args.slice(i + 1)];
+        return ctx.nested(rest.join(' ').trim(), 'cmd', depth + 1);
+      }
+      if (!CMD_SWITCH.test(parts[k])) {
+        return report(ctx, 'unreadable-command', c.text, 'cmd.exe options the check does not read');
+      }
     }
   }
   return checkStdinOfShell(c, ctx, depth, 'cmd');
@@ -714,6 +742,11 @@ function isDynamic(node) {
   return (node.parts ?? []).some(isDynamic);
 }
 
+/** Unquoted brace expansion or a glob at the top level of a word (quotes stop both). */
+function hasShellExpansion(word, types = ['BraceExpansion', 'Glob', 'ExtGlob']) {
+  return (word?.parts ?? []).some((p) => types.includes(p.type));
+}
+
 function bashCall(cmd, fromPipe, text) {
   const words = [cmd.name, ...(cmd.suffix ?? [])].filter((w) => w && w.type === 'Word');
   let stdinText = null;
@@ -733,6 +766,8 @@ function bashCall(cmd, fromPipe, text) {
   // An unquoted expansion is split into words, so it can become options; so can a word whose
   // literal start is a dash (`-$f`). A quoted "$x" stays one positional word.
   const wild = words.slice(1).map((w) => {
+    // `-{r,f}` becomes `-r -f`: brace expansion can produce options.
+    if (hasShellExpansion(w, ['BraceExpansion'])) return 'any';
     if (!isDynamic(w)) return null;
     const unquoted = (w.parts ?? []).some((p) => DYNAMIC_PARTS.has(p.type));
     return unquoted || (w.value ?? w.text).startsWith('-') ? 'any' : 'pos';
@@ -743,7 +778,9 @@ function bashCall(cmd, fromPipe, text) {
     program: programOf(cmd.name.value ?? cmd.name.text, 'bash'),
     args,
     wild,
-    dynamicName: isDynamic(cmd.name),
+    // Brace expansion and globs in the program word also pick the program at run time
+    // (`{rm,-rf,build}`, `/bin/r? -rf`).
+    dynamicName: isDynamic(cmd.name) || hasShellExpansion(cmd.name),
     dynamicArgs: dynamicArgIndexes.length > 0,
     dynamicArgIndexes,
     stdinText,
@@ -997,6 +1034,9 @@ function detectCmd(text, ctx, depth) {
       continue;
     }
     if (seg.length === 0) continue;
+    // cmd.exe ends the program word at a slash (`rd/s/q build` is `rd /s/q build`).
+    const glued = /^([^/:\s]+)(\/.+)$/.exec(seg[0]);
+    if (glued) seg.splice(0, 1, glued[1], glued[2]);
     const call = {
       shell: 'cmd',
       text: seg.join(' '),
@@ -1027,6 +1067,10 @@ export async function detect(command, tool) {
   ctx.nested = (text, shell, depth) => {
     if (depth > MAX_DEPTH)
       return report(ctx, 'unreadable-command', text, 'nested deeper than the check reads');
+    // git config set through the environment can define aliases for the git call that follows.
+    if (/\bGIT_CONFIG_(PARAMETERS|COUNT|KEY_\d+)\b/i.test(text) && /\bgit\b/i.test(text)) {
+      report(ctx, 'unreadable-command', text, 'sets git config through the environment');
+    }
     if (shell === 'bash') detectBash(text, ctx, depth);
     else if (shell === 'pwsh') detectPwsh(text, ctx, depth);
     else detectCmd(text, ctx, depth);
