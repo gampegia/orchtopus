@@ -22,6 +22,8 @@ const norm = (p) =>
     .toLowerCase()
     .replaceAll('/', '\\');
 for (const s of started) {
+  // A refused start (for example bypass without the disclaimer) has no session.
+  if (!s.sessionId) continue;
   const live = list.find((l) => l.sessionId === s.sessionId);
   if (live && norm(live.cwd).startsWith(norm(paths.repo))) {
     if (a['dry-run']) console.log(`would stop and remove ${live.id} (${s.name}, ${live.state})`);
