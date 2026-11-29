@@ -1,6 +1,6 @@
 # Progress
 
-Last update: 2026-11-28 (M1 walking skeleton built on branch `feat/m1-walking-skeleton`, PR open, Task 17 open; lead: Opus 5.5 high)
+Last update: 2026-11-29 (M1 walking skeleton on branch `feat/m1-walking-skeleton`, PR open, Task 17 steps 1 to 4 passed, remove fixed, steps 5 and 6 to re-test; lead: Opus 5.5 high)
 
 ## Done
 
@@ -38,7 +38,14 @@ Spec: `docs/specs/2026-11-27-m1-walking-skeleton-design.md`. Plan: `docs/plans/2
 - Final whole-branch review (code, security, spec, UI, privacy): no open blocking finding after the last fixes. Its 47 non-blocking findings are in "M1 leftovers".
 - After the review: `NoDefaultCurrentDirectoryInExePath=1` for the main process, kept out of Claude Code processes (`claudeEnv()`). F6 leaves a terminal; the trust step and the session header show the hint "F6 leaves the terminal".
 - Tests on 2026-11-28: 912 unit tests in 69 files (`npm run check` exit 0), 55 e2e tests (`npm run e2e`, all passed).
-- Open: Task 17 (manual real-CLI check with the user, about 20 minutes), then merge the M1 PR.
+- Manual real-CLI check (Task 17), 2026-11-29: Claude Code 2.1.332, Windows 11, scratch `acme-app` with a local bare remote, model haiku, effort low.
+  1. Add project: passed.
+  2. Start `upload-fix`: passed. Live terminal, commit and push to the bare remote. The session first declined `gh pr create` on its own because of the workflow instruction. Asked explicitly, the PreToolUse PR block denied it with the Orchtopus reason, and the model did not try a workaround.
+  3. Quit mid-turn: passed. The spool was imported; state and terminal came back.
+  4. End task in Task Manager: passed.
+  5. Remove: failed first. `git worktree remove` deleted the worktree and its metadata, but Windows kept the empty folder, so every later remove refused with "not a worktree". Fixed in `dbcb396`: an unregistered empty folder is deleted (brief retry while busy), and the session remove skips the clean check for it. Re-test pending.
+  6. `git status`, `.git/info/exclude`, `git worktree list` in the main folder: pending.
+- Open: re-test steps 5 and 6, then merge the M1 PR.
 
 Agents for M1:
 
@@ -196,6 +203,12 @@ From the fix-wave Defer list and the 47 non-blocking findings of the final revie
 - Git and paths: `git fetch` without `--`, no refusal of a leading `-` in branch or remote names; Windows device names (`aux`, `nul`, `com1`) pass `validateTaskName`; inspect and add check `DRIVE_PATH` on the input string, not the realpath (symlink to a UNC share); `where claude` searches the current folder first.
 - Token file: the empty temp file starts with the data folder's inherited ACL, so a principal that folder allows can open it before `restrictToCurrentUser` and read the token through that handle later (Windows checks access only on open). It matters only for a data folder with a wider ACL. Fix: a `<data>\secret\` folder restricted once with an inheritable user-only ACE (`*SID:(OI)(CI)F`), with the temp file created there.
 - Stored data: the first prompt stays verbatim in `action.started` params in state.db; raw `error.message` and CLI stderr in logs need a shared redaction helper.
+
+**M2: first-run UX for non-experts (user findings from Task 17)**
+- Setup items that are ok show grey marks. Show a clear green check with a word.
+- The add-project dialog shows too many settings without explanation (example: unsure about `.env` copying although `.gitignore` exists). Pre-fill defaults, add a one-line explanation per field, hide rarely needed fields under "Advanced".
+- "needs you" after a turn that ended with a question gives no hint. Show "Answer in the terminal" or the question until the M2 cards exist.
+- After a failed remove, Cancel leaves the session stopped with "Terminal closed". Say so in the dialog, or stop the session only after the worktree checks pass.
 
 **M2: UX, renderer and docs**
 - Session view: failed-start reason truncated without `title`; Reattach shown for a session that never started; copy-list hints never reach the UI; xterm `minimumContrastRatio` 4.5 on the light theme; TerminalView reuse path; StrictMode double POST /open in dev.
