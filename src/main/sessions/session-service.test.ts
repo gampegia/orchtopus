@@ -1,6 +1,6 @@
 // The session service against the fake claude CLI, a temp repository with a remote and a temp
 // data folder. Polls are driven by hand (tracker.onPoll with the adapter's list).
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -455,6 +455,30 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(published.some((m) => m.kind === 'session-removed' && m.sessionId === view.id)).toBe(
       true,
     );
+  });
+
+  it('a retried remove finishes when only the empty worktree folder was left', async () => {
+    let calls = 0;
+    const s = service({
+      git: {
+        removeWorktree: (root, path) => {
+          calls += 1;
+          if (calls > 1) return removeWorktree(root, path);
+          // Git removed the worktree, but a process still held the empty folder.
+          git(root, ['worktree', 'remove', path]);
+          mkdirSync(path);
+          return Promise.resolve({ refused: 'git worktree remove failed: in use' });
+        },
+      },
+    });
+    const view = await s.start(input());
+    expect((await rejection(s.remove(view.id, true))).status).toBe(409);
+    expect(getSession(store.db, view.id)).toBeDefined();
+    // Changes in the main folder do not belong to the removed worktree.
+    writeFileSync(join(repo.root, 'notes.txt'), 'draft');
+    await s.remove(view.id, true);
+    expect(existsSync(worktree())).toBe(false);
+    expect(getSession(store.db, view.id)).toBeUndefined();
   });
 
   it('a retry of a start interrupted twice fails without a third attempt', async () => {

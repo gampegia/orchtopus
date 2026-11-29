@@ -4,7 +4,7 @@
 // repository except `.git/info/exclude` and the metadata `git worktree add`
 // writes.
 import { existsSync, realpathSync } from 'node:fs';
-import { appendFile, cp, mkdir, readFile, stat } from 'node:fs/promises';
+import { appendFile, cp, mkdir, readdir, readFile, rmdir, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { validateTaskName } from '../../shared/task-name';
 import { gitOut, runGit } from './git';
@@ -260,10 +260,54 @@ export async function worktreeIsClean(path: string): Promise<boolean> {
 const BUSY =
   /permission denied|ebusy|resource busy|being used by another process|invalid argument|directory not empty/i;
 
+const WINDOWS_BUSY =
+  'Windows could not delete the worktree folder. Close programs that have it open (an editor, a terminal or Explorer) and try again.';
+const EMPTY_DIR_TRIES = 5;
+
+/** True for an existing folder without any entry. */
+export async function isEmptyFolder(path: string): Promise<boolean> {
+  try {
+    return (await readdir(path)).length === 0;
+  } catch {
+    return false;
+  }
+}
+
+export interface RemoveWorktreeOptions {
+  /** Deletes an empty folder; replaced in tests. */
+  removeDir?: (path: string) => Promise<void>;
+  retryMs?: number;
+}
+
+/**
+ * Deletes the empty folder Windows can leave behind after `git worktree remove` (a process
+ * still had it as its working directory), retrying briefly while it stays busy.
+ */
+async function removeEmptyFolder(
+  path: string,
+  options: RemoveWorktreeOptions,
+): Promise<'removed' | { refused: string }> {
+  const removeDir = options.removeDir ?? ((p: string) => rmdir(p));
+  const retryMs = options.retryMs ?? 100;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await removeDir(path);
+      return 'removed';
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') return 'removed';
+      const busy = code === 'EBUSY' || code === 'EPERM' || code === 'EACCES';
+      if (!busy || attempt >= EMPTY_DIR_TRIES) return { refused: WINDOWS_BUSY };
+      await new Promise((done) => setTimeout(done, retryMs));
+    }
+  }
+}
+
 /** Removes a clean worktree; never forces and never deletes the branch. Idempotent. */
 export async function removeWorktree(
   root: string,
   path: string,
+  options: RemoveWorktreeOptions = {},
 ): Promise<'removed' | { refused: string }> {
   if (!isInside(resolve(root, WORKTREES_DIR), resolve(path))) {
     return { refused: 'Orchtopus only removes worktrees under .claude/worktrees.' };
@@ -271,6 +315,8 @@ export async function removeWorktree(
   const registered = (await listWorktrees(root)).some((w) => samePath(w.path, path));
   if (!registered) {
     if (!existsSync(path)) return 'removed';
+    // A remove that git finished but Windows could not complete: only the empty folder is left.
+    if (await isEmptyFolder(path)) return removeEmptyFolder(path, options);
     return { refused: 'This folder is not a worktree of the repository.' };
   }
   if (!existsSync(path)) {
@@ -290,10 +336,7 @@ export async function removeWorktree(
   if (res.code === 0) return 'removed';
   const detail = redactUrls(res.stderr.trim());
   if (BUSY.test(detail)) {
-    return {
-      refused:
-        'Windows could not delete the worktree folder. Close programs that have it open (an editor, a terminal or Explorer) and try again.',
-    };
+    return { refused: WINDOWS_BUSY };
   }
   return { refused: `git worktree remove failed: ${detail}` };
 }

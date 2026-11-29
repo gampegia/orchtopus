@@ -400,6 +400,45 @@ describe('removeWorktree', () => {
     expect(await removeWorktree(r.root, path)).toBe('removed');
   });
 
+  it('removes the empty folder Windows left behind after the worktree was removed', async () => {
+    const r = await repo();
+    await ensureWorktreesExcluded(r.root);
+    const { path } = await createWorktree({
+      root: r.root,
+      task: 'upload-fix',
+      branch: 'orch/upload-fix',
+      base: 'main',
+    });
+    git(r.root, ['worktree', 'remove', path]);
+    mkdirSync(path);
+    expect(await removeWorktree(r.root, path)).toBe('removed');
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it('says Windows holds the folder when the empty leftover folder stays busy', async () => {
+    const r = await repo();
+    const path = join(r.root, '.claude', 'worktrees', 'upload-fix');
+    mkdirSync(path, { recursive: true });
+    const busy = () => Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' }));
+    const result = await removeWorktree(r.root, path, { removeDir: busy, retryMs: 0 });
+    expectRefused(result);
+    expect((result as { refused: string }).refused).toMatch(/^Windows could not delete/);
+    expect(existsSync(path)).toBe(true);
+  });
+
+  it('refuses an unregistered folder that is not empty', async () => {
+    const r = await repo();
+    const path = join(r.root, '.claude', 'worktrees', 'report-export');
+    mkdirSync(path, { recursive: true });
+    writeFileSync(join(path, 'notes.txt'), 'draft');
+    const result = await removeWorktree(r.root, path);
+    expectRefused(result);
+    expect((result as { refused: string }).refused).toBe(
+      'This folder is not a worktree of the repository.',
+    );
+    expect(existsSync(join(path, 'notes.txt'))).toBe(true);
+  });
+
   it('refuses a path outside .claude/worktrees, even a registered worktree', async () => {
     const r = await repo();
     const outside = join(r.root, '..', 'acme-app-side');

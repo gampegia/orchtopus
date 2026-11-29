@@ -673,7 +673,13 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       const row = findSession(sessionId);
       if (pendingFor(sessionId)) throw new HttpError(409, STILL_STARTING_MESSAGE);
       // Refuse before anything is stopped, so a dirty worktree keeps its running session.
-      if (existsSync(row.worktreePath) && !(await git.worktreeIsClean(row.worktreePath))) {
+      // An empty folder is what a half-finished remove leaves; `git status` there would
+      // report the main folder instead.
+      if (
+        existsSync(row.worktreePath) &&
+        !(await worktrees.isEmptyFolder(row.worktreePath)) &&
+        !(await git.worktreeIsClean(row.worktreePath))
+      ) {
         throw new HttpError(
           409,
           'The worktree has uncommitted changes or untracked files. Commit or remove them first.',
