@@ -10,7 +10,7 @@ Use Electron's built-in `Notification` API. No extra package is needed.
 
 1. Set the identity in the main process before `app.whenReady()`: `app.setAppUserModelId('app.orchtopus.desktop')` (the `appId` from `electron-builder.yml`) and `app.setToastActivatorCLSID('<fixed GUID>')`. Electron 45 then creates the Start Menu shortcut and the COM activator registration itself (observed).
 2. Build every toast with `toastXml`, so the toast carries our own `launch` string (for example `case=<case id>`). Electron's own toasts have no `launch` attribute, so a click on the body after a restart arrives with empty arguments and cannot name the case (observed).
-3. Register `Notification.handleActivation()` once, early. It receives clicks from the banner, from Notification Center, after a restart and on a cold start (observed through the COM activator). Every activation opens the card for that case. Nothing else.
+3. Register `Notification.handleActivation()` once, early. It receives activations while the app runs, for toasts left from before a restart, and on a cold start (observed, but only through the COM activator). That it receives real clicks on the banner and in Notification Center is inferred (COM-simulated), see Q1.3. Every activation opens the card for that case. Nothing else.
 4. Set `id` = case id (Windows Tag) and `groupId` = project (Windows Group). A newer toast with the same Tag replaces the old one; `close()` removes it from Notification Center (observed). After a restart, show-then-close with the same Tag removes a leftover toast (observed).
 5. Treat activation arguments as untrusted input. Any process of the same user can call the activator with any string (the spike did exactly that). Parse strictly, look up the case, open the card.
 6. Respect Windows Do Not Disturb. Orchtopus quiet hours run first and decide whether a toast is sent at all; Windows then decides whether a banner appears. The inbox always gets the case.
@@ -37,7 +37,9 @@ With `setAppUserModelId` and `setToastActivatorCLSID` set and no installer:
 - Windows created `HKCU\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\<aumid>`.
 - `Notification.isSupported()` was `true`; toasts reached Notification Center in dev (`electron.exe`) and in the packaged layout (renamed exe, app in `resources/app`).
 
-So "Orchtopus writes nothing outside its data folder" does not hold for notifications: Electron writes a shortcut and an HKCU class registration. Both need a cleanup path (uninstaller, and a "reset notification registration" action).
+This does not touch the rule "Orchtopus writes nothing into the user's project repositories": nothing goes into a project. But Electron does write outside the Orchtopus data folder, a shortcut and an HKCU class registration. Both need a cleanup path (uninstaller, and a "reset notification registration" action).
+
+Because the shortcut name comes from the exe (Q1.4), a dev or spike run with an unbranded `electron.exe` overwrites an existing `Electron.lnk` and its CLSID's `LocalServer32`, even when they belong to another unbranded Electron app. Back them up first (`spikes/windows-toasts/README.md`, "Before a run").
 
 ### 1.3 Clicks, Action Center, restart, cold start
 
@@ -216,7 +218,7 @@ Not settings: a toast is removed when its case is resolved in the app; a toast o
 ## Gotchas from the spike
 
 - npm 11.19 installed `electron` 45.5.0 without the binary (`node_modules/electron/dist` missing); `node node_modules/electron/install.js` fixed it.
-- Spike runs leave `Electron.lnk`, a CLSID key and a notification settings key behind; `spikes/windows-toasts/README.md` lists the cleanup. They were removed after this research.
+- Spike runs leave `Electron.lnk`, a CLSID key and a notification settings key behind, and overwrite an existing `Electron.lnk` of another app. `spikes/windows-toasts/README.md` has backup, cleanup and restore commands. On the test machine no `Electron.lnk` existed before the runs, the CLSID keys were new GUIDs and no other app's registration was touched; everything the spike wrote was removed after this research.
 - Windows PowerShell 5.1 is needed for the WinRT calls; PowerShell 7 has no WinRT projection.
 
 ## Evidence entries to add

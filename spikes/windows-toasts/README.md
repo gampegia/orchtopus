@@ -26,12 +26,53 @@ node node_modules/electron/install.js   # npm 11 left node_modules/electron/dist
 
 A copy of `node_modules/electron/dist` in `packaged/ToastSpike/` with `ToastSpike.exe` and the app in `resources/app/` (with a `config.json` holding `aumid` and `clsid`) behaves like an electron-builder directory build without resource editing.
 
-## Cleanup after a run
+## What a run writes outside this folder
 
-Electron writes outside this folder when it starts with an AUMID:
+Electron writes these when it starts with an AUMID:
 
-- `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Electron.lnk` (AUMID and ToastActivatorCLSID on the shortcut)
-- `HKCU\Software\Classes\CLSID\{clsid}` with `LocalServer32` = the exe path
-- Windows adds `HKCU\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\<aumid>`
+- `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Electron.lnk` (AUMID and ToastActivatorCLSID on the shortcut). The name comes from the exe's version info, so a run **overwrites** an existing `Electron.lnk` of another unbranded Electron app.
+- `HKCU\Software\Classes\CLSID\{clsid}` with `LocalServer32` = the exe path. If an existing `Electron.lnk` already has a CLSID, Electron reuses that CLSID and rewrites its `LocalServer32`.
+- Windows adds `HKCU\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\<aumid>`.
 
-Delete these and clear the history (`ToastNotificationManager.History.Clear(<aumid>)`) when done. Check that the shortcut's AUMID is the spike's before deleting it.
+## Before a run: back up
+
+PowerShell 7, from this folder:
+
+```powershell
+$lnk = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Electron.lnk"
+New-Item -ItemType Directory -Force backup | Out-Null
+if (Test-Path $lnk) {
+  Copy-Item $lnk backup\Electron.lnk
+  $old = (New-Object -ComObject Shell.Application).NameSpace((Split-Path $lnk)).ParseName('Electron.lnk').ExtendedProperty('System.AppUserModel.ToastActivatorCLSID')
+  if ($old) { Set-Content backup\clsid.txt $old; reg export "HKCU\Software\Classes\CLSID\$old" backup\clsid.reg /y }
+}
+```
+
+`backup/` is not committed.
+
+## After a run: clean up
+
+Replace `<aumid>` and `<clsid>` with the values of the run (the spike's `--aumid` and `--clsid`, or `config.json` for the packaged layout).
+
+```powershell
+$lnk = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Electron.lnk"
+if (Test-Path $lnk) {
+  $id = (New-Object -ComObject Shell.Application).NameSpace((Split-Path $lnk)).ParseName('Electron.lnk').ExtendedProperty('System.AppUserModel.ID')
+  if ($id -like 'app.orchtopus.spike.*') { Remove-Item $lnk }
+}
+$k = 'HKCU:\Software\Classes\CLSID\<clsid>'
+if ((Test-Path $k) -and ((Get-Item $k).GetValue('') -eq 'Electron Notification Activator')) { Remove-Item $k -Recurse }
+Remove-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\<aumid>' -Recurse -ErrorAction SilentlyContinue
+powershell -NoProfile -Command "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; [Windows.UI.Notifications.ToastNotificationManager]::History.Clear('<aumid>')"
+```
+
+## After a run: restore
+
+Only if the backup step found an existing shortcut:
+
+```powershell
+if (Test-Path backup\Electron.lnk) { Copy-Item backup\Electron.lnk "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Electron.lnk" -Force }
+if (Test-Path backup\clsid.reg) { reg import backup\clsid.reg }
+```
+
+If the backed-up CLSID was the one the spike reused, run the restore after the cleanup, so the other app's `LocalServer32` comes back.
