@@ -2,7 +2,7 @@
 
 The current plan's task status outranks this file.
 
-Last update: 2026-11-30 (M1 done, M2 preparation merged with PRs 20 to 26; next is the M1 fix session, then the M2 brainstorming; lead: Opus 5.5 high)
+Last update: 2026-11-30 (M1 fix wave spec and plan approved; next is its implementation in a fresh lead session; the M2 brainstorming runs in parallel; lead: Opus 5.5 high)
 
 ## Goal
 
@@ -32,23 +32,15 @@ Next: a fresh lead session runs the M2 brainstorming from the handoff file, then
 
 ## Next
 
-1. **Fix session for M1 code and tooling** (runs first, before the M2 brainstorming):
-   - `git worktree add` killed leaves `locked initializing`: parse `locked`, repair it, use a longer timeout.
-   - A failed `worktree remove` leaves an unregistered folder that stays stuck.
-   - `worktree remove` silently deletes ignored files: refuse and list them.
-   - Git posture in `runGit`: `core.longpaths`, `GIT_OPTIONAL_LOCKS=0`, `GCM_INTERACTIVE=never`, no askpass, `LC_ALL=C`.
-   - `cleanEnv` drops an explicit list of `CLAUDE_CODE_*` markers plus `TERM_PROGRAM`.
-   - Cap the length of the first prompt.
-   - Find `claude.exe` on PATH in-process (no `where`).
-   - `api.json`: rename with retry and a random temp name.
-   - Update the session id after `/clear`.
-   - Tests isolated from the machine's git config.
-   - The launcher exits 2 in blocking modes when the exe or the helper is missing.
-   - `disableAllHooks: false` in `--settings`, and clear `NODE_OPTIONS`.
-   - Pre-push privacy gate with gitleaks.
-   - Vitest pins the agent files, `CLAUDE.md`, the commands table and the EV ids.
-   - Vitest split into two projects.
-   - `extraKnownMarketplaces` in `.claude/settings.json`.
+1. **M1 fix wave: implementation** (spec and plan approved by the user on 2026-11-30). A fresh lead session runs it.
+   - Spec: `docs/specs/2026-11-30-m1-fix-wave-design.md`. Plan: `docs/plans/2026-11-30-m1-fix-wave.md` (lanes, model per task, reviews, lead steps). They cover the 16 items that stood here plus F17 (CI flake), F18 (npm install scripts) and F19 (gitleaks gate).
+   - Lanes A git and worktrees, B launch and env, C hooks and api.json, D repo tooling. All four start at once from `main`, each in its own worktree and PR. The plan's shared-files table says who rebases.
+   - Constraints: superpowers subagent-driven development with the named agents; Sonnet for the tasks the plan marks Sonnet (pass `model: "sonnet"`); 2 fix rounds, then the lead decides; privacy-reviewer before every push; the lead merges after reviews with no blocking findings and green `windows-latest` CI.
+   - Decided, do not reopen: the launcher fails closed in `pr-block` mode, with a message naming the exe path and the way out (update: retry; otherwise reinstall or start without Orchtopus). `disableAllHooks: false` in `--settings`, shown through a `hooks-disabled` setup-check item and a start hint. `allowScripts` denies the three native install scripts. The pre-push gate is installed into the shared git dir with an absolute `core.hooksPath`. Never `git worktree prune` or `git worktree remove --force`.
+   - Ruled out: retries around the CI flake; a relative `.githooks` hooks path (fails open on branches without it); approving the install scripts (`node-gyp rebuild` on machines without build tools); `git worktree remove --force` for the half-made entry.
+   - Live checks inside tasks: A2 reproduces the flake under load (60-minute time box); C4 checks once whether `/clear` changes `session_id` (one trust entry in `~/.claude.json`, a little plan usage; reported in the PR).
+   - Red-team review of spec and plan: 3 blocking, 12 should-fix, 11 nits, all folded in (notes outside the repo).
+   - Usage: Pro plan. Check the 5-hour window before each lane start; above 85 %, wait for the reset.
 2. **Fresh lead session runs the M2 brainstorming** from `docs/specs/2026-11-30-m2-prep-decisions.md` (approach A and picks 1 to 12 are decided; read "Additional inputs from the 2026-11-30 review" first). Then the spec (HTML review page) and the plan with parallel lanes.
 3. **Three open spike tests for M2:**
    - Order with an installed marketplace mod (needs one user-scope install, ask the user first).
