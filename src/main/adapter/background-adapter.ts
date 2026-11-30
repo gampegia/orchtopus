@@ -20,6 +20,8 @@ export const START_TIMEOUT_MS = 60_000;
 export const STOP_TIMEOUT_MS = 30_000;
 export const ID_POLL_MS = 500;
 export const ID_WAIT_MS = 15_000;
+/** The Windows limit is 32,767 code units; the start is refused above this. */
+export const COMMAND_LINE_MAX = 32_000;
 
 const MODES = new Set(['auto', 'manual']);
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
@@ -59,6 +61,20 @@ export function buildStartArgs(input: StartInput): string[] {
     args.push(input.prompt.startsWith('-') ? ` ${input.prompt}` : input.prompt);
   }
   return args;
+}
+
+/** libuv's Windows quoting (`quote_cmd_arg`): quotes for an empty arg or one with space, tab or quote. */
+function quoteArg(arg: string): string {
+  if (arg === '') return '""';
+  if (!/[ \t"]/.test(arg)) return arg;
+  // Backslashes only matter before a quote (embedded or the closing one): those are doubled.
+  const body = arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1');
+  return `"${body}"`;
+}
+
+/** Length in code units of the Windows command line that spawning `file` with `args` produces. */
+export function commandLineLength(file: string, args: readonly string[]): number {
+  return [file, ...args].map((part) => quoteArg(part).length).reduce((sum, n) => sum + n + 1, -1);
 }
 
 function firstLine(res: ClaudeResult): string {
@@ -142,6 +158,12 @@ export function createBackgroundAdapter(deps: {
   return {
     start: async (input) => {
       const args = buildStartArgs(input);
+      // A pending start logged with an older, longer prompt takes this path on resume too.
+      if (commandLineLength(cmd.command, [...cmd.prefixArgs, ...args]) > COMMAND_LINE_MAX) {
+        throw new StartError(
+          'The start command is too long for Windows. Shorten the first prompt, or paste it after the session starts.',
+        );
+      }
       const since = now();
       let res: ClaudeResult;
       try {

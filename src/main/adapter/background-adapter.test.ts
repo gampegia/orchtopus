@@ -5,7 +5,12 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { listAgents } from '../claude/agents';
 import { AdapterError, StartError, type StartInput } from './agent-adapter';
-import { buildStartArgs, createBackgroundAdapter } from './background-adapter';
+import {
+  buildStartArgs,
+  COMMAND_LINE_MAX,
+  commandLineLength,
+  createBackgroundAdapter,
+} from './background-adapter';
 import { setupFakeClaude, sleep, waitFor, type FakeClaude } from './testing';
 
 let fake: FakeClaude;
@@ -241,5 +246,56 @@ describe('background adapter', { timeout: 30_000 }, () => {
     const [entry] = await a.list();
     expect(entry?.state).toBe('done');
     expect(entry?.status).toBeNull();
+  });
+});
+
+describe('commandLineLength', () => {
+  it('counts plain arguments unquoted, joined by single spaces', () => {
+    // C:\x\claude.exe --bg
+    expect(commandLineLength(String.raw`C:\x\claude.exe`, ['--bg'])).toBe(15 + 1 + 4);
+  });
+
+  it('quotes an argument with a space', () => {
+    // c "a b"
+    expect(commandLineLength('c', ['a b'])).toBe(1 + 1 + 5);
+  });
+
+  it('escapes an embedded quote', () => {
+    // c "say \"hi\""
+    expect(commandLineLength('c', ['say "hi"'])).toBe(1 + 1 + 12);
+  });
+
+  it('doubles a trailing backslash before the closing quote', () => {
+    // c "a b\\"
+    expect(commandLineLength('c', ['a b\\'])).toBe(1 + 1 + 1 + 6);
+  });
+
+  it('doubles backslashes before an embedded quote', () => {
+    // c "a\\\"b"
+    expect(commandLineLength('c', [String.raw`a\"b`])).toBe(1 + 1 + 8);
+  });
+
+  it('quotes an empty argument and leaves a path without spaces alone', () => {
+    // c "" C:\a\b
+    expect(commandLineLength('c', ['', String.raw`C:\a\b`])).toBe(1 + 1 + 2 + 1 + 6);
+  });
+
+  it('quotes the executable when its path has a space', () => {
+    // "C:\Program Files\c.exe"
+    expect(commandLineLength(String.raw`C:\Program Files\c.exe`, [])).toBe(22 + 2);
+  });
+});
+
+describe('background adapter command line cap', { timeout: 30_000 }, () => {
+  it('fails the start without spawning when the line passes the cap', async () => {
+    expect(COMMAND_LINE_MAX).toBe(32_000);
+    const dir = fake.folder('acme-app');
+    const agentsJson = JSON.stringify({ a: { description: 'x'.repeat(31_000), prompt: 'y' } });
+    await expect(
+      adapter().start(input(dir, { agentsJson, prompt: 'z'.repeat(2_000) })),
+    ).rejects.toThrow(
+      'The start command is too long for Windows. Shorten the first prompt, or paste it after the session starts.',
+    );
+    expect(fake.argv()).toHaveLength(0);
   });
 });
