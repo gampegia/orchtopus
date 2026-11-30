@@ -1,0 +1,65 @@
+#!/bin/sh
+# Orchtopus pre-push privacy gate (POSIX sh, run by Git for Windows).
+#
+# Scans exactly the commits being pushed:
+#   1. gitleaks looks for secrets (uses the repository's .gitleaksignore).
+#   2. An optional local list of private names is checked against the commit
+#      messages and patches. The list lives outside the repository:
+#      %APPDATA%\Orchtopus-dev\private-names.txt, one name per line.
+#
+# Install with `npm run hooks:install`. Bypass only with your own `git push --no-verify`.
+
+zero=0000000000000000000000000000000000000000
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "gitleaks is missing. Install it with \`winget install Gitleaks.Gitleaks\`, then push again." >&2
+  exit 1
+fi
+
+# Build the list of private names: CR removed, empty lines dropped.
+names_file=
+if [ -n "${APPDATA:-}" ]; then
+  appdata_unix=$(cygpath -u "$APPDATA" 2>/dev/null) || appdata_unix=
+  list="$appdata_unix/Orchtopus-dev/private-names.txt"
+  if [ -n "$appdata_unix" ] && [ -f "$list" ]; then
+    names_file=$(mktemp) || exit 1
+    log_file=$(mktemp) || exit 1
+    trap 'rm -f "$names_file" "$log_file"' EXIT
+    tr -d '\r' <"$list" | grep -v '^$' >"$names_file"
+    [ -s "$names_file" ] || names_file=
+  fi
+fi
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -n "$local_sha" ] || continue
+  # A delete push has nothing to scan.
+  [ "$local_sha" = "$zero" ] && continue
+
+  if [ "$remote_sha" = "$zero" ] || ! git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+    # New branch, or the remote tip is not known here: everything not on any remote yet.
+    set -- "$local_sha" --not --remotes
+  else
+    set -- "$remote_sha..$local_sha"
+  fi
+
+  gitleaks git --no-banner --redact --log-opts="$*"
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "gitleaks stopped the push of $local_ref (exit $rc). Remove the secret from the commits, or add its fingerprint to .gitleaksignore if it is a false positive, then push again." >&2
+    exit 1
+  fi
+
+  if [ -n "$names_file" ]; then
+    # Written to a file first, so a failing `git log` stops the push instead of passing it.
+    if ! git log --format=%B -p "$@" >"$log_file"; then
+      echo "git log failed for $local_ref, so the private names check could not run. Fix the repository state, then push again." >&2
+      exit 1
+    fi
+    if grep -q -i -F -f "$names_file" "$log_file"; then
+      echo "A name from your private names list appears in the commits to push for $local_ref. Find it with \`git log -p $*\`, remove it from the commits, then push again." >&2
+      exit 1
+    fi
+  fi
+done
+
+exit 0

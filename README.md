@@ -70,9 +70,21 @@ Native modules (`node-pty`, `better-sqlite3`) ship prebuilt Node-API binaries fo
 The repository declares the `unslop` plugin (design pass and checklist for UI screens) in `.claude/settings.json`. It is a third-party plugin by heydamir. It has skills only, pinned to a reviewed commit. Trusting the folder in Claude Code only registers the `heydamir` marketplace. It does not install the plugin.
 
 1. Install it once per clone: `claude plugin install unslop@heydamir --scope project`.
-2. To opt out, set `"unslop@heydamir": false` in `.claude/settings.local.json`.
+2. Optional: to opt out, set `"unslop@heydamir": false` under the `enabledPlugins` key in `.claude/settings.local.json`.
 
-The pin needs Claude Code 2.1.324 or newer. A machine that already registered `heydamir` without a ref may keep its old registration. If so, remove it, reopen the repository and check with `/plugin`. A pin bump needs a security review of the upstream diff.
+The pin needs Claude Code 2.1.324 or newer. A machine that already registered `heydamir` without a ref may keep its old registration. If so, remove it with `claude plugin marketplace remove heydamir`, reopen the repository and check with `/plugin`. A pin bump needs a security review of the upstream diff.
+
+### Pre-push privacy gate
+
+A Git `pre-push` hook scans the commits you push for secrets with [gitleaks](https://github.com/gitleaks/gitleaks). It also checks them against an optional private names list. A push stops when gitleaks is missing or finds something.
+
+1. Install gitleaks once: `winget install Gitleaks.Gitleaks`.
+2. Install the gate once per clone: `npm run hooks:install`. `npm ci` and `npm install` run it for you outside CI.
+3. Optional: put names that must never reach this public repository in `%APPDATA%\Orchtopus-dev\private-names.txt`, one per line. Matching is case-insensitive over commit messages and patches, not author lines. The file stays on your machine.
+
+`hooks:install` copies the gate to `<git dir>/orchtopus-hooks/pre-push` and sets this repository's `core.hooksPath` to that folder. Every worktree uses the same copy, also a branch that does not contain the script. Run `npm run hooks:install` again to pick up a changed script.
+
+`hooks:install` shadows a global `core.hooksPath` (and any `.git/hooks` folder) for this repository only. Global hooks do not run here. A false positive goes into `.gitleaksignore`. Only your own `git push --no-verify` skips the gate. Agents never use it.
 
 ### Test data and the fake CLI
 

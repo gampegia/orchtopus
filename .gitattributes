@@ -1,1 +1,3 @@
 * text=auto eol=lf
+scripts/git-hooks/* text eol=lf
+tooling/fixtures/fake-gitleaks/* text eol=lf

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Test double for gitleaks. Appends one block per call to $FAKE_GITLEAKS_LOG
+# (a line "CALL", one line per argument, a line "END") and exits with
+# $FAKE_GITLEAKS_EXIT (default 0). It never scans anything.
+{
+  echo "CALL"
+  for arg in "$@"; do
+    printf '%s\n' "$arg"
+  done
+  echo "END"
+} >>"${FAKE_GITLEAKS_LOG:-/dev/null}"
+exit "${FAKE_GITLEAKS_EXIT:-0}"

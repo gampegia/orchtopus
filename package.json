@@ -25,7 +25,9 @@
     "format": "prettier --write .",
     "smoke:native": "electron scripts/smoke-native.js",
     "package": "npm run build && electron-builder --dir",
-    "audit": "npm audit --audit-level=high"
+    "audit": "npm audit --audit-level=high",
+    "hooks:install": "node scripts/install-git-hooks.mjs",
+    "prepare": "node scripts/install-git-hooks.mjs --skip-in-ci"
   },
   "devDependencies": {
     "@base-ui/react": "1.9.0",
