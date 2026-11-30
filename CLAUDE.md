@@ -12,24 +12,24 @@ Windows desktop app (Electron, TypeScript) that runs and supervises several Clau
 ## Language
 - Talk to the user in German. Messages follow the text style in the concept (E32): result or next action first, short sentences, numbered steps, no filler.
 - Everything in the repo is English: code, comments (inline, headers, docstrings), commit messages, UI text, docs. [text]
-- Messages to the user: a red marker block for what the user must decide or do comes first; green marks FYI only. Plans, specs and reports for review get an HTML view.
+- Messages to the user: a red marker block for what the user must decide or do comes first, then the result or next action; green marks FYI only. Plans, specs and reports for review get an HTML view.
 
 ## Workflow
 - superpowers for every milestone: brainstorming → spec → writing-plans → subagent-driven-development (TDD, worktrees, two-stage review) → review by the agents → finish as a PR.
 - The user approves spec and plan. Never push to `main` directly; every change goes through a PR. [ruleset]
 - The lead merges a PR itself after a review by a suitable review agent has no open blocking findings (user decision, 2026-11-27). The privacy review still runs before every push. [text] until the pre-push gate lands. This is about this repository; the product rule that Orchtopus never merges the user's project PRs is unchanged.
 - Conventional Commits. Small commits. [text]
-- Before the user approves a spec or plan, a fresh `code-reviewer` reads it with red-team lenses: what breaks, what is missing, what is untestable.
-- Findings a PR leaves unfixed are listed with a reason in the PR body.
+- Before the user approves a spec or plan, a fresh `code-reviewer` reads it with red-team lenses: what breaks, what is missing, what is untestable. [text]
+- Findings a PR leaves unfixed are listed with a reason in the PR body. [text]
 - At every wait point, start independent work in parallel (worktrees, agents, side sessions).
 - Plans mark which tasks are independent; those run in parallel lanes, each in its own worktree (user decision 2026-11-28, [EV-P1]).
 - Before building on Claude Code internals (hooks, status line fields, resume, background sessions, agent teams), check the current documentation and the installed version, and tell the user what you found.
 - At the end of each session the lead updates `docs/progress.md`: done, next, open decisions, gotchas.
 
 ## Where superpowers differs, this file wins
-- Dispatch the named agent from `.claude/agents/` when one fits; its file sets model and effort. Work no agent covers gets a per-call model from the table below.
-- Two separate reviewers, spec first, then code. Not one combined review.
-- 2 fix rounds, then the case goes back to the lead.
+- Dispatch the named agent from `.claude/agents/` when one fits; its file sets model and effort. Work no agent covers gets a per-call model and an explicit effort from the table below.
+- Two separate reviewers, spec first, then code. Not one combined review. [text]
+- 2 fix rounds, then the case goes back to the lead. [text]
 - Parallel lanes as marked in the plan are allowed.
 - Record the superpowers version per milestone in `docs/progress.md`.
 
@@ -63,13 +63,13 @@ Quality comes first; usage optimisation is a later step.
 - Fan-outs of several similar agents run as one workflow when the user has allowed workflows, so the lead is not woken for each agent.
 
 ## Architecture rules
-- The UI talks to Claude Code only through the `AgentAdapter` interface. First adapter: terminal (PTY), official Claude Code hooks, status line.
+- The UI talks to Claude Code only through the `AgentAdapter` interface. First adapter: terminal (PTY), official Claude Code hooks, status line. [text]
 - Every user action goes through the local API (127.0.0.1, token); state changes are events that clients can subscribe to.
 - Decisions are logged before they run; actions are idempotent (crash recovery). [text]
-- Components use design tokens only (no hard-coded colours, spacing or fonts). Themes live in `themes/<name>/`.
+- Components use design tokens only (no hard-coded colours, spacing or fonts). Themes live in `themes/<name>/`. [text]
 - Prompts, skills, session types, wiki template, text style, keymap and secret rules are files with a version, loaded at runtime.
 - No limits that are not needed: show load and usage, warn, do not cap by default.
-- Orchtopus writes nothing into the user's project repositories by default. Project config, wikis, histories, learnings and usage live in the Orchtopus data folder (default `%APPDATA%\Orchtopus\`, location configurable).
+- Orchtopus writes nothing into the user's project repositories by default. Project config, wikis, histories, learnings and usage live in the Orchtopus data folder (default `%APPDATA%\Orchtopus\`, location configurable). [text]
 - Git providers: GitHub (`gh`) and GitLab (`glab`) behind one provider interface. Both are required.
 - Out of scope for now: hardware pad, smartwatch, bridge mod. Keep the API open for them.
 

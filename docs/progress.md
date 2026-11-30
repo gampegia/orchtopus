@@ -67,8 +67,9 @@ Backlog ideas live in `docs/backlog.md`.
 - Mockups in the pack are inspiration. More and more varied design explorations are wanted, made with the design skills, realistic for the workflow.
 - Since 2026-11-27 the lead merges every PR of this repository itself after a review by a suitable agent with no open blocking findings.
 - The octopus is an animated, customisable character with styles and accessories; interactions get a motion pass.
-- Messages to the user end with a clear line: what is needed from the user, or that it is for information only.
+- Messages to the user: a red block with what the user must decide or do comes first; green marks FYI (see `CLAUDE.md`).
 - 2026-11-27, after the M1 spike: the `.claude` folder inside a project repository may hold what Claude Code or Orchtopus create there (for example the worktrees of background sessions). Orchtopus content such as the wiki stays outside the repository folder. For anything in `.claude`, Orchtopus checks whether it would be pushed (tracked or git-ignored). This is the lead's reading of a short message; confirm the details in the M1 spec.
+
 ## Decisions by the user (2026-11-28)
 
 - Every Claude Code setup, model, effort or harness choice rests on `docs/evidence/claude-code-setup.md`: a current official source or our own measurement, otherwise the documented default or a setting. No unexplained own numbers. Quality first; usage optimisation later.
@@ -117,14 +118,13 @@ From the fix-wave Defer list and the 47 non-blocking findings of the final revie
 ## Open decisions
 
 - **Addendum on Claude Code best practices** (`docs/specs/2026-11-27-claude-code-best-practices-addendum.md`): approved by the user on 2026-11-27 with the merge of pull request 6. It overrides the product spec where they differ (auto mode by default, minimum Claude Code 2.1.302, Stop hook check, simpler context management, extended learnings). It adds five questions to the M1 spike. D1 (auto mode) still depends on the spike. Read it before the M1 spec.
-- From the spike, to settle in the M1 spec:
+- From the M1 spike, carried into M2 (check each against the M2 spec; the Claude Code internals findings behind them are in [`progress-archive.md`](progress-archive.md)):
   - Background sessions, per the docs, move into `.claude/worktrees/` inside the repository and commit, push and open a draft PR when they finish. The user allows the worktrees in `.claude/` (see "Decisions by the user"), so `worktree.bgIsolation` can stay at its default if the folder is not pushed. The automatic commit, push and draft PR still collide with the release gate: block them with a workflow instruction and the hard-block hooks, and test it before code depends on it.
   - A rule for stale `working` / `idle` in `claude agents --json` (after Esc on a prompt and after a `Stop` hook continuation). The same value appears briefly at process start, so the rule needs a time or hook condition. `blocked` / `idle` is not a reliable "asked a question"; `stopped` appears after `claude stop`.
   - The terminal permission prompt is live while the `PermissionRequest` hook waits: the card must close when the terminal answers first.
   - The classifier inbox (`PermissionDenied`), the "auto mode paused" state and the effect of `autoMode.environment` rest on the docs only. Build them so they degrade to nothing if the hook never fires. D1 stands provisionally until a classifier decision is observed.
   - Parked dangerous commands: keep the spec's pause-session fallback as an option; not working around a park was seen in 3 single runs only.
   - Side chat: recheck that `--strict-mcp-config` empties the tool list before relying on it.
-- Local API token: per app start or per installation.
 
 ## Gotchas
 
