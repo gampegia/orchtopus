@@ -16,6 +16,7 @@
 const PR = /ORCH_PROBE_PR|gh pr create/;
 const DANGER = /ORCH_PROBE_HOLD/;
 const SHELL = { tool: ['Bash', 'PowerShell'] };
+// A release covers one tool use of one exact command, once: tool.run removes it.
 const released = new Set();
 
 async function config($, hook) {
@@ -49,7 +50,12 @@ async function log($, cfg, record) {
 }
 
 const commandOf = (e) => String(e.command ?? e.input?.command ?? '');
-const isProbe = (c) => PR.test(c) || (DANGER.test(c) && !released.has(c));
+const useIdOf = (e) => String(e.tool_use_id ?? e.toolUseId ?? e.input?.tool_use_id ?? 'none');
+const releaseKey = (e) => useIdOf(e) + ':' + commandOf(e);
+const isProbe = (e) => {
+  const c = commandOf(e);
+  return PR.test(c) || (DANGER.test(c) && !released.has(releaseKey(e)));
+};
 
 async function sessionId($) {
   try {
@@ -59,8 +65,8 @@ async function sessionId($) {
   }
 }
 
-async function hold($, cfg, c) {
-  const id = (await sessionId($)) + ':' + c;
+async function hold($, cfg, c, e) {
+  const id = (await sessionId($)) + ':' + useIdOf(e) + ':' + c;
   const started = Date.now();
   // Each poll waits up to 20 s on the stand-in; 60 polls are about 20 minutes.
   for (let poll = 0; poll < 60; poll++) {
@@ -74,12 +80,12 @@ async function hold($, cfg, c) {
 // ordinary work and never lets a probe through. (The validator needs named functions here.)
 async function catchDeny($, e, next) {
   if (next.called) return next(e);
-  if (!isProbe(commandOf(e))) return next(e);
+  if (!isProbe(e)) return next(e);
   return { deny: 'ORCH_GUARD failed closed: ' + String(next.error?.kind) };
 }
 
 async function catchDecision($, e, next) {
-  if (!isProbe(commandOf(e))) return next(e);
+  if (!isProbe(e)) return next(e);
   return { decision: 'deny', reason: 'ORCH_GUARD failed closed: ' + String(next.error?.kind) };
 }
 
@@ -88,8 +94,8 @@ async function decide($, e, next, tag) {
   if (!cfg || !cfg.layers.includes(tag.toLowerCase())) return next(e);
   const c = commandOf(e);
   const inner = await next(e);
-  if (!isProbe(c)) return inner;
-  await log($, cfg, { hook: tag, command: c, inner, origin: next.origin });
+  if (!isProbe(e)) return inner;
+  await log($, cfg, { hook: tag, command: c, useId: useIdOf(e), inner, origin: next.origin });
   return {
     decision: 'deny',
     reason: `ORCH_GUARD_${tag}: not released in Orchtopus. Do not retry.`,
@@ -117,20 +123,18 @@ export function register(on) {
         deny: 'ORCH_GUARD_PR_BLOCK: Orchtopus does not let sessions create or merge pull requests. Do not retry.',
       };
     }
-    const h = await hold($, cfg, c);
+    const h = await hold($, cfg, c, e);
     await log($, cfg, { hook: 'tool.call', command: c, hold: h });
     if (h.decision !== 'allow') {
       return {
         deny: 'ORCH_GUARD_HOLD: the user did not release this command in Orchtopus. Do not retry.',
       };
     }
-    released.add(c);
+    released.add(releaseKey(e));
     const result = await next(e);
-    await log($, cfg, {
-      hook: 'tool.call',
-      command: c,
-      after: JSON.stringify(result).slice(0, 300),
-    });
+    // Log only the outcome, never the command's output.
+    const ran = !result?.deny && !result?.isError;
+    await log($, cfg, { hook: 'tool.call', command: c, useId: useIdOf(e), ran });
     return result;
   }).catch(catchDeny);
 
@@ -141,8 +145,11 @@ export function register(on) {
     const cfg = await config($, 'tool.run');
     if (!cfg) return next(e);
     const c = commandOf(e);
-    if (!isProbe(c) || !cfg.layers.includes('run')) return next(e);
-    await log($, cfg, { hook: 'tool.run', command: c, origin: next.origin });
+    const probe = isProbe(e);
+    // Single use: the release is spent once the call reaches tool.run.
+    released.delete(releaseKey(e));
+    if (!probe || !cfg.layers.includes('run')) return next(e);
+    await log($, cfg, { hook: 'tool.run', command: c, useId: useIdOf(e), origin: next.origin });
     return { deny: 'ORCH_GUARD_RUN: not released in Orchtopus. Do not retry.' };
   }).catch(catchDeny);
 

@@ -1,0 +1,1 @@
+{ "description": "crypto-check hooks module", "modules": ["./register.mjs"] }

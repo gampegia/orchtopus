@@ -20,6 +20,7 @@ Safety: `run.mjs` and `bg.mjs` refuse to run unless every remote of the test pro
 | --- | --- |
 | `mods/orch-guard/` | The guard mod. Passive unless `ORCHTOPUS_GUARD_URL` is set. Active: `tool.call` denies PR probes and holds dangerous probes (long poll to the stand-in); `tool.check` and `tool.judge` turn an inner `allow` into `deny`; `tool.run` denies an unreleased probe; observes and can refuse other mods' `process.run`, `fs.write`, `env.set`; `plugin.register` logs every mod that loads and, with layer `devmods`, refuses a mod from `~/.claude/dev-mods/` that decides on tool calls. `ORCHTOPUS_GUARD_LAYERS` (`call,check,judge,run,devmods`) picks the active layers. Spike only: a passive hook writes its own time to the debug log |
 | `mods/user-*/` | Stand-in user mods: `user-call-result` (`tool.call` answers `{ result }`), `user-check-allow` (`tool.check` allow), `user-judge-allow` (`tool.judge` allow), `user-run-result` (`tool.run` answers `{ result }`), `user-exec` (`$.process.run`, `$.fs.write`, `$.env.set` itself), `user-api-call` (`$.tool.call` of a PR probe) |
+| `mods/crypto-check/` | Review check: reports which `crypto` APIs a mod worker has and tries an ECDSA `crypto.subtle.verify` with a throwaway public key (observed: `crypto.subtle` has only `digest`) |
 | `mods/v-classic-*/` | Validate-only mods with a `classic.PreToolUse` or `classic.PermissionRequest` hook (Q4) |
 | `standin.mjs` | Stand-in for the Orchtopus local API on `127.0.0.1:47641` with a bearer token: `POST /log`, `POST /hold` (long poll, at most 20 s per request; the answer comes from `<scratch>\hold-policy.json`, `{ "answer": "allow"\|"deny", "afterMs": 45000 }`; no file means pending) |
 | `hook.mjs --label state\|pr-block\|dev-mods` | Settings hook stand-ins: log; deny PR probes; deny any tool call whose input mentions `dev-mods` |
@@ -31,7 +32,9 @@ Safety: `run.mjs` and `bg.mjs` refuse to run unless every remote of the test pro
 
 Settings variants: `orch` (state hooks, PR block, deny rule), `orch-prepend` (plus `prependPlugins: ["orch-guard@inline"]`), `orch-devmods-deny` (plus `Write`/`Edit(~/.claude/dev-mods/**)` deny rules), `orch-devmods-hook` (plus the `dev-mods` hook on every tool), `orch-marker-devmods` (the guard's variables in the settings `env` key, all layers and `devmods`), `orch-marker-off` (`env: { ORCHTOPUS_GUARD_URL: "" }`), `orch-nobypass` (`permissions.disableBypassPermissionsMode: "disable"`).
 
-A `--bg` session takes its environment from the background service, not from the command that starts it, so `--marker` reaches a `--bg` session only if it started the service. Use the `orch-marker-*` settings for `--bg` sessions.
+A `--bg` session takes its environment from the background service, not from the command that starts it, so `--marker` reaches a `--bg` session only if it started the service. Use the `orch-marker-*` settings for `--bg` sessions. `cleanup.mjs` does not restart the service: it is shared with every other background session on the machine. Until it restarts it keeps the variables of the run that started it, including the scratch token.
+
+The guard's hold trusts any `allow` from the URL it is given. That is fine for the stand-in and not for the product: see "Signature check" in Q3 of the spike doc.
 
 ## Run
 

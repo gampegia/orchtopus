@@ -42,3 +42,7 @@ for (const s of started) {
     }
   }
 }
+// The background service keeps the ORCHTOPUS_GUARD_* variables of any run that started it. It is
+// not restarted here: it is shared with every other background session on this machine, and a
+// restart would stop them. The variables hold only a scratch token for the stopped stand-in.
+console.log('background service not restarted (shared with other sessions); see README');
