@@ -15,6 +15,9 @@ import { renderTemplate, type BuildingBlock } from './building-blocks';
 
 export type HookMode = 'state' | 'statusline' | 'pr-block';
 
+/** Modes whose hook must not pass silently: the launcher fails closed for them. */
+export const BLOCKING_MODES: readonly HookMode[] = ['pr-block'];
+
 export interface HookInvocation {
   command: string;
   args: (mode: HookMode) => string[];

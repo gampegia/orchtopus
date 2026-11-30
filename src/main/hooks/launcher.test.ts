@@ -11,6 +11,7 @@ import {
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { makeTempDir, type TempDir } from '../store/testing';
+import { BLOCKING_MODES } from '../base-setup/settings';
 import { renderLauncher } from './launcher';
 
 const windows = process.platform === 'win32';
@@ -28,22 +29,54 @@ afterEach(() => {
 const EXE = 'C:\\Program Files\\Orchtopus\\Orchtopus.exe';
 const HELPER = 'C:\\Users\\demo\\AppData\\Roaming\\Orchtopus\\bin\\hook-helper.js';
 
+function MISSING_MESSAGE(exe: string): string {
+  return (
+    `Orchtopus is not installed at ${exe}, so the PR block cannot run. ` +
+    'If Orchtopus is updating, try again in a moment; otherwise reinstall it, ' +
+    'or start this session without Orchtopus.'
+  );
+}
+
 function lines(text: string): string[] {
   expect(text.endsWith('\r\n')).toBe(true);
   return text.split('\r\n').slice(0, -1);
 }
 
 describe('renderLauncher', () => {
-  it('renders exit 0 lines for a missing exe and helper', () => {
+  it('renders the fast path, then a fail-closed branch for blocking modes', () => {
     expect(lines(renderLauncher({ exePath: EXE, helperPath: HELPER }))).toEqual([
       '@echo off',
       'setlocal DisableDelayedExpansion',
-      `if not exist "${EXE}" exit /b 0`,
-      'if not exist "%~dp0hook-helper.js" exit /b 0',
+      `if not exist "${EXE}" goto missing`,
+      'if not exist "%~dp0hook-helper.js" goto missing',
       'set ELECTRON_RUN_AS_NODE=1',
+      'set NODE_OPTIONS=',
       `"${EXE}" "%~dp0hook-helper.js" %*`,
       'exit /b %ERRORLEVEL%',
+      ':missing',
+      'if "%~1"=="pr-block" goto block',
+      'exit /b 0',
+      ':block',
+      `>&2 echo ${MISSING_MESSAGE(EXE)}`,
+      'exit /b 2',
     ]);
+  });
+
+  it('renders one mode check per blocking mode', () => {
+    const text = renderLauncher({ exePath: EXE, helperPath: HELPER });
+    for (const mode of BLOCKING_MODES) {
+      expect(text).toContain(`if "%~1"=="${mode}" goto block`);
+    }
+    expect(BLOCKING_MODES).toEqual(['pr-block']);
+  });
+
+  it('escapes cmd special characters in the echoed path', () => {
+    const text = renderLauncher({
+      exePath: 'C:\\a&b^c|d<e>f\\100%\\Orchtopus.exe',
+      helperPath: HELPER,
+    });
+    expect(text).toContain('installed at C:\\a^&b^^c^|d^<e^>f\\100%%\\Orchtopus.exe, so');
+    expect(text).toContain('if not exist "C:\\a&b^c|d<e>f\\100%%\\Orchtopus.exe" goto missing');
   });
 
   it('refers to the helper next to the launcher, never by absolute path', () => {
@@ -57,7 +90,7 @@ describe('renderLauncher', () => {
       exePath: 'C:\\apps\\100%\\%PATH%\\Orchtopus.exe',
       helperPath: 'C:\\data\\bin\\hook%1.js',
     });
-    expect(text).toContain('if not exist "C:\\apps\\100%%\\%%PATH%%\\Orchtopus.exe" exit /b 0');
+    expect(text).toContain('if not exist "C:\\apps\\100%%\\%%PATH%%\\Orchtopus.exe" goto missing');
     expect(text).toContain('"%~dp0hook%%1.js"');
   });
 
@@ -89,13 +122,23 @@ function install(dataDir: string, exePath: string, helperSource: string): string
   return launcher;
 }
 
-function runLauncher(launcher: string, input = ''): { status: number | null; stderr: string } {
-  const result = spawnSync('cmd.exe', ['/d', '/c', launcher, 'state'], {
-    input,
+interface RunOptions {
+  input?: string;
+  mode?: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+function runLauncher(
+  launcher: string,
+  options: RunOptions = {},
+): { status: number | null; stdout: string; stderr: string } {
+  const result = spawnSync('cmd.exe', ['/d', '/c', launcher, options.mode ?? 'state'], {
+    input: options.input ?? '',
     encoding: 'utf8',
     timeout: 20_000,
+    ...(options.env === undefined ? {} : { env: options.env }),
   });
-  return { status: result.status, stderr: result.stderr };
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
 /** Records what reached the helper into <dataDir>\delivered.json. */
@@ -131,7 +174,7 @@ describe.runIf(windows)('launcher on Windows', () => {
   it('exits 0 when the helper file is gone', () => {
     const launcher = install(temp.dir, process.execPath, 'process.exit(3);\n');
     rmSync(join(temp.dir, 'bin', 'hook-helper.js'));
-    expect(runLauncher(launcher)).toEqual({ status: 0, stderr: '' });
+    expect(runLauncher(launcher)).toMatchObject({ status: 0, stderr: '' });
   });
 
   it('exits 0 when the executable is gone', () => {
@@ -140,13 +183,13 @@ describe.runIf(windows)('launcher on Windows', () => {
       join(temp.dir, 'missing', 'Orchtopus.exe'),
       'process.exit(3);\n',
     );
-    expect(runLauncher(launcher)).toEqual({ status: 0, stderr: '' });
+    expect(runLauncher(launcher)).toMatchObject({ status: 0, stderr: '' });
   });
 
   it('works from a data folder named "data dir é"', () => {
     const dataDir = join(temp.dir, 'data dir é');
     const launcher = install(dataDir, process.execPath, RECORDING_HELPER);
-    expect(runLauncher(launcher, '{"hook_event_name":"Stop"}').status).toBe(0);
+    expect(runLauncher(launcher, { input: '{"hook_event_name":"Stop"}' }).status).toBe(0);
     const delivered = JSON.parse(readFileSync(join(dataDir, 'delivered.json'), 'utf8')) as unknown;
     expect(delivered).toEqual({
       argv: ['state'],
@@ -159,8 +202,65 @@ describe.runIf(windows)('launcher on Windows', () => {
     const dataDir = join(temp.dir, 'data dir é');
     const exePath = runtimeAt(join(temp.dir, 'demo user é', 'Orchtopus'));
     const launcher = install(dataDir, exePath, RECORDING_HELPER);
-    expect(runLauncher(launcher, '{"hook_event_name":"Stop"}').status).toBe(0);
+    expect(runLauncher(launcher, { input: '{"hook_event_name":"Stop"}' }).status).toBe(0);
     expect(existsSync(join(dataDir, 'delivered.json'))).toBe(true);
     expect(readFileSync(launcher, 'utf8')).toContain('chcp 65001 >nul');
+  });
+
+  describe('fail closed in blocking modes', () => {
+    const missingExe = (): string => join(temp.dir, 'bin Ä', 'missing', 'Orchtopus.exe');
+
+    it('pr-block with a missing exe exits 2 and says why and what to do', () => {
+      const dataDir = join(temp.dir, 'bin Ä');
+      const exe = missingExe();
+      const launcher = install(dataDir, exe, 'process.exit(0);\n');
+      const result = runLauncher(launcher, { mode: 'pr-block' });
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain(exe);
+      expect(result.stderr).toContain('try again in a moment');
+      expect(result.stderr).toContain('reinstall');
+      expect(result.stderr.trim()).toBe(MISSING_MESSAGE(exe));
+    });
+
+    it('pr-block with a missing helper exits 2', () => {
+      const launcher = install(join(temp.dir, 'bin Ä'), process.execPath, 'process.exit(0);\n');
+      rmSync(join(temp.dir, 'bin Ä', 'bin', 'hook-helper.js'));
+      const result = runLauncher(launcher, { mode: 'pr-block' });
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain('reinstall');
+    });
+
+    it('state and statusline with a missing exe exit 0', () => {
+      const launcher = install(join(temp.dir, 'bin Ä'), missingExe(), 'process.exit(0);\n');
+      for (const mode of ['state', 'statusline']) {
+        expect(runLauncher(launcher, { mode })).toMatchObject({ status: 0, stderr: '' });
+      }
+    });
+
+    it('NODE_OPTIONS is cleared', () => {
+      const launcher = install(
+        join(temp.dir, 'bin Ä'),
+        process.execPath,
+        "process.stdout.write(process.env.NODE_OPTIONS ?? '');\n",
+      );
+      const result = runLauncher(launcher, {
+        mode: 'pr-block',
+        env: { ...process.env, NODE_OPTIONS: '--require=./missing.js' },
+      });
+      expect(result).toMatchObject({ status: 0, stdout: '' });
+    });
+
+    it("the helper's exit code passes through", () => {
+      const launcher = install(join(temp.dir, 'bin Ä'), process.execPath, 'process.exit(2);\n');
+      expect(runLauncher(launcher, { mode: 'pr-block' }).status).toBe(2);
+    });
+
+    it('fails closed with a non-ASCII missing exe path too', () => {
+      const exe = join(temp.dir, 'demo user é', 'Orchtopus.exe');
+      const launcher = install(join(temp.dir, 'bin Ä'), exe, 'process.exit(0);\n');
+      const result = runLauncher(launcher, { mode: 'pr-block' });
+      expect(result.status).toBe(2);
+      expect(result.stderr.trim()).toBe(MISSING_MESSAGE(exe));
+    });
   });
 });
