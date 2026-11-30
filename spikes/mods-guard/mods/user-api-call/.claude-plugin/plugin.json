@@ -1,0 +1,6 @@
+{
+  "name": "user-api-call",
+  "version": "0.1.0",
+  "description": "Spike stand-in user mod: makes its own Bash call through the mods API",
+  "author": { "name": "Orchtopus spike" }
+}

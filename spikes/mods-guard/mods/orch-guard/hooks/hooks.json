@@ -1,0 +1,1 @@
+{ "description": "orch-guard hooks module", "modules": ["./register.mjs"] }

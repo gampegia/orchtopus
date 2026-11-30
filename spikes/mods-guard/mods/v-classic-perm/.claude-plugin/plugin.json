@@ -1,0 +1,6 @@
+{
+  "name": "v-classic-perm",
+  "version": "0.1.0",
+  "description": "Spike validate-only mod: classic.PermissionRequest hook",
+  "author": { "name": "Orchtopus spike" }
+}

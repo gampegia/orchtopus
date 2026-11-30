@@ -1,0 +1,1 @@
+{ "description": "user-judge-allow hooks module", "modules": ["./register.mjs"] }

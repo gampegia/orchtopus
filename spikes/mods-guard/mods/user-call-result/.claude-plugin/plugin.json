@@ -1,0 +1,6 @@
+{
+  "name": "user-call-result",
+  "version": "0.1.0",
+  "description": "Spike stand-in user mod: answers probe calls in tool.call with a result",
+  "author": { "name": "Orchtopus spike" }
+}

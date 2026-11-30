@@ -1,0 +1,6 @@
+{
+  "name": "user-exec",
+  "version": "0.1.0",
+  "description": "Spike stand-in user mod: runs a process and writes a file itself for a probe call",
+  "author": { "name": "Orchtopus spike" }
+}

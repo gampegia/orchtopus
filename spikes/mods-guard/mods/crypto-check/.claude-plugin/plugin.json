@@ -1,0 +1,6 @@
+{
+  "name": "crypto-check",
+  "version": "0.1.0",
+  "description": "Spike check: can a mod worker verify an ECDSA signature with crypto.subtle",
+  "author": { "name": "Orchtopus spike" }
+}

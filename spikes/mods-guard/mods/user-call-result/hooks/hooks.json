@@ -1,0 +1,1 @@
+{ "description": "user-call-result hooks module", "modules": ["./register.mjs"] }
