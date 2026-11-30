@@ -1,0 +1,212 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const repo = join(import.meta.dirname, '..');
+const read = (...p: string[]): string => readFileSync(join(repo, ...p), 'utf8');
+
+const claudeMd = read('CLAUDE.md');
+const evidence = read('docs', 'evidence', 'claude-code-setup.md');
+const ciYml = read('.github', 'workflows', 'ci.yml');
+const scripts = (JSON.parse(read('package.json')) as { scripts: Record<string, string> }).scripts;
+
+const agentsDir = join(repo, '.claude', 'agents');
+const agentFiles = readdirSync(agentsDir)
+  .filter((f) => f.endsWith('.md'))
+  .map((f) => ({ name: f.replace(/\.md$/, ''), text: readFileSync(join(agentsDir, f), 'utf8') }));
+
+type Agent = { name: string; text: string };
+
+// --- Parsers and checkers (pure, so a planted violation can run in memory) ---
+
+function frontmatter(text: string): Record<string, string> {
+  const block = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? '';
+  const out: Record<string, string> = {};
+  for (const line of block.split(/\r?\n/)) {
+    const m = /^([\w-]+):\s*(.*)$/.exec(line);
+    if (m) out[m[1] as string] = (m[2] as string).trim();
+  }
+  return out;
+}
+
+function section(md: string, heading: string): string {
+  const start = md.indexOf(`\n## ${heading}`);
+  if (start < 0) return '';
+  const rest = md.slice(start + 1);
+  const next = rest.indexOf('\n## ', 1);
+  return next < 0 ? rest : rest.slice(0, next);
+}
+
+function tableRows(sectionText: string): string[][] {
+  return sectionText
+    .split(/\r?\n/)
+    .filter((l) => l.startsWith('|') && !/^\|[-| ]+\|?$/.test(l))
+    .map((l) =>
+      l
+        .split('|')
+        .slice(1, -1)
+        .map((c) => c.trim()),
+    )
+    .slice(1); // drop the header row
+}
+
+const AGENT_ROW: Record<string, string> = {
+  implementer: 'Implementation',
+  'code-reviewer': 'Critical reviews',
+  'security-reviewer': 'Critical reviews',
+  'spec-reviewer': 'Checklist reviews',
+  'ui-reviewer': 'Checklist reviews',
+  'privacy-reviewer': 'Checklist reviews',
+};
+
+function checkAgentsSetModelAndEffort(agents: Agent[]): string[] {
+  const errors: string[] = [];
+  for (const a of agents) {
+    const fm = frontmatter(a.text);
+    if (!fm.model) errors.push(`${a.name}: model missing`);
+    if (!fm.effort) errors.push(`${a.name}: effort missing`);
+  }
+  return errors;
+}
+
+function checkAgentsMatchTable(agents: Agent[], md: string): string[] {
+  const rows = tableRows(section(md, 'Lead and agents'));
+  const errors: string[] = [];
+  for (const a of agents) {
+    const label = AGENT_ROW[a.name];
+    if (!label) {
+      errors.push(`${a.name}: no mapping to a CLAUDE.md row`);
+      continue;
+    }
+    const row = rows.find((r) => (r[0] ?? '').startsWith(label));
+    if (!row) {
+      errors.push(`${a.name}: row "${label}" not found in CLAUDE.md`);
+      continue;
+    }
+    const fm = frontmatter(a.text);
+    const rowModel = (row[1] ?? '').split(/\s+/)[0]?.toLowerCase() ?? '';
+    const rowEffort = (row[2] ?? '').split(/[\s;]+/)[0]?.toLowerCase() ?? '';
+    if ((fm.model ?? '').toLowerCase() !== rowModel)
+      errors.push(`${a.name}: model ${fm.model ?? 'none'} differs from row ${rowModel}`);
+    if ((fm.effort ?? '').toLowerCase() !== rowEffort)
+      errors.push(`${a.name}: effort ${fm.effort ?? 'none'} differs from row ${rowEffort}`);
+  }
+  return errors;
+}
+
+function citedEvIds(...texts: string[]): string[] {
+  return [...new Set(texts.flatMap((t) => [...t.matchAll(/\bEV-[A-Z]+\d+\b/g)].map((m) => m[0])))];
+}
+
+function registerIds(register: string): Set<string> {
+  return new Set([...register.matchAll(/^\|\s*(EV-[A-Z]+\d+)\s*\|/gm)].map((m) => m[1] as string));
+}
+
+function checkEvIds(cited: string[], register: string): string[] {
+  const known = registerIds(register);
+  return cited.filter((id) => !known.has(id)).map((id) => `${id}: no row in the register`);
+}
+
+function commandsFromTable(md: string): string[] {
+  return tableRows(section(md, 'Commands')).flatMap((r) =>
+    [...(r[1] ?? '').matchAll(/`([^`]+)`/g)].map((m) => m[1] as string),
+  );
+}
+
+function scriptOf(cmd: string): string | undefined {
+  if (cmd === 'npm test') return 'test';
+  return /^npm run ([\w:-]+)$/.exec(cmd)?.[1];
+}
+
+function checkCommandsAreScripts(cmds: string[], pkgScripts: Record<string, string>): string[] {
+  const errors: string[] = [];
+  for (const c of cmds) {
+    if (c === 'npm ci') continue; // npm built-in
+    const s = scriptOf(c);
+    if (!s || !(s in pkgScripts)) errors.push(`${c}: not an npm script`);
+  }
+  return errors;
+}
+
+function ciCommands(yml: string): string[] {
+  return [...yml.matchAll(/^\s*(?:-\s+)?run:\s*(.*)$/gm)].map((m) => (m[1] ?? '').trim());
+}
+
+function checkCiListed(runs: string[], tableCmds: string[]): string[] {
+  const listed = new Set(tableCmds);
+  return runs.filter((r) => !listed.has(r)).map((r) => `${r}: not in the commands table`);
+}
+
+// --- Tests ---
+
+describe('every agent file sets model and effort', () => {
+  it('holds for the repo', () => {
+    expect(agentFiles.length).toBeGreaterThanOrEqual(6);
+    expect(checkAgentsSetModelAndEffort(agentFiles)).toEqual([]);
+  });
+  it('reports a planted violation', () => {
+    const bad = [{ name: 'acme-agent', text: '---\nname: acme-agent\nmodel: opus\n---\nbody' }];
+    expect(checkAgentsSetModelAndEffort(bad)).toEqual(['acme-agent: effort missing']);
+  });
+});
+
+describe('every agent file maps to a CLAUDE.md row and matches it', () => {
+  it('holds for the repo', () => {
+    expect(agentFiles.length).toBeGreaterThanOrEqual(6);
+    expect(checkAgentsMatchTable(agentFiles, claudeMd)).toEqual([]);
+  });
+  it('reports an unmapped file and a differing pair', () => {
+    const planted = [
+      { name: 'acme-agent', text: '---\nmodel: opus\neffort: high\n---' },
+      { name: 'implementer', text: '---\nmodel: sonnet\neffort: medium\n---' },
+    ];
+    const errors = checkAgentsMatchTable(planted, claudeMd);
+    expect(errors).toContain('acme-agent: no mapping to a CLAUDE.md row');
+    expect(errors).toContain('implementer: model sonnet differs from row opus');
+  });
+});
+
+describe('every cited EV id exists in the register', () => {
+  const cited = citedEvIds(claudeMd, ...agentFiles.map((a) => a.text));
+  it('holds for the repo', () => {
+    expect(cited.length).toBeGreaterThanOrEqual(10);
+    expect(registerIds(evidence).size).toBeGreaterThanOrEqual(10);
+    expect(checkEvIds(cited, evidence)).toEqual([]);
+  });
+  it('reports a planted unknown id', () => {
+    expect(checkEvIds(['EV-M1', 'EV-Z99'], evidence)).toEqual(['EV-Z99: no row in the register']);
+  });
+});
+
+describe('every command in the commands table is an npm script', () => {
+  const cmds = commandsFromTable(claudeMd);
+  it('holds for the repo', () => {
+    expect(tableRows(section(claudeMd, 'Commands')).length).toBeGreaterThanOrEqual(11);
+    expect(cmds.length).toBeGreaterThanOrEqual(12);
+    expect(checkCommandsAreScripts(cmds, scripts)).toEqual([]);
+  });
+  it('reads both commands of a two-command cell', () => {
+    const md =
+      '\n## Commands\n\n| Purpose | Command |\n|---|---|\n| X | `npm run lint` / `npm run nope` |\n';
+    expect(commandsFromTable(md)).toEqual(['npm run lint', 'npm run nope']);
+  });
+  it('reports a planted unknown script', () => {
+    expect(checkCommandsAreScripts(['npm ci', 'npm test', 'npm run nope'], scripts)).toEqual([
+      'npm run nope: not an npm script',
+    ]);
+  });
+});
+
+describe('ci.yml runs only listed npm scripts', () => {
+  const runs = ciCommands(ciYml);
+  it('holds for the repo', () => {
+    expect(runs.length).toBeGreaterThanOrEqual(3);
+    expect(checkCiListed(runs, commandsFromTable(claudeMd))).toEqual([]);
+  });
+  it('reports a planted unlisted script', () => {
+    const yml = '      - run: npm ci\n      - run: npm run secret-step\n';
+    expect(checkCiListed(ciCommands(yml), commandsFromTable(claudeMd))).toEqual([
+      'npm run secret-step: not in the commands table',
+    ]);
+  });
+});
