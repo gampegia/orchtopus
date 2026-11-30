@@ -1,5 +1,6 @@
 // Runs git with an argument array (never a shell), the clean child
-// environment and no terminal prompts. A non-zero exit is a result, not an
+// environment and a fixed posture: no prompts, no askpass helpers, no optional
+// locks, long paths on, English messages. A non-zero exit is a result, not an
 // error; only a missing git or a missing working folder rejects.
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -13,6 +14,45 @@ export interface GitResult {
 }
 
 export const DEFAULT_GIT_TIMEOUT_MS = 30_000;
+
+/** Config passed before every subcommand. An empty core.askPass keeps a configured helper from running. */
+export const GIT_CONFIG_ARGS = ['-c', 'core.longpaths=true', '-c', 'core.askPass='] as const;
+
+// LC_ALL=C keeps git's messages in English, which the error regexes (BUSY and others) rely on.
+// GCM_INTERACTIVE=never turns an expired HTTPS login into a failure instead of a dialog.
+const GIT_POSTURE: Readonly<Record<string, string>> = {
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_OPTIONAL_LOCKS: '0',
+  GCM_INTERACTIVE: 'never',
+  LC_ALL: 'C',
+  SSH_ASKPASS_REQUIRE: 'never',
+};
+
+const GIT_REMOVED_VARS = new Set(['GIT_ASKPASS', 'SSH_ASKPASS']);
+
+/** The environment of every git child: cleanEnv, without askpass helpers, plus the posture. */
+export function gitEnv(base: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(cleanEnv({}, base))) {
+    const k = key.toUpperCase();
+    // Windows env names are case-insensitive: drop every spelling, so no duplicate survives.
+    if (GIT_REMOVED_VARS.has(k) || k in GIT_POSTURE) continue;
+    env[key] = value;
+  }
+  return { ...env, ...GIT_POSTURE };
+}
+
+/** An exit code for messages: Windows status codes (0xC0000000 and up) in hex, others in decimal. */
+export function describeExit(code: number): string {
+  if (code >= 0xc0000000) return `0x${code.toString(16).toUpperCase().padStart(8, '0')}`;
+  return String(code);
+}
+
+/** "<what> failed: <stderr>", or the exit code when git wrote nothing to stderr. */
+export function gitFailure(what: string, res: GitResult): string {
+  const detail = res.stderr.trim();
+  return `${what} failed: ${detail === '' ? `git exited with code ${describeExit(res.code)}` : detail}`;
+}
 
 export class GitMissingError extends Error {
   constructor() {
@@ -59,10 +99,10 @@ export function runGit(
   return new Promise((resolve, reject) => {
     execFile(
       file,
-      [...args],
+      [...GIT_CONFIG_ARGS, ...args],
       {
         cwd: opts.cwd,
-        env: cleanEnv({ GIT_TERMINAL_PROMPT: '0' }),
+        env: gitEnv(),
         timeout: timeoutMs,
         windowsHide: true,
         maxBuffer: 64 * 1024 * 1024,

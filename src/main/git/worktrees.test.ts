@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { createTempRepo, git, isolatedGitEnv, type TempRepo } from '../test-helpers/temp-repo';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createTempRepo, git, type TempRepo } from '../test-helpers/temp-repo';
 import {
   checkNewWorktree,
   copyIntoWorktree,
@@ -16,12 +16,6 @@ import {
 
 let repos: TempRepo[] = [];
 
-beforeAll(() => {
-  for (const [key, value] of Object.entries(isolatedGitEnv())) vi.stubEnv(key, value);
-});
-afterAll(() => {
-  vi.unstubAllEnvs();
-});
 afterEach(async () => {
   await Promise.all(repos.map((r) => r.cleanup()));
   repos = [];

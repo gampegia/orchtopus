@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { STILL_STARTING_MESSAGE, type StreamMessage } from '../../shared/api-types';
 import type { HookEnvelope } from '../../shared/hook-envelope';
 import type { AgentAdapter } from '../adapter/agent-adapter';
@@ -36,7 +36,7 @@ import { createActionRunner, type ActionRunner } from '../store/actions';
 import { openStore, readEvents, type Store } from '../store/event-log';
 import { getSession, getSessionState, listSessions } from '../store/projections';
 import { makeTempDir, type TempDir } from '../store/testing';
-import { createTempRepo, git, isolatedGitEnv, type TempRepo } from '../test-helpers/temp-repo';
+import { createTempRepo, git, type TempRepo } from '../test-helpers/temp-repo';
 import { createStateTracker, type StateTracker } from './state-tracker';
 import {
   createSessionService,
@@ -65,13 +65,6 @@ let adapter: AgentAdapter;
 let projectId: string;
 let published: StreamMessage[];
 let counter = 0;
-
-beforeAll(() => {
-  for (const [key, value] of Object.entries(isolatedGitEnv())) vi.stubEnv(key, value);
-});
-afterAll(() => {
-  vi.unstubAllEnvs();
-});
 
 const clock = (): string => new Date().toISOString();
 

@@ -1,20 +1,14 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { createTempRepo, git, isolatedGitEnv, type TempRepo } from '../test-helpers/temp-repo';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createTempRepo, git, type TempRepo } from '../test-helpers/temp-repo';
 import type { GitResult } from '../git/git';
 import { detectCheckCommands, suggestCopyList } from './detect';
 
 let dirs: string[] = [];
 let repos: TempRepo[] = [];
 
-beforeAll(() => {
-  for (const [key, value] of Object.entries(isolatedGitEnv())) vi.stubEnv(key, value);
-});
-afterAll(() => {
-  vi.unstubAllEnvs();
-});
 afterEach(async () => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true });
   dirs = [];

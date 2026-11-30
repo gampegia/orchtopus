@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentAdapter } from './adapter/agent-adapter';
 import { createBackgroundAdapter } from './adapter/background-adapter';
 import { createTerminalRegistry } from './adapter/terminals';
@@ -24,7 +24,7 @@ import { createActionRunner } from './store/actions';
 import { openStore, readEvents, type Store } from './store/event-log';
 import { getSession, getSessionState } from './store/projections';
 import { makeTempDir, type TempDir } from './store/testing';
-import { createTempRepo, isolatedGitEnv, type TempRepo } from './test-helpers/temp-repo';
+import { createTempRepo, type TempRepo } from './test-helpers/temp-repo';
 import { runStartup, STARTUP_STEPS, type RunningApp, type StartupDeps } from './startup';
 
 const BLOCKS = fileURLToPath(new URL(`../../${BUILDING_BLOCKS_DIR}`, import.meta.url));
@@ -36,13 +36,6 @@ let paths: DataPaths;
 let repo: TempRepo;
 let running: RunningApp | null;
 let helperBundle: string;
-
-beforeAll(() => {
-  for (const [key, value] of Object.entries(isolatedGitEnv())) vi.stubEnv(key, value);
-});
-afterAll(() => {
-  vi.unstubAllEnvs();
-});
 
 beforeEach(async () => {
   fake = setupFakeClaude();

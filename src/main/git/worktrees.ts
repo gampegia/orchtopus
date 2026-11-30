@@ -7,7 +7,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { appendFile, cp, mkdir, readdir, readFile, rmdir, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { validateTaskName } from '../../shared/task-name';
-import { gitOut, runGit } from './git';
+import { gitFailure, gitOut, runGit } from './git';
 import { redactUrls } from './remote-url';
 import { samePath } from './repo-info';
 
@@ -101,11 +101,10 @@ export async function resolveBase(
     timeoutMs: FETCH_TIMEOUT_MS,
   });
   if (fetched.code !== 0) {
-    const detail = redactUrls(fetched.stderr.trim());
     return {
       base: '',
       fetchFailed: true,
-      message: `Fetching ${defaultBranch} from ${remote} failed.${detail === '' ? '' : ` ${detail}`}`,
+      message: redactUrls(gitFailure(`Fetching ${defaultBranch} from ${remote}`, fetched)),
     };
   }
   const tracking = `${remote}/${defaultBranch}`;
@@ -186,7 +185,7 @@ export async function createWorktree(input: {
   }
   const res = await runGit(args, { cwd: input.root });
   if (res.code !== 0) {
-    throw new Error(`git worktree add failed: ${redactUrls(res.stderr.trim())}`);
+    throw new Error(redactUrls(gitFailure('git worktree add', res)));
   }
   return { path };
 }
@@ -324,7 +323,7 @@ export async function removeWorktree(
     // metadata. Never `git worktree prune`, which would drop every stale worktree of the user.
     const res = await runGit(['worktree', 'remove', path], { cwd: root });
     if (res.code === 0) return 'removed';
-    return { refused: `git worktree remove failed: ${redactUrls(res.stderr.trim())}` };
+    return { refused: redactUrls(gitFailure('git worktree remove', res)) };
   }
   if (!(await worktreeIsClean(path))) {
     return {
@@ -338,5 +337,5 @@ export async function removeWorktree(
   if (BUSY.test(detail)) {
     return { refused: WINDOWS_BUSY };
   }
-  return { refused: `git worktree remove failed: ${detail}` };
+  return { refused: redactUrls(gitFailure('git worktree remove', res)) };
 }
