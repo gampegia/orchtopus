@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DROPPED_NAMES, DROPPED_PREFIXES, claudeEnv, cleanEnv } from './child-env';
+import { claudeEnv, cleanEnv } from './child-env';
 
 describe('cleanEnv', () => {
   it('drops Claude Code, Electron and API redirect variables and keeps the rest', () => {
@@ -43,7 +43,15 @@ describe('cleanEnv', () => {
     expect(
       cleanEnv(
         {},
-        { ClaudeCode: '1', claude_code_session_id: '1', Git_Dir: 'C:\\x', Path: 'C:\\bin' },
+        {
+          ClaudeCode: '1',
+          claude_code_session_id: '1',
+          claude_agent_sdk_version: '1',
+          term_program: 'x',
+          claude_code_demo_token: 'x',
+          Git_Dir: 'C:\\x',
+          Path: 'C:\\bin',
+        },
       ),
     ).toEqual({ Path: 'C:\\bin' });
   });
@@ -73,7 +81,36 @@ describe('cleanEnv', () => {
     'ELECTRON_RUN_AS_NODE',
     'ANTHROPIC_BASE_URL',
     'GIT_DIR',
-  ])('drops the session marker %s', (name) => {
+    // Mode switches that skip hooks.
+    'CLAUDE_CODE_SIMPLE',
+    'CLAUDE_CODE_SAFE_MODE',
+    'CLAUDE_CODE_PERSONAL_HOOKS_OFF',
+    'CLAUDE_CODE_RESTRICTED',
+    'CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG',
+    // Parent identity and host.
+    'CLAUDE_CODE_ACCOUNT_UUID',
+    'CLAUDE_CODE_ORGANIZATION_UUID',
+    'CLAUDE_CODE_USER_EMAIL',
+    'CLAUDE_CODE_SESSION_ATTENDED',
+    'CLAUDE_CODE_DESKTOP_APP_VERSION',
+    'CLAUDE_CODE_CHILD_NOTES_DIR',
+    // Prefixes.
+    'CLAUDE_BG_DEMO',
+    'CLAUDE_BRIDGE_DEMO',
+    'CLAUDE_CODE_SESSION_DEMO',
+    'CLAUDE_CODE_SESSIONS_DEMO',
+    'CLAUDE_CODE_REMOTE_DEMO',
+    'CLAUDE_CODE_CCR_DEMO',
+    'CCR_DEMO',
+    // Suffixes.
+    'CLAUDE_DEMO_TOKEN',
+    'CLAUDE_DEMO_AUTH',
+    'CLAUDE_DEMO_CREDENTIAL',
+    'CLAUDE_DEMO_FILE_DESCRIPTOR',
+    'CLAUDE_DEMO_SOCKET',
+    'CLAUDE_DEMO_PORT',
+    'CLAUDE_DEMO_SESSION_ID',
+  ])('drops %s', (name) => {
     expect(cleanEnv({}, { PATH: 'C:\\bin', [name]: 'x' })).toEqual({ PATH: 'C:\\bin' });
   });
 
@@ -83,19 +120,15 @@ describe('cleanEnv', () => {
     'CLAUDE_CODE_MAX_OUTPUT_TOKENS',
     'CLAUDE_CODE_DISABLE_TERMINAL_TITLE',
     'PATH',
+    'ANTHROPIC_API_KEY',
+    'ANTHROPIC_AUTH_TOKEN',
+    'CLAUDE_CODE_OAUTH_TOKEN',
+    // Lookalikes of a prefix or suffix.
+    'CLAUDE_CODE_HOSTILE',
+    'CLAUDE_DEMO_TOKENS',
+    'DEMO_TOKEN',
   ])('keeps the user setting %s', (name) => {
     expect(cleanEnv({}, { [name]: 'x' })).toEqual({ [name]: 'x' });
-  });
-
-  it('matches case-insensitively for the explicit list too', () => {
-    expect(cleanEnv({}, { claudecode: '1', term_program: 'x', PATH: 'C:\\bin' })).toEqual({
-      PATH: 'C:\\bin',
-    });
-  });
-
-  it('exports the dropped names and prefixes', () => {
-    expect(DROPPED_NAMES.has('CLAUDECODE')).toBe(true);
-    expect(DROPPED_PREFIXES).toContain('CLAUDE_CODE_HOST_');
   });
 });
 

@@ -1,16 +1,14 @@
-// The environment every child process (git, claude) gets: the app's own
-// environment without variables that would make a child think it runs inside
-// Claude Code or Electron's Node mode, that redirect the API, or that point
-// git at another repository.
-
-//
-// Only names that identify a parent Claude Code session are dropped. User settings
-// such as CLAUDE_CODE_GIT_BASH_PATH or CLAUDE_CODE_USE_BEDROCK pass, since a user
-// sets them on purpose.
-// Sources: https://code.claude.com/docs/en/env-vars (documented markers), plus
-// names observed in a desktop app session, Claude Code 2.1.332, 2026-11-30.
-// CLAUDE_CODE_SSE_PORT is set by IDE integrations. TERM_PROGRAM is read, not set,
-// by Claude Code; a host terminal value would mislead the child.
+// The environment every child process (git, claude) gets: the app's own environment
+// without variables that tie a child to a parent Claude Code session or carry that
+// session's tokens or identity, that switch Electron into Node mode, that redirect
+// the API, or that point git at another repository. User configuration and
+// user-set credentials (ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN,
+// CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_GIT_BASH_PATH, ...) pass, since a user sets
+// them on purpose. TERM_PROGRAM is read, not set, by Claude Code; a host terminal
+// value would mislead the child.
+// Sources: https://code.claude.com/docs/en/env-vars (documented markers), names
+// observed in a desktop app session (Claude Code 2.1.332, 2026-11-30), and the
+// installed CLI 2.1.332 (security review, 2026-11-30).
 
 /** Exact names (upper case) that never reach a child process. */
 export const DROPPED_NAMES: ReadonlySet<string> = new Set([
@@ -31,6 +29,19 @@ export const DROPPED_NAMES: ReadonlySet<string> = new Set([
   'CLAUDE_CODE_EXECPATH',
   // IDE integrations.
   'CLAUDE_CODE_SSE_PORT',
+  // Mode switches that skip or restrict hooks (CLAUDE_CODE_SIMPLE is what --bare
+  // sets; bare mode ignores --settings hooks). Orchtopus hooks must always run,
+  // the same reason the session settings pin disableAllHooks: false.
+  'CLAUDE_CODE_SIMPLE',
+  'CLAUDE_CODE_SAFE_MODE',
+  'CLAUDE_CODE_PERSONAL_HOOKS_OFF',
+  'CLAUDE_CODE_RESTRICTED',
+  'CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG',
+  // Identity of the parent session's account and host.
+  'CLAUDE_CODE_ACCOUNT_UUID',
+  'CLAUDE_CODE_ORGANIZATION_UUID',
+  'CLAUDE_CODE_USER_EMAIL',
+  'CLAUDE_CODE_DESKTOP_APP_VERSION',
   // Host terminal identity.
   'TERM_PROGRAM',
   'TERM_PROGRAM_VERSION',
@@ -44,18 +55,45 @@ export const DROPPED_NAMES: ReadonlySet<string> = new Set([
   'GIT_COMMON_DIR',
 ]);
 
-/** Name prefixes (upper case) that never reach a child process; all observed, not documented. */
+/** Name prefixes (upper case) of parent session state that never reach a child process. */
 export const DROPPED_PREFIXES: readonly string[] = [
   'CLAUDE_CODE_HOST_',
   'CLAUDE_CODE_MESSAGING_',
   'CLAUDE_CODE_SDK_',
+  'CLAUDE_CODE_SESSION_',
+  'CLAUDE_CODE_SESSIONS_',
+  'CLAUDE_CODE_REMOTE_',
+  'CLAUDE_CODE_CCR_',
+  'CLAUDE_CODE_CHILD_',
   'CLAUDE_AGENT_SDK_',
   'CLAUDE_PREVIEW_',
+  'CLAUDE_BG_',
+  'CLAUDE_BRIDGE_',
+  'CCR_',
 ];
+
+// CLAUDE_* names with these endings carry a parent session's secrets or channels.
+const DROPPED_CLAUDE_SUFFIXES: readonly string[] = [
+  '_TOKEN',
+  '_AUTH',
+  '_CREDENTIAL',
+  '_FILE_DESCRIPTOR',
+  '_SOCKET',
+  '_PORT',
+  '_SESSION_ID',
+];
+
+// User-set credentials that match a suffix above but must pass.
+const KEPT_NAMES: ReadonlySet<string> = new Set(['CLAUDE_CODE_OAUTH_TOKEN']);
 
 function isDropped(key: string): boolean {
   const k = key.toUpperCase();
-  return DROPPED_NAMES.has(k) || DROPPED_PREFIXES.some((prefix) => k.startsWith(prefix));
+  if (KEPT_NAMES.has(k)) return false;
+  return (
+    DROPPED_NAMES.has(k) ||
+    DROPPED_PREFIXES.some((prefix) => k.startsWith(prefix)) ||
+    (k.startsWith('CLAUDE_') && DROPPED_CLAUDE_SUFFIXES.some((suffix) => k.endsWith(suffix)))
+  );
 }
 
 export function cleanEnv(
