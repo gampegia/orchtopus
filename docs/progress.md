@@ -1,6 +1,6 @@
 # Progress
 
-Last update: 2026-11-29 (M1 walking skeleton on branch `feat/m1-walking-skeleton`, PR open, Task 17 steps 1 to 4 passed, remove fixed, steps 5 and 6 to re-test; lead: Opus 5.5 high)
+Last update: 2026-11-30 (M1 walking skeleton done: Task 17 passed, PR 19 merged; next is M2; lead: Opus 5.5 high)
 
 ## Done
 
@@ -29,7 +29,7 @@ Last update: 2026-11-29 (M1 walking skeleton on branch `feat/m1-walking-skeleton
 
 Agents for M0: implementers 10x Opus (medium) plus fix rounds, task reviews 10x Sonnet (medium), final reviews code and security Opus (high), spec, UI and privacy Sonnet, fix wave Opus (medium), re-review Opus (high), docs Sonnet. Lead: Fable. Tasks 7b to 10 and the final review ran as workflows.
 
-### M1 walking skeleton (2026-11-28, branch `feat/m1-walking-skeleton`, PR open)
+### M1 walking skeleton (2026-11-28 to 2026-11-30, merged through PR 19 from branch `feat/m1-walking-skeleton`)
 
 Spec: `docs/specs/2026-11-27-m1-walking-skeleton-design.md`. Plan: `docs/plans/2026-11-27-m1-walking-skeleton.md`.
 
@@ -43,9 +43,10 @@ Spec: `docs/specs/2026-11-27-m1-walking-skeleton-design.md`. Plan: `docs/plans/2
   2. Start `upload-fix`: passed. Live terminal, commit and push to the bare remote. The session first declined `gh pr create` on its own because of the workflow instruction. Asked explicitly, the PreToolUse PR block denied it with the Orchtopus reason, and the model did not try a workaround.
   3. Quit mid-turn: passed. The spool was imported; state and terminal came back.
   4. End task in Task Manager: passed.
-  5. Remove: failed first. `git worktree remove` deleted the worktree and its metadata, but Windows kept the empty folder, so every later remove refused with "not a worktree". Fixed in `dbcb396`: an unregistered empty folder is deleted (brief retry while busy), and the session remove skips the clean check for it. Re-test pending.
-  6. `git status`, `.git/info/exclude`, `git worktree list` in the main folder: pending.
-- Open: re-test steps 5 and 6, then merge the M1 PR.
+  5. Remove: failed first. `git worktree remove` deleted the worktree and its metadata, but Windows kept the empty folder, so every later remove refused with "not a worktree". Fixed in `dbcb396`: an unregistered empty folder is deleted (brief retry while busy), and the session remove skips the clean check for it. Re-test on 2026-11-30: passed. A fresh session was removed through the app (stop, worktree removed, `session.removed` logged, branch kept), and `removeWorktree` removed the real empty leftover folder from the first attempt. The re-test ran with the default data folder because `ORCHTOPUS_DATA_DIR` was set in another PowerShell window; set it in the same window for manual checks.
+  6. `git status`, `.git/info/exclude`, `git worktree list` in the main folder: passed. Status shows only the ignored `.env`; `exclude` gained only `/.claude/worktrees/`; `git worktree list` shows only the main folder; the session branches stay.
+- CI on windows-latest found what local runs missed: the token file kept SYSTEM and Administrators entries (fixed: `icacls /reset` first, rewrite through a restricted temp file), an 8.3 short temp path in two tests, and a gitleaks false positive on the RFC 6455 sample key (`.gitleaksignore` with one fingerprint).
+- M1 is done. PR 19 merged after Task 17 and a green CI run.
 
 Agents for M1:
 
@@ -108,9 +109,7 @@ Agents used in session 1: mockup and prototype analysis 2× Sonnet; concept tran
 
 ## Next
 
-1. **Task 17 with the user** (about 20 minutes): the manual check against the real CLI in plan `docs/plans/2026-11-27-m1-walking-skeleton.md`, Task 17. Record each step with date and CLI version here. Add the README development section (`ORCHTOPUS_DATA_DIR`, `ORCHTOPUS_CLAUDE_COMMAND`, fake CLI). Check the Task 17 items under "Gotchas from M1".
-2. **Merge the M1 PR** after Task 17 and a green windows-latest CI run.
-3. **M2 lead session** starts with brainstorming. Inputs: the spikes on cross-session messaging (PR 16, `docs/spikes/2026-11-28-cross-session-messaging.md`) and mods versus hooks (PR 18), the review-page design (merged PR 17, `docs/specs/2026-11-28-review-page-template-design.md`), and "M1 leftovers".
+1. **M2 lead session** (already started, in brainstorming) continues with spec and plan; the user approves both. Inputs: the spikes on cross-session messaging (PR 16, `docs/spikes/2026-11-28-cross-session-messaging.md`) and mods versus hooks (PR 18), the review-page design (merged PR 17, `docs/specs/2026-11-28-review-page-template-design.md`), and "M1 leftovers".
 
 Earlier notes, kept for reference:
 
