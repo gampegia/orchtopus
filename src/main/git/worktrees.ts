@@ -15,7 +15,7 @@ export const WORKTREES_DIR = '.claude/worktrees';
 const EXCLUDE_LINE = '/.claude/worktrees/';
 export const FETCH_TIMEOUT_MS = 60_000;
 /** Added to a fetch failure when git could not log in without a prompt (GCM_INTERACTIVE=never). */
-export const SIGN_IN_HINT = 'Sign in with git in a terminal, then try again.';
+const SIGN_IN_HINT = 'Sign in with git in a terminal, then try again.';
 
 export function worktreePath(root: string, task: string): string {
   return join(root, '.claude', 'worktrees', task);
@@ -107,7 +107,7 @@ export async function resolveBase(
     return {
       base: '',
       fetchFailed: true,
-      message: isAuthFailure(fetched.stderr) ? `${failure}\n${SIGN_IN_HINT}` : failure,
+      message: isAuthFailure(fetched.stderr) ? `${failure} ${SIGN_IN_HINT}` : failure,
     };
   }
   const tracking = `${remote}/${defaultBranch}`;
@@ -336,8 +336,7 @@ export async function removeWorktree(
   }
   const res = await runGit(['worktree', 'remove', path], { cwd: root });
   if (res.code === 0) return 'removed';
-  const detail = redactUrls(res.stderr.trim());
-  if (BUSY.test(detail)) {
+  if (BUSY.test(res.stderr)) {
     return { refused: WINDOWS_BUSY };
   }
   return { refused: redactUrls(gitFailure('git worktree remove', res)) };

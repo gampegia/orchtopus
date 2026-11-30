@@ -37,6 +37,8 @@ describe('git posture', () => {
       GIT_ASKPASS: 'C:/helper.exe',
       SSH_ASKPASS: 'C:/helper.exe',
       git_askpass: 'C:/other.exe',
+      GIT_DIR: 'C:/elsewhere/.git',
+      lc_all: 'de_CH.UTF-8',
     });
     expect(env).toMatchObject({
       PATH: 'C:/bin',
@@ -49,6 +51,8 @@ describe('git posture', () => {
     const keys = Object.keys(env).map((key) => key.toUpperCase());
     expect(keys).not.toContain('GIT_ASKPASS');
     expect(keys).not.toContain('SSH_ASKPASS');
+    expect(keys).not.toContain('GIT_DIR');
+    expect(keys.filter((key) => key === 'LC_ALL')).toHaveLength(1);
   });
 
   it('runGit passes core.longpaths', async () => {
@@ -69,6 +73,7 @@ describe('git posture', () => {
 
   it('runGit starts git with the posture env', async () => {
     vi.stubEnv('GIT_ASKPASS', 'C:/helper.exe');
+    vi.stubEnv('SSH_ASKPASS', 'C:/helper.exe');
     vi.stubEnv('LC_ALL', 'de_CH.UTF-8');
     const res = await runGit(['-c', 'alias.showenv=!env', 'showenv'], { cwd: tempDir() });
     expect(res.code).toBe(0);
@@ -83,6 +88,7 @@ describe('git posture', () => {
     expect(seen.get('GIT_TERMINAL_PROMPT')).toBe('0');
     expect(seen.get('SSH_ASKPASS_REQUIRE')).toBe('never');
     expect(seen.has('GIT_ASKPASS')).toBe(false);
+    expect(seen.has('SSH_ASKPASS')).toBe(false);
   });
 
   it('a failure without stderr names the exit code', async () => {
@@ -91,7 +97,6 @@ describe('git posture', () => {
     const res = await runGit(['rev-parse', '--verify', '--quiet', 'nope'], { cwd: repo });
     expect(res.code).toBe(1);
     expect(res.stderr).toBe('');
-    expect(gitFailure('rev-parse', res)).toContain('git exited with code 1');
     expect(gitFailure('rev-parse', res)).toBe('rev-parse failed: git exited with code 1');
   });
 

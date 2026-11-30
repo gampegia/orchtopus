@@ -330,6 +330,7 @@ describe('resolveBase', () => {
     expect(failed.fetchFailed).toBe(true);
     expect(failed.base).toBe('');
     expect(failed.message).toContain('Fetching main from origin failed');
+    expect(failed.message).not.toContain('Sign in with git');
     expect(await resolveBase(r.root, 'origin', 'main', true)).toEqual({
       base: 'main',
       fetchFailed: false,
@@ -349,7 +350,7 @@ describe('resolveBase', () => {
       const failed = await resolveBase(r.root, 'origin', 'main', false);
       expect(failed.fetchFailed).toBe(true);
       expect(failed.message).toContain('Fetching main from origin failed');
-      expect(failed.message).toContain('Sign in with git in a terminal, then try again.');
+      expect(failed.message).toMatch(/[^\s] Sign in with git in a terminal, then try again\.$/);
     } finally {
       await new Promise<void>((done) => {
         server.close(() => {
@@ -357,14 +358,6 @@ describe('resolveBase', () => {
         });
       });
     }
-  });
-
-  it('does not ask for a sign-in when the fetch fails for another reason', async () => {
-    const r = await repo({ withRemote: true });
-    if (r.remote === null) throw new Error('expected remote');
-    rmSync(r.remote, { recursive: true, force: true });
-    const failed = await resolveBase(r.root, 'origin', 'main', false);
-    expect(failed.message).not.toContain('Sign in with git');
   });
 
   it('uses the local branch without a remote', async () => {
