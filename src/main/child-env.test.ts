@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { claudeEnv, cleanEnv } from './child-env';
+import { DROPPED_NAMES, DROPPED_PREFIXES, claudeEnv, cleanEnv } from './child-env';
 
 describe('cleanEnv', () => {
   it('drops Claude Code, Electron and API redirect variables and keeps the rest', () => {
@@ -41,8 +41,61 @@ describe('cleanEnv', () => {
 
   it('matches the variable names case-insensitively, as Windows does', () => {
     expect(
-      cleanEnv({}, { ClaudeCode: '1', claude_code_x: '1', Git_Dir: 'C:\\x', Path: 'C:\\bin' }),
+      cleanEnv(
+        {},
+        { ClaudeCode: '1', claude_code_session_id: '1', Git_Dir: 'C:\\x', Path: 'C:\\bin' },
+      ),
     ).toEqual({ Path: 'C:\\bin' });
+  });
+
+  it.each([
+    'CLAUDECODE',
+    'CLAUDE_PID',
+    'CLAUDE_EFFORT',
+    'CLAUDE_ENV_FILE',
+    'CLAUDE_PROJECT_DIR',
+    'CLAUDE_PLUGIN_ROOT',
+    'CLAUDE_PLUGIN_DATA',
+    'CLAUDE_CODE_ENTRYPOINT',
+    'CLAUDE_CODE_SSE_PORT',
+    'CLAUDE_CODE_SESSION_ID',
+    'CLAUDE_CODE_CHILD_SESSION',
+    'CLAUDE_CODE_BRIDGE_SESSION_ID',
+    'CLAUDE_CODE_REMOTE',
+    'CLAUDE_CODE_EXECPATH',
+    'CLAUDE_CODE_HOST_SESSION_ID',
+    'CLAUDE_CODE_MESSAGING_TOKEN',
+    'CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH',
+    'CLAUDE_AGENT_SDK_VERSION',
+    'CLAUDE_PREVIEW_CLASSIFIER_FLOOR',
+    'TERM_PROGRAM',
+    'TERM_PROGRAM_VERSION',
+    'ELECTRON_RUN_AS_NODE',
+    'ANTHROPIC_BASE_URL',
+    'GIT_DIR',
+  ])('drops the session marker %s', (name) => {
+    expect(cleanEnv({}, { PATH: 'C:\\bin', [name]: 'x' })).toEqual({ PATH: 'C:\\bin' });
+  });
+
+  it.each([
+    'CLAUDE_CODE_GIT_BASH_PATH',
+    'CLAUDE_CODE_USE_BEDROCK',
+    'CLAUDE_CODE_MAX_OUTPUT_TOKENS',
+    'CLAUDE_CODE_DISABLE_TERMINAL_TITLE',
+    'PATH',
+  ])('keeps the user setting %s', (name) => {
+    expect(cleanEnv({}, { [name]: 'x' })).toEqual({ [name]: 'x' });
+  });
+
+  it('matches case-insensitively for the explicit list too', () => {
+    expect(cleanEnv({}, { claudecode: '1', term_program: 'x', PATH: 'C:\\bin' })).toEqual({
+      PATH: 'C:\\bin',
+    });
+  });
+
+  it('exports the dropped names and prefixes', () => {
+    expect(DROPPED_NAMES.has('CLAUDECODE')).toBe(true);
+    expect(DROPPED_PREFIXES).toContain('CLAUDE_CODE_HOST_');
   });
 });
 
