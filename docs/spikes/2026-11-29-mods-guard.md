@@ -204,6 +204,8 @@ In every option:
 
 ## Evidence entries to add
 
+Added to `docs/evidence/claude-code-setup.md` as EV-I3, EV-I15 and EV-I16 (updated), and EV-I17 to EV-I19 (new).
+
 Proposed for `docs/evidence/claude-code-setup.md`; ids are suggestions, the lead assigns the final ones.
 
 | Id | Decision | Source | Level | Checked |

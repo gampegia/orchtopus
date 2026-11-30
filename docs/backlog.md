@@ -130,7 +130,7 @@ Added 2026-11-27. Status: idea, to be evaluated. Updated 2026-11-28: user decisi
 
 ## Guard commands that lose work (blast radius)
 
-Added 2026-11-28. Status: idea, researched once. Suggested place: M2 (dangerous commands, hold card, product spec 5.3).
+Added 2026-11-28. Status: planned for M2 (dangerous commands, hold card, product spec 5.3). Parsers, first list, test cases and blast-radius probes: `docs/research/2026-11-29-dangerous-command-detection.md` ([EV-H11] to [EV-H14]). Skill shell commands: [EV-H19].
 
 **Decision 2026-11-28 (user):** Orchtopus also serves users who are not experienced developers. So by default, anything that can lose work counts as dangerous, also inside the session's own worktree:
 
@@ -152,7 +152,7 @@ Added 2026-11-28. Status: idea, researched once. Suggested place: M2 (dangerous 
 
 ## User mods in Orchtopus sessions
 
-Added 2026-11-28. Status: tested in the spike `docs/spikes/2026-11-28-mods-vs-hooks.md` (2026-11-28, Claude Code 2.1.332). The M2 spec decides. See [EV-I3].
+Added 2026-11-28. Status: tested in the spike `docs/spikes/2026-11-28-mods-vs-hooks.md` (2026-11-28, Claude Code 2.1.332); planned for M2, the spec decides. New in the docs check `docs/research/2026-11-29-m2-claude-code-check.md`: `tool.judge` and `tool.run`, `validate --json` detection, session-written mods in `~/.claude/dev-mods/`. See [EV-I3] and [EV-I15].
 
 **Finding (observed, without the built-in guard `cc-plugin-sec-default`):**
 
@@ -207,7 +207,7 @@ Added 2026-11-28. Status: idea, researched once. Suggested place: M4 (review cou
 
 ## Cross-session messaging
 
-Added 2026-11-28. Status: spiked 2026-11-28, see [the spike](spikes/2026-11-28-cross-session-messaging.md): works on native Windows; the `crossSessionInbound` value is open until a bypass receiver is tested. Suggested place: M5 (board, overlap warnings, usage).
+Added 2026-11-28. Status: spiked 2026-11-28, see [the spike](spikes/2026-11-28-cross-session-messaging.md): works on native Windows. Settled 2026-11-29: leave `crossSessionInbound` unset, because Orchtopus disables bypass for its sessions ([EV-I4], [EV-I16]; `docs/research/2026-11-29-m2-claude-code-check.md`). Suggested place: M5 (board, overlap warnings, usage).
 
 **What it is:** documented same-machine messaging between sessions. On native Windows it needs v2.1.234 and uses a named pipe. The pipe path is `CLAUDE_CODE_MESSAGING_SOCKET`. A first line with `CLAUDE_CODE_MESSAGING_TOKEN` is required. See [EV-I4] and [EV-I5].
 
@@ -217,7 +217,7 @@ Added 2026-11-28. Status: spiked 2026-11-28, see [the spike](spikes/2026-11-28-c
 - Overlap warnings: tell the affected sessions when one lands a change (F14).
 - Course corrections to a running session.
 
-**Rule:** open decision. When unset, the behaviour depends on the permission modes; manual and auto sessions deliver Orchtopus messages (spike, Q2). Whether to leave it unset or set `accept` for bypass sessions waits for one bypass receiver test (spike, "Setting").
+**Rule:** settled. Leave it unset. Manual and auto sessions deliver Orchtopus messages (spike, Q2); bypass is disabled for Orchtopus sessions, so the bypass receiver test is no longer needed.
 
 **Spike questions:** can our hook helper post to its own session's pipe on Windows; does a background session bind a pipe; what does `hold` look like. Messages count toward usage and loops are only throttled, so Orchtopus sends and sessions do not chat freely.
 

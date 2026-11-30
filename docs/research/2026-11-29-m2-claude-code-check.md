@@ -475,3 +475,5 @@ Filter: entries that touch hooks, permissions, auto mode, mods or plugins, backg
 14. **Card timing for critical-path `rm` in auto and bypass:** the terminal prompt denies after two minutes and after three timeouts denies at once. A card for it must close when that happens.
 15. **Update the version floor.** Recommend 2.1.332 for M2 (for `PreSkillShellCommand`); write version-gated hooks below it. Record this as a new EV entry.
 16. **Cross-session messaging:** no change. The bypass receiver test from the messaging spike is still open.
+
+Added to `docs/evidence/claude-code-setup.md` as EV-H10 (updated), EV-H19, EV-I3 (updated), EV-I4 (updated), EV-I14, EV-I15 and EV-I16.

@@ -151,6 +151,8 @@ Two ways worked, both observed:
 
 ## Evidence entries to add
 
+Added to `docs/evidence/claude-code-setup.md` as EV-I9 to EV-I14.
+
 Proposed for `docs/evidence/claude-code-setup.md` (the lead merges them):
 
 | Id | Claim | Source | Level | Date |
