@@ -4,8 +4,19 @@
 // repository except `.git/info/exclude` and the metadata `git worktree add`
 // writes.
 import { existsSync, realpathSync } from 'node:fs';
-import { appendFile, cp, mkdir, readdir, readFile, rmdir, stat } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
+import {
+  appendFile,
+  cp,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  rmdir,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { validateTaskName } from '../../shared/task-name';
 import { gitFailure, gitOut, isAuthFailure, runGit } from './git';
 import { redactUrls } from './remote-url';
@@ -186,6 +197,8 @@ export async function createWorktree(input: {
         ? ['worktree', 'add', '--quiet', path, input.branch]
         : ['worktree', 'add', '--quiet', '--no-track', '-b', input.branch, path, input.base];
   }
+  // A marker left from an earlier remove must never authorize deleting the new folder.
+  await rm(await removalMarker(input.root, input.task), { force: true });
   const res = await runGit(args, { cwd: input.root });
   if (res.code !== 0) {
     throw new Error(redactUrls(gitFailure('git worktree add', res)));
@@ -264,7 +277,150 @@ const BUSY =
 
 const WINDOWS_BUSY =
   'Windows could not delete the worktree folder. Close programs that have it open (an editor, a terminal or Explorer) and try again.';
-const EMPTY_DIR_TRIES = 5;
+const DIRTY =
+  'The worktree has uncommitted changes or untracked files. Commit or remove them first.';
+const OUTSIDE = 'Orchtopus only removes worktrees under .claude/worktrees.';
+const FOLDER_TRIES = 5;
+
+function notAWorktree(path: string): string {
+  return `The folder ${path} is not a worktree of the repository. Delete it by hand if you no longer need it.`;
+}
+
+/** What `session-service.remove` checks, read-only, before it stops the session. */
+export type Removable =
+  | { kind: 'ok' }
+  | { kind: 'refused'; message: string }
+  | { kind: 'ignored'; entries: string[]; more: number; digest: string }
+  | { kind: 'resume-marked' }
+  | { kind: 'never-started' };
+
+/** The identity of a folder: NTFS file index and creation time. */
+export interface FolderIdentity {
+  ino: bigint;
+  birthtimeMs: bigint;
+}
+
+export interface RemoveWorktreeOptions {
+  /** Deletes a folder (recursive for a stuck folder); replaced in tests. */
+  removeDir?: (path: string) => Promise<void>;
+  retryMs?: number;
+  /** Reads a folder's identity; replaced in tests. */
+  stat?: (path: string) => Promise<FolderIdentity>;
+}
+
+/** Written before `git worktree remove`: proves which folder Orchtopus was removing. */
+interface RemovalMarker {
+  adminId: string;
+  /** For the log only; an unregistered folder has no readable HEAD. */
+  head: string;
+  folder: { ino: string; birthtimeMs: string };
+}
+
+async function folderIdentity(path: string): Promise<FolderIdentity> {
+  const s = await stat(path, { bigint: true });
+  return { ino: s.ino, birthtimeMs: s.birthtimeMs };
+}
+
+async function commonDir(root: string): Promise<string> {
+  const dir = await gitOut(['rev-parse', '--git-common-dir'], root);
+  if (dir === null || dir === '') throw new Error('Git could not locate the .git folder.');
+  return resolve(root, dir);
+}
+
+/** Path of the marker for `task`: `<git-common-dir>/orchtopus-removing/<task>`. */
+export async function removalMarker(root: string, task: string): Promise<string> {
+  return join(await commonDir(root), 'orchtopus-removing', task);
+}
+
+/** The admin id a worktree's `.git` file names (`gitdir: <common>/worktrees/<id>`), else null. */
+async function adminIdOf(worktree: string): Promise<{ id: string; gitdir: string } | null> {
+  let text: string;
+  try {
+    text = await readFile(join(worktree, '.git'), 'utf8');
+  } catch {
+    return null;
+  }
+  const match = /^gitdir: (.+)$/m.exec(text);
+  if (match === null) return null;
+  const gitdir = resolve(worktree, (match[1] ?? '').trim());
+  return { id: basename(gitdir), gitdir };
+}
+
+/** Records the folder about to be removed, before git runs (decision logged before it runs). */
+export async function writeRemovalMarker(
+  root: string,
+  path: string,
+  options: Pick<RemoveWorktreeOptions, 'stat'> = {},
+): Promise<void> {
+  const admin = await adminIdOf(path);
+  if (admin === null) throw new Error(`${path} has no .git file.`);
+  const head = (await gitOut(['rev-parse', '--verify', '--quiet', 'HEAD'], path)) ?? '';
+  const id = await (options.stat ?? folderIdentity)(path);
+  const marker: RemovalMarker = {
+    adminId: admin.id,
+    head,
+    folder: { ino: id.ino.toString(), birthtimeMs: id.birthtimeMs.toString() },
+  };
+  const file = await removalMarker(root, basename(path));
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify(marker), 'utf8');
+}
+
+async function deleteMarker(root: string, path: string): Promise<void> {
+  await rm(await removalMarker(root, basename(path)), { force: true });
+}
+
+/** True when the folder's realpath is still inside `<root>/.claude/worktrees` (no junction). */
+async function realInsideWorktrees(root: string, path: string): Promise<boolean> {
+  try {
+    return isInside(await realpath(resolve(root, WORKTREES_DIR)), await realpath(path));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True when an unregistered, non-empty folder is the one Orchtopus was removing. Git deletes
+ * the folder before the admin dir and stops at the first busy entry, so a stuck remove
+ * leaves neither HEAD nor, usually, the `.git` file: on git for Windows, a busy working
+ * directory or a locked file made `git worktree remove` exit 255 after it had deleted the
+ * `.git` file (it sorts first) and the admin dir. The folder's identity is the proof instead.
+ * A drive without identities (FAT, exFAT, some network drives: ino or birthtime 0) never
+ * matches.
+ */
+async function markerMatches(
+  root: string,
+  path: string,
+  options: Pick<RemoveWorktreeOptions, 'stat'>,
+): Promise<boolean> {
+  let marker: RemovalMarker;
+  try {
+    marker = JSON.parse(
+      await readFile(await removalMarker(root, basename(path)), 'utf8'),
+    ) as RemovalMarker;
+  } catch {
+    return false;
+  }
+  if (typeof marker.adminId !== 'string' || typeof marker.folder !== 'object') return false;
+  if (marker.adminId === '' || marker.adminId !== basename(marker.adminId)) return false;
+  const adminDir = join(await commonDir(root), 'worktrees', marker.adminId);
+  if (existsSync(adminDir)) return false;
+  if (!(await realInsideWorktrees(root, path))) return false;
+  let id: FolderIdentity;
+  try {
+    id = await (options.stat ?? folderIdentity)(path);
+  } catch {
+    return false;
+  }
+  if (id.ino === 0n || id.birthtimeMs === 0n) return false;
+  if (marker.folder.ino !== id.ino.toString()) return false;
+  if (marker.folder.birthtimeMs !== id.birthtimeMs.toString()) return false;
+  if (existsSync(join(path, '.git'))) {
+    const admin = await adminIdOf(path);
+    if (admin === null || !samePath(admin.gitdir, adminDir)) return false;
+  }
+  return true;
+}
 
 /** True for an existing folder without any entry. */
 export async function isEmptyFolder(path: string): Promise<boolean> {
@@ -275,21 +431,18 @@ export async function isEmptyFolder(path: string): Promise<boolean> {
   }
 }
 
-export interface RemoveWorktreeOptions {
-  /** Deletes an empty folder; replaced in tests. */
-  removeDir?: (path: string) => Promise<void>;
-  retryMs?: number;
-}
-
 /**
- * Deletes the empty folder Windows can leave behind after `git worktree remove` (a process
- * still had it as its working directory), retrying briefly while it stays busy.
+ * Deletes a folder Windows left behind after git unregistered the worktree, retrying
+ * briefly while it stays busy. `recursive` only for a folder proven by the marker.
  */
-async function removeEmptyFolder(
+async function removeLeftFolder(
   path: string,
   options: RemoveWorktreeOptions,
+  recursive: boolean,
 ): Promise<'removed' | { refused: string }> {
-  const removeDir = options.removeDir ?? ((p: string) => rmdir(p));
+  const removeDir =
+    options.removeDir ??
+    ((p: string) => (recursive ? rm(p, { recursive: true, force: false }) : rmdir(p)));
   const retryMs = options.retryMs ?? 100;
   for (let attempt = 1; ; attempt += 1) {
     try {
@@ -298,44 +451,82 @@ async function removeEmptyFolder(
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === 'ENOENT') return 'removed';
-      const busy = code === 'EBUSY' || code === 'EPERM' || code === 'EACCES';
-      if (!busy || attempt >= EMPTY_DIR_TRIES) return { refused: WINDOWS_BUSY };
+      const busy =
+        code === 'EBUSY' || code === 'EPERM' || code === 'EACCES' || code === 'ENOTEMPTY';
+      if (!busy || attempt >= FOLDER_TRIES) return { refused: WINDOWS_BUSY };
       await new Promise((done) => setTimeout(done, retryMs));
     }
   }
 }
 
-/** Removes a clean worktree; never forces and never deletes the branch. Idempotent. */
+async function isRegistered(root: string, path: string): Promise<boolean> {
+  return (await listWorktrees(root)).some((w) => samePath(w.path, path));
+}
+
+/**
+ * The read-only check before a session stops: refuses what `removeWorktree` would refuse,
+ * and reports a stuck remove (`resume-marked`) that `removeWorktree` will finish.
+ */
+export async function checkRemovable(
+  root: string,
+  path: string,
+  // Read by the never-started and ignored-files checks.
+  _input: { copyList: readonly string[]; started: boolean },
+  options: Pick<RemoveWorktreeOptions, 'stat'> = {},
+): Promise<Removable> {
+  if (!isInside(resolve(root, WORKTREES_DIR), resolve(path))) {
+    return { kind: 'refused', message: OUTSIDE };
+  }
+  if (!(await isRegistered(root, path))) {
+    if (!existsSync(path) || (await isEmptyFolder(path))) return { kind: 'ok' };
+    if (await markerMatches(root, path, options)) return { kind: 'resume-marked' };
+    return { kind: 'refused', message: notAWorktree(path) };
+  }
+  if (!existsSync(path)) return { kind: 'ok' };
+  if (!(await worktreeIsClean(path))) return { kind: 'refused', message: DIRTY };
+  return { kind: 'ok' };
+}
+
+/**
+ * Removes a clean worktree; never forces and never deletes the branch. Idempotent across a
+ * crash at any point: before git runs, a marker records the folder; a folder git already
+ * unregistered is finished only when the marker proves it; the marker goes on `'removed'`.
+ */
 export async function removeWorktree(
   root: string,
   path: string,
   options: RemoveWorktreeOptions = {},
 ): Promise<'removed' | { refused: string }> {
   if (!isInside(resolve(root, WORKTREES_DIR), resolve(path))) {
-    return { refused: 'Orchtopus only removes worktrees under .claude/worktrees.' };
+    return { refused: OUTSIDE };
   }
-  const registered = (await listWorktrees(root)).some((w) => samePath(w.path, path));
-  if (!registered) {
-    if (!existsSync(path)) return 'removed';
+  const done = async (
+    result: 'removed' | { refused: string },
+  ): Promise<'removed' | { refused: string }> => {
+    if (result === 'removed') await deleteMarker(root, path);
+    return result;
+  };
+  if (!(await isRegistered(root, path))) {
+    if (!existsSync(path)) return done('removed');
     // A remove that git finished but Windows could not complete: only the empty folder is left.
-    if (await isEmptyFolder(path)) return removeEmptyFolder(path, options);
-    return { refused: 'This folder is not a worktree of the repository.' };
+    if (await isEmptyFolder(path)) return done(await removeLeftFolder(path, options, false));
+    if (await markerMatches(root, path, options)) {
+      return done(await removeLeftFolder(path, options, true));
+    }
+    return { refused: notAWorktree(path) };
   }
   if (!existsSync(path)) {
     // Partial remove (crash, or the folder was deleted by hand): drop only this entry's
     // metadata. Never `git worktree prune`, which would drop every stale worktree of the user.
     const res = await runGit(['worktree', 'remove', path], { cwd: root });
-    if (res.code === 0) return 'removed';
+    if (res.code === 0) return done('removed');
     return { refused: redactUrls(gitFailure('git worktree remove', res)) };
   }
-  if (!(await worktreeIsClean(path))) {
-    return {
-      refused:
-        'The worktree has uncommitted changes or untracked files. Commit or remove them first.',
-    };
-  }
+  if (!(await worktreeIsClean(path))) return { refused: DIRTY };
+  await writeRemovalMarker(root, path, options);
   const res = await runGit(['worktree', 'remove', path], { cwd: root });
-  if (res.code === 0) return 'removed';
+  if (res.code === 0) return done('removed');
+  // The marker stays: the next attempt finishes a folder git already unregistered.
   if (BUSY.test(res.stderr)) {
     return { refused: WINDOWS_BUSY };
   }

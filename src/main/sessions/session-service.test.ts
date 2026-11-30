@@ -1,6 +1,6 @@
 // The session service against the fake claude CLI, a temp repository with a remote and a temp
 // data folder. Polls are driven by hand (tracker.onPoll with the adapter's list).
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,7 +30,7 @@ import {
 import { claudeConfigPaths } from '../claude/claude-home';
 import { filterByCwd } from '../claude/agents';
 import { resolveDataPaths, sessionFiles, type DataPaths } from '../data-folder';
-import { createWorktree, removeWorktree } from '../git/worktrees';
+import { createWorktree, removeWorktree, writeRemovalMarker } from '../git/worktrees';
 import { createProjectService, type ProjectService } from '../projects/project-service';
 import { createActionRunner, type ActionRunner } from '../store/actions';
 import { openStore, readEvents, type Store } from '../store/event-log';
@@ -522,6 +522,41 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(published.some((m) => m.kind === 'session-removed' && m.sessionId === view.id)).toBe(
       true,
     );
+  });
+
+  it('a refused remove leaves the session running', async () => {
+    const s = service();
+    const view = await s.start(input());
+    writeFileSync(join(worktree(), 'draft.txt'), 'work in progress\n');
+    const error = await rejection(s.remove(view.id, true));
+    expect(error.status).toBe(409);
+    expect(ctx.sessionView(view.id)?.state).toBe('running');
+    expect(fake.argv().some((argv) => argv[0] === 'stop')).toBe(false);
+    expect(actions.pending()).toHaveLength(0);
+  });
+
+  it('a stuck folder is removed through the service', async () => {
+    let calls = 0;
+    const s = service({
+      git: {
+        removeWorktree: async (root, path) => {
+          calls += 1;
+          if (calls > 1) return removeWorktree(root, path);
+          // Git unregistered the worktree and deleted its .git file, but Windows kept files.
+          await writeRemovalMarker(root, path);
+          rmSync(join(root, '.git', 'worktrees', 'upload-fix'), { recursive: true, force: true });
+          rmSync(join(path, '.git'));
+          return { refused: 'git worktree remove failed: in use' };
+        },
+      },
+    });
+    const view = await s.start(input());
+    expect((await rejection(s.remove(view.id, true))).status).toBe(409);
+    expect(existsSync(join(worktree(), 'README.md'))).toBe(true);
+    expect(git(repo.root, ['worktree', 'list', '--porcelain'])).not.toContain('upload-fix');
+    await s.remove(view.id, true);
+    expect(existsSync(worktree())).toBe(false);
+    expect(getSession(store.db, view.id)).toBeUndefined();
   });
 
   it('a retried remove finishes when only the empty worktree folder was left', async () => {
