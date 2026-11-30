@@ -240,15 +240,17 @@ The activity window of 3 s from status line runs (EV-H9) breaks with `refreshInt
 
 ## Evidence entries to add
 
+Added to `docs/evidence/claude-code-setup.md` as EV-H9 (updated) and EV-H15 to EV-H18.
+
 Proposed for `docs/evidence/claude-code-setup.md` (the lead merges them):
 
 | Id | Decision | Source | Level | Checked |
 |---|---|---|---|---|
 | EV-H9 (update) | **State detection timings for M2, measured.** Poll `agents --json` back to back, one call at a time (a call takes 0.3 to 4.9 s, median 0.46 s, once 12 s); hooks are the primary path because polling cannot keep the 2 s requirement under load. No stale-after-`Stop` timer: the turn ends at `Stop`, and `status: idle` means not running (`working / idle` stays after Esc and after a `Stop`-hook continuation). Start grace until the first `UserPromptSubmit`, at most 10 s (observed 2.9 to 4.2 s). | spike `docs/spikes/2026-11-29-needs-you-signals.md` (Q3) | M-O | 2026-11-29 |
-| EV-H11 | **Cards come from the `PermissionRequest` http hook, not from `Notification`.** `PermissionRequest` arrives 0.12 s (median) after `PreToolUse`; `Notification` `permission_prompt` only after 6 s and without the tool. | spike (Q1, Q4); hooks page | M-O, D | 2026-11-29 |
-| EV-H12 | **`AskUserQuestion` is a question card with options and can be answered from it:** `PermissionRequest` with `tool_name: "AskUserQuestion"` carries `questions[]`; `decision.behavior: "allow"` with `updatedInput.answers` answers it. A question in text shows as `Stop` plus `agents` `blocked / idle`. | spike (Q2); hooks page | M-O, D | 2026-11-29 |
-| EV-H13 | **A card closes on the first of: our answer, the held request closed by Claude Code (terminal Esc or No), `agents --json` leaving `blocked / waiting` (terminal Yes: `working / busy` within 0.4 to 0.8 s), `PostToolUse` of the same `tool_use_id` (only when the tool finishes, so a confirmation).** A terminal "Yes" leaves the held request open until the hook timeout, so Orchtopus ends it when the card closes. | spike (Q4, Q5) | M-O | 2026-11-29 |
-| EV-H14 | **Stalled = `status: busy`, no hook event (`MessageDisplay` included) for 10 min, no running background task;** while a Bash call is open, the 10 min count from the end of its own timeout (default 120 s); `status` becoming `idle` without a `Stop` (Esc) ends the open call and the turn. No `refreshInterval` on the status line (it breaks the activity window). | spike (Q3, Q5); tools reference | M-O, D | 2026-11-29 |
+| EV-H15 | **Cards come from the `PermissionRequest` http hook, not from `Notification`.** `PermissionRequest` arrives 0.12 s (median) after `PreToolUse`; `Notification` `permission_prompt` only after 6 s and without the tool. | spike (Q1, Q4); hooks page | M-O, D | 2026-11-29 |
+| EV-H16 | **`AskUserQuestion` is a question card with options and can be answered from it:** `PermissionRequest` with `tool_name: "AskUserQuestion"` carries `questions[]`; `decision.behavior: "allow"` with `updatedInput.answers` answers it. A question in text shows as `Stop` plus `agents` `blocked / idle`. | spike (Q2); hooks page | M-O, D | 2026-11-29 |
+| EV-H17 | **A card closes on the first of: our answer, the held request closed by Claude Code (terminal Esc or No), `agents --json` leaving `blocked / waiting` (terminal Yes: `working / busy` within 0.4 to 0.8 s), `PostToolUse` of the same `tool_use_id` (only when the tool finishes, so a confirmation).** A terminal "Yes" leaves the held request open until the hook timeout, so Orchtopus ends it when the card closes. | spike (Q4, Q5) | M-O | 2026-11-29 |
+| EV-H18 | **Stalled = `status: busy`, no hook event (`MessageDisplay` included) for 10 min, no running background task;** while a Bash call is open, the 10 min count from the end of its own timeout (default 120 s); `status` becoming `idle` without a `Stop` (Esc) ends the open call and the turn. No `refreshInterval` on the status line (it breaks the activity window). | spike (Q3, Q5); tools reference | M-O, D | 2026-11-29 |
 
 ## Runs
 

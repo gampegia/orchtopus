@@ -214,6 +214,8 @@ Computed in the main process after the card is shown, read-only, with Node `fs` 
 
 ## 9. Evidence entries to add
 
+Added to `docs/evidence/claude-code-setup.md` as EV-H11 to EV-H14.
+
 Proposed for `docs/evidence/claude-code-setup.md` (the lead merges; this file is not edited here):
 
 | ID | Claim | Source | Level | Date |

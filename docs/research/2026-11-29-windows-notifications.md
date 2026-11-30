@@ -223,6 +223,8 @@ Not settings: a toast is removed when its case is resolved in the app; a toast o
 
 ## Evidence entries to add
 
+Added to `docs/evidence/claude-code-setup.md` as EV-N1 to EV-N7.
+
 Proposed for a notifications section in an evidence register (the lead decides where):
 
 | Id | Decision | Source | Level | Checked |
