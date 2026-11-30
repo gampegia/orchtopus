@@ -2,63 +2,113 @@
 # Orchtopus pre-push privacy gate (POSIX sh, run by Git for Windows).
 #
 # Scans exactly the commits being pushed:
-#   1. gitleaks looks for secrets (uses the repository's .gitleaksignore).
-#   2. An optional local list of private names is checked against the commit
-#      messages and patches. The list lives outside the repository:
-#      %APPDATA%\Orchtopus-dev\private-names.txt, one name per line.
+#   1. gitleaks looks for secrets. It uses the rules file next to this script
+#      (gitleaks.toml) and the repository's .gitleaksignore.
+#   2. An optional local list of private names is checked against ref names,
+#      commit messages, patches and annotated tag messages (never author lines).
+#      The list lives outside the repository:
+#      %APPDATA%\Orchtopus-dev\private-names.txt, one name per line, UTF-8.
 #
 # Install with `npm run hooks:install`. Bypass only with your own `git push --no-verify`.
 
-zero=0000000000000000000000000000000000000000
+remote=$1
+
+fail() {
+  echo "$1" >&2
+  exit 1
+}
 
 if ! command -v gitleaks >/dev/null 2>&1; then
-  echo "gitleaks is missing. Install it with \`winget install Gitleaks.Gitleaks\`, then push again." >&2
-  exit 1
+  fail "gitleaks is missing. Install it with \`winget install Gitleaks.Gitleaks\`, then push again."
 fi
 
-# Build the list of private names: CR removed, empty lines dropped.
+hook_dir=$(cd "$(dirname "$0")" && pwd) || fail "The folder of the gate could not be found. Run \`npm run hooks:install\`, then push again."
+config="$hook_dir/gitleaks.toml"
+[ -f "$config" ] || fail "The gitleaks rules file next to the gate is missing. Run \`npm run hooks:install\`, then push again."
+config_arg=$(cygpath -m "$config" 2>/dev/null) || config_arg=$config
+# Only the rules file next to the gate counts; no other config may replace it.
+unset GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML
+
+tmpdir=$(mktemp -d) || fail "A temporary folder could not be created. Check the TEMP folder, then push again."
+trap 'rm -rf "$tmpdir"' EXIT
+
+# Private names: BOM and CR removed, lines trimmed, empty lines dropped.
 names_file=
 if [ -n "${APPDATA:-}" ]; then
-  appdata_unix=$(cygpath -u "$APPDATA" 2>/dev/null) || appdata_unix=
-  list="$appdata_unix/Orchtopus-dev/private-names.txt"
-  if [ -n "$appdata_unix" ] && [ -f "$list" ]; then
-    names_file=$(mktemp) || exit 1
-    log_file=$(mktemp) || exit 1
-    trap 'rm -f "$names_file" "$log_file"' EXIT
-    tr -d '\r' <"$list" | grep -v '^$' >"$names_file"
-    [ -s "$names_file" ] || names_file=
+  if appdata_unix=$(cygpath -u "$APPDATA" 2>/dev/null) && [ -n "$appdata_unix" ]; then
+    list="$appdata_unix/Orchtopus-dev/private-names.txt"
+    if [ -e "$list" ]; then
+      raw="$tmpdir/names.raw"
+      cat "$list" >"$raw" 2>/dev/null || fail "The private names list could not be read. Check %APPDATA%\\Orchtopus-dev\\private-names.txt, then push again."
+      if [ "$(tr -d '\000' <"$raw" | wc -c)" -ne "$(wc -c <"$raw")" ]; then
+        fail "The private names list is not UTF-8 text. Save %APPDATA%\\Orchtopus-dev\\private-names.txt as UTF-8, then push again."
+      fi
+      names_file="$tmpdir/names.txt"
+      # `grep -v` exits 1 for an empty list; an empty list matches nothing.
+      sed '1s/^\xEF\xBB\xBF//' "$raw" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' >"$names_file"
+    fi
+  else
+    echo "Warning: the path conversion failed, so the private names check is skipped." >&2
   fi
 fi
+
+# Fails the push when a name from the list is in file $1; $2 says where it was found.
+check_names() {
+  LC_ALL=C.UTF-8 grep -q -i -F -f "$names_file" "$1" </dev/null
+  case $? in
+    0) fail "A name from your private names list appears in $2. Remove it, then push again." ;;
+    1) ;;
+    *) fail "The private names check could not run for $2. Fix the cause, then push again." ;;
+  esac
+}
 
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ -n "$local_sha" ] || continue
-  # A delete push has nothing to scan.
-  [ "$local_sha" = "$zero" ] && continue
+  # A delete push (all-zero sha, any hash length) has nothing to scan.
+  case $local_sha in *[!0]*) ;; *) continue ;; esac
 
-  if [ "$remote_sha" = "$zero" ] || ! git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
-    # New branch, or the remote tip is not known here: everything not on any remote yet.
-    set -- "$local_sha" --not --remotes
+  base=
+  case $remote_sha in
+    *[!0]*) git cat-file -e "$remote_sha^{commit}" 2>/dev/null </dev/null && base=$remote_sha ;;
+  esac
+  if [ -n "$base" ]; then
+    set -- "$base..$local_sha"
   else
-    set -- "$remote_sha..$local_sha"
+    # New branch, or the remote tip is not known here: everything the destination does not have.
+    # Only that remote's tracking refs are excluded, so a commit that sits on another remote is
+    # still scanned. A URL (or any odd name) excludes nothing and scans the full history.
+    case $remote in
+      '' | *[!A-Za-z0-9._-]*) set -- "$local_sha" ;;
+      *) set -- "$local_sha" --not --remotes="$remote" ;;
+    esac
   fi
 
-  gitleaks git --no-banner --redact --log-opts="$*"
+  git rev-list "$@" >/dev/null 2>&1 </dev/null || fail "git cannot list the commits to push for $local_ref. Fix the repository state, then push again."
+
+  gl_out="$tmpdir/gitleaks.out"
+  gitleaks git --no-banner --redact --config "$config_arg" --log-opts="--diff-merges=first-parent $*" >"$gl_out" 2>&1 </dev/null
   rc=$?
+  cat "$gl_out" >&2
   if [ "$rc" -ne 0 ]; then
-    echo "gitleaks stopped the push of $local_ref (exit $rc). Remove the secret from the commits, or add its fingerprint to .gitleaksignore if it is a false positive, then push again." >&2
-    exit 1
+    fail "gitleaks stopped the push of $local_ref (exit $rc). Read its output above, remove the secret from the commits (or add its fingerprint to .gitleaksignore if it is a false positive), then push again."
+  fi
+  if grep -q ERR "$gl_out"; then
+    fail "gitleaks reported an error while it scanned $local_ref, so the scan cannot be trusted. Fix the cause named above, then push again."
   fi
 
   if [ -n "$names_file" ]; then
+    scan="$tmpdir/scan.txt"
+    printf '%s\n' "$remote_ref" >"$scan"
+    check_names "$scan" "a branch or tag name you push"
+
     # Written to a file first, so a failing `git log` stops the push instead of passing it.
-    if ! git log --format=%B -p "$@" >"$log_file"; then
-      echo "git log failed for $local_ref, so the private names check could not run. Fix the repository state, then push again." >&2
-      exit 1
+    git -c core.quotePath=false log --format=%B -p --diff-merges=first-parent "$@" >"$scan" 2>/dev/null </dev/null ||
+      fail "git log failed for $local_ref, so the private names check could not run. Fix the repository state, then push again."
+    if [ "$(git cat-file -t "$local_sha" 2>/dev/null </dev/null)" = tag ]; then
+      # The message of an annotated tag: everything after the header block.
+      git cat-file -p "$local_sha" </dev/null | sed '1,/^$/d' >>"$scan"
     fi
-    if grep -q -i -F -f "$names_file" "$log_file"; then
-      echo "A name from your private names list appears in the commits to push for $local_ref. Find it with \`git log -p $*\`, remove it from the commits, then push again." >&2
-      exit 1
-    fi
+    check_names "$scan" "the commits you push"
   fi
 done
 

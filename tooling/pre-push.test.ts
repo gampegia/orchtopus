@@ -1,6 +1,17 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -29,6 +40,24 @@ const gitPath = [
 
 const ZERO = '0'.repeat(40);
 
+// Literal user-facing messages (UI text style: one next step per sentence).
+const MSG_MISSING =
+  'gitleaks is missing. Install it with `winget install Gitleaks.Gitleaks`, then push again.';
+const MSG_NAMES_COMMITS =
+  'A name from your private names list appears in the commits you push. Remove it, then push again.';
+const MSG_NAMES_REF =
+  'A name from your private names list appears in a branch or tag name you push. Remove it, then push again.';
+const MSG_NOT_UTF8 =
+  'The private names list is not UTF-8 text. Save %APPDATA%\\Orchtopus-dev\\private-names.txt as UTF-8, then push again.';
+const MSG_UNREADABLE =
+  'The private names list could not be read. Check %APPDATA%\\Orchtopus-dev\\private-names.txt, then push again.';
+const msgLeak = (ref: string, rc: number): string =>
+  `gitleaks stopped the push of ${ref} (exit ${String(rc)}). Read its output above, remove the secret from the commits (or add its fingerprint to .gitleaksignore if it is a false positive), then push again.`;
+const msgGitleaksError = (ref: string): string =>
+  `gitleaks reported an error while it scanned ${ref}, so the scan cannot be trusted. Fix the cause named above, then push again.`;
+const msgRevList = (ref: string): string =>
+  `git cannot list the commits to push for ${ref}. Fix the repository state, then push again.`;
+
 function findRealGitleaks(): string | undefined {
   const probe = spawnSync('gitleaks', ['version'], { encoding: 'utf8' });
   if (probe.status !== 0) return undefined;
@@ -40,8 +69,10 @@ const realGitleaksDir = findRealGitleaks();
 
 let tmp: string;
 let counter = 0;
+const next = (): string => String(counter++);
 beforeAll(() => {
-  tmp = mkdtempSync(join(tmpdir(), 'orch-prepush-'));
+  // realpath: on windows-latest tmpdir() is an 8.3 short path (RUNNER~1), but git reports long ones.
+  tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'orch-prepush-')));
 });
 afterAll(() => {
   rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
@@ -51,15 +82,20 @@ type EnvOpts = {
   /** Which gitleaks is first on PATH: the fake, the real one, or none. */
   gitleaks: 'fake' | 'real' | 'none';
   exit?: number;
+  output?: string;
   log?: string;
   appdata: string;
   ci?: boolean;
+  /** Sets GITLEAKS_CONFIG and GITLEAKS_CONFIG_TOML to this value. */
+  gitleaksConfig?: string;
+  /** Sets GIT_CEILING_DIRECTORIES. */
+  ceiling?: string;
 };
 
 function sandboxEnv(o: EnvOpts): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env)) {
-    if (/^(path|appdata|ci)$/i.test(k) || k.startsWith('GIT_') || k.startsWith('FAKE_')) continue;
+    if (/^(path|appdata|ci)$/i.test(k) || /^(git_|fake_|gitleaks_)/i.test(k)) continue;
     env[k] = v;
   }
   const extra: string[] = [];
@@ -70,8 +106,14 @@ function sandboxEnv(o: EnvOpts): NodeJS.ProcessEnv {
   env.GIT_CONFIG_GLOBAL = join(tmp, 'empty-gitconfig');
   env.GIT_CONFIG_NOSYSTEM = '1';
   if (o.exit !== undefined) env.FAKE_GITLEAKS_EXIT = String(o.exit);
+  if (o.output) env.FAKE_GITLEAKS_OUTPUT = o.output;
   if (o.log) env.FAKE_GITLEAKS_LOG = o.log;
   if (o.ci) env.CI = 'true';
+  if (o.ceiling) env.GIT_CEILING_DIRECTORIES = o.ceiling;
+  if (o.gitleaksConfig) {
+    env.GITLEAKS_CONFIG = o.gitleaksConfig;
+    env.GITLEAKS_CONFIG_TOML = o.gitleaksConfig;
+  }
   return env;
 }
 
@@ -85,6 +127,7 @@ function git(cwd: string, args: string[], env: NodeJS.ProcessEnv): string {
 }
 
 type Fixture = {
+  dir: string;
   work: string;
   remote: string;
   base: string;
@@ -92,12 +135,15 @@ type Fixture = {
   env: NodeJS.ProcessEnv;
 };
 
-/** A work repo with a bare remote and one pushed commit (`base`). No hooks installed. */
+/**
+ * A work repo with a bare remote and one pushed commit (`base`). No hooks installed.
+ * The path has a space and a non-ASCII letter, like real profile paths.
+ */
 function makeRepo(name: string): Fixture {
-  const dir = join(tmp, `${name}-${String(counter++)}`);
+  const dir = join(tmp, 'acme app Ä', `${name}-${next()}`);
   const work = join(dir, 'work');
   const remote = join(dir, 'remote.git');
-  const appdata = join(dir, 'appdata');
+  const appdata = join(dir, 'app data');
   mkdirSync(appdata, { recursive: true });
   const env = sandboxEnv({ gitleaks: 'none', appdata });
   git(tmp, ['init', '--bare', '-b', 'main', remote], env);
@@ -106,6 +152,7 @@ function makeRepo(name: string): Fixture {
     ['user.name', 'Demo Author'],
     ['user.email', 'demo@example.com'],
     ['commit.gpgsign', 'false'],
+    ['tag.gpgsign', 'false'],
   ] as const) {
     git(work, ['config', k, v], env);
   }
@@ -114,7 +161,14 @@ function makeRepo(name: string): Fixture {
   git(work, ['add', '.'], env);
   git(work, ['commit', '-m', 'chore: init'], env);
   git(work, ['push', 'origin', 'main'], env);
-  return { work, remote, base: git(work, ['rev-parse', 'HEAD'], env), appdata, env };
+  return { dir, work, remote, base: git(work, ['rev-parse', 'HEAD'], env), appdata, env };
+}
+
+/** Adds a second bare remote called `mirror`. */
+function addMirror(f: Fixture): void {
+  const mirror = join(f.dir, 'mirror.git');
+  git(tmp, ['init', '--bare', '-b', 'main', mirror], f.env);
+  git(f.work, ['remote', 'add', 'mirror', mirror], f.env);
 }
 
 function commit(
@@ -130,8 +184,33 @@ function commit(
   return git(f.work, ['rev-parse', 'HEAD'], env);
 }
 
-function runHook(f: Fixture, lines: string[], o: Omit<EnvOpts, 'appdata'>) {
-  return spawnSync(sh, [hookSource, 'origin', f.remote], {
+/**
+ * Leaves the current branch at a merge commit. `file` exists only in the merge result:
+ * neither parent has it.
+ */
+function mergeWith(f: Fixture, file: string, content: string): string {
+  const branch = git(f.work, ['rev-parse', '--abbrev-ref', 'HEAD'], f.env);
+  git(f.work, ['checkout', '-b', `side-${next()}`], f.env);
+  commit(f, 'side.txt', 'side\n');
+  git(f.work, ['checkout', branch], f.env);
+  commit(f, 'main.txt', 'main\n');
+  const sideName = git(f.work, ['branch', '--list', 'side-*', '--format=%(refname:short)'], f.env)
+    .split(/\r?\n/)
+    .pop() as string;
+  git(f.work, ['merge', '--no-ff', '--no-commit', sideName], f.env);
+  writeFileSync(join(f.work, file), content);
+  git(f.work, ['add', '.'], f.env);
+  git(f.work, ['commit', '-m', 'chore: merge side'], f.env);
+  return git(f.work, ['rev-parse', 'HEAD'], f.env);
+}
+
+function runHook(
+  f: Fixture,
+  lines: string[],
+  o: Omit<EnvOpts, 'appdata'>,
+  remoteArg: string = 'origin',
+) {
+  return spawnSync(sh, [hookSource, remoteArg, f.remote], {
     cwd: f.work,
     input: lines.join('\n') + '\n',
     encoding: 'utf8',
@@ -139,23 +218,28 @@ function runHook(f: Fixture, lines: string[], o: Omit<EnvOpts, 'appdata'>) {
   });
 }
 
-function calls(log: string): string[][] {
+type Call = { args: string[]; env: string[] };
+
+function calls(log: string): Call[] {
   if (!existsSync(log)) return [];
-  const out: string[][] = [];
-  let cur: string[] | undefined;
+  const out: Call[] = [];
+  let cur: Call | undefined;
   for (const line of readFileSync(log, 'utf8').split(/\r?\n/)) {
-    if (line === 'CALL') cur = [];
+    if (line === 'CALL') cur = { args: [], env: [] };
     else if (line === 'END' && cur) {
       out.push(cur);
       cur = undefined;
-    } else if (cur) cur.push(line);
+    } else if (cur) (line.startsWith('ENV ') ? cur.env : cur.args).push(line);
   }
   return out;
 }
 
 function logPath(): string {
-  return join(tmp, `gitleaks-${String(counter++)}.log`);
+  return join(tmp, `gitleaks-${next()}.log`);
 }
+
+const updateLine = (f: Fixture, head: string): string =>
+  `refs/heads/main ${head} refs/heads/main ${f.base}`;
 
 describe('pre-push gate', () => {
   it('has LF line endings and a shebang', () => {
@@ -167,29 +251,47 @@ describe('pre-push gate', () => {
   it('blocks when gitleaks is missing', () => {
     const f = makeRepo('missing');
     const head = commit(f, 'a.txt', 'one\n');
-    const r = runHook(f, [`refs/heads/main ${head} refs/heads/main ${f.base}`], {
-      gitleaks: 'none',
-    });
+    const r = runHook(f, [updateLine(f, head)], { gitleaks: 'none' });
     expect(r.status).not.toBe(0);
-    expect(r.stderr).toContain('winget install Gitleaks.Gitleaks');
+    expect(r.stderr).toContain(MSG_MISSING);
   });
 
   it('scans remote..local for an update', () => {
     const f = makeRepo('update');
     const head = commit(f, 'a.txt', 'one\n');
     const log = logPath();
-    const r = runHook(f, [`refs/heads/main ${head} refs/heads/main ${f.base}`], {
-      gitleaks: 'fake',
-      log,
-    });
+    const r = runHook(f, [updateLine(f, head)], { gitleaks: 'fake', log });
     expect(r.status).toBe(0);
     const c = calls(log);
     expect(c).toHaveLength(1);
-    expect(c[0]?.[0]).toBe('git');
-    expect(c[0]).toContain(`--log-opts=${f.base}..${head}`);
+    expect(c[0]?.args).toEqual([
+      'git',
+      '--no-banner',
+      '--redact',
+      '--config',
+      expect.stringMatching(/gitleaks\.toml$/),
+      `--log-opts=--diff-merges=first-parent ${f.base}..${head}`,
+    ]);
   });
 
-  it('scans local --not --remotes for a new branch', () => {
+  it('passes the rules file next to the gate and drops GITLEAKS_CONFIG variables', () => {
+    const f = makeRepo('pinned');
+    const head = commit(f, 'a.txt', 'one\n');
+    const log = logPath();
+    const r = runHook(f, [updateLine(f, head)], {
+      gitleaks: 'fake',
+      log,
+      gitleaksConfig: join(f.work, 'elsewhere.toml'),
+    });
+    expect(r.status).toBe(0);
+    const call = calls(log)[0] as Call;
+    const config = call.args[call.args.indexOf('--config') + 1] as string;
+    expect(existsSync(config)).toBe(true);
+    expect(readFileSync(config, 'utf8')).toMatch(/useDefault\s*=\s*true/);
+    expect(call.env).toEqual(['ENV GITLEAKS_CONFIG=unset', 'ENV GITLEAKS_CONFIG_TOML=unset']);
+  });
+
+  it('scans local --not --remotes=<remote> for a new branch', () => {
     const f = makeRepo('newbranch');
     git(f.work, ['checkout', '-b', 'upload-fix'], f.env);
     const head = commit(f, 'a.txt', 'one\n');
@@ -199,7 +301,9 @@ describe('pre-push gate', () => {
       log,
     });
     expect(r.status).toBe(0);
-    expect(calls(log)[0]).toContain(`--log-opts=${head} --not --remotes`);
+    expect(calls(log)[0]?.args).toContain(
+      `--log-opts=--diff-merges=first-parent ${head} --not --remotes=origin`,
+    );
   });
 
   it('falls back for an unknown remote sha', () => {
@@ -212,7 +316,24 @@ describe('pre-push gate', () => {
       log,
     });
     expect(r.status).toBe(0);
-    expect(calls(log)[0]).toContain(`--log-opts=${head} --not --remotes`);
+    expect(calls(log)[0]?.args).toContain(
+      `--log-opts=--diff-merges=first-parent ${head} --not --remotes=origin`,
+    );
+  });
+
+  it('scans the full history when the remote is given as a URL', () => {
+    const f = makeRepo('url');
+    git(f.work, ['checkout', '-b', 'upload-fix'], f.env);
+    const head = commit(f, 'a.txt', 'one\n');
+    const log = logPath();
+    const r = runHook(
+      f,
+      [`refs/heads/upload-fix ${head} refs/heads/upload-fix ${ZERO}`],
+      { gitleaks: 'fake', log },
+      f.remote,
+    );
+    expect(r.status).toBe(0);
+    expect(calls(log)[0]?.args).toContain(`--log-opts=--diff-merges=first-parent ${head}`);
   });
 
   it('skips a delete push', () => {
@@ -244,57 +365,126 @@ describe('pre-push gate', () => {
     expect(calls(log)).toHaveLength(2);
   });
 
-  it('blocks when gitleaks reports a leak', () => {
-    const f = makeRepo('leak');
-    const head = commit(f, 'a.txt', 'one\n');
-    const r = runHook(f, [`refs/heads/main ${head} refs/heads/main ${f.base}`], {
-      gitleaks: 'fake',
-      exit: 1,
-      log: logPath(),
+  describe('gitleaks result', () => {
+    const run = (name: string, o: Omit<EnvOpts, 'appdata' | 'gitleaks'>) => {
+      const f = makeRepo(name);
+      const head = commit(f, 'a.txt', 'one\n');
+      return runHook(f, [updateLine(f, head)], { gitleaks: 'fake', log: logPath(), ...o });
+    };
+
+    it('blocks when gitleaks reports a leak', () => {
+      const r = run('leak', { exit: 1 });
+      expect(r.status).not.toBe(0);
+      expect(r.stderr).toContain(msgLeak('refs/heads/main', 1));
     });
-    expect(r.status).not.toBe(0);
-    expect(r.stderr).toMatch(/gitleaks/i);
-    expect(r.stderr).toContain('push again');
+
+    it('blocks on any other non-zero exit', () => {
+      const r = run('exit2', { exit: 2 });
+      expect(r.status).not.toBe(0);
+      expect(r.stderr).toContain(msgLeak('refs/heads/main', 2));
+    });
+
+    it('blocks when gitleaks exits 0 but reports an error', () => {
+      const r = run('err', { exit: 0, output: '11:00PM ERR [git] fatal: bad revision' });
+      expect(r.status).not.toBe(0);
+      expect(r.stderr).toContain(msgGitleaksError('refs/heads/main'));
+    });
+
+    it('blocks before gitleaks runs when git cannot list the range', () => {
+      const f = makeRepo('revlist');
+      const log = logPath();
+      const missing = 'cd'.repeat(20);
+      const r = runHook(f, [`refs/heads/main ${missing} refs/heads/main ${f.base}`], {
+        gitleaks: 'fake',
+        log,
+      });
+      expect(r.status).not.toBe(0);
+      expect(r.stderr).toContain(msgRevList('refs/heads/main'));
+      expect(calls(log)).toHaveLength(0);
+    });
+  });
+
+  describe('scan range', () => {
+    it('scans a commit that was pushed to another remote first', () => {
+      const f = makeRepo('mirror');
+      addMirror(f);
+      mkdirSync(join(f.appdata, 'Orchtopus-dev'), { recursive: true });
+      writeFileSync(join(f.appdata, 'Orchtopus-dev', 'private-names.txt'), 'zz-demo-private\n');
+      git(f.work, ['checkout', '-b', 'upload-fix'], f.env);
+      const head = commit(f, 'a.txt', 'a note about zz-demo-private\n');
+      git(f.work, ['push', 'mirror', 'upload-fix'], f.env);
+      const r = runHook(f, [`refs/heads/upload-fix ${head} refs/heads/upload-fix ${ZERO}`], {
+        gitleaks: 'fake',
+        log: logPath(),
+      });
+      expect(r.status).not.toBe(0);
+      expect(r.stderr).toContain(MSG_NAMES_COMMITS);
+    });
+
+    it('scans the changes made inside a merge commit', () => {
+      const f = makeRepo('merge');
+      mkdirSync(join(f.appdata, 'Orchtopus-dev'), { recursive: true });
+      writeFileSync(join(f.appdata, 'Orchtopus-dev', 'private-names.txt'), 'zz-demo-private\n');
+      const log = logPath();
+      const head = mergeWith(f, 'evil.txt', 'a note about zz-demo-private\n');
+      const r = runHook(f, [updateLine(f, head)], { gitleaks: 'fake', log });
+      expect(r.status).not.toBe(0);
+      expect(r.stderr).toContain(MSG_NAMES_COMMITS);
+    });
+
+    it('lets a clean merge commit pass', () => {
+      const f = makeRepo('merge-clean');
+      mkdirSync(join(f.appdata, 'Orchtopus-dev'), { recursive: true });
+      writeFileSync(join(f.appdata, 'Orchtopus-dev', 'private-names.txt'), 'zz-demo-private\n');
+      const head = mergeWith(f, 'ok.txt', 'acme-app\n');
+      const r = runHook(f, [updateLine(f, head)], { gitleaks: 'fake', log: logPath() });
+      expect(r.status).toBe(0);
+    });
   });
 
   describe('private names file', () => {
-    function withNames(f: Fixture, content: string): void {
+    function withNames(f: Fixture, content: string | Buffer): void {
       mkdirSync(join(f.appdata, 'Orchtopus-dev'), { recursive: true });
       writeFileSync(join(f.appdata, 'Orchtopus-dev', 'private-names.txt'), content);
     }
-    const line = (f: Fixture, head: string): string =>
-      `refs/heads/main ${head} refs/heads/main ${f.base}`;
+    const names = (f: Fixture, head: string, o: Partial<EnvOpts> = {}) =>
+      runHook(f, [updateLine(f, head)], { gitleaks: 'fake', log: logPath(), ...o });
+    const expectBlocked = (r: ReturnType<typeof names>, message: string) => {
+      expect(r.status).not.toBe(0);
+      expect(r.stderr).toContain(message);
+      // The list entries are never printed.
+      expect(r.stderr + r.stdout).not.toMatch(/zz-dem/i);
+    };
 
     it('checks the private names file with CRLF and empty lines', () => {
       const f = makeRepo('names');
       withNames(f, 'zz-demo-private\r\n\r\n');
       const bad = commit(f, 'a.txt', 'a note about ZZ-Demo-Private here\n');
-      const blocked = runHook(f, [line(f, bad)], { gitleaks: 'fake', log: logPath() });
-      expect(blocked.status).not.toBe(0);
-      expect(blocked.stderr).toMatch(/private names/i);
+      expectBlocked(names(f, bad), MSG_NAMES_COMMITS);
 
       const g = makeRepo('names-clean');
       withNames(g, 'zz-demo-private\r\n\r\n');
       const good = commit(g, 'a.txt', 'a note about acme-app\n');
-      const passed = runHook(g, [line(g, good)], { gitleaks: 'fake', log: logPath() });
-      expect(passed.status).toBe(0);
+      expect(names(g, good).status).toBe(0);
     });
 
     it('checks commit messages too', () => {
       const f = makeRepo('names-msg');
       withNames(f, 'zz-demo-private\n');
       const bad = commit(f, 'a.txt', 'clean\n', 'docs: mention zz-demo-private');
-      const r = runHook(f, [line(f, bad)], { gitleaks: 'fake', log: logPath() });
-      expect(r.status).not.toBe(0);
-      expect(r.stderr).toMatch(/private names/i);
+      expectBlocked(names(f, bad), MSG_NAMES_COMMITS);
+
+      const g = makeRepo('names-msg-clean');
+      withNames(g, 'zz-demo-private\n');
+      const good = commit(g, 'a.txt', 'clean\n', 'docs: mention acme-app');
+      expect(names(g, good).status).toBe(0);
     });
 
     it('does not block on an empty names file', () => {
       const f = makeRepo('names-empty');
       withNames(f, '\r\n\r\n');
       const head = commit(f, 'a.txt', 'one\n');
-      const r = runHook(f, [line(f, head)], { gitleaks: 'fake', log: logPath() });
-      expect(r.status).toBe(0);
+      expect(names(f, head).status).toBe(0);
     });
 
     it('author lines are not scanned', () => {
@@ -306,8 +496,92 @@ describe('pre-push gate', () => {
         GIT_COMMITTER_NAME: 'zz-demo-private',
       };
       const head = commit(f, 'a.txt', 'one\n', 'feat: change', env);
-      const r = runHook(f, [line(f, head)], { gitleaks: 'fake', log: logPath() });
-      expect(r.status).toBe(0);
+      expect(names(f, head).status).toBe(0);
+    });
+
+    it('reads a UTF-8 file with a byte order mark', () => {
+      const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+      const f = makeRepo('names-bom');
+      withNames(f, Buffer.concat([bom, Buffer.from('zz-demo-private\r\nother-name\r\n')]));
+      const bad = commit(f, 'a.txt', 'a note about zz-demo-private\n');
+      expectBlocked(names(f, bad), MSG_NAMES_COMMITS);
+
+      const g = makeRepo('names-bom-clean');
+      withNames(g, Buffer.concat([bom, Buffer.from('zz-demo-private\r\n')]));
+      const good = commit(g, 'a.txt', 'a note about acme-app\n');
+      expect(names(g, good).status).toBe(0);
+    });
+
+    it('stops the push when the file is UTF-16', () => {
+      const f = makeRepo('names-utf16');
+      withNames(f, Buffer.from('﻿zz-demo-private\r\n', 'utf16le'));
+      const head = commit(f, 'a.txt', 'one\n');
+      const log = logPath();
+      expectBlocked(names(f, head, { log }), MSG_NOT_UTF8);
+    });
+
+    it('stops the push when the file cannot be read', () => {
+      const f = makeRepo('names-unreadable');
+      // A folder in place of the file: it exists but cannot be read as a file.
+      mkdirSync(join(f.appdata, 'Orchtopus-dev', 'private-names.txt'), { recursive: true });
+      const head = commit(f, 'a.txt', 'one\n');
+      expectBlocked(names(f, head), MSG_UNREADABLE);
+    });
+
+    it('matches letters with umlauts regardless of case', () => {
+      const f = makeRepo('names-umlaut');
+      withNames(f, 'ZZ-DEMÖ-PRIVAT\n');
+      const bad = commit(f, 'a.txt', 'a note about zz-demö-privat\n');
+      const r = names(f, bad);
+      expect(r.status).not.toBe(0);
+      expect(r.stderr).toContain(MSG_NAMES_COMMITS);
+    });
+
+    it('matches a name in a non-ASCII file path', () => {
+      const f = makeRepo('names-path');
+      withNames(f, 'zz-demö\n');
+      const bad = commit(f, 'zz-demö.txt', 'clean\n');
+      const r = names(f, bad);
+      expect(r.status).not.toBe(0);
+      expect(r.stderr).toContain(MSG_NAMES_COMMITS);
+    });
+
+    it('checks the name of the pushed branch', () => {
+      const f = makeRepo('names-ref');
+      withNames(f, 'zz-demo-private\n');
+      const head = commit(f, 'a.txt', 'clean\n');
+      const r = runHook(f, [`refs/heads/main ${head} refs/heads/zz-demo-private-fix ${ZERO}`], {
+        gitleaks: 'fake',
+        log: logPath(),
+      });
+      expectBlocked(r, MSG_NAMES_REF);
+
+      const ok = runHook(f, [`refs/heads/main ${head} refs/heads/report-export ${ZERO}`], {
+        gitleaks: 'fake',
+        log: logPath(),
+      });
+      expect(ok.status).toBe(0);
+    });
+
+    it('checks the message of an annotated tag but not its tagger', () => {
+      const f = makeRepo('names-tag');
+      withNames(f, 'zz-demo-private\n');
+      git(f.work, ['tag', '-a', 'v1', '-m', 'release for zz-demo-private'], f.env);
+      const bad = git(f.work, ['rev-parse', 'v1'], f.env);
+      const r = runHook(f, [`refs/tags/v1 ${bad} refs/tags/v1 ${ZERO}`], {
+        gitleaks: 'fake',
+        log: logPath(),
+      });
+      expectBlocked(r, MSG_NAMES_COMMITS);
+
+      const env = { ...f.env, GIT_COMMITTER_NAME: 'zz-demo-private' };
+      git(f.work, ['tag', '-a', 'v2', '-m', 'release for acme-app'], env);
+      const good = git(f.work, ['rev-parse', 'v2'], f.env);
+      const ok = runHook(f, [`refs/tags/v2 ${good} refs/tags/v2 ${ZERO}`], {
+        gitleaks: 'fake',
+        log: logPath(),
+      });
+      expect(ok.status).toBe(0);
     });
   });
 
@@ -330,11 +604,14 @@ describe('pre-push gate', () => {
       expect(r.status, r.stderr).toBe(0);
 
       const commonDir = resolve(f.work, '.git');
-      const installed = join(commonDir, 'orchtopus-hooks', 'pre-push');
-      expect(existsSync(installed)).toBe(true);
+      const hooksDir = join(commonDir, 'orchtopus-hooks');
+      const installed = join(hooksDir, 'pre-push');
       expect(readFileSync(installed, 'utf8')).toBe(readFileSync(hookSource, 'utf8'));
+      expect(readFileSync(join(hooksDir, 'gitleaks.toml'), 'utf8')).toBe(
+        readFileSync(join(repoRoot, 'scripts', 'git-hooks', 'gitleaks.toml'), 'utf8'),
+      );
       const hooksPath = git(f.work, ['config', '--local', 'core.hooksPath'], f.env);
-      expect(resolve(hooksPath)).toBe(resolve(commonDir, 'orchtopus-hooks'));
+      expect(resolve(hooksPath)).toBe(resolve(hooksDir));
 
       // The worktree branch does not contain scripts/git-hooks/pre-push at all.
       expect(existsSync(join(wt, 'scripts'))).toBe(false);
@@ -355,84 +632,165 @@ describe('pre-push gate', () => {
 
       const noGitleaks = push({ gitleaks: 'none' });
       expect(noGitleaks.status).not.toBe(0);
-      expect(noGitleaks.stderr).toContain('winget install Gitleaks.Gitleaks');
+      expect(noGitleaks.stderr).toContain(MSG_MISSING);
 
       const ok = push({ gitleaks: 'fake', exit: 0, log: logPath() });
       expect(ok.status, ok.stderr).toBe(0);
       expect(git(f.work, ['ls-remote', '--heads', 'origin', 'feature'], f.env)).not.toBe('');
     });
 
-    it('is idempotent and refreshes the installed copy', () => {
+    it('is idempotent and refreshes a changed installed copy', () => {
       const f = makeRepo('install-twice');
       expect(install(f.work).status).toBe(0);
-      const installed = join(f.work, '.git', 'orchtopus-hooks', 'pre-push');
+      const hooksDir = join(f.work, '.git', 'orchtopus-hooks');
+      const installed = join(hooksDir, 'pre-push');
       writeFileSync(installed, '#!/bin/sh\nexit 0\n');
       expect(install(f.work).status).toBe(0);
       expect(readFileSync(installed, 'utf8')).toBe(readFileSync(hookSource, 'utf8'));
+      // No temp files are left behind by the atomic write.
+      expect(readdirSync(hooksDir).sort()).toEqual(['gitleaks.toml', 'pre-push']);
     });
 
-    it('skips in CI when asked to', () => {
+    it('writes nothing when the installed copy and the config are already right', () => {
+      const f = makeRepo('install-same');
+      expect(install(f.work).status).toBe(0);
+      const hooksDir = join(f.work, '.git', 'orchtopus-hooks');
+      const old = new Date('2020-01-01T00:00:00Z');
+      for (const name of ['pre-push', 'gitleaks.toml']) utimesSync(join(hooksDir, name), old, old);
+      const config = join(f.work, '.git', 'config');
+      utimesSync(config, old, old);
+
+      const r = install(f.work);
+      expect(r.status, r.stderr).toBe(0);
+      for (const p of [join(hooksDir, 'pre-push'), join(hooksDir, 'gitleaks.toml'), config]) {
+        expect(statSync(p).mtimeMs).toBe(old.getTime());
+      }
+    });
+
+    it('skips in CI when asked to, but installs in CI without the flag', () => {
       const f = makeRepo('install-ci');
-      const r = install(f.work, { args: ['--skip-in-ci'], ci: true });
-      expect(r.status).toBe(0);
+      const skipped = install(f.work, { args: ['--skip-in-ci'], ci: true });
+      expect(skipped.status).toBe(0);
       expect(existsSync(join(f.work, '.git', 'orchtopus-hooks'))).toBe(false);
       const cfg = spawnSync('git', ['config', '--local', 'core.hooksPath'], {
         cwd: f.work,
         env: f.env,
       });
       expect(cfg.status).toBe(1);
+
+      const forced = install(f.work, { ci: true });
+      expect(forced.status, forced.stderr).toBe(0);
+      expect(existsSync(join(f.work, '.git', 'orchtopus-hooks', 'pre-push'))).toBe(true);
+    });
+
+    it('skips a folder that is not the top level of its repository', () => {
+      const f = makeRepo('install-nested');
+      const sub = join(f.work, 'packages', 'acme-web');
+      mkdirSync(sub, { recursive: true });
+      const r = install(sub);
+      expect(r.status).toBe(0);
+      expect(r.stdout + r.stderr).toMatch(/not the top level/i);
+      expect(existsSync(join(f.work, '.git', 'orchtopus-hooks'))).toBe(false);
     });
 
     it('does not fail outside a git repository', () => {
-      const dir = join(tmp, `no-repo-${String(counter++)}`);
+      const dir = join(tmp, `no-repo-${next()}`);
       mkdirSync(dir, { recursive: true });
-      const r = install(dir, { args: ['--skip-in-ci'] });
+      // The ceiling keeps a temp folder inside some repository out of play.
+      const r = install(dir, { args: ['--skip-in-ci'], ceiling: dirname(dir) });
       expect(r.status).toBe(0);
       expect(r.stderr + r.stdout).toMatch(/not a git repository/i);
     });
   });
 
-  it.skipIf(!realGitleaksDir)(
-    `real gitleaks finds a planted test key${realGitleaksDir ? '' : ' (skipped: gitleaks is not installed)'}`,
+  describe.skipIf(!realGitleaksDir)(
+    `real gitleaks${realGitleaksDir ? '' : ' (skipped: gitleaks is not installed)'}`,
+    { timeout: 60_000 },
     () => {
-      const f = makeRepo('real');
-      const installed = spawnSync(process.execPath, [installer], {
-        cwd: f.work,
-        encoding: 'utf8',
-        env: sandboxEnv({ gitleaks: 'none', appdata: f.appdata }),
-      });
-      expect(installed.status, installed.stderr).toBe(0);
-      const realEnv = sandboxEnv({ gitleaks: 'real', appdata: f.appdata });
-
       // The key is built at runtime so no secret-shaped literal sits in this file.
-      const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-      const key =
-        'ghp_' + Array.from(randomBytes(36), (b) => alphabet[b % alphabet.length]).join('');
+      const makeKey = (): string => {
+        const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+        return 'ghp_' + Array.from(randomBytes(36), (b) => alphabet[b % alphabet.length]).join('');
+      };
+      const installGate = (f: Fixture): void => {
+        const r = spawnSync(process.execPath, [installer], {
+          cwd: f.work,
+          encoding: 'utf8',
+          env: sandboxEnv({ gitleaks: 'none', appdata: f.appdata }),
+        });
+        expect(r.status, r.stderr).toBe(0);
+      };
+      const push = (f: Fixture, branch: string, o: Partial<EnvOpts> = {}) =>
+        spawnSync('git', ['push', 'origin', branch], {
+          cwd: f.work,
+          encoding: 'utf8',
+          env: sandboxEnv({ gitleaks: 'real', appdata: f.appdata, ...o }),
+        });
+      const remoteTip = (f: Fixture, branch: string): string =>
+        git(f.work, ['ls-remote', '--heads', 'origin', branch], f.env).split(/\s/)[0] ?? '';
 
-      git(f.work, ['checkout', '-b', 'upload-fix'], f.env);
-      commit(f, 'clean.txt', 'acme-app\n');
-      const clean = spawnSync('git', ['push', 'origin', 'upload-fix'], {
-        cwd: f.work,
-        encoding: 'utf8',
-        env: realEnv,
-      });
-      expect(clean.status, clean.stderr).toBe(0);
-      const pushedHead = git(f.work, ['rev-parse', 'HEAD'], f.env);
+      it('finds a planted test key', () => {
+        const f = makeRepo('real');
+        installGate(f);
+        const key = makeKey();
 
-      commit(f, 'config.txt', `token = ${key}\n`);
-      const leaky = spawnSync('git', ['push', 'origin', 'upload-fix'], {
-        cwd: f.work,
-        encoding: 'utf8',
-        env: realEnv,
+        git(f.work, ['checkout', '-b', 'upload-fix'], f.env);
+        commit(f, 'clean.txt', 'acme-app\n');
+        const clean = push(f, 'upload-fix');
+        expect(clean.status, clean.stderr).toBe(0);
+        const pushedHead = git(f.work, ['rev-parse', 'HEAD'], f.env);
+
+        commit(f, 'config.txt', `token = ${key}\n`);
+        const leaky = push(f, 'upload-fix');
+        expect(leaky.status).not.toBe(0);
+        expect(leaky.stderr).toContain('gitleaks stopped the push');
+        expect(leaky.stderr + leaky.stdout).not.toContain(key);
+        expect(remoteTip(f, 'upload-fix')).toBe(pushedHead);
       });
-      expect(leaky.status).not.toBe(0);
-      expect(leaky.stderr).toContain('gitleaks stopped the push');
-      expect(leaky.stderr + leaky.stdout).not.toContain(key);
-      const remoteHead = git(f.work, ['ls-remote', '--heads', 'origin', 'upload-fix'], f.env).split(
-        /\s/,
-      )[0];
-      expect(remoteHead).toBe(pushedHead);
+
+      it('finds a key that exists only in a merge result', () => {
+        const f = makeRepo('real-merge');
+        installGate(f);
+        git(f.work, ['checkout', '-b', 'upload-fix'], f.env);
+        mergeWith(f, 'config.txt', `token = ${makeKey()}\n`);
+        const r = push(f, 'upload-fix');
+        expect(r.status).not.toBe(0);
+        expect(r.stderr).toContain('gitleaks stopped the push');
+        expect(remoteTip(f, 'upload-fix')).toBe('');
+      });
+
+      it('finds a key first pushed to another remote', () => {
+        const f = makeRepo('real-mirror');
+        addMirror(f);
+        installGate(f);
+        git(f.work, ['checkout', '-b', 'upload-fix'], f.env);
+        commit(f, 'config.txt', `token = ${makeKey()}\n`);
+        git(f.work, ['push', '--no-verify', 'mirror', 'upload-fix'], f.env);
+        const r = push(f, 'upload-fix');
+        expect(r.status).not.toBe(0);
+        expect(remoteTip(f, 'upload-fix')).toBe('');
+      });
+
+      it('keeps the default rules when a .gitleaks.toml or GITLEAKS_CONFIG says otherwise', () => {
+        const f = makeRepo('real-config');
+        installGate(f);
+        const other = join(f.work, '.gitleaks.toml');
+        writeFileSync(
+          other,
+          [
+            '[[rules]]',
+            'id = "demo-only"',
+            'description = "demo"',
+            "regex = '''zz-never-matches-zz'''",
+            '',
+          ].join('\n'),
+        );
+        git(f.work, ['checkout', '-b', 'upload-fix'], f.env);
+        commit(f, 'config.txt', `token = ${makeKey()}\n`);
+        const r = push(f, 'upload-fix', { gitleaksConfig: other });
+        expect(r.status).not.toBe(0);
+        expect(r.stderr).toContain('gitleaks stopped the push');
+      });
     },
-    60_000,
   );
 });

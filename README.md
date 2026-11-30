@@ -80,9 +80,11 @@ A Git `pre-push` hook scans the commits you push for secrets with [gitleaks](htt
 
 1. Install gitleaks once: `winget install Gitleaks.Gitleaks`.
 2. Install the gate once per clone: `npm run hooks:install`. `npm ci` and `npm install` run it for you outside CI.
-3. Optional: put names that must never reach this public repository in `%APPDATA%\Orchtopus-dev\private-names.txt`, one per line. Matching is case-insensitive over commit messages and patches, not author lines. The file stays on your machine.
+3. Optional: put names that must never reach this public repository in `%APPDATA%\Orchtopus-dev\private-names.txt`, one per line, saved as UTF-8 (a UTF-16 file stops the push). Matching is case-insensitive, also for umlauts. It covers branch and tag names, commit messages, patches and annotated tag messages, not author lines. The gate never prints the names. The file stays on your machine.
 
-`hooks:install` copies the gate to `<git dir>/orchtopus-hooks/pre-push` and sets this repository's `core.hooksPath` to that folder. Every worktree uses the same copy, also a branch that does not contain the script. Run `npm run hooks:install` again to pick up a changed script.
+`hooks:install` copies the gate and its rules file (`gitleaks.toml`, the default gitleaks rules) to `<git dir>/orchtopus-hooks/` and sets this repository's `core.hooksPath` to that folder. Every worktree uses the same copy, also a branch that does not contain the script. A `.gitleaks.toml` in your working tree or a `GITLEAKS_CONFIG` variable does not replace these rules. Run `npm run hooks:install` again to pick up a changed script, and after you move or rename the clone: the stored path is absolute, and a moved clone is not gated until you do.
+
+The gate scans every commit the destination does not have yet, merge results included. A commit that sits on another remote only is still scanned.
 
 `hooks:install` shadows a global `core.hooksPath` (and any `.git/hooks` folder) for this repository only. Global hooks do not run here. A false positive goes into `.gitleaksignore`. Only your own `git push --no-verify` skips the gate. Agents never use it.
 
