@@ -280,3 +280,88 @@ Added 2026-11-27. Status: idea, researched once.
 **Rules that still apply:** a dangerous command can never be allowed from the mouse, only opened. Allow once for a normal permission from a mouse button needs the same care as a hotkey: only for the card that has the focus.
 
 **Open:** licence terms of the SDK and the marketplace, how stable haptics are on Windows, whether the session that needs the user can be shown in the ring.
+
+## Review inputs by milestone (2026-11-30)
+
+Added 2026-11-30. Status: ideas from the review rounds after M2 preparation, checked against the current code and specs. Each line says what and why. An idea moves into a milestone spec only after the user says so.
+
+### M3
+
+- Run-check helper: one function runs a plan's check commands and returns pass or fail, so gates do not parse text.
+- Log what was checked after a fix, so the next review knows what already ran.
+- `/goal` built from runnable checks: the goal text is the list of commands that must pass.
+- Plan linter plus board checks: a machine check of lanes, Consumes lines and open `data-need` items before Go.
+- `runs_in` worktree invariant: a task runs only in the worktree the plan names, checked in code.
+- Opt-in red-team lens grader for spec and plan: a fresh read-only pass with fixed lenses (what breaks, what is missing, what is untestable).
+- Superpowers contract test: pins the skill behaviour Orchtopus relies on, so an update that changes it fails a test.
+- Strict file loading: a prompt, skill or rule file with an unknown field or version fails loudly.
+- Tick progress is never shown green: only a passed gate is green.
+- Skill frontmatter parser hardening: BOM, CRLF, odd quoting.
+
+### M4
+
+- Closed `ReviewerInput` type: a reviewer prompt is built only from named fields.
+- Deny transcript and data-folder reads for reviewers.
+- Two-sided prompt test: required role and checklist text present, forbidden fields absent, asserted on the captured prompt.
+- Only Orchtopus-made evidence reaches a reviewer.
+- Finding-id accounting: every finding reaches the synthesizer verbatim with its id.
+- Turn bounds follow the review's structure, tested with the shipped config.
+- One zod review schema for every reviewer reply.
+- A failed or silent reviewer is shown as "unjudged", never as a pass.
+- Gates are bound to a commit sha; a new commit invalidates them.
+- Gates start as "not run"; overrides are visible.
+- Outside-worktree check based on the `file_path` of the tool call.
+- Quoted-data prompt builder: diff and file text enter prompts as quoted data.
+- Git provider contract battery: the same tests run against the GitHub and the GitLab provider.
+- Bare cwd and `--strict-mcp-config` for review jobs, so no project config leaks in.
+- Attempt limits per job, shown to the user.
+
+### M5
+
+- Handoff package as an event in the log.
+- Stop cause recorded for every stopped session.
+- Quick check: a cheap liveness check before the full recovery.
+- Log growth: size and rotation of the event log.
+- Orphan PTY check at start.
+- Board claims by compare-and-swap, without a lease.
+- Plan hash at Go: a changed plan needs a new Go.
+- No silent queue: queued work is visible with its reason.
+- Per-session usage from the status line and the stream `result` event.
+- `ORCHTOPUS=1` env in every session Orchtopus starts.
+- Missing project folder: a clear state instead of an error.
+- SessionStart re-inject on compact, clear and resume, under the 10k character cap.
+- PreCompact as summary instructions.
+
+### M6
+
+- Keep the user's own status line: chain it instead of replacing it.
+
+### M7
+
+- Grounding gate for wiki pages: a verbatim excerpt per claim and blob re-anchoring, checked before a second agent runs.
+
+### M8
+
+- Learnings consolidation as REVISE, RETIRE or ADD over rule ids, with old evidence links kept.
+- Held operations shown as lines with a plain reason; unreadable ones are not dropped.
+- Rotate-key note when a secret was seen.
+- Info about the size and imports of `CLAUDE.md`.
+
+### Post-MVP
+
+- Read-only API capability for external clients such as a second brain. Orchtopus knows nothing about them.
+
+### Rejected after review (2026-11-30)
+
+- One-stop question block: review-page `data-need` items with defaults already cover it.
+- Build-choices block in the plan: session, worktree and model live in the store; approval binds to the file hash.
+- Blind parallel review round: each reviewer is already its own fresh process.
+- Model ceiling: roles start with an explicit model and effort, and we cap nothing that is not needed.
+- Multi-round council and red-team mechanics: in the reference implementation the engine was gated off, one round needed more hops than its own budget allowed, and the orchestrator never saw the blind answers; blind lenses at Deep give independent views without that machinery.
+- Synchronous PostToolUse secret scan: a process start on every Bash call; the async helper scans in memory (M8).
+- HELD card: nothing is applied unattended here, so a stale base is shown at accept instead.
+- Direct second-brain bridge: the API stays the only door (see Post-MVP).
+- Context-fill thresholds: no documented source (EV-C4).
+- Per-turn UserPromptSubmit injection: costs tokens every turn; SessionStart covers it.
+- Job objects: background sessions must outlive the app, so a kill-on-close job would be wrong.
+- Own caps: no limits that are not needed (CLAUDE.md).

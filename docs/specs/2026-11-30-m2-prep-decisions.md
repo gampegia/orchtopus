@@ -76,6 +76,74 @@ Other:
 11. Questions from Claude (`AskUserQuestion`) become cards in M2. "Ask the advisor" comes in M3.
 12. Stalled: `status: busy`, no hook event for 10 minutes, no running background task (a setting).
 
+## Additional inputs from the 2026-11-30 review
+
+Inputs only. They add no decisions. The brainstorming picks from them.
+
+**Signing threat model (state it first in the brainstorming)**
+
+- A process started by a session runs as the same user. It can overwrite the public key, change the helper and read app memory. Deny rules bind only Claude's own tools.
+- The brainstorming states the threat model first: accidents and normal tool use, not a hostile same-user process.
+- Keep the cheap parts: only the UI can decide; deny when the app is down.
+
+**Security**
+
+- Session self-protection: deny or hold writes to settings files, clear `NODE_OPTIONS` in the launcher, set Electron fuses, watch the data-folder `bin`.
+- PR block: cover the M2 parser plus the `//c` and `/s/c` cases plus `mcp__*` PR tools.
+- API token: an exact-match deny rule for the token file.
+- Verify the server before sending the token (pid reuse after a crash).
+- Own git calls run with an empty `hooksPath`, `fsmonitor` off and filter drivers off.
+- Refuse a symlinked `.claude` folder.
+- Drop more `GIT_*` variables from the child environment.
+- Store commands as hash plus redacted text.
+- No "Always allow" for secret-shaped literals.
+- A migration scrubs old stored prompts.
+- Check `SO_EXCLUSIVEADDRUSE` on the API port.
+- Write a log file and show a message when startup fails.
+
+**Detector**
+
+- Promote `spikes/dangerous-commands/cases.mjs` to one two-way corpus (must hold, must pass).
+- Cases to cover: cd tracking, junctions, 8.3 names, `/c/` paths, quoted `git -C`, `grep -r` and `rg -uu` on `.env`.
+- Deny reasons name a next step.
+- Measure the cold start of the hook helper.
+- Recorded hook fixtures, including BOM and CRLF.
+- Opt-in contract run against the real CLI.
+- Project rule files may only add holds, never remove them.
+
+**State and inbox**
+
+- SQLite `synchronous=FULL`.
+- `VACUUM INTO` a backup before the next migration.
+- Reset the stalled timers on power resume.
+- Identical-ask counter.
+- Quit sheet when requests are open.
+- Toast hygiene (no stale or duplicate toasts).
+- Card label "outside worktree".
+- Rule store with stable ids, a version and events.
+- Deny with a note, plus a keep-going or stop choice.
+- Spooled requests never become live cards (unique case key).
+- Route capability declarations.
+- One needs-you count; a stale count is never shown as 0.
+- Make invisible and bidi characters visible on hold cards.
+
+**Tests**
+
+- Data-folder secret sweep.
+- State x route grid.
+- Stream equals snapshot.
+- Settings golden file per CLI version.
+- Registry of every spawn and git call.
+
+**Worktree and UX**
+
+- Default-branch detection order, editable.
+- `git worktree lock`.
+- Hint for the npm `claude.cmd` shim.
+- Ask for settings when they are needed, not up front.
+- Recheck `CLAUDE.md` shadowing in worktree sessions at a real path.
+- Event-log growth policy.
+
 ## Next
 
 1. A fresh lead session runs the M2 brainstorming from this file, `docs/progress.md` and the inputs above: play back the design in parts, then the spec (`docs/specs/`, reviewed by the builder check and shown to the user as an HTML review page), then the plan with parallel lanes.
