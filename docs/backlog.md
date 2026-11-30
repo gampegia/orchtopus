@@ -357,7 +357,7 @@ Added 2026-11-30. Status: ideas from the review rounds after M2 preparation, che
 - Build-choices block in the plan: session, worktree and model live in the store; approval binds to the file hash.
 - Blind parallel review round: each reviewer is already its own fresh process.
 - Model ceiling: roles start with an explicit model and effort, and we cap nothing that is not needed.
-- Multi-round council and red-team mechanics: debate rounds add cost and were never proven to help; blind lenses at Deep are enough.
+- Multi-round council and red-team mechanics: in the reference implementation the engine was gated off, one round needed more hops than its own budget allowed, and the orchestrator never saw the blind answers; blind lenses at Deep give independent views without that machinery.
 - Synchronous PostToolUse secret scan: a process start on every Bash call; the async helper scans in memory (M8).
 - HELD card: nothing is applied unattended here, so a stale base is shown at accept instead.
 - Direct second-brain bridge: the API stays the only door (see Post-MVP).
