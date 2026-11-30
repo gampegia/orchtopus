@@ -623,10 +623,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
   const removeFolder = async (root: string, path: string) => {
     for (let attempt = 1; ; attempt += 1) {
       const result = await git.removeWorktree(root, path);
-      const busy =
-        result !== 'removed' &&
-        typeof result.refused === 'string' &&
-        result.refused.startsWith('Windows could not');
+      const busy = result !== 'removed' && result.refused.startsWith('Windows could not');
       if (!busy || attempt >= BUSY_RETRY_TRIES) return result;
       await sleep(BUSY_RETRY_MS);
     }
@@ -685,24 +682,28 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       // One read-only check before anything is stopped, so a refusal keeps the session
       // running and a stuck or half-made worktree reaches its repair in runRemove.
       const project = listProjects(db).find((p) => p.id === row.projectId);
-      if (project) {
-        const check = await git.checkRemovable(project.path, row.worktreePath, {
-          copyList: projectConfig(row.projectId).copyList,
-          started: row.claudeSessionId !== null,
-        });
-        switch (check.kind) {
-          case 'ok':
-          case 'resume-marked':
-          case 'never-started':
-            break;
-          case 'refused':
-            throw new HttpError(409, check.message);
-          case 'ignored':
-            throw new HttpError(
-              409,
-              'The worktree holds ignored files that removing it would delete.',
-            );
-        }
+      if (!project) {
+        throw new HttpError(
+          409,
+          'The project of this session was not found, so its worktree cannot be checked.',
+        );
+      }
+      const check = await git.checkRemovable(project.path, row.worktreePath, {
+        copyList: projectConfig(row.projectId).copyList,
+        started: row.claudeSessionId !== null,
+      });
+      switch (check.kind) {
+        case 'ok':
+        case 'resume-marked':
+        case 'never-started':
+          break;
+        case 'refused':
+          throw new HttpError(409, check.message);
+        case 'ignored':
+          throw new HttpError(
+            409,
+            'The worktree holds ignored files that removing it would delete.',
+          );
       }
       const params: SessionParams & { confirm: true } = { sessionId, confirm };
       await runRemove(actions.begin('session.remove', params).id, row);

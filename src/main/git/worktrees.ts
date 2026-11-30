@@ -181,6 +181,7 @@ export async function createWorktree(input: {
     if (existing.branch !== `refs/heads/${input.branch}`) {
       throw new Error(`The worktree ${input.task} exists on another branch.`);
     }
+    // Registered and present: nothing to add. A marker cannot match a registered entry.
     if (existsSync(path)) return { path };
     // Registered but the folder is gone (crash, or deleted by hand): one `add --force`
     // reuses this entry and checks the branch out again. Never `git worktree prune`.
@@ -311,9 +312,18 @@ export interface RemoveWorktreeOptions {
 /** Written before `git worktree remove`: proves which folder Orchtopus was removing. */
 interface RemovalMarker {
   adminId: string;
-  /** For the log only; an unregistered folder has no readable HEAD. */
+  /** For diagnosis when a user reads the marker; not part of the match (an unregistered folder has no readable HEAD). */
   head: string;
   folder: { ino: string; birthtimeMs: string };
+}
+
+function isRemovalMarker(value: unknown): value is RemovalMarker {
+  if (typeof value !== 'object' || value === null) return false;
+  const v = value as { adminId?: unknown; folder?: unknown };
+  if (typeof v.adminId !== 'string') return false;
+  if (typeof v.folder !== 'object' || v.folder === null) return false;
+  const f = v.folder as { ino?: unknown; birthtimeMs?: unknown };
+  return typeof f.ino === 'string' && typeof f.birthtimeMs === 'string';
 }
 
 async function folderIdentity(path: string): Promise<FolderIdentity> {
@@ -393,15 +403,14 @@ async function markerMatches(
   path: string,
   options: Pick<RemoveWorktreeOptions, 'stat'>,
 ): Promise<boolean> {
-  let marker: RemovalMarker;
+  let parsed: unknown;
   try {
-    marker = JSON.parse(
-      await readFile(await removalMarker(root, basename(path)), 'utf8'),
-    ) as RemovalMarker;
+    parsed = JSON.parse(await readFile(await removalMarker(root, basename(path)), 'utf8'));
   } catch {
     return false;
   }
-  if (typeof marker.adminId !== 'string' || typeof marker.folder !== 'object') return false;
+  if (!isRemovalMarker(parsed)) return false;
+  const marker = parsed;
   if (marker.adminId === '' || marker.adminId !== basename(marker.adminId)) return false;
   const adminDir = join(await commonDir(root), 'worktrees', marker.adminId);
   if (existsSync(adminDir)) return false;
@@ -412,6 +421,10 @@ async function markerMatches(
   } catch {
     return false;
   }
+  // Measured on NTFS: a folder deleted and made again under the same name gets a new ino (the
+  // MFT sequence number is bumped), and its birthtime is not tunnelled. FAT, exFAT, ReFS and
+  // network drives are not measured (backlog); a 0 there never matches, and `createWorktree`
+  // deleting a stale marker before `add` is the second guard.
   if (id.ino === 0n || id.birthtimeMs === 0n) return false;
   if (marker.folder.ino !== id.ino.toString()) return false;
   if (marker.folder.birthtimeMs !== id.birthtimeMs.toString()) return false;
@@ -451,9 +464,13 @@ async function removeLeftFolder(
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === 'ENOENT') return 'removed';
-      const busy =
-        code === 'EBUSY' || code === 'EPERM' || code === 'EACCES' || code === 'ENOTEMPTY';
-      if (!busy || attempt >= FOLDER_TRIES) return { refused: WINDOWS_BUSY };
+      const busy = code === 'EBUSY' || code === 'EPERM' || code === 'EACCES';
+      // Only a busy folder is retried; any other error has an unknown cause.
+      if (!busy)
+        return {
+          refused: `Could not delete ${path} (${code ?? 'unknown error'}). Delete it by hand.`,
+        };
+      if (attempt >= FOLDER_TRIES) return { refused: WINDOWS_BUSY };
       await new Promise((done) => setTimeout(done, retryMs));
     }
   }
@@ -526,9 +543,13 @@ export async function removeWorktree(
   await writeRemovalMarker(root, path, options);
   const res = await runGit(['worktree', 'remove', path], { cwd: root });
   if (res.code === 0) return done('removed');
-  // The marker stays: the next attempt finishes a folder git already unregistered.
+  // A busy folder keeps the marker: the next attempt finishes a folder git already
+  // unregistered.
   if (BUSY.test(res.stderr)) {
     return { refused: WINDOWS_BUSY };
   }
+  // Any other failure: while the entry is still registered git removed nothing, so the marker
+  // goes and cannot authorize a later delete of files added since.
+  if (await isRegistered(root, path)) await deleteMarker(root, path);
   return { refused: redactUrls(gitFailure('git worktree remove', res)) };
 }

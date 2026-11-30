@@ -65,6 +65,7 @@ let adapter: AgentAdapter;
 let projectId: string;
 let published: StreamMessage[];
 let counter = 0;
+let extraRepos: TempRepo[] = [];
 
 const clock = (): string => new Date().toISOString();
 
@@ -121,6 +122,8 @@ afterEach(async () => {
   await fake.cleanup();
   store.close();
   await repo.cleanup();
+  await Promise.all(extraRepos.map((r) => r.cleanup()));
+  extraRepos = [];
   temp.remove();
 });
 
@@ -494,7 +497,9 @@ describe('session service', { timeout: 60_000 }, () => {
     writeFileSync(join(worktree(), 'draft.txt'), 'work in progress\n');
     const error = await rejection(s.remove(view.id, true));
     expect(error.status).toBe(409);
-    expect(error.message).toMatch(/uncommitted changes or untracked files/);
+    expect(error.message).toBe(
+      'The worktree has uncommitted changes or untracked files. Commit or remove them first.',
+    );
     expect(existsSync(join(worktree(), 'draft.txt'))).toBe(true);
     expect(getSession(store.db, view.id)).toBeDefined();
     expect(fake.argv().some((argv) => argv[0] === 'stop')).toBe(false);
@@ -529,34 +534,78 @@ describe('session service', { timeout: 60_000 }, () => {
     const view = await s.start(input());
     writeFileSync(join(worktree(), 'draft.txt'), 'work in progress\n');
     const error = await rejection(s.remove(view.id, true));
-    expect(error.status).toBe(409);
+    expect(error).toMatchObject({
+      status: 409,
+      message:
+        'The worktree has uncommitted changes or untracked files. Commit or remove them first.',
+    });
     expect(ctx.sessionView(view.id)?.state).toBe('running');
     expect(fake.argv().some((argv) => argv[0] === 'stop')).toBe(false);
     expect(actions.pending()).toHaveLength(0);
   });
 
   it('a stuck folder is removed through the service', async () => {
+    const other = await createTempRepo({ dirName: 'acme app Ä' });
+    extraRepos.push(other);
+    trust(other.root);
+    const project = await projects.add({
+      path: other.root,
+      checkCommands: { test: null, lint: null, typecheck: null },
+      copyList: [],
+      branchPrefix: 'orch/',
+    });
+    const path = join(other.root, '.claude', 'worktrees', 'upload-fix');
     let calls = 0;
     const s = service({
       git: {
-        removeWorktree: async (root, path) => {
+        removeWorktree: async (root, folder) => {
           calls += 1;
-          if (calls > 1) return removeWorktree(root, path);
+          if (calls > 1) return removeWorktree(root, folder);
           // Git unregistered the worktree and deleted its .git file, but Windows kept files.
-          await writeRemovalMarker(root, path);
+          await writeRemovalMarker(root, folder);
           rmSync(join(root, '.git', 'worktrees', 'upload-fix'), { recursive: true, force: true });
-          rmSync(join(path, '.git'));
+          rmSync(join(folder, '.git'));
           return { refused: 'git worktree remove failed: in use' };
         },
       },
     });
-    const view = await s.start(input());
+    const view = await s.start(input({ projectId: project.id, base: 'local' }));
+    expect(existsSync(join(path, 'README.md'))).toBe(true);
     expect((await rejection(s.remove(view.id, true))).status).toBe(409);
-    expect(existsSync(join(worktree(), 'README.md'))).toBe(true);
-    expect(git(repo.root, ['worktree', 'list', '--porcelain'])).not.toContain('upload-fix');
+    expect(existsSync(join(path, 'README.md'))).toBe(true);
+    expect(git(other.root, ['worktree', 'list', '--porcelain'])).not.toContain('upload-fix');
     await s.remove(view.id, true);
-    expect(existsSync(worktree())).toBe(false);
+    expect(existsSync(path)).toBe(false);
     expect(getSession(store.db, view.id)).toBeUndefined();
+  });
+
+  it('remove refuses ignored files with the placeholder text and keeps the session running', async () => {
+    const s = service({
+      git: {
+        checkRemovable: () =>
+          Promise.resolve({ kind: 'ignored', entries: ['.env.local'], more: 0, digest: 'x' }),
+      },
+    });
+    const view = await s.start(input());
+    expect(await rejection(s.remove(view.id, true))).toMatchObject({
+      status: 409,
+      message: 'The worktree holds ignored files that removing it would delete.',
+    });
+    expect(ctx.sessionView(view.id)?.state).toBe('running');
+    expect(existsSync(worktree())).toBe(true);
+  });
+
+  it('remove refuses when the project row is missing', async () => {
+    const s = service();
+    const view = await s.start(input());
+    store.db.prepare('DELETE FROM projects WHERE id = ?').run(projectId);
+    expect(await rejection(s.remove(view.id, true))).toMatchObject({
+      status: 409,
+      message: 'The project of this session was not found, so its worktree cannot be checked.',
+    });
+    expect(fake.argv().some((argv) => argv[0] === 'stop')).toBe(false);
+    expect(existsSync(worktree())).toBe(true);
+    expect(getSession(store.db, view.id)).toBeDefined();
   });
 
   it('a retried remove finishes when only the empty worktree folder was left', async () => {

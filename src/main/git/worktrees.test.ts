@@ -1,5 +1,14 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join, relative, resolve } from 'node:path';
@@ -73,6 +82,20 @@ function expectRefused(result: unknown): void {
 }
 
 const NO_COPY = { copyList: [], started: true } as const;
+const UMLAUT = 'acme app Ä';
+const WINDOWS_BUSY_TEXT =
+  'Windows could not delete the worktree folder. Close programs that have it open (an editor, a terminal or Explorer) and try again.';
+const DIRTY_TEXT =
+  'The worktree has uncommitted changes or untracked files. Commit or remove them first.';
+const OUTSIDE_TEXT = 'Orchtopus only removes worktrees under .claude/worktrees.';
+
+function notAWorktreeText(path: string): string {
+  return `The folder ${path} is not a worktree of the repository. Delete it by hand if you no longer need it.`;
+}
+
+function fixedStat(ino: bigint, birthtimeMs: bigint) {
+  return () => Promise.resolve({ ino, birthtimeMs });
+}
 
 /**
  * The state a remove leaves when git unregistered the worktree but Windows kept files busy:
@@ -481,7 +504,7 @@ describe('removeWorktree', () => {
     const busy = () => Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' }));
     const result = await removeWorktree(r.root, path, { removeDir: busy, retryMs: 0 });
     expectRefused(result);
-    expect((result as { refused: string }).refused).toMatch(/^Windows could not delete/);
+    expect(result).toEqual({ refused: WINDOWS_BUSY_TEXT });
     expect(existsSync(path)).toBe(true);
   });
 
@@ -492,7 +515,7 @@ describe('removeWorktree', () => {
     writeFileSync(join(path, 'notes.txt'), 'draft');
     const result = await removeWorktree(r.root, path);
     expectRefused(result);
-    expect((result as { refused: string }).refused).toContain(path);
+    expect(result).toEqual({ refused: notAWorktreeText(path) });
     expect(existsSync(join(path, 'notes.txt'))).toBe(true);
   });
 
@@ -512,7 +535,7 @@ describe('removeWorktree', () => {
   });
 
   it('finishes a stuck remove when git already deleted the .git file', async () => {
-    const r = await repo();
+    const r = await repo({ dirName: UMLAUT });
     const path = await stuckWorktree(r.root, 'upload-fix', { marker: true });
     rmSync(join(path, '.git'));
     expect(await removeWorktree(r.root, path)).toBe('removed');
@@ -520,19 +543,17 @@ describe('removeWorktree', () => {
   });
 
   it('refuses an unregistered folder without a marker', async () => {
-    const r = await repo();
+    const r = await repo({ dirName: UMLAUT });
     const path = await stuckWorktree(r.root, 'upload-fix', { marker: false });
     const check = await checkRemovable(r.root, path, NO_COPY);
-    expect(check.kind).toBe('refused');
-    expect((check as { message: string }).message).toContain(path);
+    expect(check).toEqual({ kind: 'refused', message: notAWorktreeText(path) });
     const result = await removeWorktree(r.root, path);
-    expectRefused(result);
-    expect((result as { refused: string }).refused).toContain(path);
+    expect(result).toEqual({ refused: notAWorktreeText(path) });
     expect(existsSync(join(path, 'README.md'))).toBe(true);
   });
 
   it('refuses when the marker does not match', async () => {
-    const r = await repo();
+    const r = await repo({ dirName: UMLAUT });
     await ensureWorktreesExcluded(r.root);
     const first = await createWorktree({
       root: r.root,
@@ -555,7 +576,7 @@ describe('removeWorktree', () => {
   });
 
   it('never resumes on a drive without folder identity (ino 0)', async () => {
-    const r = await repo();
+    const r = await repo({ dirName: UMLAUT });
     const zero = () => Promise.resolve({ ino: 0n, birthtimeMs: 0n });
     const path = await stuckWorktree(r.root, 'upload-fix', { marker: true, stat: zero });
     expect((await checkRemovable(r.root, path, NO_COPY, { stat: zero })).kind).toBe('refused');
@@ -564,7 +585,7 @@ describe('removeWorktree', () => {
   });
 
   it('resumes when the marker exists and the entry is still registered', async () => {
-    const r = await repo();
+    const r = await repo({ dirName: UMLAUT });
     await ensureWorktreesExcluded(r.root);
     const { path } = await createWorktree({
       root: r.root,
@@ -581,7 +602,7 @@ describe('removeWorktree', () => {
   });
 
   it('a busy folder keeps the marker', async () => {
-    const r = await repo();
+    const r = await repo({ dirName: UMLAUT });
     const path = await stuckWorktree(r.root, 'upload-fix', { marker: true });
     let calls = 0;
     const busy = () => {
@@ -590,9 +611,148 @@ describe('removeWorktree', () => {
     };
     const result = await removeWorktree(r.root, path, { removeDir: busy, retryMs: 0 });
     expectRefused(result);
-    expect((result as { refused: string }).refused).toMatch(/^Windows could not delete/);
+    expect(result).toEqual({ refused: WINDOWS_BUSY_TEXT });
     expect(calls).toBe(5);
     expect(existsSync(await removalMarker(r.root, 'upload-fix'))).toBe(true);
+    expect(existsSync(join(path, 'README.md'))).toBe(true);
+  });
+
+  it('refuses a non-busy delete error at once and names it', async () => {
+    const r = await repo({ dirName: UMLAUT });
+    const path = await stuckWorktree(r.root, 'upload-fix', { marker: true });
+    let calls = 0;
+    const broken = () => {
+      calls += 1;
+      return Promise.reject(Object.assign(new Error('bad'), { code: 'EINVAL' }));
+    };
+    const result = await removeWorktree(r.root, path, { removeDir: broken, retryMs: 0 });
+    expect(result).toEqual({ refused: `Could not delete ${path} (EINVAL). Delete it by hand.` });
+    expect(calls).toBe(1);
+    expect(existsSync(await removalMarker(r.root, 'upload-fix'))).toBe(true);
+  });
+
+  it('finishes a remove whose folder and entry are gone but whose marker is left', async () => {
+    const r = await repo({ dirName: UMLAUT });
+    await ensureWorktreesExcluded(r.root);
+    const { path } = await createWorktree({
+      root: r.root,
+      task: 'upload-fix',
+      branch: 'orch/upload-fix',
+      base: 'main',
+    });
+    // A crash after git removed the worktree, before the marker was deleted.
+    await writeRemovalMarker(r.root, path);
+    git(r.root, ['worktree', 'remove', path]);
+    const marker = await removalMarker(r.root, 'upload-fix');
+    expect(existsSync(marker)).toBe(true);
+    expect(await removeWorktree(r.root, path)).toBe('removed');
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it('deletes the marker when git refuses the remove and the entry stays registered', async () => {
+    const r = await repo({ dirName: UMLAUT });
+    await ensureWorktreesExcluded(r.root);
+    const { path } = await createWorktree({
+      root: r.root,
+      task: 'upload-fix',
+      branch: 'orch/upload-fix',
+      base: 'main',
+    });
+    git(r.root, ['worktree', 'lock', path]);
+    expectRefused(await removeWorktree(r.root, path));
+    expect(git(r.root, ['worktree', 'list', '--porcelain'])).toContain('upload-fix');
+    expect(existsSync(await removalMarker(r.root, 'upload-fix'))).toBe(false);
+    expect(existsSync(join(path, 'README.md'))).toBe(true);
+  });
+
+  it('refuses while the admin dir is still there, even when git does not list the folder', async () => {
+    const r = await repo({ dirName: UMLAUT });
+    await ensureWorktreesExcluded(r.root);
+    const { path } = await createWorktree({
+      root: r.root,
+      task: 'upload-fix',
+      branch: 'orch/upload-fix',
+      base: 'main',
+    });
+    await writeRemovalMarker(r.root, path);
+    // The entry records another path, so `git worktree list` misses this folder (as it
+    // would when the list fails), while its admin dir is still there.
+    writeFileSync(
+      join(r.root, '.git', 'worktrees', 'upload-fix', 'gitdir'),
+      `${join(r.root, '..', 'elsewhere', '.git')}\n`,
+    );
+    expect(git(r.root, ['worktree', 'list', '--porcelain'])).not.toContain(
+      '.claude/worktrees/upload-fix',
+    );
+    expect((await checkRemovable(r.root, path, NO_COPY)).kind).toBe('refused');
+    expect(await removeWorktree(r.root, path)).toEqual({ refused: notAWorktreeText(path) });
+    expect(existsSync(join(path, 'README.md'))).toBe(true);
+  });
+
+  it('refuses a junction that points outside .claude/worktrees', async () => {
+    const r = await repo({ dirName: UMLAUT });
+    const target = join(r.root, '..', 'outside-target');
+    mkdirSync(target);
+    writeFileSync(join(target, 'keep.txt'), 'keep');
+    const path = join(r.root, '.claude', 'worktrees', 'upload-fix');
+    mkdirSync(join(path, '..'), { recursive: true });
+    symlinkSync(target, path, 'junction');
+    const id = statSync(path, { bigint: true });
+    const marker = await removalMarker(r.root, 'upload-fix');
+    mkdirSync(join(marker, '..'), { recursive: true });
+    writeFileSync(
+      marker,
+      JSON.stringify({
+        adminId: 'upload-fix',
+        head: '',
+        folder: { ino: id.ino.toString(), birthtimeMs: id.birthtimeMs.toString() },
+      }),
+    );
+    expect((await checkRemovable(r.root, path, NO_COPY)).kind).toBe('refused');
+    expect(await removeWorktree(r.root, path)).toEqual({ refused: notAWorktreeText(path) });
+    expect(existsSync(join(target, 'keep.txt'))).toBe(true);
+  });
+
+  it('refuses when the .git file names another admin dir', async () => {
+    const r = await repo({ dirName: UMLAUT });
+    const path = await stuckWorktree(r.root, 'upload-fix', { marker: true });
+    // Git marks the .git file hidden, which Windows will not overwrite in place.
+    rmSync(join(path, '.git'));
+    writeFileSync(
+      join(path, '.git'),
+      `gitdir: ${join(r.root, '.git', 'worktrees', 'other').replaceAll('\\', '/')}\n`,
+    );
+    expect((await checkRemovable(r.root, path, NO_COPY)).kind).toBe('refused');
+    expect(await removeWorktree(r.root, path)).toEqual({ refused: notAWorktreeText(path) });
+    expect(existsSync(join(path, 'README.md'))).toBe(true);
+  });
+
+  it('matches only when ino and birthtime both equal the marker', async () => {
+    const r = await repo({ dirName: UMLAUT });
+    const marked = fixedStat(5n, 7n);
+    const path = await stuckWorktree(r.root, 'upload-fix', { marker: true, stat: marked });
+    expect(await checkRemovable(r.root, path, NO_COPY, { stat: marked })).toEqual({
+      kind: 'resume-marked',
+    });
+    const otherIno = fixedStat(6n, 7n);
+    expect((await checkRemovable(r.root, path, NO_COPY, { stat: otherIno })).kind).toBe('refused');
+    expectRefused(await removeWorktree(r.root, path, { stat: otherIno }));
+    const otherBirth = fixedStat(5n, 8n);
+    expect((await checkRemovable(r.root, path, NO_COPY, { stat: otherBirth })).kind).toBe(
+      'refused',
+    );
+    expectRefused(await removeWorktree(r.root, path, { stat: otherBirth }));
+    expect(existsSync(join(path, 'README.md'))).toBe(true);
+  });
+
+  it('never matches when only the ino or only the birthtime is 0', async () => {
+    const r = await repo({ dirName: UMLAUT });
+    const path = await stuckWorktree(r.root, 'upload-fix', { marker: false });
+    for (const zero of [fixedStat(0n, 7n), fixedStat(5n, 0n)]) {
+      await writeRemovalMarker(r.root, path, { stat: zero });
+      expect((await checkRemovable(r.root, path, NO_COPY, { stat: zero })).kind).toBe('refused');
+      expectRefused(await removeWorktree(r.root, path, { stat: zero }));
+    }
     expect(existsSync(join(path, 'README.md'))).toBe(true);
   });
 
@@ -607,8 +767,15 @@ describe('removeWorktree', () => {
     });
     expect(await checkRemovable(r.root, path, NO_COPY)).toEqual({ kind: 'ok' });
     writeFileSync(join(path, 'notes.txt'), 'draft');
-    expect((await checkRemovable(r.root, path, NO_COPY)).kind).toBe('refused');
-    expect((await checkRemovable(r.root, r.root, NO_COPY)).kind).toBe('refused');
+    expect(await checkRemovable(r.root, path, NO_COPY)).toEqual({
+      kind: 'refused',
+      message: DIRTY_TEXT,
+    });
+    expect(await removeWorktree(r.root, path)).toEqual({ refused: DIRTY_TEXT });
+    expect(await checkRemovable(r.root, r.root, NO_COPY)).toEqual({
+      kind: 'refused',
+      message: OUTSIDE_TEXT,
+    });
     expect(existsSync(join(path, 'notes.txt'))).toBe(true);
   });
 
@@ -617,8 +784,7 @@ describe('removeWorktree', () => {
     const outside = join(r.root, '..', 'acme-app-side');
     git(r.root, ['worktree', 'add', '--quiet', '-b', 'side', outside, 'main']);
     const result = await removeWorktree(r.root, outside);
-    expectRefused(result);
-    expect((result as { refused: string }).refused).toContain('.claude/worktrees');
+    expect(result).toEqual({ refused: OUTSIDE_TEXT });
     expect(existsSync(outside)).toBe(true);
     expectRefused(await removeWorktree(r.root, r.root));
   });
