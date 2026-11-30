@@ -13,11 +13,8 @@ export interface PortFile {
 /** Writes the file through a temp file and a rename, so a reader never sees half of it. */
 export async function writePortFile(file: string, content: PortFile): Promise<void> {
   await mkdir(dirname(file), { recursive: true });
-  await writeFileAtomic(
-    file,
-    `${JSON.stringify(content)}
-`,
-  );
+  const text = `${JSON.stringify(content)}\n`;
+  await writeFileAtomic(file, text);
 }
 
 export async function removePortFile(file: string): Promise<void> {

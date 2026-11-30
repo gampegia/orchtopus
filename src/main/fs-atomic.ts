@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import { rename as fsRename, rm, writeFile } from 'node:fs/promises';
 
-const RENAME_TRIES = 20;
+export const RENAME_TRIES = 20;
 const RENAME_WAIT_MS = 25;
 
 type Rename = typeof fsRename;
@@ -38,9 +38,10 @@ export async function writeFileAtomic(
 ): Promise<void> {
   const temp = `${file}.${randomBytes(16).toString('hex')}.tmp`;
   try {
-    await writeFile(temp, data);
+    await writeFile(temp, data, { flag: 'wx' });
     await renameWithRetry(temp, file, deps.rename);
   } finally {
-    await rm(temp, { force: true });
+    // A failed cleanup must not hide the rename error.
+    await rm(temp, { force: true }).catch(() => undefined);
   }
 }
