@@ -7,13 +7,15 @@ import { existsSync, realpathSync } from 'node:fs';
 import { appendFile, cp, mkdir, readdir, readFile, rmdir, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { validateTaskName } from '../../shared/task-name';
-import { gitFailure, gitOut, runGit } from './git';
+import { gitFailure, gitOut, isAuthFailure, runGit } from './git';
 import { redactUrls } from './remote-url';
 import { samePath } from './repo-info';
 
 export const WORKTREES_DIR = '.claude/worktrees';
 const EXCLUDE_LINE = '/.claude/worktrees/';
 export const FETCH_TIMEOUT_MS = 60_000;
+/** Added to a fetch failure when git could not log in without a prompt (GCM_INTERACTIVE=never). */
+export const SIGN_IN_HINT = 'Sign in with git in a terminal, then try again.';
 
 export function worktreePath(root: string, task: string): string {
   return join(root, '.claude', 'worktrees', task);
@@ -101,10 +103,11 @@ export async function resolveBase(
     timeoutMs: FETCH_TIMEOUT_MS,
   });
   if (fetched.code !== 0) {
+    const failure = redactUrls(gitFailure(`Fetching ${defaultBranch} from ${remote}`, fetched));
     return {
       base: '',
       fetchFailed: true,
-      message: redactUrls(gitFailure(`Fetching ${defaultBranch} from ${remote}`, fetched)),
+      message: isAuthFailure(fetched.stderr) ? `${failure}\n${SIGN_IN_HINT}` : failure,
     };
   }
   const tracking = `${remote}/${defaultBranch}`;

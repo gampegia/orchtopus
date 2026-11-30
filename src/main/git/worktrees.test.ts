@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join, relative, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTempRepo, git, type TempRepo } from '../test-helpers/temp-repo';
@@ -332,6 +334,37 @@ describe('resolveBase', () => {
       base: 'main',
       fetchFailed: false,
     });
+  });
+
+  it('asks the user to sign in when the remote refuses the login', async () => {
+    const server = createServer((_req, res) => {
+      res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="demo"' });
+      res.end();
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const r = await repo();
+      git(r.root, ['remote', 'add', 'origin', `http://127.0.0.1:${String(port)}/acme-app.git`]);
+      const failed = await resolveBase(r.root, 'origin', 'main', false);
+      expect(failed.fetchFailed).toBe(true);
+      expect(failed.message).toContain('Fetching main from origin failed');
+      expect(failed.message).toContain('Sign in with git in a terminal, then try again.');
+    } finally {
+      await new Promise<void>((done) => {
+        server.close(() => {
+          done();
+        });
+      });
+    }
+  });
+
+  it('does not ask for a sign-in when the fetch fails for another reason', async () => {
+    const r = await repo({ withRemote: true });
+    if (r.remote === null) throw new Error('expected remote');
+    rmSync(r.remote, { recursive: true, force: true });
+    const failed = await resolveBase(r.root, 'origin', 'main', false);
+    expect(failed.message).not.toContain('Sign in with git');
   });
 
   it('uses the local branch without a remote', async () => {

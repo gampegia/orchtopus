@@ -54,6 +54,16 @@ export function gitFailure(what: string, res: GitResult): string {
   return `${what} failed: ${detail === '' ? `git exited with code ${describeExit(res.code)}` : detail}`;
 }
 
+// Under LC_ALL=C: git's own prompt refusals (GIT_TERMINAL_PROMPT=0), a rejected login, and
+// Git Credential Manager refusing a dialog (GCM_INTERACTIVE=never).
+const AUTH_FAILURE =
+  /could not read (Username|Password) for|terminal prompts disabled|Authentication failed for|user interactivity has been disabled/i;
+
+/** True when git's stderr says the remote needs a login that could not be given without a prompt. */
+export function isAuthFailure(stderr: string): boolean {
+  return AUTH_FAILURE.test(stderr);
+}
+
 export class GitMissingError extends Error {
   constructor() {
     super('Git was not found. Install Git for Windows and make sure `git` is on the PATH.');

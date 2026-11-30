@@ -2,7 +2,7 @@ import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { describeExit, gitEnv, gitFailure, runGit } from './git';
+import { describeExit, gitEnv, gitFailure, isAuthFailure, runGit } from './git';
 
 const dirs: string[] = [];
 
@@ -59,6 +59,32 @@ describe('git posture', () => {
     expect(res.stdout.trim()).toBe('command line:\ttrue');
   });
 
+  it('runGit passes an empty core.askPass', async () => {
+    const res = await runGit(['config', '--show-origin', '-z', '--get', 'core.askPass'], {
+      cwd: tempDir(),
+    });
+    expect(res.code).toBe(0);
+    expect(res.stdout).toBe('command line:\u0000\u0000');
+  });
+
+  it('runGit starts git with the posture env', async () => {
+    vi.stubEnv('GIT_ASKPASS', 'C:/helper.exe');
+    vi.stubEnv('LC_ALL', 'de_CH.UTF-8');
+    const res = await runGit(['-c', 'alias.showenv=!env', 'showenv'], { cwd: tempDir() });
+    expect(res.code).toBe(0);
+    const seen = new Map<string, string>();
+    for (const line of res.stdout.split(/\r?\n/)) {
+      const at = line.indexOf('=');
+      if (at > 0) seen.set(line.slice(0, at).toUpperCase(), line.slice(at + 1));
+    }
+    expect(seen.get('LC_ALL')).toBe('C');
+    expect(seen.get('GIT_OPTIONAL_LOCKS')).toBe('0');
+    expect(seen.get('GCM_INTERACTIVE')).toBe('never');
+    expect(seen.get('GIT_TERMINAL_PROMPT')).toBe('0');
+    expect(seen.get('SSH_ASKPASS_REQUIRE')).toBe('never');
+    expect(seen.has('GIT_ASKPASS')).toBe(false);
+  });
+
   it('a failure without stderr names the exit code', async () => {
     const repo = tempDir();
     expect((await runGit(['init', '--quiet'], { cwd: repo })).code).toBe(0);
@@ -81,6 +107,28 @@ describe('git posture', () => {
     expect(describeExit(0xc0000005)).toBe('0xC0000005');
     expect(describeExit(128)).toBe('128');
     expect(describeExit(-1)).toBe('-1');
+  });
+
+  it('describeExit switches to hex exactly at 0xC0000000', () => {
+    expect(describeExit(0xbfffffff)).toBe('3221225471');
+    expect(describeExit(0xc0000000)).toBe('0xC0000000');
+  });
+
+  it('isAuthFailure recognises git and GCM login failures', () => {
+    expect(
+      isAuthFailure(
+        "fatal: could not read Username for 'https://example.test': terminal prompts disabled\n",
+      ),
+    ).toBe(true);
+    expect(isAuthFailure("fatal: Authentication failed for 'https://example.test/x.git/'")).toBe(
+      true,
+    );
+    expect(
+      isAuthFailure('fatal: Cannot prompt because user interactivity has been disabled.'),
+    ).toBe(true);
+    expect(isAuthFailure("fatal: could not read Password for 'https://u@example.test'")).toBe(true);
+    expect(isAuthFailure("fatal: 'origin' does not appear to be a git repository")).toBe(false);
+    expect(isAuthFailure('')).toBe(false);
   });
 
   it('tests use the isolated config', async () => {
