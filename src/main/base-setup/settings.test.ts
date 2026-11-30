@@ -6,6 +6,7 @@ import { makeTempDir, type TempDir } from '../store/testing';
 import {
   buildSessionSettings,
   DEFAULT_SSH_DENY,
+  HOOK_OFF_ENV,
   hookInvocation,
   STATE_HOOK_EVENTS,
   writeSessionFiles,
@@ -46,6 +47,24 @@ function allHooks(settings: ClaudeSettings): CommandHook[] {
 }
 
 describe('buildSessionSettings', () => {
+  it('empties every hook-off switch in the settings env block', () => {
+    const { env } = buildSessionSettings(input());
+    expect(Object.keys(env)).toEqual([...HOOK_OFF_ENV]);
+    expect(Object.values(env).every((value) => value === '')).toBe(true);
+    expect(HOOK_OFF_ENV).toEqual([
+      'CLAUDE_CODE_SIMPLE',
+      'CLAUDE_CODE_SAFE_MODE',
+      'CLAUDE_CODE_PERSONAL_HOOKS_OFF',
+      'CLAUDE_CODE_RESTRICTED',
+      'CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG',
+    ]);
+  });
+
+  it('refuses a system folder that is not a drive path', () => {
+    expect(() => hookInvocation(paths, '\\Windows')).toThrow(/drive path/);
+    expect(() => hookInvocation(paths, '\\\\host\\share')).toThrow(/drive path/);
+  });
+
   it('keeps hooks on against a user disableAllHooks', () => {
     expect(buildSessionSettings(input()).disableAllHooks).toBe(false);
   });

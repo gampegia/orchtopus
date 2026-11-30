@@ -11,6 +11,7 @@ import { sessionFiles, type DataPaths } from '../data-folder';
 import type { RemoteInfo } from '../git/repo-info';
 import { stripCredentials } from '../git/remote-url';
 import { renameWithRetry } from '../hooks/install';
+import { requireSystemRoot, systemRootDir } from '../system-root';
 import { renderTemplate, type BuildingBlock } from './building-blocks';
 
 export type HookMode = 'state' | 'statusline' | 'pr-block';
@@ -47,6 +48,7 @@ export interface ClaudeSettings {
   statusLine: { type: 'command'; command: string };
   hooks: Record<string, HookGroup[]>;
   disableAllHooks: false;
+  env: Record<string, string>;
 }
 
 export interface SessionSettingsInput {
@@ -66,6 +68,20 @@ export interface SessionFilesInput extends SessionSettingsInput {
 /** Check T5: the home-relative form denies both the Read tool and `cat` through a shell. */
 export const DEFAULT_SSH_DENY = 'Read(~/.ssh/**)';
 
+/**
+ * Variables that switch hooks off (safe, bare or restricted mode). A settings `env` block in the
+ * user, project or local settings writes into the process environment, and `env` follows settings
+ * precedence, so the same names emptied here (--settings wins) cancel them. An empty value counts
+ * as unset. Another lane drops the same names from the inherited environment.
+ */
+export const HOOK_OFF_ENV = [
+  'CLAUDE_CODE_SIMPLE',
+  'CLAUDE_CODE_SAFE_MODE',
+  'CLAUDE_CODE_PERSONAL_HOOKS_OFF',
+  'CLAUDE_CODE_RESTRICTED',
+  'CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG',
+] as const;
+
 export const STATE_HOOK_EVENTS = [
   'SessionStart',
   'UserPromptSubmit',
@@ -80,13 +96,13 @@ const PR_BLOCK_TIMEOUT_S = 10;
 const PR_BLOCK_MATCHER = 'Bash|PowerShell';
 
 function systemExe(systemRoot: string, name: string): string {
-  return join(systemRoot, 'System32', name);
+  return join(requireSystemRoot(systemRoot), 'System32', name);
 }
 
 /** How every hook and the status line call the launcher at <data>\bin\ (check T6). */
 export function hookInvocation(
   paths: DataPaths,
-  systemRoot: string = process.env['SystemRoot'] ?? 'C:\\Windows',
+  systemRoot: string = systemRootDir(),
 ): HookInvocation {
   if (/["\r\n\0]/.test(paths.launcher)) {
     throw new Error('the launcher path cannot be written into a command line');
@@ -153,6 +169,7 @@ export function buildSessionSettings(input: SessionSettingsInput): ClaudeSetting
     // sessions; the setup check and the start hints say so (hooks-disabled). Only managed
     // settings can still turn hooks off.
     disableAllHooks: false,
+    env: Object.fromEntries(HOOK_OFF_ENV.map((name) => [name, ''])),
   };
 }
 

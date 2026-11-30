@@ -143,6 +143,7 @@ function deps(overrides: Partial<SessionServiceDeps> = {}): SessionServiceDeps {
     instruction: () => loadBuildingBlock(BLOCKS, WORKFLOW_INSTRUCTION),
     launcher: () => hookInvocation(paths),
     cliStatus: () => ({ found: true, version: '2.1.332', supported: true }),
+    claudePaths: claudeConfigPaths({ CLAUDE_CONFIG_DIR: join(fake.root, 'cfg') }, fake.root),
     publish: ctx.publish,
     sessionView: ctx.sessionView,
     shell: { openPath: () => Promise.resolve(''), openExternal: () => Promise.resolve() },
@@ -210,9 +211,7 @@ describe('session service', { timeout: 60_000 }, () => {
 
   it('a session start has no hooks notice without the setting', async () => {
     const req = input();
-    await service({
-      claudePaths: claudeConfigPaths({ CLAUDE_CONFIG_DIR: join(fake.root, 'cfg') }, fake.root),
-    }).start(req);
+    await service().start(req);
     const hints = (actions.get(req.requestId)?.result as { hints: string[] }).hints;
     expect(hints.some((h) => h.includes('turn hooks off'))).toBe(false);
   });

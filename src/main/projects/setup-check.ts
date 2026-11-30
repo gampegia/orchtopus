@@ -1,7 +1,7 @@
 // The read-only setup check (spec section 2). Every item has a status and, where possible, a
 // fix the user can copy. Orchtopus applies nothing. Every read is best effort: a file that
 // cannot be read turns its item into a hint that says so, never into a throw.
-import { readdir, readFile } from 'node:fs/promises';
+import { open, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AppStatus, SetupItem, SetupItemId } from '../../shared/api-types';
 import { MIN_CLAUDE_VERSION, untestedVersionHint } from '../../shared/claude-version';
@@ -67,9 +67,19 @@ function errorCode(error: unknown): string | undefined {
   return isRecord(error) && typeof error['code'] === 'string' ? error['code'] : undefined;
 }
 
+/** Larger files (or anything that is not a regular file, such as a FIFO) are not read. */
+export const MAX_READ_BYTES = 1024 * 1024;
+
 async function readText(file: string): Promise<Text> {
   try {
-    return { kind: 'ok', text: await readFile(file, 'utf8') };
+    const handle = await open(file, 'r');
+    try {
+      const info = await handle.stat();
+      if (!info.isFile() || info.size > MAX_READ_BYTES) return { kind: 'unreadable' };
+      return { kind: 'ok', text: await handle.readFile('utf8') };
+    } finally {
+      await handle.close();
+    }
   } catch (error) {
     const code = errorCode(error);
     return code === 'ENOENT' || code === 'ENOTDIR' ? { kind: 'missing' } : { kind: 'unreadable' };
@@ -80,7 +90,7 @@ async function readJson(file: string): Promise<Json> {
   const text = await readText(file);
   if (text.kind !== 'ok') return text;
   try {
-    const value = JSON.parse(text.text) as unknown;
+    const value = JSON.parse(text.text.replace(/^\uFEFF/, '')) as unknown;
     return isRecord(value) ? { kind: 'ok', value } : { kind: 'unreadable' };
   } catch {
     return { kind: 'unreadable' };
@@ -337,13 +347,21 @@ function defaultModeItem({ user }: Inputs): SetupItem {
 }
 
 /**
- * The first settings file (user, project, then local) that sets `disableAllHooks: true`, named as
- * the setup check names it; null when none does. A file that cannot be read is skipped.
+ * The file that decides `disableAllHooks`, by effective precedence (local, then project, then
+ * user): the highest file that sets the key at all. Named as the setup check names it; null when
+ * that file says false or none sets it. Unreadable files are skipped. `sources` run from the
+ * lowest scope to the highest.
  */
-export async function hooksDisabledBy(
-  paths: ClaudeConfigPaths,
-  projectRoot: string,
-): Promise<string | null> {
+function hooksDisabledFrom(sources: readonly Source<Json>[]): string | null {
+  for (const { label, read } of [...sources].reverse()) {
+    if (read.kind !== 'ok') continue;
+    const value = read.value['disableAllHooks'];
+    if (typeof value === 'boolean') return value ? label : null;
+  }
+  return null;
+}
+
+function settingsSources(paths: ClaudeConfigPaths, projectRoot: string): Promise<Source<Json>[]> {
   const files = [
     { label: paths.userSettings, file: paths.userSettings },
     { label: '.claude/settings.json', file: join(projectRoot, '.claude', 'settings.json') },
@@ -352,11 +370,15 @@ export async function hooksDisabledBy(
       file: join(projectRoot, '.claude', 'settings.local.json'),
     },
   ];
-  for (const { label, file } of files) {
-    const read = await readJson(file);
-    if (read.kind === 'ok' && read.value['disableAllHooks'] === true) return label;
-  }
-  return null;
+  return Promise.all(files.map(async ({ label, file }) => ({ label, read: await readJson(file) })));
+}
+
+/** The settings file that turns hooks off for a session in `projectRoot`, or null. */
+export async function hooksDisabledBy(
+  paths: ClaudeConfigPaths,
+  projectRoot: string,
+): Promise<string | null> {
+  return hooksDisabledFrom(await settingsSources(paths, projectRoot));
 }
 
 /** The notice for a start hint or a setup item; the text is the one the user approved. */
@@ -365,12 +387,9 @@ export function hooksDisabledNotice(file: string): string {
 }
 
 function hooksDisabledItem({ user, project, local }: Inputs): SetupItem[] {
-  for (const { label, read } of [user, project, local]) {
-    if (read.kind === 'ok' && read.value['disableAllHooks'] === true) {
-      return [item('hooks-disabled', 'hint', 'Hooks are turned off', hooksDisabledNotice(label))];
-    }
-  }
-  return [];
+  const file = hooksDisabledFrom([user, project, local]);
+  if (file === null) return [];
+  return [item('hooks-disabled', 'hint', 'Hooks are turned off', hooksDisabledNotice(file))];
 }
 
 async function skillLengthItem(root: string): Promise<SetupItem> {

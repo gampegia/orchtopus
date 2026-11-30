@@ -4,6 +4,7 @@
 // so a hook that runs at that moment sees the old or the new file, never half of one.
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import type { DataPaths } from '../data-folder';
+import { systemRootDir } from '../system-root';
 import { renderLauncher } from './launcher';
 
 const RENAME_TRIES = 20;
@@ -58,7 +59,7 @@ async function replaceFile(file: string, content: Buffer): Promise<void> {
 export async function installHookFiles(
   paths: DataPaths,
   source: HookFileSource,
-  systemRoot: string = process.env['SystemRoot'] ?? 'C:\\Windows',
+  systemRoot: string = systemRootDir(),
 ): Promise<void> {
   const bundle = await readFile(source.helperBundle);
   await mkdir(paths.binDir, { recursive: true });

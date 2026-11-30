@@ -98,7 +98,7 @@ export interface SessionServiceDeps {
   denyHomeSsh?: string;
   cliStatus: () => AppStatus['cli'];
   /** Where Claude Code keeps its user settings; read for the hooks-disabled start hint. */
-  claudePaths?: ClaudeConfigPaths;
+  claudePaths: ClaudeConfigPaths;
   publish: (message: StreamMessage) => void;
   sessionView: (sessionId: string) => SessionView | undefined;
   shell: ShellOps;
@@ -456,8 +456,8 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
         log(`Could not remember the start values: ${message(error)}`);
       }
       const hints = copy.missing.map((entry) => `${entry} was not found in the main folder.`);
-      const hooksOff =
-        deps.claudePaths === undefined ? null : await hooksDisabledBy(deps.claudePaths, p.root);
+      // Claude Code reads the project settings of the folder it runs in: the session's worktree.
+      const hooksOff = await hooksDisabledBy(deps.claudePaths, p.worktree);
       if (hooksOff !== null) hints.push(hooksDisabledNotice(hooksOff));
       actions.finish(actionId, { sessionId: p.sessionId, hints });
       return view(p.sessionId);

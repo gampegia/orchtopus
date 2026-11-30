@@ -8,6 +8,7 @@ import {
   hooksDisabledBy,
   runSetupCheck,
   SETUP_ITEM_IDS,
+  hooksDisabledNotice,
   type SetupCheckInput,
   type SetupItem,
 } from './setup-check';
@@ -289,9 +290,40 @@ describe('runSetupCheck', () => {
         `Your Claude Code settings turn hooks off (${claudePaths.userSettings}). Orchtopus sessions run hooks anyway, because the PR block and the session state need them.`,
       );
     });
-    it('names the project or local file', async () => {
+    it('names the local file', async () => {
       repoFile('.claude/settings.local.json', JSON.stringify({ disableAllHooks: true }));
-      expect((await find())?.detail).toContain('.claude/settings.local.json');
+      expect((await find())?.detail).toBe(hooksDisabledNotice('.claude/settings.local.json'));
+      expect(await hooksDisabledBy(claudePaths, repo.root)).toBe('.claude/settings.local.json');
+    });
+    it('names the project file', async () => {
+      repoFile('.claude/settings.json', JSON.stringify({ disableAllHooks: true }));
+      expect(await hooksDisabledBy(claudePaths, repo.root)).toBe('.claude/settings.json');
+    });
+    it('names the project file when user and project both set true', async () => {
+      userSettings({ disableAllHooks: true });
+      repoFile('.claude/settings.json', JSON.stringify({ disableAllHooks: true }));
+      expect(await hooksDisabledBy(claudePaths, repo.root)).toBe('.claude/settings.json');
+    });
+    it('shows nothing when a higher scope sets false', async () => {
+      userSettings({ disableAllHooks: true });
+      repoFile('.claude/settings.local.json', JSON.stringify({ disableAllHooks: false }));
+      expect(await hooksDisabledBy(claudePaths, repo.root)).toBeNull();
+      expect(await find()).toBeUndefined();
+    });
+    it('reads a settings file with a BOM', async () => {
+      userSettings({});
+      writeFileSync(
+        claudePaths.userSettings,
+        `${String.fromCharCode(0xfeff)}${JSON.stringify({ disableAllHooks: true })}`,
+      );
+      expect(await hooksDisabledBy(claudePaths, repo.root)).toBe(claudePaths.userSettings);
+    });
+    it('does not read a file over 1 MiB or a directory', async () => {
+      const big = JSON.stringify({ disableAllHooks: true, pad: 'x'.repeat(1024 * 1024) });
+      writeFileSync(claudePaths.userSettings, big);
+      expect(await hooksDisabledBy(claudePaths, repo.root)).toBeNull();
+      mkdirSync(join(repo.root, '.claude', 'settings.local.json'), { recursive: true });
+      expect(await hooksDisabledBy(claudePaths, repo.root)).toBeNull();
     });
     it('shows no item without the setting', async () => {
       userSettings({ disableAllHooks: false });

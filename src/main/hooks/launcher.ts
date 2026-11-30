@@ -19,8 +19,9 @@
 // path. The helper is therefore named through %~dp0 (the launcher's own folder, expanded by cmd
 // itself), and only when the executable path is not ASCII the file switches to UTF-8 first; an
 // ASCII path gets no chcp, which keeps the call fast.
-import { basename, join, win32 } from 'node:path';
+import { basename, join } from 'node:path';
 import { BLOCKING_MODES } from '../base-setup/settings';
+import { requireSystemRoot } from '../system-root';
 
 export interface LauncherInput {
   exePath: string;
@@ -60,11 +61,11 @@ function isAscii(text: string): boolean {
 }
 
 export function renderLauncher(input: LauncherInput): string {
-  if (!win32.isAbsolute(input.systemRoot)) throw new Error('system path must be absolute');
+  const systemRoot = requireSystemRoot(input.systemRoot);
   const exe = escapePercent(checkPath('executable', input.exePath));
   const helper = `%~dp0${escapePercent(checkPath('helper', basename(input.helperPath)))}`;
   const chcp = escapePercent(
-    checkPath('chcp', join(checkPath('system', input.systemRoot), 'System32', 'chcp.com')),
+    checkPath('chcp', join(checkPath('system', systemRoot), 'System32', 'chcp.com')),
   );
   const lines = [
     '@echo off',

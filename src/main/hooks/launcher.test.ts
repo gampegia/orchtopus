@@ -118,8 +118,16 @@ describe('renderLauncher', () => {
     expect(() => render('C:\\a\nb\\x.exe')).toThrow();
     expect(() => render(EXE, HELPER, 'C:\\Win"dows')).toThrow();
     // A relative SystemRoot would make chcp.com searchable from the working folder.
-    expect(() => render(EXE, HELPER, 'Windows')).toThrow(/absolute/);
-    expect(() => render(EXE, HELPER, '.\\Windows')).toThrow(/absolute/);
+    for (const bad of [
+      'Windows',
+      '.\\Windows',
+      '\\Windows',
+      '/Windows',
+      '\\\\host\\share',
+      '\\\\?\\C:\\Windows',
+    ]) {
+      expect(() => render(EXE, HELPER, bad), bad).toThrow(/drive path/);
+    }
   });
 });
 
