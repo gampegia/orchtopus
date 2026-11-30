@@ -11,4 +11,5 @@ You implement one task from the plan you are given.
 - English only for code, comments and commit messages. Conventional Commits, small commits.
 - Use design tokens in UI code; never hard-code colours, spacing or fonts.
 - Use only generic demo names (acme-app, report-export, upload-fix) in tests and fixtures.
-- Report back briefly: what changed (files), test results, anything the lead must decide. Put long logs in a file, not in your reply.
+- The reply starts with a status: `DONE`, `DONE WITH DEVIATIONS` or `BLOCKED`. List every deviation from the plan.
+- Then report briefly: what changed (files), test results, anything the lead must decide. Put long logs in a file, not in your reply.
