@@ -65,6 +65,7 @@ export function NewSessionDialog({
     branchEdited,
     branch: branchText,
     prefix: project.branchPrefix,
+    prompt,
   });
   const models = model !== '' && !MODELS.includes(model) ? [...MODELS, model] : MODELS;
 
@@ -221,11 +222,33 @@ export function NewSessionDialog({
                   value={prompt}
                   rows={3}
                   placeholder="Without one the session waits for your first message"
+                  aria-invalid={form.promptError !== null}
+                  aria-describedby={
+                    form.promptError !== null
+                      ? 'session-prompt-error'
+                      : form.promptCount !== null
+                        ? 'session-prompt-count'
+                        : undefined
+                  }
                   onChange={(event) => {
                     changed();
                     setPrompt(event.target.value);
                   }}
                 />
+                <div aria-live="polite">
+                  {form.promptError !== null ? (
+                    <p id="session-prompt-error" className="field-error" role="alert">
+                      {form.promptError}
+                    </p>
+                  ) : (
+                    form.promptCount !== null && (
+                      <p id="session-prompt-count" className="field-hint">
+                        {form.promptCount.used.toLocaleString('en-US')} of{' '}
+                        {form.promptCount.max.toLocaleString('en-US')} characters
+                      </p>
+                    )
+                  )}
+                </div>
               </div>
 
               <div className="field-pair">

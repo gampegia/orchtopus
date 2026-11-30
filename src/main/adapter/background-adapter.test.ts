@@ -5,7 +5,12 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { listAgents } from '../claude/agents';
 import { AdapterError, StartError, type StartInput } from './agent-adapter';
-import { buildStartArgs, createBackgroundAdapter } from './background-adapter';
+import {
+  buildStartArgs,
+  COMMAND_LINE_MAX,
+  commandLineLength,
+  createBackgroundAdapter,
+} from './background-adapter';
 import { setupFakeClaude, sleep, waitFor, type FakeClaude } from './testing';
 
 let fake: FakeClaude;
@@ -241,5 +246,80 @@ describe('background adapter', { timeout: 30_000 }, () => {
     const [entry] = await a.list();
     expect(entry?.state).toBe('done');
     expect(entry?.status).toBeNull();
+  });
+});
+
+describe('commandLineLength', () => {
+  it('counts plain arguments unquoted, joined by single spaces', () => {
+    // C:\x\claude.exe --bg
+    expect(commandLineLength(String.raw`C:\x\claude.exe`, ['--bg'])).toBe(15 + 1 + 4);
+  });
+
+  it('quotes an argument with a space', () => {
+    // c "a b"
+    expect(commandLineLength('c', ['a b'])).toBe(1 + 1 + 5);
+  });
+
+  it('escapes an embedded quote', () => {
+    // c "say \"hi\""
+    expect(commandLineLength('c', ['say "hi"'])).toBe(1 + 1 + 12);
+  });
+
+  it('doubles a trailing backslash before the closing quote', () => {
+    // c "a b\\"
+    expect(commandLineLength('c', ['a b\\'])).toBe(1 + 1 + 1 + 6);
+  });
+
+  it('doubles backslashes before an embedded quote', () => {
+    // c "a\\\"b"
+    expect(commandLineLength('c', [String.raw`a\"b`])).toBe(1 + 1 + 8);
+  });
+
+  it('quotes an empty argument and leaves a path without spaces alone', () => {
+    // c "" C:\a\b
+    expect(commandLineLength('c', ['', String.raw`C:\a\b`])).toBe(1 + 1 + 2 + 1 + 6);
+  });
+
+  it('quotes the executable when its path has a space', () => {
+    // "C:\Program Files\c.exe"
+    expect(commandLineLength(String.raw`C:\Program Files\c.exe`, [])).toBe(22 + 2);
+  });
+});
+
+describe('background adapter command line cap', { timeout: 30_000 }, () => {
+  // A prompt with a space is quoted, so its length is exact: one unit per added letter.
+  const lineLength = (dir: string, letters: number): number =>
+    commandLineLength(fake.cmd.command, [
+      ...fake.cmd.prefixArgs,
+      ...buildStartArgs(input(dir, { prompt: `a "b" ${'c'.repeat(letters)}` })),
+    ]);
+  const promptFor = (dir: string, target: number): string =>
+    `a "b" ${'c'.repeat(target - lineLength(dir, 0))}`;
+
+  it('spawns when the command line is exactly at the cap', async () => {
+    expect(COMMAND_LINE_MAX).toBe(32_000);
+    const dir = fake.folder('acme-app');
+    const prompt = promptFor(dir, COMMAND_LINE_MAX);
+    expect(lineLength(dir, prompt.length - 'a "b" '.length)).toBe(COMMAND_LINE_MAX);
+    await adapter().start(input(dir, { prompt }));
+    expect(bgCalls()).toHaveLength(1);
+  });
+
+  it('refuses one unit over the cap without spawning', async () => {
+    const dir = fake.folder('acme-app');
+    const prompt = promptFor(dir, COMMAND_LINE_MAX + 1);
+    expect(lineLength(dir, prompt.length - 'a "b" '.length)).toBe(COMMAND_LINE_MAX + 1);
+    await expect(adapter().start(input(dir, { prompt }))).rejects.toThrow(
+      'The start command is too long for Windows. Shorten the first prompt, or paste it after the session starts.',
+    );
+    expect(fake.argv()).toHaveLength(0);
+  });
+
+  it('passes a single-word prompt with a leading space so it is not read as a subcommand', () => {
+    const args = buildStartArgs(input('C:\\acme-app', { prompt: 'update' }));
+    expect(args.at(-1)).toBe(' update');
+    expect(buildStartArgs(input('C:\\acme-app', { prompt: 'fix the upload' })).at(-1)).toBe(
+      'fix the upload',
+    );
   });
 });

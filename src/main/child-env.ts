@@ -1,21 +1,110 @@
-// The environment every child process (git, claude) gets: the app's own
-// environment without variables that would make a child think it runs inside
-// Claude Code or Electron's Node mode, that redirect the API, or that point
-// git at another repository.
+// The environment every child process (git, claude) gets: the app's own environment
+// without variables that tie a child to a parent Claude Code session or carry that
+// session's tokens or identity, that switch Electron into Node mode, that redirect
+// the API, or that point git at another repository. User configuration and
+// user-set credentials (ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN,
+// CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_GIT_BASH_PATH, ...) pass, since a user sets
+// them on purpose. TERM_PROGRAM is read, not set, by Claude Code; a host terminal
+// value would mislead the child.
+// Sources: https://code.claude.com/docs/en/env-vars (documented markers), names
+// observed in a desktop app session (Claude Code 2.1.332, 2026-11-30), and the
+// installed CLI 2.1.332 (security review, 2026-11-30).
 
-const GIT_REPO_VARS = new Set(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR']);
+/** Exact names (upper case) that never reach a child process. */
+export const DROPPED_NAMES: ReadonlySet<string> = new Set([
+  // Documented markers Claude Code sets in its children.
+  'CLAUDECODE',
+  'CLAUDE_EFFORT',
+  'CLAUDE_ENV_FILE',
+  'CLAUDE_PROJECT_DIR',
+  'CLAUDE_PLUGIN_ROOT',
+  'CLAUDE_PLUGIN_DATA',
+  'CLAUDE_CODE_CHILD_SESSION',
+  'CLAUDE_CODE_BRIDGE_SESSION_ID',
+  'CLAUDE_CODE_REMOTE',
+  // Observed in a desktop app session, not documented.
+  'CLAUDE_PID',
+  'CLAUDE_CODE_ENTRYPOINT',
+  'CLAUDE_CODE_SESSION_ID',
+  'CLAUDE_CODE_EXECPATH',
+  // IDE integrations.
+  'CLAUDE_CODE_SSE_PORT',
+  // Mode switches that skip or restrict hooks (CLAUDE_CODE_SIMPLE is what --bare
+  // sets; bare mode ignores --settings hooks). Orchtopus hooks must always run,
+  // the same reason the session settings pin disableAllHooks: false.
+  'CLAUDE_CODE_SIMPLE',
+  'CLAUDE_CODE_SAFE_MODE',
+  'CLAUDE_CODE_PERSONAL_HOOKS_OFF',
+  'CLAUDE_CODE_RESTRICTED',
+  'CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG',
+  // Identity of the parent session's account and host.
+  'CLAUDE_CODE_ACCOUNT_UUID',
+  'CLAUDE_CODE_ORGANIZATION_UUID',
+  'CLAUDE_CODE_USER_EMAIL',
+  'CLAUDE_CODE_DESKTOP_APP_VERSION',
+  'CLAUDE_CODE_BRIDGE_OWNER_ACCOUNT_UUID',
+  'CLAUDE_CODE_BRIDGE_OWNER_ORG_UUID',
+  'CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS',
+  // Proxy credential of the parent session.
+  'AGENT_PROXY_AUTH_TOKEN',
+  // Host terminal identity.
+  'TERM_PROGRAM',
+  'TERM_PROGRAM_VERSION',
+  // Electron's Node mode and API redirects.
+  'ELECTRON_RUN_AS_NODE',
+  'ANTHROPIC_BASE_URL',
+  // Variables that point git at another repository.
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_COMMON_DIR',
+]);
+
+/** Name prefixes (upper case) of parent session state that never reach a child process. */
+export const DROPPED_PREFIXES: readonly string[] = [
+  'CLAUDE_CODE_HOST_',
+  'CLAUDE_CODE_MESSAGING_',
+  'CLAUDE_CODE_SDK_',
+  'CLAUDE_CODE_SESSION_',
+  'CLAUDE_CODE_SESSIONS_',
+  'CLAUDE_CODE_REMOTE_',
+  'CLAUDE_CODE_CCR_',
+  'CLAUDE_CODE_CHILD_',
+  'CLAUDE_CODE_RESUME_',
+  'CLAUDE_CODE_RELAUNCH_',
+  'CLAUDE_CODE_USER_DELEGATED_',
+  'CLAUDE_AGENT_SDK_',
+  'CLAUDE_PREVIEW_',
+  'CLAUDE_BG_',
+  'CLAUDE_BRIDGE_',
+  'CCR_',
+];
+
+// CLAUDE_* names with these endings carry a parent session's secrets or channels.
+const DROPPED_CLAUDE_SUFFIXES: readonly string[] = [
+  '_TOKEN',
+  '_AUTH',
+  '_CREDENTIAL',
+  '_FILE_DESCRIPTOR',
+  '_SOCKET',
+  '_PORT',
+  '_SESSION_ID',
+];
+
+// User-set credentials that match a suffix above but must pass. CLAUDE_CODE_SKIP_*
+// names are user gateway settings (for example CLAUDE_CODE_SKIP_BEDROCK_AUTH) and are
+// never dropped by the suffix rule.
+const KEPT_NAMES: ReadonlySet<string> = new Set(['CLAUDE_CODE_OAUTH_TOKEN']);
 
 function isDropped(key: string): boolean {
   const k = key.toUpperCase();
+  if (KEPT_NAMES.has(k)) return false;
   return (
-    GIT_REPO_VARS.has(k) ||
-    k === 'CLAUDECODE' ||
-    k === 'CLAUDE_PID' ||
-    k === 'ELECTRON_RUN_AS_NODE' ||
-    k === 'ANTHROPIC_BASE_URL' ||
-    k.startsWith('CLAUDE_CODE_') ||
-    k.startsWith('CLAUDE_AGENT_SDK_') ||
-    k.startsWith('CLAUDE_PREVIEW_')
+    DROPPED_NAMES.has(k) ||
+    DROPPED_PREFIXES.some((prefix) => k.startsWith(prefix)) ||
+    (k.startsWith('CLAUDE_') &&
+      !k.startsWith('CLAUDE_CODE_SKIP_') &&
+      DROPPED_CLAUDE_SUFFIXES.some((suffix) => k.endsWith(suffix)))
   );
 }
 

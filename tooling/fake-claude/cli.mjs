@@ -111,7 +111,9 @@ function loadScenario(sessionName) {
 
 async function startWorker(home, init) {
   fs.mkdirSync(path.dirname(sessionFile(home, init.id)), { recursive: true });
-  const encoded = Buffer.from(JSON.stringify(init), 'utf8').toString('base64');
+  // The worker gets its init as one argument; a very long prompt would pass the Windows limit.
+  const short = { ...init, prompt: init.prompt.slice(0, 2_000) };
+  const encoded = Buffer.from(JSON.stringify(short), 'utf8').toString('base64');
   const child = spawn(process.execPath, [WORKER, home, encoded], {
     cwd: init.cwd,
     detached: true,

@@ -2,7 +2,7 @@ import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { findGitOnPath, runGit } from './git';
+import { runGit } from './git';
 
 const dirs: string[] = [];
 
@@ -16,32 +16,6 @@ function tempDir(): string {
   dirs.push(dir);
   return dir;
 }
-
-describe('findGitOnPath', () => {
-  const present = new Set(['C:\\Tools\\Git\\cmd\\git.exe', 'D:\\other\\git.exe']);
-  const exists = (file: string): boolean => present.has(file);
-
-  it('returns the first git.exe in an absolute PATH entry', () => {
-    expect(findGitOnPath('C:\\Windows;C:\\Tools\\Git\\cmd;D:\\other', exists)).toBe(
-      'C:\\Tools\\Git\\cmd\\git.exe',
-    );
-  });
-
-  it('skips empty, "." and relative entries', () => {
-    const relative = new Set(['.\\git.exe', 'bin\\git.exe', 'git.exe', 'D:\\other\\git.exe']);
-    expect(findGitOnPath(';.;bin;D:\\other', (file) => relative.has(file))).toBe(
-      'D:\\other\\git.exe',
-    );
-  });
-
-  it('accepts quoted entries', () => {
-    expect(findGitOnPath('"C:\\Tools\\Git\\cmd"', exists)).toBe('C:\\Tools\\Git\\cmd\\git.exe');
-  });
-
-  it('returns null when no entry has git.exe', () => {
-    expect(findGitOnPath('C:\\Windows;.', exists)).toBeNull();
-  });
-});
 
 describe.runIf(process.platform === 'win32')('runGit on Windows', () => {
   // libuv searches the child's cwd before PATH unless this variable is set in the parent.

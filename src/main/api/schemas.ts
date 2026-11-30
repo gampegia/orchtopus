@@ -2,6 +2,7 @@
 // routes here. Handlers validate with parseBody, which answers invalid input with 422.
 import { isAbsolute } from 'node:path';
 import { z } from 'zod';
+import { FIRST_PROMPT_MAX } from '../../shared/new-session-form';
 import { validateTaskName } from '../../shared/task-name';
 import { branchPrefixSchema, copyListEntrySchema } from '../projects/project-config';
 import { HttpError } from './router';
@@ -85,7 +86,15 @@ export const startSessionSchema = z.object({
   task: taskNameSchema,
   branch: z.string().min(1).max(255),
   base: z.enum(['remote', 'local']),
-  prompt: z.string().max(100_000).nullable(),
+  prompt: z
+    .string()
+    .refine((text) => text.length <= FIRST_PROMPT_MAX, {
+      error: 'The first prompt is too long. Shorten it, or paste it after the session starts.',
+    })
+    .refine((text) => !text.includes('\0'), {
+      error: 'The first prompt cannot contain a NUL character.',
+    })
+    .nullable(),
   model: z
     .string()
     .regex(/^[A-Za-z0-9][A-Za-z0-9._:[\]-]{0,127}$/, { error: 'Use a model name such as opus' })
