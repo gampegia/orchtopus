@@ -78,7 +78,8 @@ function checkAgentsMatchTable(agents: Agent[], md: string): string[] {
       errors.push(`${a.name}: no mapping to a CLAUDE.md row`);
       continue;
     }
-    const row = rows.find((r) => (r[0] ?? '').startsWith(label));
+    // Exact label: the cell text before an optional "(`agent`, ...)" suffix.
+    const row = rows.find((r) => (r[0] ?? '').replace(/\s*\(.*$/, '') === label);
     if (!row) {
       errors.push(`${a.name}: row "${label}" not found in CLAUDE.md`);
       continue;
@@ -123,7 +124,7 @@ function checkCommandsAreScripts(cmds: string[], pkgScripts: Record<string, stri
   for (const c of cmds) {
     if (c === 'npm ci') continue; // npm built-in
     const s = scriptOf(c);
-    if (!s || !(s in pkgScripts)) errors.push(`${c}: not an npm script`);
+    if (!s || !Object.hasOwn(pkgScripts, s)) errors.push(`${c}: not an npm script`);
   }
   return errors;
 }
@@ -151,38 +152,72 @@ describe('every agent file sets model and effort', () => {
 });
 
 describe('every agent file maps to a CLAUDE.md row and matches it', () => {
+  const leadTable = [
+    '',
+    '## Lead and agents',
+    '',
+    '| Work | Model | Effort |',
+    '|---|---|---|',
+    '| Implementation (`implementer`) | Opus | medium; high for hard tasks [EV-M4] |',
+    '| Critical reviews (`code-reviewer`, `security-reviewer`) | Opus | high [EV-M5] |',
+    '',
+  ].join('\n');
+  const agent = (name: string, model: string, effort: string): Agent => ({
+    name,
+    text: `---\nname: ${name}\nmodel: ${model}\neffort: ${effort}\n---\n`,
+  });
   it('holds for the repo', () => {
-    expect(agentFiles.length).toBeGreaterThanOrEqual(6);
+    expect(agentFiles.length, 'agent files').toBeGreaterThanOrEqual(6);
     expect(checkAgentsMatchTable(agentFiles, claudeMd)).toEqual([]);
   });
-  it('reports an unmapped file and a differing pair', () => {
-    const planted = [
-      { name: 'acme-agent', text: '---\nmodel: opus\neffort: high\n---' },
-      { name: 'implementer', text: '---\nmodel: sonnet\neffort: medium\n---' },
-    ];
-    const errors = checkAgentsMatchTable(planted, claudeMd);
-    expect(errors).toContain('acme-agent: no mapping to a CLAUDE.md row');
-    expect(errors).toContain('implementer: model sonnet differs from row opus');
+  it('reports an unmapped file', () => {
+    expect(checkAgentsMatchTable([agent('acme-agent', 'opus', 'high')], leadTable)).toEqual([
+      'acme-agent: no mapping to a CLAUDE.md row',
+    ]);
+  });
+  it('reports a differing model', () => {
+    expect(checkAgentsMatchTable([agent('implementer', 'sonnet', 'medium')], leadTable)).toEqual([
+      'implementer: model sonnet differs from row opus',
+    ]);
+  });
+  it('reports a differing effort', () => {
+    expect(checkAgentsMatchTable([agent('code-reviewer', 'opus', 'medium')], leadTable)).toEqual([
+      'code-reviewer: effort medium differs from row high',
+    ]);
+  });
+  it('reports a missing table row', () => {
+    expect(checkAgentsMatchTable([agent('ui-reviewer', 'sonnet', 'medium')], leadTable)).toEqual([
+      'ui-reviewer: row "Checklist reviews" not found in CLAUDE.md',
+    ]);
+  });
+  it('does not match a row label by prefix', () => {
+    const md = leadTable.replace('| Implementation (', '| Implementation extras (');
+    expect(checkAgentsMatchTable([agent('implementer', 'opus', 'medium')], md)).toEqual([
+      'implementer: row "Implementation" not found in CLAUDE.md',
+    ]);
   });
 });
 
 describe('every cited EV id exists in the register', () => {
   const cited = citedEvIds(claudeMd, ...agentFiles.map((a) => a.text));
   it('holds for the repo', () => {
-    expect(cited.length).toBeGreaterThanOrEqual(10);
-    expect(registerIds(evidence).size).toBeGreaterThanOrEqual(10);
+    expect(cited.length, 'cited EV ids').toBeGreaterThanOrEqual(10);
+    expect(registerIds(evidence).size, 'register ids').toBeGreaterThanOrEqual(10);
     expect(checkEvIds(cited, evidence)).toEqual([]);
   });
   it('reports a planted unknown id', () => {
-    expect(checkEvIds(['EV-M1', 'EV-Z99'], evidence)).toEqual(['EV-Z99: no row in the register']);
+    const register = '| Id | Decision |\n|---|---|\n| EV-M1 | x |\n';
+    expect(checkEvIds(['EV-M1', 'EV-Z99'], register)).toEqual(['EV-Z99: no row in the register']);
   });
 });
 
 describe('every command in the commands table is an npm script', () => {
   const cmds = commandsFromTable(claudeMd);
   it('holds for the repo', () => {
-    expect(tableRows(section(claudeMd, 'Commands')).length).toBeGreaterThanOrEqual(11);
-    expect(cmds.length).toBeGreaterThanOrEqual(12);
+    expect(tableRows(section(claudeMd, 'Commands')).length, 'table rows').toBeGreaterThanOrEqual(
+      11,
+    );
+    expect(cmds.length, 'commands').toBeGreaterThanOrEqual(12);
     expect(checkCommandsAreScripts(cmds, scripts)).toEqual([]);
   });
   it('reads both commands of a two-command cell', () => {
@@ -191,8 +226,12 @@ describe('every command in the commands table is an npm script', () => {
     expect(commandsFromTable(md)).toEqual(['npm run lint', 'npm run nope']);
   });
   it('reports a planted unknown script', () => {
-    expect(checkCommandsAreScripts(['npm ci', 'npm test', 'npm run nope'], scripts)).toEqual([
+    const pkg = { test: 'vitest run', lint: 'eslint .' };
+    expect(checkCommandsAreScripts(['npm ci', 'npm test', 'npm run nope'], pkg)).toEqual([
       'npm run nope: not an npm script',
+    ]);
+    expect(checkCommandsAreScripts(['npm run toString'], pkg)).toEqual([
+      'npm run toString: not an npm script',
     ]);
   });
 });
@@ -200,12 +239,12 @@ describe('every command in the commands table is an npm script', () => {
 describe('ci.yml runs only listed npm scripts', () => {
   const runs = ciCommands(ciYml);
   it('holds for the repo', () => {
-    expect(runs.length).toBeGreaterThanOrEqual(3);
+    expect(runs.length, 'ci run steps').toBeGreaterThanOrEqual(3);
     expect(checkCiListed(runs, commandsFromTable(claudeMd))).toEqual([]);
   });
   it('reports a planted unlisted script', () => {
     const yml = '      - run: npm ci\n      - run: npm run secret-step\n';
-    expect(checkCiListed(ciCommands(yml), commandsFromTable(claudeMd))).toEqual([
+    expect(checkCiListed(ciCommands(yml), ['npm ci', 'npm run check'])).toEqual([
       'npm run secret-step: not in the commands table',
     ]);
   });
