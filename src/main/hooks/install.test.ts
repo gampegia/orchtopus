@@ -9,6 +9,7 @@ let temp: TempDir;
 let paths: DataPaths;
 let bundle: string;
 const exePath = 'C:\\Program Files\\Orchtopus\\Orchtopus.exe';
+const systemRoot = 'C:\\Windows';
 
 beforeEach(() => {
   temp = makeTempDir();
@@ -23,9 +24,9 @@ afterEach(() => {
 
 describe('installHookFiles', () => {
   it('writes the launcher and the helper into bin', async () => {
-    await installHookFiles(paths, { exePath, helperBundle: bundle });
+    await installHookFiles(paths, { exePath, helperBundle: bundle }, systemRoot);
     expect(readFileSync(paths.launcher, 'utf8')).toBe(
-      renderLauncher({ exePath, helperPath: paths.helper }),
+      renderLauncher({ exePath, helperPath: paths.helper, systemRoot }),
     );
     expect(readFileSync(paths.helper, 'utf8')).toBe(readFileSync(bundle, 'utf8'));
     // No temp file is left behind.
@@ -33,23 +34,29 @@ describe('installHookFiles', () => {
   });
 
   it('rewrites launcher and helper on every call', async () => {
-    await installHookFiles(paths, { exePath, helperBundle: bundle });
+    await installHookFiles(paths, { exePath, helperBundle: bundle }, systemRoot);
     writeFileSync(paths.launcher, '@echo off\r\nexit /b 1\r\n');
     writeFileSync(paths.helper, 'process.exit(1);\n');
-    await installHookFiles(paths, { exePath, helperBundle: bundle });
+    await installHookFiles(paths, { exePath, helperBundle: bundle }, systemRoot);
     expect(readFileSync(paths.launcher, 'utf8')).toBe(
-      renderLauncher({ exePath, helperPath: paths.helper }),
+      renderLauncher({ exePath, helperPath: paths.helper, systemRoot }),
     );
     expect(readFileSync(paths.helper, 'utf8')).toBe(readFileSync(bundle, 'utf8'));
   });
 
   it('follows a moved executable and a new bundle', async () => {
-    await installHookFiles(paths, { exePath, helperBundle: bundle });
+    await installHookFiles(paths, { exePath, helperBundle: bundle }, systemRoot);
     const moved = 'D:\\Apps\\Orchtopus\\Orchtopus.exe';
     writeFileSync(bundle, "'use strict';\n// helper bundle v2\n");
     await installHookFiles(paths, { exePath: moved, helperBundle: bundle });
     expect(readFileSync(paths.launcher, 'utf8')).toContain(moved);
     expect(readFileSync(paths.helper, 'utf8')).toContain('v2');
+  });
+
+  it('names chcp in the given system folder', async () => {
+    const accented = 'C:\\Users\\demo é\\Orchtopus\\Orchtopus.exe';
+    await installHookFiles(paths, { exePath: accented, helperBundle: bundle }, 'D:\\Win');
+    expect(readFileSync(paths.launcher, 'utf8')).toContain('"D:\\Win\\System32\\chcp.com" 65001');
   });
 
   it('fails when the bundle is missing', async () => {

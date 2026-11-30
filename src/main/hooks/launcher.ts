@@ -4,20 +4,30 @@
 // stderr, so the PR block never passes silently) and exits 0 in all other modes. While the
 // executable is missing (an uninstall, or an update that moves the install folder) every call of a
 // blocking hook is blocked until Orchtopus is back; the launcher cannot tell the two apart.
-// NODE_OPTIONS is cleared before the call, so a session cannot inject --require into the
-// executable in Node mode.
+//
+// A session can set environment variables for hook processes (for example `env` in project
+// settings), so the launcher clears every variable that changes what the call does:
+// - NODE_OPTIONS: --require or --import would inject code into the executable in Node mode.
+// - NODE_USE_ENV_PROXY: would route the helper's request, with the API token, through HTTP_PROXY.
+// - NODE_DEBUG, NODE_DEBUG_NATIVE: would print request details to stderr, which Claude Code shows.
+// - ERRORLEVEL: a variable of that name hides the real exit code in %ERRORLEVEL%, so a deny (2)
+//   of the PR block would turn into 0.
+// chcp is called by its absolute path in the system folder (resolved by the main process), so a
+// chcp.bat in the working folder or in PATH never runs in its place.
 //
 // cmd.exe reads a batch file in the OEM code page, so UTF-8 text in it breaks on a non-ASCII
 // path. The helper is therefore named through %~dp0 (the launcher's own folder, expanded by cmd
 // itself), and only when the executable path is not ASCII the file switches to UTF-8 first; an
 // ASCII path gets no chcp, which keeps the call fast.
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
 import { BLOCKING_MODES } from '../base-setup/settings';
 
 export interface LauncherInput {
   exePath: string;
   /** The helper bundle; it must live in the launcher's folder. Only its file name is used. */
   helperPath: string;
+  /** The Windows folder (%SystemRoot%), read by the main process; chcp.com lives in System32. */
+  systemRoot: string;
 }
 
 /** `%` would start a variable inside a batch file; doubled, it stays a literal. */
@@ -52,14 +62,21 @@ function isAscii(text: string): boolean {
 export function renderLauncher(input: LauncherInput): string {
   const exe = escapePercent(checkPath('executable', input.exePath));
   const helper = `%~dp0${escapePercent(checkPath('helper', basename(input.helperPath)))}`;
+  const chcp = escapePercent(
+    checkPath('chcp', join(checkPath('system', input.systemRoot), 'System32', 'chcp.com')),
+  );
   const lines = [
     '@echo off',
-    ...(isAscii(input.exePath) ? [] : ['chcp 65001 >nul']),
+    ...(isAscii(input.exePath) ? [] : [`"${chcp}" 65001 >nul`]),
     'setlocal DisableDelayedExpansion',
     `if not exist "${exe}" goto missing`,
     `if not exist "${helper}" goto missing`,
     'set ELECTRON_RUN_AS_NODE=1',
     'set NODE_OPTIONS=',
+    'set NODE_USE_ENV_PROXY=',
+    'set NODE_DEBUG=',
+    'set NODE_DEBUG_NATIVE=',
+    'set "ERRORLEVEL="',
     `"${exe}" "${helper}" %*`,
     'exit /b %ERRORLEVEL%',
     ':missing',

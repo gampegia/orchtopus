@@ -55,11 +55,19 @@ async function replaceFile(file: string, content: Buffer): Promise<void> {
   }
 }
 
-export async function installHookFiles(paths: DataPaths, source: HookFileSource): Promise<void> {
+export async function installHookFiles(
+  paths: DataPaths,
+  source: HookFileSource,
+  systemRoot: string = process.env['SystemRoot'] ?? 'C:\\Windows',
+): Promise<void> {
   const bundle = await readFile(source.helperBundle);
   await mkdir(paths.binDir, { recursive: true });
   // The helper first: a new launcher never points at a missing helper.
   await replaceFile(paths.helper, bundle);
-  const launcher = renderLauncher({ exePath: source.exePath, helperPath: paths.helper });
+  const launcher = renderLauncher({
+    exePath: source.exePath,
+    helperPath: paths.helper,
+    systemRoot,
+  });
   await replaceFile(paths.launcher, Buffer.from(launcher, 'utf8'));
 }
