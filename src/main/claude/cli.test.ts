@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { compareVersions, MIN_CLAUDE_VERSION } from '../../shared/claude-version';
 import {
@@ -57,6 +60,20 @@ describe('resolveClaudeCommand', () => {
       }),
     ).toEqual({ command: 'C:\\Users\\demo user\\.local\\bin\\claude.exe', prefixArgs: [] });
     expect(calls).toEqual([['claude', 'C:\\Windows;C:\\Users\\demo user\\.local\\bin']]);
+  });
+
+  it.runIf(process.platform === 'win32')('finds claude.exe on Path with the default lookup', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'orchtopus-cli-'));
+    try {
+      const exe = join(dir, 'claude.exe');
+      writeFileSync(exe, '');
+      expect(resolveClaudeCommand({ env: { Path: dir }, packaged: true })).toEqual({
+        command: exe,
+        prefixArgs: [],
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('returns null when nothing is found', () => {

@@ -24,11 +24,24 @@ describe('findExeOnPath', () => {
       '.\\claude.exe',
       'tools\\claude.exe',
       '..\\claude.exe',
+      '\\tools\\claude.exe',
+      '/tools\\claude.exe',
+      'C:tools\\claude.exe',
       'C:\\Tools\\claude.exe',
     ]);
     expect(
-      findExeOnPath('claude', ' ;"";".";"tools";"..";C:\\Tools', (file) => planted.has(file)),
+      findExeOnPath('claude', ' ;"";".";"tools";"..";\\tools;/tools;C:tools;C:\\Tools', (file) =>
+        planted.has(file),
+      ),
     ).toBe('C:\\Tools\\claude.exe');
+  });
+
+  it('accepts drive and UNC entries', () => {
+    const present = new Set(['\\\\server\\share\\bin\\claude.exe', 'D:\\bin\\claude.exe']);
+    expect(findExeOnPath('claude', '\\\\server\\share\\bin', (f) => present.has(f))).toBe(
+      '\\\\server\\share\\bin\\claude.exe',
+    );
+    expect(findExeOnPath('claude', 'D:/bin', (f) => present.has(f))).toBe('D:\\bin\\claude.exe');
   });
 
   it('accepts quoted entries', () => {
