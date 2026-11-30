@@ -22,6 +22,7 @@ export const SETUP_ITEM_IDS: readonly SetupItemId[] = [
   'superpowers',
   'auto-memory',
   'default-mode',
+  'hooks-disabled',
   'skill-length',
   'committed-personal-settings',
   'prompt-audit',
@@ -335,6 +336,43 @@ function defaultModeItem({ user }: Inputs): SetupItem {
   );
 }
 
+/**
+ * The first settings file (user, project, then local) that sets `disableAllHooks: true`, named as
+ * the setup check names it; null when none does. A file that cannot be read is skipped.
+ */
+export async function hooksDisabledBy(
+  paths: ClaudeConfigPaths,
+  projectRoot: string,
+): Promise<string | null> {
+  const files = [
+    { label: paths.userSettings, file: paths.userSettings },
+    { label: '.claude/settings.json', file: join(projectRoot, '.claude', 'settings.json') },
+    {
+      label: '.claude/settings.local.json',
+      file: join(projectRoot, '.claude', 'settings.local.json'),
+    },
+  ];
+  for (const { label, file } of files) {
+    const read = await readJson(file);
+    if (read.kind === 'ok' && read.value['disableAllHooks'] === true) return label;
+  }
+  return null;
+}
+
+/** The notice for a start hint or a setup item; the text is the one the user approved. */
+export function hooksDisabledNotice(file: string): string {
+  return `Your Claude Code settings turn hooks off (${file}). Orchtopus sessions run hooks anyway, because the PR block and the session state need them.`;
+}
+
+function hooksDisabledItem({ user, project, local }: Inputs): SetupItem[] {
+  for (const { label, read } of [user, project, local]) {
+    if (read.kind === 'ok' && read.value['disableAllHooks'] === true) {
+      return [item('hooks-disabled', 'hint', 'Hooks are turned off', hooksDisabledNotice(label))];
+    }
+  }
+  return [];
+}
+
 async function skillLengthItem(root: string): Promise<SetupItem> {
   const title = 'Skill length';
   const dir = join(root, '.claude', 'skills');
@@ -459,6 +497,7 @@ export async function runSetupCheck(input: SetupCheckInput): Promise<SetupItem[]
     superpowersItem(inputs),
     autoMemoryItem(inputs),
     defaultModeItem(inputs),
+    ...hooksDisabledItem(inputs),
     await skillLengthItem(root),
     await committedSettingsItem(inputs),
     promptAuditItem(),

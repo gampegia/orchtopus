@@ -46,6 +46,10 @@ function allHooks(settings: ClaudeSettings): CommandHook[] {
 }
 
 describe('buildSessionSettings', () => {
+  it('keeps hooks on against a user disableAllHooks', () => {
+    expect(buildSessionSettings(input()).disableAllHooks).toBe(false);
+  });
+
   it('has the four deny rules', () => {
     expect(buildSessionSettings(input()).permissions.deny).toEqual([
       'Read(./.env)',

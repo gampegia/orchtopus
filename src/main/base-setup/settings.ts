@@ -46,6 +46,7 @@ export interface ClaudeSettings {
   worktree: { bgIsolation: 'none' };
   statusLine: { type: 'command'; command: string };
   hooks: Record<string, HookGroup[]>;
+  disableAllHooks: false;
 }
 
 export interface SessionSettingsInput {
@@ -145,6 +146,13 @@ export function buildSessionSettings(input: SessionSettingsInput): ClaudeSetting
     worktree: { bgIsolation: 'none' },
     statusLine: { type: 'command', command: launcher.statusLine },
     hooks,
+    // Settings precedence is managed > command line (--settings) > local > project > user, and a
+    // scalar key takes the value of the highest scope (settings docs, checked 2026-11-30). So this
+    // overrides a disableAllHooks: true in the user's own settings. Without it the PR block and
+    // every state signal would be off. The cost: the user's own hooks run again inside Orchtopus
+    // sessions; the setup check and the start hints say so (hooks-disabled). Only managed
+    // settings can still turn hooks off.
+    disableAllHooks: false,
   };
 }
 

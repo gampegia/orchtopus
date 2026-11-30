@@ -29,12 +29,14 @@ import {
   type HookInvocation,
   type SessionFilesInput,
 } from '../base-setup/settings';
+import type { ClaudeConfigPaths } from '../claude/claude-home';
 import { filterByCwd, type AgentEntry } from '../claude/agents';
 import { cleanEnv } from '../child-env';
 import { sessionFiles, type DataPaths } from '../data-folder';
 import * as worktrees from '../git/worktrees';
 import { projectConfigSchema, type ProjectConfig } from '../projects/project-config';
 import type { LastStart } from '../projects/project-service';
+import { hooksDisabledBy, hooksDisabledNotice } from '../projects/setup-check';
 import type { ActionRecord, ActionRunner } from '../store/actions';
 import type { Store } from '../store/event-log';
 import {
@@ -95,6 +97,8 @@ export interface SessionServiceDeps {
   /** The deny rule for the user's SSH key folder; defaults to the check T5 form. */
   denyHomeSsh?: string;
   cliStatus: () => AppStatus['cli'];
+  /** Where Claude Code keeps its user settings; read for the hooks-disabled start hint. */
+  claudePaths?: ClaudeConfigPaths;
   publish: (message: StreamMessage) => void;
   sessionView: (sessionId: string) => SessionView | undefined;
   shell: ShellOps;
@@ -452,6 +456,9 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
         log(`Could not remember the start values: ${message(error)}`);
       }
       const hints = copy.missing.map((entry) => `${entry} was not found in the main folder.`);
+      const hooksOff =
+        deps.claudePaths === undefined ? null : await hooksDisabledBy(deps.claudePaths, p.root);
+      if (hooksOff !== null) hints.push(hooksDisabledNotice(hooksOff));
       actions.finish(actionId, { sessionId: p.sessionId, hints });
       return view(p.sessionId);
     } catch (error) {

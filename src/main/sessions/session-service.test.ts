@@ -195,6 +195,28 @@ async function rejection(promise: Promise<unknown>): Promise<HttpError> {
 }
 
 describe('session service', { timeout: 60_000 }, () => {
+  it('a session start lists the notice in its hints while the setting is on', async () => {
+    const cfg = join(fake.root, 'cfg');
+    mkdirSync(cfg, { recursive: true });
+    writeFileSync(join(cfg, 'settings.json'), JSON.stringify({ disableAllHooks: true }));
+    const claudePaths = claudeConfigPaths({ CLAUDE_CONFIG_DIR: cfg }, fake.root);
+    const req = input();
+    await service({ claudePaths }).start(req);
+    const hints = (actions.get(req.requestId)?.result as { hints: string[] }).hints;
+    expect(hints).toContain(
+      `Your Claude Code settings turn hooks off (${claudePaths.userSettings}). Orchtopus sessions run hooks anyway, because the PR block and the session state need them.`,
+    );
+  });
+
+  it('a session start has no hooks notice without the setting', async () => {
+    const req = input();
+    await service({
+      claudePaths: claudeConfigPaths({ CLAUDE_CONFIG_DIR: join(fake.root, 'cfg') }, fake.root),
+    }).start(req);
+    const hints = (actions.get(req.requestId)?.result as { hints: string[] }).hints;
+    expect(hints.some((h) => h.includes('turn hooks off'))).toBe(false);
+  });
+
   it('start creates the worktree, files and a running session', async () => {
     const view = await service().start(input());
     expect(view.state).toBe('running');

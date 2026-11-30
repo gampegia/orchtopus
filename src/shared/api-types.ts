@@ -129,6 +129,7 @@ export type SetupItemId =
   | 'superpowers'
   | 'auto-memory'
   | 'default-mode'
+  | 'hooks-disabled'
   | 'skill-length'
   | 'committed-personal-settings'
   | 'prompt-audit';

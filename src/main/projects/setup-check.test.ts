@@ -4,7 +4,13 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { claudeConfigPaths, type ClaudeConfigPaths } from '../claude/claude-home';
 import { createTempRepo, git, isolatedGitEnv, type TempRepo } from '../test-helpers/temp-repo';
-import { runSetupCheck, SETUP_ITEM_IDS, type SetupCheckInput, type SetupItem } from './setup-check';
+import {
+  hooksDisabledBy,
+  runSetupCheck,
+  SETUP_ITEM_IDS,
+  type SetupCheckInput,
+  type SetupItem,
+} from './setup-check';
 
 let repo: TempRepo;
 let claudeDir: string;
@@ -96,7 +102,8 @@ describe('runSetupCheck', () => {
       'committed-personal-settings',
       'prompt-audit',
     ]);
-    expect(SETUP_ITEM_IDS).toEqual(items.map((i) => i.id));
+    // hooks-disabled only appears while a settings file sets disableAllHooks.
+    expect(SETUP_ITEM_IDS.filter((id) => id !== 'hooks-disabled')).toEqual(items.map((i) => i.id));
     // A clean setup: everything ok except the pointer.
     for (const i of items) expect(i.status, i.id).toBe(i.id === 'prompt-audit' ? 'info' : 'ok');
   });
@@ -267,6 +274,37 @@ describe('runSetupCheck', () => {
     it('problem for bypassPermissions in user settings', async () => {
       userSettings({ permissions: { defaultMode: 'bypassPermissions' } });
       expect((await item('default-mode')).status).toBe('problem');
+    });
+  });
+
+  describe('hooks-disabled', () => {
+    const find = async (): Promise<SetupItem | undefined> =>
+      (await runSetupCheck(input())).find((i) => i.id === 'hooks-disabled');
+
+    it('shows a hint with the file name when user settings disable hooks', async () => {
+      userSettings({ disableAllHooks: true });
+      const found = await find();
+      expect(found?.status).toBe('hint');
+      expect(found?.detail).toBe(
+        `Your Claude Code settings turn hooks off (${claudePaths.userSettings}). Orchtopus sessions run hooks anyway, because the PR block and the session state need them.`,
+      );
+    });
+    it('names the project or local file', async () => {
+      repoFile('.claude/settings.local.json', JSON.stringify({ disableAllHooks: true }));
+      expect((await find())?.detail).toContain('.claude/settings.local.json');
+    });
+    it('shows no item without the setting', async () => {
+      userSettings({ disableAllHooks: false });
+      expect(await find()).toBeUndefined();
+    });
+    it('hooksDisabledBy skips an unreadable file and returns the next one', async () => {
+      userSettings({});
+      repoFile('.claude/settings.json', '{ not json');
+      repoFile('.claude/settings.local.json', JSON.stringify({ disableAllHooks: true }));
+      expect(await hooksDisabledBy(claudePaths, repo.root)).toBe('.claude/settings.local.json');
+    });
+    it('hooksDisabledBy is null when nothing disables hooks', async () => {
+      expect(await hooksDisabledBy(claudePaths, repo.root)).toBeNull();
     });
   });
 
