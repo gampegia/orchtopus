@@ -9,6 +9,8 @@ if (process.versions.electron === undefined || process.type !== 'browser') {
   process.exit(1);
 }
 
+const fs = require('node:fs');
+const path = require('node:path');
 const { app } = require('electron');
 
 const TIMEOUT_MS = 30_000;
@@ -43,6 +45,22 @@ function fail(name, detail) {
 function errorMessage(error) {
   const message = error instanceof Error ? error.message : String(error);
   return message.split(/\r?\n/)[0];
+}
+
+// A build folder means a compile ran, so the prebuild is not what loads.
+// package.json denies these install scripts (allowScripts); see README.
+function checkNoLocalBuild() {
+  const found = ['better-sqlite3', 'node-pty']
+    .map((name) => `node_modules/${name}/build`)
+    .filter((dir) => fs.existsSync(path.join(__dirname, '..', dir)));
+  if (found.length === 0) {
+    pass('no-local-build', 'prebuilt binaries in use');
+  } else {
+    fail(
+      'no-local-build',
+      `${found.join(' and ')} exists: denied install scripts ran, check allowScripts in package.json and run npm ci`,
+    );
+  }
 }
 
 function checkBetterSqlite3() {
@@ -133,6 +151,7 @@ async function main() {
     `INFO runtime: electron ${versions.electron}, node ${versions.node}, modules ${versions.modules}`,
   );
 
+  checkNoLocalBuild();
   checkBetterSqlite3();
   reportNodeSqlite();
   await checkNodePty();

@@ -63,11 +63,16 @@ Requirements: Windows 10 or 11 (x64), Node.js 24, Git.
 
 Other scripts: `npm run smoke:native` (native modules load in Electron), `npm run audit`, `npm run package` (unsigned build in `release/win-unpacked/`). CI runs the same scripts on Windows for every pull request.
 
-Native modules (`node-pty`, `better-sqlite3`) ship prebuilt Node-API binaries for Windows x64, so no compiler is needed. If `npm ci` starts compiling them, install the Visual Studio C++ build tools with the Spectre-mitigated libraries.
+Native modules (`node-pty`, `better-sqlite3`) ship prebuilt Node-API binaries for Windows x64, so no compiler is needed.
 
 `package.json` sets `allowScripts` to `false` for `better-sqlite3`, `node-pty` and `electron-winstaller`. Their install scripts do not run: the prebuilt binaries load without them, and a script would try `node-gyp rebuild` on machines without build tools. `npm run smoke:native` fails if a prebuild stops loading.
 
-The repository declares the `unslop` plugin in `.claude/settings.json` (pinned to a commit). It gives Claude Code a design pass and checklist that is applied to every screen. Claude Code asks you to trust it when you open the repository.
+The repository declares the `unslop` plugin (design pass and checklist for UI screens) in `.claude/settings.json`. It is a third-party plugin by heydamir. It has skills only, pinned to a reviewed commit. Trusting the folder in Claude Code only registers the `heydamir` marketplace. It does not install the plugin.
+
+1. Install it once per clone: `claude plugin install unslop@heydamir --scope project`.
+2. To opt out, set `"unslop@heydamir": false` in `.claude/settings.local.json`.
+
+The pin needs Claude Code 2.1.324 or newer. A machine that already registered `heydamir` without a ref may keep its old registration. If so, remove it, reopen the repository and check with `/plugin`. A pin bump needs a security review of the upstream diff.
 
 ### Test data and the fake CLI
 
