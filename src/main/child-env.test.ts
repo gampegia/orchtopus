@@ -110,6 +110,14 @@ describe('cleanEnv', () => {
     'CLAUDE_DEMO_SOCKET',
     'CLAUDE_DEMO_PORT',
     'CLAUDE_DEMO_SESSION_ID',
+    // Fix round 2.
+    'CLAUDE_CODE_BRIDGE_OWNER_ACCOUNT_UUID',
+    'CLAUDE_CODE_BRIDGE_OWNER_ORG_UUID',
+    'AGENT_PROXY_AUTH_TOKEN',
+    'CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS',
+    'CLAUDE_CODE_RESUME_DEMO',
+    'CLAUDE_CODE_RELAUNCH_BYPASS_SWITCH',
+    'CLAUDE_CODE_USER_DELEGATED_DEMO',
   ])('drops %s', (name) => {
     expect(cleanEnv({}, { PATH: 'C:\\bin', [name]: 'x' })).toEqual({ PATH: 'C:\\bin' });
   });
@@ -123,6 +131,8 @@ describe('cleanEnv', () => {
     'ANTHROPIC_API_KEY',
     'ANTHROPIC_AUTH_TOKEN',
     'CLAUDE_CODE_OAUTH_TOKEN',
+    'CLAUDE_CODE_SKIP_BEDROCK_AUTH',
+    'CLAUDE_CODE_SKIP_VERTEX_AUTH',
     // Lookalikes of a prefix or suffix.
     'CLAUDE_CODE_HOSTILE',
     'CLAUDE_DEMO_TOKENS',

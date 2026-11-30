@@ -42,6 +42,11 @@ export const DROPPED_NAMES: ReadonlySet<string> = new Set([
   'CLAUDE_CODE_ORGANIZATION_UUID',
   'CLAUDE_CODE_USER_EMAIL',
   'CLAUDE_CODE_DESKTOP_APP_VERSION',
+  'CLAUDE_CODE_BRIDGE_OWNER_ACCOUNT_UUID',
+  'CLAUDE_CODE_BRIDGE_OWNER_ORG_UUID',
+  'CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS',
+  // Proxy credential of the parent session.
+  'AGENT_PROXY_AUTH_TOKEN',
   // Host terminal identity.
   'TERM_PROGRAM',
   'TERM_PROGRAM_VERSION',
@@ -65,6 +70,9 @@ export const DROPPED_PREFIXES: readonly string[] = [
   'CLAUDE_CODE_REMOTE_',
   'CLAUDE_CODE_CCR_',
   'CLAUDE_CODE_CHILD_',
+  'CLAUDE_CODE_RESUME_',
+  'CLAUDE_CODE_RELAUNCH_',
+  'CLAUDE_CODE_USER_DELEGATED_',
   'CLAUDE_AGENT_SDK_',
   'CLAUDE_PREVIEW_',
   'CLAUDE_BG_',
@@ -83,7 +91,9 @@ const DROPPED_CLAUDE_SUFFIXES: readonly string[] = [
   '_SESSION_ID',
 ];
 
-// User-set credentials that match a suffix above but must pass.
+// User-set credentials that match a suffix above but must pass. CLAUDE_CODE_SKIP_*
+// names are user gateway settings (for example CLAUDE_CODE_SKIP_BEDROCK_AUTH) and are
+// never dropped by the suffix rule.
 const KEPT_NAMES: ReadonlySet<string> = new Set(['CLAUDE_CODE_OAUTH_TOKEN']);
 
 function isDropped(key: string): boolean {
@@ -92,7 +102,9 @@ function isDropped(key: string): boolean {
   return (
     DROPPED_NAMES.has(k) ||
     DROPPED_PREFIXES.some((prefix) => k.startsWith(prefix)) ||
-    (k.startsWith('CLAUDE_') && DROPPED_CLAUDE_SUFFIXES.some((suffix) => k.endsWith(suffix)))
+    (k.startsWith('CLAUDE_') &&
+      !k.startsWith('CLAUDE_CODE_SKIP_') &&
+      DROPPED_CLAUDE_SUFFIXES.some((suffix) => k.endsWith(suffix)))
   );
 }
 
