@@ -65,6 +65,10 @@ Other scripts: `npm run smoke:native` (native modules load in Electron), `npm ru
 
 Native modules (`node-pty`, `better-sqlite3`) ship prebuilt Node-API binaries for Windows x64, so no compiler is needed. If `npm ci` starts compiling them, install the Visual Studio C++ build tools with the Spectre-mitigated libraries.
 
+`package.json` sets `allowScripts` to `false` for `better-sqlite3`, `node-pty` and `electron-winstaller`. Their install scripts do not run: the prebuilt binaries load without them, and a script would try `node-gyp rebuild` on machines without build tools. `npm run smoke:native` fails if a prebuild stops loading.
+
+The repository declares the `unslop` plugin in `.claude/settings.json` (pinned to a commit). It gives Claude Code a design pass and checklist that is applied to every screen. Claude Code asks you to trust it when you open the repository.
+
 ### Test data and the fake CLI
 
 Two environment variables keep a development run away from your real data and login:

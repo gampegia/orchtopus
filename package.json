@@ -7,6 +7,11 @@
   "engines": {
     "node": ">=24"
   },
+  "allowScripts": {
+    "better-sqlite3": false,
+    "node-pty": false,
+    "electron-winstaller": false
+  },
   "main": "out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",

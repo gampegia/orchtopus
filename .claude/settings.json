@@ -1,5 +1,14 @@
 {
   "enabledPlugins": {
     "unslop@heydamir": true
+  },
+  "extraKnownMarketplaces": {
+    "heydamir": {
+      "source": {
+        "source": "github",
+        "repo": "heydamir/unslop",
+        "ref": "620163eedb3529d9cd23a3994ed8d287d06f760d"
+      }
+    }
   }
 }
