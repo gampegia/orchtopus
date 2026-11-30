@@ -22,16 +22,16 @@ Windows desktop app (Electron, TypeScript) that runs and supervises several Clau
 - Before the user approves a spec or plan, a fresh `code-reviewer` reads it with red-team lenses: what breaks, what is missing, what is untestable.
 - Findings a PR leaves unfixed are listed with a reason in the PR body.
 - At every wait point, start independent work in parallel (worktrees, agents, side sessions).
+- Plans mark which tasks are independent; those run in parallel lanes, each in its own worktree (user decision 2026-11-28, [EV-P1]).
+- Before building on Claude Code internals (hooks, status line fields, resume, background sessions, agent teams), check the current documentation and the installed version, and tell the user what you found.
+- At the end of each session the lead updates `docs/progress.md`: done, next, open decisions, gotchas.
 
 ## Where superpowers differs, this file wins
-- Dispatch agents by their name from `.claude/agents/`. No general-purpose agent with a per-call model or effort.
+- Dispatch the named agent from `.claude/agents/` when one fits; its file sets model and effort. Work no agent covers gets a per-call model from the table below.
 - Two separate reviewers, spec first, then code. Not one combined review.
 - 2 fix rounds, then the case goes back to the lead.
 - Parallel lanes as marked in the plan are allowed.
 - Record the superpowers version per milestone in `docs/progress.md`.
-- Plans mark which tasks are independent; those run in parallel lanes, each in its own worktree (user decision 2026-11-28, [EV-P1]).
-- Before building on Claude Code internals (hooks, status line fields, resume, background sessions, agent teams), check the current documentation and the installed version, and tell the user what you found.
-- At the end of each session the lead updates `docs/progress.md`: done, next, open decisions, gotchas.
 
 ## Lead and agents
 The lead plans, decides, dispatches, reviews and talks to the user. It does not write large amounts of code and keeps its own context lean. Agents live in `.claude/agents/`.
