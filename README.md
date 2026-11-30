@@ -65,6 +65,23 @@ Other scripts: `npm run smoke:native` (native modules load in Electron), `npm ru
 
 Native modules (`node-pty`, `better-sqlite3`) ship prebuilt Node-API binaries for Windows x64, so no compiler is needed. If `npm ci` starts compiling them, install the Visual Studio C++ build tools with the Spectre-mitigated libraries.
 
+### Test data and the fake CLI
+
+Two environment variables keep a development run away from your real data and login:
+
+| Variable | Effect |
+|---|---|
+| `ORCHTOPUS_DATA_DIR` | Data folder to use instead of `%APPDATA%\Orchtopus`. |
+| `ORCHTOPUS_CLAUDE_COMMAND` | The command to run instead of `claude`, as a JSON array. A packaged build ignores it. |
+
+The fake CLI in `tooling/fake-claude/cli.mjs` plays scripted background sessions, so tests and CI need no Claude Code login. Pick a scenario from `tooling/fake-claude/scenarios/` with `ORCH_FAKE_SCENARIO` (default `basic`). Example in PowerShell:
+
+```powershell
+$env:ORCHTOPUS_DATA_DIR = "$env:TEMP\orchtopus-dev"
+$env:ORCHTOPUS_CLAUDE_COMMAND = ConvertTo-Json -Compress @('node', (Resolve-Path tooling/fake-claude/cli.mjs).Path)
+npm run start
+```
+
 This is a public repository. Code, tests, fixtures and docs use generic demo names only (`acme-app`, `report-export`, …). Orchtopus keeps all project data in your user folder, never in a repository.
 
 ## Licence
