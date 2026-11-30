@@ -235,18 +235,20 @@ export function NewSessionDialog({
                     setPrompt(event.target.value);
                   }}
                 />
-                {form.promptError !== null ? (
-                  <p id="session-prompt-error" className="field-error">
-                    {form.promptError}
-                  </p>
-                ) : (
-                  form.promptCount !== null && (
-                    <p id="session-prompt-count" className="field-hint">
-                      {form.promptCount.used.toLocaleString('en-US')} of{' '}
-                      {form.promptCount.max.toLocaleString('en-US')} characters
+                <div aria-live="polite">
+                  {form.promptError !== null ? (
+                    <p id="session-prompt-error" className="field-error" role="alert">
+                      {form.promptError}
                     </p>
-                  )
-                )}
+                  ) : (
+                    form.promptCount !== null && (
+                      <p id="session-prompt-count" className="field-hint">
+                        {form.promptCount.used.toLocaleString('en-US')} of{' '}
+                        {form.promptCount.max.toLocaleString('en-US')} characters
+                      </p>
+                    )
+                  )}
+                </div>
               </div>
 
               <div className="field-pair">

@@ -91,6 +91,9 @@ export const startSessionSchema = z.object({
     .refine((text) => text.length <= FIRST_PROMPT_MAX, {
       error: 'The first prompt is too long. Shorten it, or paste it after the session starts.',
     })
+    .refine((text) => !text.includes('\0'), {
+      error: 'The first prompt cannot contain a NUL character.',
+    })
     .nullable(),
   model: z
     .string()

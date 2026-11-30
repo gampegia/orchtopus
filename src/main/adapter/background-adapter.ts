@@ -57,8 +57,10 @@ export function buildStartArgs(input: StartInput): string[] {
   if (input.effort !== null) args.push('--effort', input.effort);
   args.push('--permission-mode', input.mode, '--name', notFlag(input.name, 'name'));
   if (input.prompt !== null && input.prompt.trim() !== '') {
-    // A leading space keeps a prompt such as "--help" from being parsed as a flag.
-    args.push(input.prompt.startsWith('-') ? ` ${input.prompt}` : input.prompt);
+    // A leading space keeps a prompt such as "--help" from being parsed as a flag, and a single
+    // word such as "update" from being parsed as a subcommand.
+    const lead = input.prompt.startsWith('-') || /^[A-Za-z][\w-]*$/.test(input.prompt);
+    args.push(lead ? ` ${input.prompt}` : input.prompt);
   }
   return args;
 }

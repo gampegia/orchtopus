@@ -49,6 +49,24 @@ describe('startSessionSchema first prompt', () => {
     expect(ok('a'.repeat(16_001))).toBe(false);
   });
 
+  it('names the prompt field and says what to do when it is too long', () => {
+    const result = startSessionSchema.safeParse({ ...base, prompt: 'a'.repeat(16_001) });
+    expect(result.success).toBe(false);
+    const issue = result.error?.issues[0];
+    expect(issue?.path).toEqual(['prompt']);
+    expect(issue?.message).toBe(
+      'The first prompt is too long. Shorten it, or paste it after the session starts.',
+    );
+  });
+
+  it('refuses a NUL character with a plain message', () => {
+    const result = startSessionSchema.safeParse({ ...base, prompt: 'fix\0upload' });
+    expect(result.success).toBe(false);
+    const issue = result.error?.issues[0];
+    expect(issue?.path).toEqual(['prompt']);
+    expect(issue?.message).toBe('The first prompt cannot contain a NUL character.');
+  });
+
   it('counts an emoji as two code units', () => {
     expect(ok('\u{1F600}'.repeat(8_000))).toBe(true);
     expect(ok('\u{1F600}'.repeat(8_000) + 'a')).toBe(false);

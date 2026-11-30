@@ -287,15 +287,39 @@ describe('commandLineLength', () => {
 });
 
 describe('background adapter command line cap', { timeout: 30_000 }, () => {
-  it('fails the start without spawning when the line passes the cap', async () => {
+  // A prompt with a space is quoted, so its length is exact: one unit per added letter.
+  const lineLength = (dir: string, letters: number): number =>
+    commandLineLength(fake.cmd.command, [
+      ...fake.cmd.prefixArgs,
+      ...buildStartArgs(input(dir, { prompt: `a "b" ${'c'.repeat(letters)}` })),
+    ]);
+  const promptFor = (dir: string, target: number): string =>
+    `a "b" ${'c'.repeat(target - lineLength(dir, 0))}`;
+
+  it('spawns when the command line is exactly at the cap', async () => {
     expect(COMMAND_LINE_MAX).toBe(32_000);
     const dir = fake.folder('acme-app');
-    const agentsJson = JSON.stringify({ a: { description: 'x'.repeat(31_000), prompt: 'y' } });
-    await expect(
-      adapter().start(input(dir, { agentsJson, prompt: 'z'.repeat(2_000) })),
-    ).rejects.toThrow(
+    const prompt = promptFor(dir, COMMAND_LINE_MAX);
+    expect(lineLength(dir, prompt.length - 'a "b" '.length)).toBe(COMMAND_LINE_MAX);
+    await adapter().start(input(dir, { prompt }));
+    expect(bgCalls()).toHaveLength(1);
+  });
+
+  it('refuses one unit over the cap without spawning', async () => {
+    const dir = fake.folder('acme-app');
+    const prompt = promptFor(dir, COMMAND_LINE_MAX + 1);
+    expect(lineLength(dir, prompt.length - 'a "b" '.length)).toBe(COMMAND_LINE_MAX + 1);
+    await expect(adapter().start(input(dir, { prompt }))).rejects.toThrow(
       'The start command is too long for Windows. Shorten the first prompt, or paste it after the session starts.',
     );
     expect(fake.argv()).toHaveLength(0);
+  });
+
+  it('passes a single-word prompt with a leading space so it is not read as a subcommand', () => {
+    const args = buildStartArgs(input('C:\\acme-app', { prompt: 'update' }));
+    expect(args.at(-1)).toBe(' update');
+    expect(buildStartArgs(input('C:\\acme-app', { prompt: 'fix the upload' })).at(-1)).toBe(
+      'fix the upload',
+    );
   });
 });
