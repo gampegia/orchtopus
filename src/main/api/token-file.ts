@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import { isBusy, renameWithRetry } from '../hooks/install';
+import { isBusy, renameWithRetry } from '../fs-atomic';
 import { systemRootDir } from '../system-root';
 import { TOKEN_PATTERN } from './auth';
 

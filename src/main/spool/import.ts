@@ -17,7 +17,7 @@ import type { SpoolDamagedPayload } from '../../shared/events';
 import { parseEnvelope } from '../../shared/hook-envelope';
 import type { DataPaths } from '../data-folder';
 import { envelopeToEvent } from '../hooks/envelope-event';
-import { renameWithRetry } from '../hooks/install';
+import { renameWithRetry } from '../fs-atomic';
 import type { Store } from '../store/event-log';
 
 export interface SpoolImportResult {

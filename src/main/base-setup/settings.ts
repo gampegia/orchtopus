@@ -5,12 +5,12 @@
 // Hooks run in exec form through cmd.exe, because Claude Code cannot spawn a .cmd without a
 // shell (check T6). cmd.exe is named by its full System32 path: a bare name would be looked up in
 // the session's working folder first, which is the user's repository.
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sessionFiles, type DataPaths } from '../data-folder';
 import type { RemoteInfo } from '../git/repo-info';
 import { stripCredentials } from '../git/remote-url';
-import { renameWithRetry } from '../hooks/install';
+import { writeFileAtomic } from '../fs-atomic';
 import { requireSystemRoot, systemRootDir } from '../system-root';
 import { renderTemplate, type BuildingBlock } from './building-blocks';
 
@@ -175,13 +175,7 @@ export function buildSessionSettings(input: SessionSettingsInput): ClaudeSetting
 
 /** Temp file and rename, so a session that reads the file sees the old or the new one. */
 async function replaceText(file: string, text: string): Promise<void> {
-  const temp = `${file}.${String(process.pid)}.tmp`;
-  try {
-    await writeFile(temp, text, 'utf8');
-    await renameWithRetry(temp, file);
-  } finally {
-    await rm(temp, { force: true });
-  }
+  await writeFileAtomic(file, text);
 }
 
 export async function writeSessionFiles(
