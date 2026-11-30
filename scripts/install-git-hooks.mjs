@@ -77,6 +77,8 @@ function installFile(name, executable) {
     renameSync(temp, target);
   } catch (error) {
     rmSync(temp, { force: true });
+    // A busy target (EPERM/EBUSY) is fine when a parallel run already wrote the same content.
+    if (existsSync(target) && readFileSync(target, 'utf8') === text) return;
     console.error(
       `${name} could not be written to ${targetDir}: ${error.message}\nClose any running push, then run \`npm run hooks:install\` again.`,
     );

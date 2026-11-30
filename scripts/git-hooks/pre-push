@@ -43,12 +43,21 @@ if [ -n "${APPDATA:-}" ]; then
       if [ "$(tr -d '\000' <"$raw" | wc -c)" -ne "$(wc -c <"$raw")" ]; then
         fail "The private names list is not UTF-8 text. Save %APPDATA%\\Orchtopus-dev\\private-names.txt as UTF-8, then push again."
       fi
+      # Valid UTF-8 only: a Windows-1252 file has no NUL byte but would never match.
+      if ! iconv -f UTF-8 -t UTF-8 "$raw" >/dev/null 2>&1; then
+        fail "The private names list is not UTF-8 text. Save %APPDATA%\\Orchtopus-dev\\private-names.txt as UTF-8, then push again."
+      fi
+      # The case-insensitive match needs a UTF-8 locale; ORCHTOPUS_HOOK_LOCALE exists for tests.
+      names_locale=${ORCHTOPUS_HOOK_LOCALE:-C.UTF-8}
+      if ! printf 'Ä' | LC_ALL=$names_locale grep -qi 'ä'; then
+        fail "The case-insensitive check for private names does not work in this shell (no UTF-8 locale). Update Git for Windows, then push again."
+      fi
       names_file="$tmpdir/names.txt"
       # `grep -v` exits 1 for an empty list; an empty list matches nothing.
       sed '1s/^\xEF\xBB\xBF//' "$raw" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' >"$names_file"
     fi
   else
-    echo "Warning: the path conversion failed, so the private names check is skipped." >&2
+    fail "The path of %APPDATA% could not be converted, so the private names check cannot run. Check that Git for Windows is complete, then push again."
   fi
 fi
 
@@ -106,7 +115,9 @@ while read -r local_ref local_sha remote_ref remote_sha; do
       fail "git log failed for $local_ref, so the private names check could not run. Fix the repository state, then push again."
     if [ "$(git cat-file -t "$local_sha" 2>/dev/null </dev/null)" = tag ]; then
       # The message of an annotated tag: everything after the header block.
-      git cat-file -p "$local_sha" </dev/null | sed '1,/^$/d' >>"$scan"
+      git cat-file -p "$local_sha" >"$tmpdir/tag.txt" 2>/dev/null </dev/null ||
+        fail "The message of the annotated tag could not be read, so the private names check could not run. Fix the repository state, then push again."
+      sed '1,/^$/d' "$tmpdir/tag.txt" >>"$scan"
     fi
     check_names "$scan" "the commits you push"
   fi

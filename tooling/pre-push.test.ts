@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -13,6 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -51,6 +53,12 @@ const MSG_NOT_UTF8 =
   'The private names list is not UTF-8 text. Save %APPDATA%\\Orchtopus-dev\\private-names.txt as UTF-8, then push again.';
 const MSG_UNREADABLE =
   'The private names list could not be read. Check %APPDATA%\\Orchtopus-dev\\private-names.txt, then push again.';
+const MSG_LOCALE =
+  'The case-insensitive check for private names does not work in this shell (no UTF-8 locale). Update Git for Windows, then push again.';
+const MSG_CYGPATH =
+  'The path of %APPDATA% could not be converted, so the private names check cannot run. Check that Git for Windows is complete, then push again.';
+const MSG_TAG_UNREADABLE =
+  'The message of the annotated tag could not be read, so the private names check could not run. Fix the repository state, then push again.';
 const msgLeak = (ref: string, rc: number): string =>
   `gitleaks stopped the push of ${ref} (exit ${String(rc)}). Read its output above, remove the secret from the commits (or add its fingerprint to .gitleaksignore if it is a false positive), then push again.`;
 const msgGitleaksError = (ref: string): string =>
@@ -90,7 +98,24 @@ type EnvOpts = {
   gitleaksConfig?: string;
   /** Sets GIT_CEILING_DIRECTORIES. */
   ceiling?: string;
+  /** Extra environment variables for the child. */
+  extraEnv?: Record<string, string>;
+  /** Tools to shadow first on PATH: name to the sh script body that replaces it. */
+  shadow?: Record<string, string>;
 };
+
+/** A folder with one sh script per tool, to put first on PATH. */
+function shadowDir(tools: Record<string, string>): string {
+  const dir = join(tmp, `shadow-${next()}`);
+  mkdirSync(dir, { recursive: true });
+  for (const [name, body] of Object.entries(tools)) {
+    writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`);
+  }
+  return dir;
+}
+
+/** The real git, for a shadow script that forwards most calls. */
+const realGit = join(gitRoot, 'cmd', 'git.exe').replace(/\\/g, '/');
 
 function sandboxEnv(o: EnvOpts): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
@@ -99,6 +124,7 @@ function sandboxEnv(o: EnvOpts): NodeJS.ProcessEnv {
     env[k] = v;
   }
   const extra: string[] = [];
+  if (o.shadow) extra.push(shadowDir(o.shadow));
   if (o.gitleaks === 'fake') extra.push(shimDir);
   if (o.gitleaks === 'real' && realGitleaksDir) extra.push(realGitleaksDir);
   env.PATH = [...extra, ...gitPath].join(delimiter);
@@ -110,6 +136,7 @@ function sandboxEnv(o: EnvOpts): NodeJS.ProcessEnv {
   if (o.log) env.FAKE_GITLEAKS_LOG = o.log;
   if (o.ci) env.CI = 'true';
   if (o.ceiling) env.GIT_CEILING_DIRECTORIES = o.ceiling;
+  Object.assign(env, o.extraEnv);
   if (o.gitleaksConfig) {
     env.GITLEAKS_CONFIG = o.gitleaksConfig;
     env.GITLEAKS_CONFIG_TOML = o.gitleaksConfig;
@@ -148,15 +175,23 @@ function makeRepo(name: string): Fixture {
   const env = sandboxEnv({ gitleaks: 'none', appdata });
   git(tmp, ['init', '--bare', '-b', 'main', remote], env);
   git(tmp, ['init', '-b', 'main', work], env);
-  for (const [k, v] of [
-    ['user.name', 'Demo Author'],
-    ['user.email', 'demo@example.com'],
-    ['commit.gpgsign', 'false'],
-    ['tag.gpgsign', 'false'],
-  ] as const) {
-    git(work, ['config', k, v], env);
-  }
-  git(work, ['remote', 'add', 'origin', remote], env);
+  // One write instead of five `git config` / `git remote add` spawns.
+  appendFileSync(
+    join(work, '.git', 'config'),
+    [
+      '[user]',
+      '\tname = Demo Author',
+      '\temail = demo@example.com',
+      '[commit]',
+      '\tgpgsign = false',
+      '[tag]',
+      '\tgpgsign = false',
+      '[remote "origin"]',
+      `\turl = ${remote.replace(/\\/g, '/')}`,
+      '\tfetch = +refs/heads/*:refs/remotes/origin/*',
+      '',
+    ].join('\n'),
+  );
   writeFileSync(join(work, 'readme.txt'), 'acme-app\n');
   git(work, ['add', '.'], env);
   git(work, ['commit', '-m', 'chore: init'], env);
@@ -241,7 +276,7 @@ function logPath(): string {
 const updateLine = (f: Fixture, head: string): string =>
   `refs/heads/main ${head} refs/heads/main ${f.base}`;
 
-describe('pre-push gate', () => {
+describe('pre-push gate', { timeout: 120_000 }, () => {
   it('has LF line endings and a shebang', () => {
     const text = readFileSync(hookSource, 'utf8');
     expect(text.startsWith('#!/bin/sh\n')).toBe(true);
@@ -528,6 +563,42 @@ describe('pre-push gate', () => {
       expectBlocked(names(f, head), MSG_UNREADABLE);
     });
 
+    it('stops the push when the file is Windows-1252 text', () => {
+      const f = makeRepo('names-latin1');
+      withNames(f, Buffer.from('zz-demö-private\r\n', 'latin1'));
+      const head = commit(f, 'a.txt', 'one\n');
+      expectBlocked(names(f, head), MSG_NOT_UTF8);
+    });
+
+    it('stops the push when the shell has no UTF-8 locale', () => {
+      const f = makeRepo('names-locale');
+      withNames(f, 'zz-demo-private\n');
+      const head = commit(f, 'a.txt', 'one\n');
+      const broken = names(f, head, { extraEnv: { ORCHTOPUS_HOOK_LOCALE: 'C' } });
+      expectBlocked(broken, MSG_LOCALE);
+      expect(names(f, head).status).toBe(0);
+    });
+
+    it('stops the push when the path of APPDATA cannot be converted', () => {
+      const f = makeRepo('names-cygpath');
+      const head = commit(f, 'a.txt', 'one\n');
+      const r = names(f, head, { shadow: { cygpath: 'exit 1' } });
+      expectBlocked(r, MSG_CYGPATH);
+    });
+
+    it('stops the push when the message of an annotated tag cannot be read', () => {
+      const f = makeRepo('names-tag-unreadable');
+      withNames(f, 'zz-demo-private\n');
+      git(f.work, ['tag', '-a', 'v1', '-m', 'release for acme-app'], f.env);
+      const tag = git(f.work, ['rev-parse', 'v1'], f.env);
+      const r = runHook(f, [`refs/tags/v1 ${tag} refs/tags/v1 ${ZERO}`], {
+        gitleaks: 'fake',
+        log: logPath(),
+        shadow: { git: `[ "$1 $2" = "cat-file -p" ] && exit 1\nexec "${realGit}" "$@"` },
+      });
+      expectBlocked(r, MSG_TAG_UNREADABLE);
+    });
+
     it('matches letters with umlauts regardless of case', () => {
       const f = makeRepo('names-umlaut');
       withNames(f, 'ZZ-DEMÖ-PRIVAT\n');
@@ -586,9 +657,12 @@ describe('pre-push gate', () => {
   });
 
   describe('install', () => {
-    function install(cwd: string, o: Partial<EnvOpts> & { args?: string[] } = {}) {
-      const { args, ...rest } = o;
-      return spawnSync(process.execPath, [installer, ...(args ?? [])], {
+    function install(
+      cwd: string,
+      o: Partial<EnvOpts> & { args?: string[]; nodeArgs?: string[] } = {},
+    ) {
+      const { args, nodeArgs, ...rest } = o;
+      return spawnSync(process.execPath, [...(nodeArgs ?? []), installer, ...(args ?? [])], {
         cwd,
         encoding: 'utf8',
         env: sandboxEnv({ gitleaks: 'none', appdata: join(tmp, 'install-appdata'), ...rest }),
@@ -649,6 +723,33 @@ describe('pre-push gate', () => {
       expect(readFileSync(installed, 'utf8')).toBe(readFileSync(hookSource, 'utf8'));
       // No temp files are left behind by the atomic write.
       expect(readdirSync(hooksDir).sort()).toEqual(['gitleaks.toml', 'pre-push']);
+    });
+
+    describe('a rename that fails', () => {
+      // The preload makes every renameSync throw EPERM (a busy target on Windows). In
+      // "equal" mode it first copies the file over the target, like a parallel installer
+      // that finished a moment earlier.
+      const preload = ['--import', pathToFileURL(join(shimDir, '..', 'fail-rename.mjs')).href];
+
+      it('counts as installed when the target already has the new content', () => {
+        const f = makeRepo('install-busy-equal');
+        const r = install(f.work, { nodeArgs: preload, extraEnv: { FAKE_RENAME: 'equal' } });
+        expect(r.status, r.stderr).toBe(0);
+        const hooksDir = join(f.work, '.git', 'orchtopus-hooks');
+        expect(readFileSync(join(hooksDir, 'pre-push'), 'utf8')).toBe(
+          readFileSync(hookSource, 'utf8'),
+        );
+        expect(readdirSync(hooksDir).sort()).toEqual(['gitleaks.toml', 'pre-push']);
+      });
+
+      it('stops with one next step when the target is not right', () => {
+        const f = makeRepo('install-busy-fail');
+        const r = install(f.work, { nodeArgs: preload, extraEnv: { FAKE_RENAME: 'fail' } });
+        expect(r.status).toBe(1);
+        expect(r.stderr).toContain('could not be written');
+        expect(r.stderr).toContain('run `npm run hooks:install` again');
+        expect(readdirSync(join(f.work, '.git', 'orchtopus-hooks'))).toEqual([]);
+      });
     });
 
     it('writes nothing when the installed copy and the config are already right', () => {
