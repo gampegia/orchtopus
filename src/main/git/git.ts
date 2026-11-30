@@ -3,8 +3,8 @@
 // error; only a missing git or a missing working folder rejects.
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { win32 } from 'node:path';
 import { cleanEnv } from '../child-env';
+import { findExeOnPath } from '../exe-on-path';
 
 export interface GitResult {
   code: number;
@@ -37,13 +37,7 @@ export function findGitOnPath(
   pathValue: string,
   exists: (file: string) => boolean = existsSync,
 ): string | null {
-  for (const raw of pathValue.split(win32.delimiter)) {
-    const dir = raw.trim().replace(/^"(.*)"$/, '$1');
-    if (dir === '' || !win32.isAbsolute(dir)) continue;
-    const file = win32.join(dir, 'git.exe');
-    if (exists(file)) return file;
-  }
-  return null;
+  return findExeOnPath('git', pathValue, exists);
 }
 
 let resolvedGit: string | null = null;

@@ -4,7 +4,8 @@
 import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { compareVersions, MIN_CLAUDE_VERSION } from '../../shared/claude-version';
-import { claudeEnv, cleanEnv } from '../child-env';
+import { claudeEnv } from '../child-env';
+import { findExeOnPath, pathOf } from '../exe-on-path';
 
 export interface ClaudeCommand {
   command: string;
@@ -47,33 +48,22 @@ function parseOverride(raw: string): ClaudeCommand {
   return { command, prefixArgs };
 }
 
-/** Lines printed by `where claude`; empty when nothing is found. */
-export function whereClaude(): Promise<string[]> {
-  return new Promise((resolve) => {
-    execFile(
-      'where',
-      ['claude'],
-      { env: cleanEnv(), windowsHide: true, timeout: VERSION_TIMEOUT_MS, encoding: 'utf8' },
-      (error, stdout) => {
-        resolve(error === null ? stdout.split(/\r?\n/) : []);
-      },
-    );
-  });
-}
-
-export async function resolveClaudeCommand(input: {
+/**
+ * The dev override (unpackaged only), else the first claude.exe in an absolute PATH entry of
+ * `env`; null when none is found.
+ */
+export function resolveClaudeCommand(input: {
   env: NodeJS.ProcessEnv;
   packaged: boolean;
-  where: () => Promise<string[]>;
-}): Promise<ClaudeCommand | null> {
+  find?: (name: string, pathValue: string) => string | null;
+}): ClaudeCommand | null {
   const override = input.env[CLAUDE_COMMAND_ENV];
   if (!input.packaged && override !== undefined && override !== '') {
     return parseOverride(override);
   }
-  const exe = (await input.where())
-    .map((line) => line.trim())
-    .find((line) => line.toLowerCase().endsWith('.exe'));
-  return exe === undefined ? null : { command: exe, prefixArgs: [] };
+  const find = input.find ?? findExeOnPath;
+  const exe = find('claude', pathOf(input.env));
+  return exe === null ? null : { command: exe, prefixArgs: [] };
 }
 
 export function runClaude(

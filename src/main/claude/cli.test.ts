@@ -10,7 +10,7 @@ import {
 } from './cli';
 
 const fakeCommand = JSON.stringify(['node', 'tooling/fake-claude/cli.mjs']);
-const whereLines = (lines: string[]) => () => Promise.resolve(lines);
+const foundAt = (file: string | null) => (): string | null => file;
 
 /** A command that runs a small Node script instead of the real CLI. */
 function nodeScript(source: string): ClaudeCommand {
@@ -18,55 +18,49 @@ function nodeScript(source: string): ClaudeCommand {
 }
 
 describe('resolveClaudeCommand', () => {
-  it('uses ORCHTOPUS_CLAUDE_COMMAND only when unpackaged', async () => {
-    const env = { ORCHTOPUS_CLAUDE_COMMAND: fakeCommand };
-    const where = whereLines(['C:\\Tools\\claude.exe']);
-    await expect(resolveClaudeCommand({ env, packaged: false, where })).resolves.toEqual({
+  it('the dev override still wins', () => {
+    const env = { ORCHTOPUS_CLAUDE_COMMAND: fakeCommand, Path: 'C:\\Tools' };
+    const find = foundAt('C:\\Tools\\claude.exe');
+    expect(resolveClaudeCommand({ env, packaged: false, find })).toEqual({
       command: 'node',
       prefixArgs: ['tooling/fake-claude/cli.mjs'],
     });
-    await expect(resolveClaudeCommand({ env, packaged: true, where })).resolves.toEqual({
+    expect(resolveClaudeCommand({ env, packaged: true, find })).toEqual({
       command: 'C:\\Tools\\claude.exe',
       prefixArgs: [],
     });
   });
 
-  it('rejects an override that is not a JSON array of strings', async () => {
+  it('rejects an override that is not a JSON array of strings', () => {
     for (const bad of ['claude', '[]', '[1]', '{"a":1}', '[""]']) {
-      await expect(
+      expect(() =>
         resolveClaudeCommand({
           env: { ORCHTOPUS_CLAUDE_COMMAND: bad },
           packaged: false,
-          where: whereLines([]),
+          find: foundAt(null),
         }),
-      ).rejects.toThrow(/ORCHTOPUS_CLAUDE_COMMAND/);
+      ).toThrow(/ORCHTOPUS_CLAUDE_COMMAND/);
     }
   });
 
-  it('picks the first .exe from where', async () => {
-    const where = whereLines([
-      'C:\\Users\\demo\\AppData\\Roaming\\npm\\claude',
-      'C:\\Users\\demo\\AppData\\Roaming\\npm\\claude.cmd',
-      '  C:\\Users\\demo user\\.local\\bin\\claude.EXE  ',
-      'C:\\Other\\claude.exe',
-    ]);
-    await expect(resolveClaudeCommand({ env: {}, packaged: false, where })).resolves.toEqual({
-      command: 'C:\\Users\\demo user\\.local\\bin\\claude.EXE',
-      prefixArgs: [],
-    });
+  it('resolveClaudeCommand uses the PATH lookup', () => {
+    const calls: [string, string][] = [];
+    const find = (name: string, pathValue: string): string | null => {
+      calls.push([name, pathValue]);
+      return 'C:\\Users\\demo user\\.local\\bin\\claude.exe';
+    };
+    expect(
+      resolveClaudeCommand({
+        env: { Path: 'C:\\Windows;C:\\Users\\demo user\\.local\\bin' },
+        packaged: true,
+        find,
+      }),
+    ).toEqual({ command: 'C:\\Users\\demo user\\.local\\bin\\claude.exe', prefixArgs: [] });
+    expect(calls).toEqual([['claude', 'C:\\Windows;C:\\Users\\demo user\\.local\\bin']]);
   });
 
-  it('returns null when nothing is found', async () => {
-    await expect(
-      resolveClaudeCommand({ env: {}, packaged: true, where: whereLines([]) }),
-    ).resolves.toBeNull();
-    await expect(
-      resolveClaudeCommand({
-        env: {},
-        packaged: true,
-        where: whereLines(['C:\\npm\\claude.cmd']),
-      }),
-    ).resolves.toBeNull();
+  it('returns null when nothing is found', () => {
+    expect(resolveClaudeCommand({ env: {}, packaged: true, find: foundAt(null) })).toBeNull();
   });
 });
 
