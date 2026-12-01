@@ -18,6 +18,7 @@ import {
   type StreamMessage,
 } from '../../shared/api-types';
 import { MIN_CLAUDE_VERSION } from '../../shared/claude-version';
+import { sha256Hex } from '../../shared/hash';
 import { validateTaskName } from '../../shared/task-name';
 import type { AgentAdapter, SessionRef, TerminalSize } from '../adapter/agent-adapter';
 import type { TerminalRegistry } from '../adapter/terminals';
@@ -548,6 +549,11 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
           return answerFinished(failed);
         }
         actions.begin('session.start', existing.params, actionId);
+        // A client retry after a crash carries the text again; take it when it is the logged one.
+        const logged = (existing.params as Partial<StoredStartParams>).promptSha256;
+        if (input?.prompt != null && logged != null && sha256Hex(input.prompt) === logged) {
+          prompts.set(actionId, input.prompt);
+        }
       } else if (input === null) {
         throw new Error(`unknown action ${actionId}`);
       } else {
@@ -556,8 +562,9 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
           const plan = await validateNew(input);
           const { stored, prompt } = splitStartParams(input);
           actions.begin('session.start', stored, actionId);
-          if (prompt !== null) prompts.set(actionId, prompt);
           await actions.step(actionId, 'validate', () => Promise.resolve(plan));
+          // Only now: if a step above throws, runStart (whose finally clears it) never runs.
+          if (prompt !== null) prompts.set(actionId, prompt);
         });
       }
       return runStart(actionId);

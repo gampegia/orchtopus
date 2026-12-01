@@ -403,6 +403,67 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(actions.get(req.requestId)?.status).toBe('done');
   });
 
+  it('a retry with the same requestId after a crash sends the logged prompt again, without the notice', async () => {
+    const req = input({ prompt: 'acme-first-prompt' });
+    actions.begin('session.start', splitStartParams(req).stored, req.requestId);
+    const prompts: (string | null)[] = [];
+    const spying: AgentAdapter = {
+      ...adapter,
+      start: (startInput) => {
+        prompts.push(startInput.prompt);
+        return adapter.start(startInput);
+      },
+    };
+    const view = await service({ adapter: spying }).start(req);
+    expect(prompts).toEqual(['acme-first-prompt']);
+    expect(view.notice).toBeNull();
+  });
+
+  it('a retry whose prompt differs from the logged hash starts without it', async () => {
+    const req = input({ prompt: 'acme-first-prompt' });
+    actions.begin('session.start', splitStartParams(req).stored, req.requestId);
+    const prompts: (string | null)[] = [];
+    const spying: AgentAdapter = {
+      ...adapter,
+      start: (startInput) => {
+        prompts.push(startInput.prompt);
+        return adapter.start(startInput);
+      },
+    };
+    const view = await service({ adapter: spying }).start({ ...req, prompt: 'something else' });
+    expect(prompts).toEqual([null]);
+    expect(view.notice).toBe('The first prompt was not sent. Send it again in the terminal.');
+  });
+
+  it('a start whose validate step fails keeps no prompt in memory', async () => {
+    const req = input({ prompt: 'acme-first-prompt' });
+    let failValidate = true;
+    const flaky: ActionRunner = {
+      ...actions,
+      step: (actionId, name, run) => {
+        if (name === 'validate' && failValidate) {
+          failValidate = false;
+          return Promise.reject(new Error('disk full'));
+        }
+        return actions.step(actionId, name, run);
+      },
+    };
+    const prompts: (string | null)[] = [];
+    const spying: AgentAdapter = {
+      ...adapter,
+      start: (startInput) => {
+        prompts.push(startInput.prompt);
+        return adapter.start(startInput);
+      },
+    };
+    const s = service({ actions: flaky, adapter: spying });
+    await expect(s.start(req)).rejects.toThrow('disk full');
+    // The same service continues the logged action; a retry without the text must not find it.
+    const view = await s.start({ ...req, prompt: null });
+    expect(prompts).toEqual([null]);
+    expect(view.notice).toBe('The first prompt was not sent. Send it again in the terminal.');
+  });
+
   it('a start without a prompt stores promptLength 0', async () => {
     const req = input({ prompt: null });
     const view = await service().start(req);
