@@ -66,6 +66,27 @@ describe('isRestrictedSddl', () => {
     expect(isRestrictedSddl(`${RESTRICTED}S:AI(AU;SAFA;FA;;;WD)(AU;FA;FR;;;BA)`, SID)).toBe(true);
   });
 
+  it('accepts the SDDL alias Windows writes for the current SID, and no other alias', () => {
+    // The CI runner is the built-in Administrator: icacls /save writes LA instead of its SID.
+    const admin = 'S-1-5-21-1-2-3-500';
+    expect(isRestrictedSddl('D:PAI(A;OICI;FA;;;LA)', admin)).toBe(true);
+    expect(isRestrictedSddl('D:PAI(A;OICI;FA;;;LG)', 'S-1-5-21-1-2-3-501')).toBe(true);
+    expect(isRestrictedSddl('D:PAI(A;OICI;FA;;;SY)', 'S-1-5-18')).toBe(true);
+    // An alias that does not stand for the current SID.
+    expect(isRestrictedSddl('D:PAI(A;OICI;FA;;;LA)', SID)).toBe(false);
+    expect(isRestrictedSddl('D:PAI(A;OICI;FA;;;LG)', admin)).toBe(false);
+    expect(isRestrictedSddl('D:PAI(A;OICI;FA;;;SY)', admin)).toBe(false);
+    expect(isRestrictedSddl('D:PAI(A;OICI;FA;;;LA)', 'S-1-5-21-1-2-3-1500')).toBe(false);
+    // An extra ACE next to the alias ACE.
+    expect(isRestrictedSddl('D:PAI(A;OICI;FA;;;LA)(A;OICI;FA;;;BA)', admin)).toBe(false);
+    expect(isRestrictedSddl(`D:PAI(A;OICI;FA;;;LA)(A;OICI;FA;;;${admin})`, admin)).toBe(false);
+    // Group aliases are never the trustee of the one ACE.
+    for (const alias of ['BA', 'BU', 'WD', 'AU']) {
+      expect(isRestrictedSddl(`D:PAI(A;OICI;FA;;;${alias})`, admin), alias).toBe(false);
+      expect(isRestrictedSddl(`D:PAI(A;OICI;FA;;;${alias})`, SID), alias).toBe(false);
+    }
+  });
+
   it('refuses a second ACE', () => {
     expect(isRestrictedSddl(`D:PAI(A;OICI;FA;;;${SID})(A;OICI;FA;;;SY)`, SID)).toBe(false);
   });
