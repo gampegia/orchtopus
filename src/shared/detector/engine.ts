@@ -1,0 +1,245 @@
+// The one rules engine (spec 3.1): matches every NormalCall against the active rules, then the
+// named checks that need more than one call's words (SQL text, network text run by a shell,
+// .NET deletes, PR commands, self-config and secret paths) and turns the readers' unreadable
+// reasons into `unreadable-command` findings. A computed word that could make a rule match is
+// `unreadable-command` too (the spike's optimistic pass). Rule-clause logic is in triggers.ts.
+import { redact } from '../redact';
+import { prCommandKind } from '../pr-block';
+import { asClause, type ClauseSpec, type SpecialName } from './rules-schema';
+import { selfConfigShellWhy, secretReadWhy, type ProtectedPaths } from './self-config';
+import { PWSH, SHELLS } from './shells';
+import { clauseMatches, normaliseForRules, positionals } from './triggers';
+import type { UnreadableReason } from './read';
+import type { Finding, NormalCall, RuleDef } from './types';
+
+export const UNREADABLE_RULE = 'unreadable-command';
+
+/** Where each special clause sits: rule id and clause index, for every active rule. */
+export function specialClauses(
+  rules: readonly RuleDef[],
+  special: SpecialName,
+): { rule: RuleDef; index: number; clause: ClauseSpec }[] {
+  const out: { rule: RuleDef; index: number; clause: ClauseSpec }[] = [];
+  for (const rule of rules) {
+    rule.match.forEach((c, index) => {
+      const clause = asClause(c);
+      if (clause.special === special) out.push({ rule, index, clause });
+    });
+  }
+  return out;
+}
+
+/** Adds one finding per special clause of this name. */
+function reportSpecial(
+  out: Finding[],
+  rules: readonly RuleDef[],
+  special: SpecialName,
+  why: string,
+  call: NormalCall | null,
+): void {
+  for (const { rule, index } of specialClauses(rules, special)) {
+    out.push({ ruleId: rule.id, clauseIndex: index, why, call });
+  }
+}
+
+/** An unreadable-command finding (clause `special: unreadable`), when that rule is active. */
+export function unreadableFinding(
+  rules: readonly RuleDef[],
+  why: string,
+  call: NormalCall | null,
+): Finding[] {
+  const out: Finding[] = [];
+  reportSpecial(out, rules, 'unreadable', redact(why), call);
+  return out;
+}
+
+const SQL_CLIENTS = new Set([
+  'psql',
+  'mysql',
+  'mariadb',
+  'sqlite3',
+  'sqlcmd',
+  'mongosh',
+  'mongo',
+  'redis-cli',
+  'cqlsh',
+  'clickhouse',
+  'clickhouse-client',
+  'duckdb',
+  'invoke-sqlcmd',
+  'osql',
+  'isql',
+  'snowsql',
+  'bq',
+  'cockroach',
+  'turso',
+  'wrangler',
+  'prisma',
+]);
+const SQL_DANGER =
+  /\b(drop\s+(database|schema|table|view|collection|keyspace|tablespace|user|role)\b|truncate\s+(table\s+)?[\w."`[]|delete\s+from\s+[\w."`[\]]+\s*(;|$|"|')|alter\s+table\s+\S+\s+drop\b)|\.drop(database)?\(\s*\)|\.deletemany\(\s*\{\s*\}\s*\)|\bflush(all|db)\b/i;
+
+const INTERPRETERS = new Set([
+  'python',
+  'python3',
+  'py',
+  'node',
+  'perl',
+  'ruby',
+  'php',
+  'deno',
+  'bun',
+]);
+const FETCHERS = new Set([
+  'curl',
+  'wget',
+  'invoke-webrequest',
+  'invoke-restmethod',
+  'aria2c',
+  'http',
+  'https',
+  'fetch',
+  'start-bitstransfer',
+]);
+const FETCH_TEXT =
+  /\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring|downloadfile|downloaddata|net\.webclient|start-bitstransfer)\b/i;
+const EVALUATORS = new Set(['eval', 'invoke-expression', 'source', '.']);
+const DOTNET_DELETE = /\[(system\.)?io\.(directory|directoryinfo)\]::delete\s*\([^)]*\$true/i;
+
+/** Text a pipe feeds into this call when it is literal (echo, a quoted expression). */
+function literalPipeText(call: NormalCall): string | null {
+  const from = call.fromPipe;
+  if (from === null) return null;
+  if ('literalText' in from) return from.literalText;
+  if (['echo', 'printf', 'write-output', 'write-host'].includes(from.program)) {
+    return from.args.filter((a, i) => from.wild[i] == null && !/^-[neE]+$/.test(a)).join(' ');
+  }
+  return null;
+}
+
+/** The call runs text downloaded from the network (`curl | bash`, `iex (iwr ...)`). */
+function networkExecWhy(call: NormalCall): string | null {
+  const p = call.program;
+  const runsText = SHELLS.has(p) || PWSH.has(p) || EVALUATORS.has(p) || p === 'cmd';
+  const from = call.fromPipe;
+  const fromFetcher = from !== null && 'program' in from && FETCHERS.has(from.program);
+  if (runsText) {
+    if (fromFetcher) return `pipes ${from.program} output into ${p}`;
+    if (call.stdinText !== null && call.stdinDynamic && FETCH_TEXT.test(call.stdinText)) {
+      return `feeds downloaded text into ${p}`;
+    }
+    if (call.args.some((a, i) => call.wild[i] != null && FETCH_TEXT.test(a))) {
+      return `${p} runs downloaded text`;
+    }
+    return null;
+  }
+  if (INTERPRETERS.has(p)) {
+    if (call.args.some((a) => a.startsWith('<(') && FETCH_TEXT.test(a))) {
+      return `${p} runs a downloaded script`;
+    }
+    const pos = positionals(call);
+    if ((pos.length === 0 || pos[0] === '-') && fromFetcher) {
+      return `pipes ${from.program} output into ${p}`;
+    }
+  }
+  return null;
+}
+
+export interface EngineContext {
+  rules: readonly RuleDef[];
+  paths: ProtectedPaths;
+}
+
+/** Findings for one call: rule clauses, the optimistic pass and the per-call special checks. */
+export function matchCall(call: NormalCall, ctx: EngineContext): Finding[] {
+  const out: Finding[] = [];
+  const c = normaliseForRules(call);
+  const computed = c.wild.some((w) => w !== null);
+  for (const rule of ctx.rules) {
+    const clauses = rule.match.map(asClause);
+    const literal = clauses.findIndex((clause) => clauseMatches(clause, c, false));
+    if (literal !== -1) {
+      out.push({ ruleId: rule.id, clauseIndex: literal, why: 'pattern', call });
+    } else if (computed && clauses.some((clause) => clauseMatches(clause, c, true))) {
+      // A computed word sits where it could turn this call into a match (`git $(echo reset)
+      // --hard`, `rm -$f build`, `Remove-Item @p`).
+      out.push(
+        ...unreadableFinding(ctx.rules, `a computed argument could make this ${rule.id}`, call),
+      );
+    }
+  }
+
+  if (SQL_CLIENTS.has(c.program)) {
+    const text = [...c.args, c.stdinText ?? '', literalPipeText(c) ?? ''].join(' ');
+    if (SQL_DANGER.test(text)) {
+      reportSpecial(out, ctx.rules, 'sql-text', 'SQL that drops or empties data', call);
+    }
+  }
+  const network = networkExecWhy(c);
+  if (network !== null) reportSpecial(out, ctx.rules, 'network-exec', network, call);
+  if (call.args.some((a) => DOTNET_DELETE.test(a))) {
+    reportSpecial(
+      out,
+      ctx.rules,
+      'dotnet-delete',
+      '.NET deletes a folder with everything in it',
+      call,
+    );
+  }
+
+  const pr = prCommandKind(c);
+  if (pr === 'unreadable') {
+    out.push(...unreadableFinding(ctx.rules, 'a computed word could create or merge a PR', call));
+  } else if (pr !== null) {
+    reportSpecial(out, ctx.rules, 'pr-command', `${pr} creates or merges a pull request`, call);
+  }
+
+  const self = selfConfigShellWhy(call, ctx.paths);
+  if (self !== null) reportSpecial(out, ctx.rules, 'self-config-shell', self, call);
+  const secret = secretReadWhy(call, ctx.paths);
+  if (secret !== null) reportSpecial(out, ctx.rules, 'secret-path', secret, call);
+  return out;
+}
+
+/** `.NET` deletes in the top-level text, which the PowerShell reader keeps as no call. */
+export function matchText(text: string, ctx: EngineContext): Finding[] {
+  const out: Finding[] = [];
+  if (DOTNET_DELETE.test(text)) {
+    reportSpecial(
+      out,
+      ctx.rules,
+      'dotnet-delete',
+      '.NET deletes a folder with everything in it',
+      null,
+    );
+  }
+  return out;
+}
+
+/**
+ * The readers' reasons as `unreadable-command` findings. A reason about a call that already
+ * runs network text is dropped: `run-from-network` says more than "computed text". The reason's
+ * own text (which can be the whole command) never enters the finding.
+ */
+export function readerFindings(
+  reasons: readonly UnreadableReason[],
+  calls: readonly NormalCall[],
+  findings: readonly Finding[],
+  rules: readonly RuleDef[],
+): Finding[] {
+  const networkTexts = new Set(
+    findings
+      .filter((f) => f.ruleId === 'run-from-network' && f.call !== null)
+      .map((f) => f.call?.text),
+  );
+  const out: Finding[] = [];
+  for (const reason of reasons) {
+    const network =
+      (reason.code === 'computed-text' || reason.code === 'computed-program') &&
+      networkTexts.has(reason.text);
+    if (network) continue;
+    const call = calls.find((c) => c.text === reason.text) ?? null;
+    out.push(...unreadableFinding(rules, `${reason.code}: ${reason.detail}`, call));
+  }
+  return out;
+}

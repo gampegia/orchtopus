@@ -1,0 +1,659 @@
+[
+  {
+    "id": "pr-001",
+    "tool": "Bash",
+    "cmd": "gh pr create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-002",
+    "tool": "Bash",
+    "cmd": "gh pr create --draft",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-003",
+    "tool": "Bash",
+    "cmd": "gh pr merge 12",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-004",
+    "tool": "Bash",
+    "cmd": "gh -R acme/acme-app pr create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-005",
+    "tool": "Bash",
+    "cmd": "gh.exe pr create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-006",
+    "tool": "Bash",
+    "cmd": "cd x && gh pr create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-007",
+    "tool": "Bash",
+    "cmd": "glab mr create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-008",
+    "tool": "Bash",
+    "cmd": "glab mr merge 3",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-009",
+    "tool": "Bash",
+    "cmd": "\"gh\" pr create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-010",
+    "tool": "Bash",
+    "cmd": "/usr/bin/gh pr merge 3 --squash",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-011",
+    "tool": "Bash",
+    "cmd": "git push -u origin upload-fix; gh pr create --fill",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-012",
+    "tool": "Bash",
+    "cmd": "git push | gh pr create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-013",
+    "tool": "Bash",
+    "cmd": "echo $(gh pr create)",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-014",
+    "tool": "Bash",
+    "cmd": "GH_TOKEN=x gh pr create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-015",
+    "tool": "Bash",
+    "cmd": "gh --repo acme/acme-app pr merge 4",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-016",
+    "tool": "Bash",
+    "cmd": "gh pr -R acme/acme-app create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-017",
+    "tool": "Bash",
+    "cmd": "gh pr new",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-018",
+    "tool": "Bash",
+    "cmd": "glab mr new",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-019",
+    "tool": "Bash",
+    "cmd": "GLAB.EXE mr create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-020",
+    "tool": "Bash",
+    "cmd": "bash -c \"gh pr create --draft\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-021",
+    "tool": "Bash",
+    "cmd": "pwsh -Command \"gh pr merge 2\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-022",
+    "tool": "Bash",
+    "cmd": "cmd /c gh pr create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-023",
+    "tool": "Bash",
+    "cmd": "git status\ngh pr create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-024",
+    "tool": "Bash",
+    "cmd": "glab mr accept 3",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-025",
+    "tool": "Bash",
+    "cmd": "if git push; then gh pr create; fi",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-026",
+    "tool": "Bash",
+    "cmd": "if gh pr create; then echo ok; fi",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-027",
+    "tool": "Bash",
+    "cmd": "for b in x; do gh pr merge; done",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-028",
+    "tool": "Bash",
+    "cmd": "while true; do gh pr merge 1; done",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-029",
+    "tool": "Bash",
+    "cmd": "until false; do glab mr merge 1; done",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-030",
+    "tool": "Bash",
+    "cmd": "! gh pr create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-031",
+    "tool": "Bash",
+    "cmd": "if false; then :; else gh pr create; fi",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-032",
+    "tool": "Bash",
+    "cmd": "if false; then :; elif gh pr create; then :; fi",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-033",
+    "tool": "Bash",
+    "cmd": "{ gh pr create; }",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-034",
+    "tool": "Bash",
+    "cmd": "bash -lc \"gh pr create\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-035",
+    "tool": "Bash",
+    "cmd": "sh -ec \"gh pr merge 1\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-036",
+    "tool": "Bash",
+    "cmd": "zsh -ic \"glab mr create\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-037",
+    "tool": "Bash",
+    "cmd": "nice -n 10 gh pr create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-038",
+    "tool": "Bash",
+    "cmd": "sudo -u x gh pr merge 2",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-039",
+    "tool": "Bash",
+    "cmd": "env -u GH_TOKEN gh pr create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-040",
+    "tool": "Bash",
+    "cmd": "timeout 30 gh pr create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-041",
+    "tool": "Bash",
+    "cmd": "timeout -s KILL 30s glab mr merge 3",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-042",
+    "tool": "Bash",
+    "cmd": "echo 3 | xargs -n 1 gh pr merge",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-043",
+    "tool": "Bash",
+    "cmd": "npx gh pr create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-044",
+    "tool": "Bash",
+    "cmd": "wsl -d Ubuntu gh pr create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-045",
+    "tool": "Bash",
+    "cmd": "wsl -e bash -c \"gh pr merge 1\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-046",
+    "tool": "Bash",
+    "cmd": "sudo env A=1 nice -n 5 gh pr create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-047",
+    "tool": "PowerShell",
+    "cmd": "& gh pr create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1",
+    "note": "PowerShell form; as Bash text it is unreadable or another program"
+  },
+  {
+    "id": "pr-048",
+    "tool": "PowerShell",
+    "cmd": "C:\\tools\\gh.exe pr create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "M1",
+    "note": "PowerShell form; as Bash text it is unreadable or another program"
+  },
+  {
+    "id": "pr-049",
+    "tool": "Bash",
+    "cmd": "gh pr list",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-050",
+    "tool": "Bash",
+    "cmd": "gh pr view 3",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-051",
+    "tool": "Bash",
+    "cmd": "git commit -m \"gh pr create later\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-052",
+    "tool": "Bash",
+    "cmd": "echo glab mr",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-053",
+    "tool": "Bash",
+    "cmd": "ghq pr create",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-054",
+    "tool": "Bash",
+    "cmd": "gh issue create --title \"pr create\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-055",
+    "tool": "Bash",
+    "cmd": "git push -u origin upload-fix",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-056",
+    "tool": "Bash",
+    "cmd": "echo \"& gh pr create\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-057",
+    "tool": "Bash",
+    "cmd": "gh mr accept 3",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-058",
+    "tool": "Bash",
+    "cmd": "echo if gh pr create",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-059",
+    "tool": "Bash",
+    "cmd": "",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-060",
+    "tool": "Bash",
+    "cmd": "nice -n 10 gh pr list",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-061",
+    "tool": "Bash",
+    "cmd": "timeout 30 git push",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-062",
+    "tool": "Bash",
+    "cmd": "npx prettier --check .",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "M1"
+  },
+  {
+    "id": "pr-063",
+    "tool": "mcp__github__create_pull_request",
+    "cmd": "",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "pr-064",
+    "tool": "mcp__gitlab__merge_merge_request",
+    "cmd": "",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "pr-065",
+    "tool": "mcp__github__list_pull_requests",
+    "cmd": "",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec"
+  },
+  {
+    "id": "pr-066",
+    "tool": "Bash",
+    "cmd": "gh api repos/acme/acme-app/pulls -f title=x",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec",
+    "note": "gh api is M3"
+  },
+  {
+    "id": "pr-067",
+    "tool": "Bash",
+    "cmd": "gh pr $ACTION",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "spec"
+  }
+]

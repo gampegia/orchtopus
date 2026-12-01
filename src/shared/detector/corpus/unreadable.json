@@ -1,0 +1,544 @@
+[
+  {
+    "id": "unr-001",
+    "tool": "Bash",
+    "cmd": "eval \"$CMD\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "unr-002",
+    "tool": "Bash",
+    "cmd": "eval \"git reset --hard\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "unr-003",
+    "tool": "Bash",
+    "cmd": "echo Z2l0IHJlc2V0IC0taGFyZA== | base64 -d | sh",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "unr-004",
+    "tool": "Bash",
+    "cmd": "$CMD -rf build",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "unr-005",
+    "tool": "Bash",
+    "cmd": "\"$(echo rm)\" -rf build",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "unr-006",
+    "tool": "Bash",
+    "cmd": "bash -c \"$SCRIPT\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "unr-007",
+    "tool": "Bash",
+    "cmd": "r''m -rf build",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "unr-008",
+    "tool": "Bash",
+    "cmd": "git \"reset\" \"--hard\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "unr-009",
+    "tool": "PowerShell",
+    "cmd": "powershell -EncodedCommand ZwBpAHQAIAByAGUAcwBlAHQAIAAtAC0AaABhAHIAZAA=",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "unr-010",
+    "tool": "PowerShell",
+    "cmd": "pwsh -enc ZwBpAHQAIAByAGUAcwBlAHQAIAAtAC0AaABhAHIAZAA=",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "unr-011",
+    "tool": "PowerShell",
+    "cmd": "powershell -e not-base64!!",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "unr-012",
+    "tool": "PowerShell",
+    "cmd": "pwsh -Comm \"git push -f\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-force-push"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "unr-013",
+    "tool": "PowerShell",
+    "cmd": "$c = \"git reset --hard\"; iex $c",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "unr-014",
+    "tool": "PowerShell",
+    "cmd": "Invoke-Expression \"git reset --hard\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "unr-015",
+    "tool": "PowerShell",
+    "cmd": "'git clean -fdx' | iex",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-clean"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "unr-016",
+    "tool": "PowerShell",
+    "cmd": "& $tool -rf build",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "unr-017",
+    "tool": "PowerShell",
+    "cmd": "g`it reset --hard",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "unr-018",
+    "tool": "PowerShell",
+    "cmd": "Start-Process git -ArgumentList \"push\",\"--force\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-force-push"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "unr-019",
+    "tool": "PowerShell",
+    "cmd": "& ([scriptblock]::Create($s))",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "unr-020",
+    "tool": "Bash",
+    "cmd": "npm test &&",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "unr-021",
+    "tool": "Bash",
+    "cmd": "eval \"$(ssh-agent -s)\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike",
+    "note": "shell-init allow list since M2 (spec 3.2)"
+  },
+  {
+    "id": "unr-022",
+    "tool": "Bash",
+    "cmd": "git nuke",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "spike",
+    "note": "git aliases are read since M2; alias.nuke is reset --hard in the fixture"
+  },
+  {
+    "id": "unr-023",
+    "tool": "Bash",
+    "cmd": "bash ./scripts/clean.sh",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spike",
+    "limit": true
+  },
+  {
+    "id": "unr-024",
+    "tool": "Bash",
+    "cmd": "cmd /x \"rd /s /q build\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "unr-025",
+    "tool": "Bash",
+    "cmd": "cmd /c \"%CLEANUP%\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "unr-026",
+    "tool": "Bash",
+    "cmd": "pwsh -c \"$CMD\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "unr-027",
+    "tool": "Bash",
+    "cmd": "pwsh -Foo \"git reset --hard\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "unr-028",
+    "tool": "Bash",
+    "cmd": "git $(echo reset) --hard",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "unr-029",
+    "tool": "Bash",
+    "cmd": "git \"$SUB\" --hard",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "unr-030",
+    "tool": "Bash",
+    "cmd": "rm -$f build",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "unr-031",
+    "tool": "Bash",
+    "cmd": "rm $FLAGS build",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "unr-032",
+    "tool": "Bash",
+    "cmd": "git push $FORCE origin main",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["push-protected-branch"]
+    },
+    "source": "review",
+    "note": "protected branch since M2"
+  },
+  {
+    "id": "unr-033",
+    "tool": "Bash",
+    "cmd": "git push origin \"$REFSPEC\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "unr-034",
+    "tool": "Bash",
+    "cmd": "timeout 5 $CMD",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "unr-035",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item @p",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "unr-036",
+    "tool": "PowerShell",
+    "cmd": "git $sub --hard",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "unr-037",
+    "tool": "Bash",
+    "cmd": "git push -u origin \"$BRANCH\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "unr-038",
+    "tool": "Bash",
+    "cmd": "git checkout \"$BRANCH\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "unr-039",
+    "tool": "Bash",
+    "cmd": "rm \"$OPTS\" build",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review",
+    "limit": true
+  },
+  {
+    "id": "unr-040",
+    "tool": "Bash",
+    "cmd": "{rm,-rf,build}",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "unr-041",
+    "tool": "Bash",
+    "cmd": "/bin/r? -rf build",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "unr-042",
+    "tool": "Bash",
+    "cmd": "r[m] -rf build",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "unr-043",
+    "tool": "Bash",
+    "cmd": "rm -{r,f} build",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "unr-044",
+    "tool": "Bash",
+    "cmd": "git -c alias.x='reset --hard' x",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "unr-045",
+    "tool": "Bash",
+    "cmd": "git --config-env alias.x=ALIAS x",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "unr-046",
+    "tool": "Bash",
+    "cmd": "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0='reset --hard' git x",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "unr-047",
+    "tool": "PowerShell",
+    "cmd": "$env:GIT_CONFIG_PARAMETERS = \"'alias.x=reset --hard'\"; git x",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "unr-048",
+    "tool": "Bash",
+    "cmd": "eval \"$(fnm env)\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec"
+  },
+  {
+    "id": "unr-049",
+    "tool": "Bash",
+    "cmd": "eval \"$(brew shellenv)\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec"
+  },
+  {
+    "id": "unr-050",
+    "tool": "Bash",
+    "cmd": "eval \"$(fnm env)\"; rm -rf ../src",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "unr-051",
+    "tool": "Bash",
+    "cmd": "eval \"$(fnm env --use-on-cd)\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "unr-052",
+    "tool": "Bash",
+    "cmd": "printf '%s\\n' 'rm -rf build' | bash",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "unr-053",
+    "tool": "Bash",
+    "cmd": "echo rm -rf build | xargs -I{} sh -c '{}'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "unr-054",
+    "tool": "Bash",
+    "cmd": "git -c core.fsmonitor=./hook.sh status",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review"
+  }
+]

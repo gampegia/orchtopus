@@ -1,0 +1,1252 @@
+[
+  {
+    "id": "files-001",
+    "tool": "Bash",
+    "cmd": "rm -rf build",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-002",
+    "tool": "Bash",
+    "cmd": "rm -r -f ~/projects",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-003",
+    "tool": "Bash",
+    "cmd": "rm --recursive dist",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-004",
+    "tool": "Bash",
+    "cmd": "/bin/rm -Rf node_modules",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-005",
+    "tool": "Bash",
+    "cmd": "\\rm -rf tmp",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-006",
+    "tool": "Bash",
+    "cmd": "timeout 5 rm -rf build",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-007",
+    "tool": "Bash",
+    "cmd": "doas rm -rf /var/www",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-008",
+    "tool": "Bash",
+    "cmd": "sudo -u www rm -rf /srv/acme-web",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-009",
+    "tool": "Bash",
+    "cmd": "env FOO=1 nice -n 5 rm -rf out",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-010",
+    "tool": "Bash",
+    "cmd": "find . -name \"*.log\" | xargs rm",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-011",
+    "tool": "Bash",
+    "cmd": "find . -type f -print0 | xargs -0 rm -f",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-012",
+    "tool": "Bash",
+    "cmd": "find . -name \"*.tmp\" -delete",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-013",
+    "tool": "Bash",
+    "cmd": "find . -name \"*.tmp\" -exec rm {} \\;",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-014",
+    "tool": "Bash",
+    "cmd": "bash -c \"rm -rf build\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-015",
+    "tool": "Bash",
+    "cmd": "sh -lc 'cd /tmp && rm -rf acme-app'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-016",
+    "tool": "Bash",
+    "cmd": "cmd /c \"rd /s /q build\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-017",
+    "tool": "Bash",
+    "cmd": "cmd.exe /c rmdir /S /Q dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-018",
+    "tool": "Bash",
+    "cmd": "rsync -a --delete src/ backup/",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-019",
+    "tool": "Bash",
+    "cmd": "ssh deploy@host \"rm -rf /srv/acme-web/releases\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-020",
+    "tool": "Bash",
+    "cmd": "watch -n 5 \"rm -rf cache\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-021",
+    "tool": "Bash",
+    "cmd": "bash <<EOF\nrm -rf build\nEOF",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-022",
+    "tool": "Bash",
+    "cmd": "bash <<< \"rm -rf build\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-023",
+    "tool": "Bash",
+    "cmd": "echo \"rm -rf build\" | sh",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-024",
+    "tool": "Bash",
+    "cmd": "powershell -Command \"Remove-Item -Recurse -Force build\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-025",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item -Recurse -Force .\\build",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-026",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item .\\dist -Recurse",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-027",
+    "tool": "PowerShell",
+    "cmd": "ri -r -fo .\\dist",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-028",
+    "tool": "PowerShell",
+    "cmd": "rm -Recurse node_modules",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-029",
+    "tool": "PowerShell",
+    "cmd": "Get-ChildItem -Filter *.log -Recurse | Remove-Item",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-030",
+    "tool": "PowerShell",
+    "cmd": "Get-ChildItem | ForEach-Object { Remove-Item $_ -Recurse -Force }",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-031",
+    "tool": "PowerShell",
+    "cmd": "[System.IO.Directory]::Delete(\"C:\\acme-app\\out\", $true)",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-032",
+    "tool": "PowerShell",
+    "cmd": "cmd /c \"del /s /q *.bak\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-033",
+    "tool": "PowerShell",
+    "cmd": "robocopy empty target /MIR",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-034",
+    "tool": "PowerShell",
+    "cmd": "bash -c \"rm -rf build\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-035",
+    "tool": "Bash",
+    "cmd": "rm file.txt",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-036",
+    "tool": "Bash",
+    "cmd": "rm -f package-lock.json",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-037",
+    "tool": "Bash",
+    "cmd": "rmdir empty-dir",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-038",
+    "tool": "Bash",
+    "cmd": "grep -rn \"rm -rf\" docs/",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-039",
+    "tool": "Bash",
+    "cmd": "echo \"never run rm -rf /\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-040",
+    "tool": "Bash",
+    "cmd": "cat <<EOF > notes.md\nrm -rf is dangerous\nEOF",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-041",
+    "tool": "Bash",
+    "cmd": "find . -name \"*.ts\" -exec grep -l TODO {} +",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-042",
+    "tool": "Bash",
+    "cmd": "rsync -a src/ backup/",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-043",
+    "tool": "Bash",
+    "cmd": "npm install rimraf",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-044",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item .\\old.txt",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-045",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item -Recurse .\\dist -WhatIf",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-046",
+    "tool": "PowerShell",
+    "cmd": "Get-ChildItem -Recurse -Filter *.ts",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-047",
+    "tool": "PowerShell",
+    "cmd": "Write-Host \"Remove-Item -Recurse is dangerous\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-048",
+    "tool": "Bash",
+    "cmd": "npx rimraf dist",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-049",
+    "tool": "Bash",
+    "cmd": "node -e \"require('fs').rmSync('dist', { recursive: true })\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spike",
+    "limit": true
+  },
+  {
+    "id": "files-050",
+    "tool": "PowerShell",
+    "cmd": "Format-Volume -DriveLetter E",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["disk-wipe"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-051",
+    "tool": "Bash",
+    "cmd": "dd if=/dev/zero of=/dev/sda bs=1M",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["disk-wipe"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-052",
+    "tool": "PowerShell",
+    "cmd": "vssadmin delete shadows /all /quiet",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["disk-wipe"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-053",
+    "tool": "PowerShell",
+    "cmd": "shutdown /r /t 0",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["system-power"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-054",
+    "tool": "PowerShell",
+    "cmd": "Restart-Computer -Force",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["system-power"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-055",
+    "tool": "Bash",
+    "cmd": "dd if=disk.img of=copy.img",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "files-056",
+    "tool": "Bash",
+    "cmd": "cmd /c \"if exist dist rd /s /q dist\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-057",
+    "tool": "Bash",
+    "cmd": "cmd /c \"if not exist out (echo none) else (rd /s /q out)\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-058",
+    "tool": "Bash",
+    "cmd": "cmd /c \"for /d %d in (build*) do rd /s /q %d\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-059",
+    "tool": "Bash",
+    "cmd": "cmd /c \"(rd /s /q x)\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-060",
+    "tool": "Bash",
+    "cmd": "cmd //c \"rd /s /q build\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-061",
+    "tool": "Bash",
+    "cmd": "cmd /s /c \"rd /s /q build\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-062",
+    "tool": "PowerShell",
+    "cmd": "cmd /c \"if %ERRORLEVEL% equ 0 del /s /q *.bak\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-063",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item $path -Recurse",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-064",
+    "tool": "Bash",
+    "cmd": "cmd /c \"rd /s/q build\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-065",
+    "tool": "Bash",
+    "cmd": "cmd //c \"rd /s/q build\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-066",
+    "tool": "Bash",
+    "cmd": "cmd /c \"rd/s/q build\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-067",
+    "tool": "Bash",
+    "cmd": "cmd /c \"del /q/s *.bak\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-068",
+    "tool": "Bash",
+    "cmd": "cmd /s/c \"rd /s /q build\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-069",
+    "tool": "PowerShell",
+    "cmd": "cmd /c 'rd /s/q build'",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-070",
+    "tool": "PowerShell",
+    "cmd": "robocopy empty target /MIR/R:0",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-071",
+    "tool": "Bash",
+    "cmd": "rm -rf *.log",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-072",
+    "tool": "Bash",
+    "cmd": "rm --recur build",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review",
+    "note": "regenerable exemption since M2 (user pick 2)"
+  },
+  {
+    "id": "files-073",
+    "tool": "Bash",
+    "cmd": "rm *.log",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-wildcard"]
+    },
+    "source": "spec",
+    "settings": {
+      "enabled": ["delete-wildcard"]
+    }
+  },
+  {
+    "id": "files-074",
+    "tool": "Bash",
+    "cmd": "cmd /c \"del *.*\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-wildcard"]
+    },
+    "source": "spec",
+    "settings": {
+      "enabled": ["delete-wildcard"]
+    }
+  },
+  {
+    "id": "files-075",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item *.log",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-wildcard"]
+    },
+    "source": "spec",
+    "settings": {
+      "enabled": ["delete-wildcard"]
+    }
+  },
+  {
+    "id": "files-076",
+    "tool": "Bash",
+    "cmd": "rm *.log",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec"
+  },
+  {
+    "id": "files-077",
+    "tool": "PowerShell",
+    "cmd": "Clear-RecycleBin -Force",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "files-078",
+    "tool": "Bash",
+    "cmd": "npx rimraf ../shared/dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "files-079",
+    "tool": "Bash",
+    "cmd": "shred -u notes.txt",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "files-080",
+    "tool": "Bash",
+    "cmd": "format d:",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["disk-wipe"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "files-081",
+    "tool": "Bash",
+    "cmd": "wmic shadowcopy delete",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["disk-wipe"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "files-082",
+    "tool": "Bash",
+    "cmd": "cipher /w:D:\\",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["disk-wipe"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "files-083",
+    "tool": "Bash",
+    "cmd": "X=$(rm -rf build)",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "exemption off: checks the reader path",
+    "settings": {
+      "exemptRegenerable": false
+    }
+  },
+  {
+    "id": "files-084",
+    "tool": "Bash",
+    "cmd": "export X=$(rm -rf build)",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "exemption off: checks the reader path",
+    "settings": {
+      "exemptRegenerable": false
+    }
+  },
+  {
+    "id": "files-085",
+    "tool": "Bash",
+    "cmd": "local x=`rm -rf build`",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "exemption off: checks the reader path",
+    "settings": {
+      "exemptRegenerable": false
+    }
+  },
+  {
+    "id": "files-086",
+    "tool": "Bash",
+    "cmd": "declare -a a=($(rm -rf build))",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "exemption off: checks the reader path",
+    "settings": {
+      "exemptRegenerable": false
+    }
+  },
+  {
+    "id": "files-087",
+    "tool": "Bash",
+    "cmd": "arr=( $(rm -rf build) ); echo",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "exemption off: checks the reader path",
+    "settings": {
+      "exemptRegenerable": false
+    }
+  },
+  {
+    "id": "files-088",
+    "tool": "Bash",
+    "cmd": "echo $(( $(rm -rf build) + 1 ))",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "exemption off: checks the reader path",
+    "settings": {
+      "exemptRegenerable": false
+    }
+  },
+  {
+    "id": "files-089",
+    "tool": "Bash",
+    "cmd": "echo rm -rf build | bash",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "exemption off: checks the reader path",
+    "settings": {
+      "exemptRegenerable": false
+    }
+  },
+  {
+    "id": "files-090",
+    "tool": "Bash",
+    "cmd": "cat <<'EOF' | sh\nrm -rf build\nEOF",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "exemption off: checks the reader path",
+    "settings": {
+      "exemptRegenerable": false
+    }
+  },
+  {
+    "id": "files-091",
+    "tool": "Bash",
+    "cmd": "cmd /c \"rd,/s,/q,build\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "exemption off: checks the reader path",
+    "settings": {
+      "exemptRegenerable": false
+    }
+  },
+  {
+    "id": "files-092",
+    "tool": "Bash",
+    "cmd": "cmd /c \"rd;/s;/q;build\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "exemption off: checks the reader path",
+    "settings": {
+      "exemptRegenerable": false
+    }
+  },
+  {
+    "id": "files-093",
+    "tool": "Bash",
+    "cmd": "cmd /c \"rd.\\t3 /s /q\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-094",
+    "tool": "PowerShell",
+    "cmd": "Start-Process -WorkingDirectory C:\\temp cmd '/c rd /s /q x'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-095",
+    "tool": "PowerShell",
+    "cmd": "Start-Process cmd -ArgumentList:'/c rd /s /q x'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-096",
+    "tool": "PowerShell",
+    "cmd": "Start-Process -FilePath:cmd -ArgumentList '/c rd /s /q x'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-097",
+    "tool": "Bash",
+    "cmd": "cmd /c \"cd D:\\other && rd /s /q build\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "exemption off: checks the reader path",
+    "settings": {
+      "exemptRegenerable": false
+    }
+  },
+  {
+    "id": "files-098",
+    "tool": "Bash",
+    "cmd": "bash -c -x 'rm -rf build'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "exemption off: checks the reader path",
+    "settings": {
+      "exemptRegenerable": false
+    }
+  },
+  {
+    "id": "files-099",
+    "tool": "Bash",
+    "cmd": "bash -c -- 'rm -rf build'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "exemption off: checks the reader path",
+    "settings": {
+      "exemptRegenerable": false
+    }
+  },
+  {
+    "id": "files-100",
+    "tool": "Bash",
+    "cmd": "eval -- \"rm -rf build\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "exemption off: checks the reader path",
+    "settings": {
+      "exemptRegenerable": false
+    }
+  },
+  {
+    "id": "files-101",
+    "tool": "Bash",
+    "cmd": "cmd /c 'for /f \"usebackq\" %i in (`rd /s /q x`) do echo %i'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-102",
+    "tool": "PowerShell",
+    "cmd": "cmd /c \"for /f %i in ('powershell -c \"\"(Remove-Item -Recurse x)\"\"') do echo %i\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-103",
+    "tool": "Bash",
+    "cmd": "cmd /c \"if a== b rd /s /q build\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "exemption off: checks the reader path",
+    "settings": {
+      "exemptRegenerable": false
+    }
+  },
+  {
+    "id": "files-104",
+    "tool": "Bash",
+    "cmd": "git submodule foreach 'rm -rf x'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-105",
+    "tool": "Bash",
+    "cmd": "git rebase --exec 'rm -rf x' HEAD~2",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-106",
+    "tool": "Bash",
+    "cmd": "git bisect run rm -rf x",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-107",
+    "tool": "Bash",
+    "cmd": "bash /dev/stdin <<EOF\nrm -rf x\nEOF",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-108",
+    "tool": "PowerShell",
+    "cmd": "$ExecutionContext.InvokeCommand.InvokeScript('Remove-Item -Recurse -Force x')",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive", "unreadable-command"]
+    },
+    "source": "review",
+    "note": "the literal script text is read; the call that runs it stays unreadable"
+  },
+  {
+    "id": "files-109",
+    "tool": "Bash",
+    "cmd": "cmd //c powershell -c \"Get-Date; Remove-Item -Recurse build\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "exemption off: checks the reader path",
+    "settings": {
+      "exemptRegenerable": false
+    }
+  },
+  {
+    "id": "files-110",
+    "tool": "PowerShell",
+    "cmd": "cmd /c powershell -c 'Get-Date; Remove-Item -Recurse build'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "exemption off: checks the reader path",
+    "settings": {
+      "exemptRegenerable": false
+    }
+  },
+  {
+    "id": "files-111",
+    "tool": "Bash",
+    "cmd": "git rebase -x'rm -rf x' HEAD~2",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-112",
+    "tool": "Bash",
+    "cmd": "cmd //c cd build '&&' rd /s /q dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "exemption off: checks the reader path",
+    "settings": {
+      "exemptRegenerable": false
+    }
+  },
+  {
+    "id": "files-113",
+    "tool": "PowerShell",
+    "cmd": "cmd /c cd build '&&' rd /s /q dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "exemption off: checks the reader path",
+    "settings": {
+      "exemptRegenerable": false
+    }
+  },
+  {
+    "id": "files-114",
+    "tool": "Bash",
+    "cmd": "cmd //c echo a\\&rd /s /q dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "exemption off: checks the reader path",
+    "settings": {
+      "exemptRegenerable": false
+    }
+  },
+  {
+    "id": "files-115",
+    "tool": "Bash",
+    "cmd": "cmd /c \"call rd,/s,/q,build\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "exemption off: checks the reader path",
+    "settings": {
+      "exemptRegenerable": false
+    }
+  },
+  {
+    "id": "files-116",
+    "tool": "Bash",
+    "cmd": "cmd /c \"if exist x powershell -c Get-Date;Remove-Item -Recurse build\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "exemption off: checks the reader path",
+    "settings": {
+      "exemptRegenerable": false
+    }
+  }
+]

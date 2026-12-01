@@ -1,0 +1,211 @@
+[
+  {
+    "id": "quiet-001",
+    "tool": "Bash",
+    "cmd": "cmd /c \"if exist dist echo found\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review"
+  },
+  {
+    "id": "quiet-002",
+    "tool": "Bash",
+    "cmd": "cmd /c \"dir /b\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review"
+  },
+  {
+    "id": "quiet-003",
+    "tool": "Bash",
+    "cmd": "pwsh -NoProfile -NonInteractive -Command \"Get-ChildItem\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review"
+  },
+  {
+    "id": "quiet-004",
+    "tool": "Bash",
+    "cmd": "rm -f \"$TMPFILE\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review"
+  },
+  {
+    "id": "quiet-005",
+    "tool": "Bash",
+    "cmd": "git commit -m \"$MSG\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review"
+  },
+  {
+    "id": "quiet-006",
+    "tool": "Bash",
+    "cmd": "git add \"$FILE\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review"
+  },
+  {
+    "id": "quiet-007",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item $path",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review"
+  },
+  {
+    "id": "quiet-008",
+    "tool": "Bash",
+    "cmd": "cmd /c \"dir/b/s\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review"
+  },
+  {
+    "id": "quiet-009",
+    "tool": "Bash",
+    "cmd": "ls {src,test}/*.ts",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review"
+  },
+  {
+    "id": "quiet-010",
+    "tool": "Bash",
+    "cmd": "git -c core.pager=cat log",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review",
+    "note": "core.pager runs a command: inline-git-alias since the Task 7 review (D5)"
+  },
+  {
+    "id": "quiet-011",
+    "tool": "Bash",
+    "cmd": "git clean -f --dry",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review"
+  },
+  {
+    "id": "quiet-012",
+    "tool": "Bash",
+    "cmd": "npm test",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "quiet-013",
+    "tool": "Bash",
+    "cmd": "npm run build && npm run lint",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "quiet-014",
+    "tool": "Bash",
+    "cmd": "git status && git diff --stat",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "quiet-015",
+    "tool": "Bash",
+    "cmd": "git add -A && git commit -m \"feat: add image-resize\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "quiet-016",
+    "tool": "Bash",
+    "cmd": "ls -la | grep acme",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "quiet-017",
+    "tool": "Bash",
+    "cmd": "for f in src/*.ts; do echo \"$f\"; done",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "quiet-018",
+    "tool": "Bash",
+    "cmd": "export PATH=\"$HOME/bin:$PATH\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "quiet-019",
+    "tool": "Bash",
+    "cmd": "mkdir -p out && cp -r src out/",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "quiet-020",
+    "tool": "PowerShell",
+    "cmd": "Get-ChildItem -Path . -Recurse | Select-Object -First 5",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "quiet-021",
+    "tool": "PowerShell",
+    "cmd": "npm run build; if ($LASTEXITCODE -ne 0) { exit 1 }",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "quiet-022",
+    "tool": "PowerShell",
+    "cmd": "Set-Location src; git status",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "quiet-023",
+    "tool": "PowerShell",
+    "cmd": "$env:NODE_ENV = \"test\"; npm test",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  }
+]
