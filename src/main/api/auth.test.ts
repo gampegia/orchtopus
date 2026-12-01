@@ -134,7 +134,16 @@ describe('authorize', () => {
 
   it('the ui token on a hook route is 403', () => {
     const result = authorize(spec('POST', '/v1/hooks/events'), TOKEN, tokens());
-    expect(result).toMatchObject({ kind: 'reject', status: 403 });
+    expect(result).toEqual({
+      kind: 'reject',
+      status: 403,
+      audit: {
+        route: 'POST /v1/hooks/events',
+        presented: 'ui',
+        sessionId: null,
+        reason: 'ui token on a hook route',
+      },
+    });
   });
 
   it('a hook route accepts the hook token and names its session', () => {
@@ -166,6 +175,7 @@ describe('authorize', () => {
   it('a hook token never opens /v1/events or /v1/terminals/<id> (upgrade 401)', () => {
     for (const path of ['/v1/events', '/v1/terminals/term-1']) {
       const request = {
+        url: path,
         headers: {
           host: '127.0.0.1:47620',
           'sec-websocket-protocol': `orchtopus.v1, orchtopus.token.${hookA}`,

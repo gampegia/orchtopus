@@ -470,6 +470,116 @@ describe('startApiServer', () => {
       expect((await fetch(test.url(`/v1/hello?nonce=${nonce}`))).status, nonce).toBe(422);
     }
     expect((await fetch(test.url(`/v1/hello?nonce=${'a'.repeat(64)}`))).status).toBe(200);
+    const refused = await fetch(test.url('/v1/hello?nonce=xyz'));
+    expect(await refused.json()).toEqual({
+      error: 'nonce must be 32 to 64 hex characters',
+      field: 'nonce',
+    });
+  });
+
+  it('a case-opening hook route answers 503 before ready, with a valid hook token', async () => {
+    const test = await started({
+      ready: false,
+      routes: { 'POST /v1/cases': () => Promise.resolve({ status: 201 }) },
+    });
+    const open = (): Promise<Response> =>
+      test.hookRequest('upload-fix', '/v1/cases', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      });
+    const early = await open();
+    expect(early.status).toBe(503);
+    expect(early.headers.get('retry-after')).toBe('1');
+    test.setReady(true);
+    expect((await open()).status).toBe(201);
+  });
+
+  it('the ui token on a hook route is 403 and writes an audit entry', async () => {
+    const test = await started({
+      routes: { 'POST /v1/hooks/events': () => Promise.resolve({ status: 202 }) },
+    });
+    const response = await test.request('/v1/hooks/events', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    expect(response.status).toBe(403);
+    expect(test.audits).toEqual([
+      {
+        route: 'POST /v1/hooks/events',
+        presented: 'ui',
+        sessionId: null,
+        reason: 'ui token on a hook route',
+      },
+    ]);
+  });
+
+  it('a hook token never opens a stream (upgrade 401)', async () => {
+    const test = await started();
+    await test.hookRequest('upload-fix', `/v1/hello?nonce=${'a'.repeat(32)}`);
+    const hookToken = readFileSync(join(test.paths.secretDir, 'hook-upload-fix'), 'utf8');
+    for (const path of ['/v1/events', '/v1/terminals/term-1']) {
+      const socket = new WebSocket(
+        `ws://127.0.0.1:${String(test.server.port)}${path}`,
+        ['orchtopus.v1', `orchtopus.token.${hookToken}`],
+        { origin: TEST_ORIGIN },
+      );
+      socket.on('error', () => undefined);
+      onTestFinished(() => {
+        socket.terminate();
+      });
+      const status = await new Promise<number>((resolve, reject) => {
+        socket.once('unexpected-response', (_req, res) => {
+          resolve(res.statusCode ?? 0);
+        });
+        socket.once('open', () => {
+          reject(new Error('upgrade was accepted'));
+        });
+      });
+      expect(status, path).toBe(401);
+    }
+  });
+
+  it('repeated query names keep the first value; __proto__ stays a plain key', async () => {
+    const test = await started({
+      routes: {
+        'GET /v1/inbox': (req) =>
+          Promise.resolve({
+            status: 200,
+            body: {
+              after: req.query['after'],
+              nullPrototype: Object.getPrototypeOf(req.query) === null,
+              ownProto: Object.hasOwn(req.query, '__proto__'),
+              polluted: Object.hasOwn(Object.prototype, 'polluted'),
+            },
+          }),
+      },
+    });
+    const response = await test.request(
+      '/v1/inbox?after=first&after=second&__proto__=x&polluted=1',
+    );
+    expect(await response.json()).toEqual({
+      after: 'first',
+      nullPrototype: true,
+      ownProto: true,
+      polluted: false,
+    });
+  });
+
+  it('a signal stays unaborted after a normal answer', async () => {
+    let seen: AbortSignal | null = null;
+    const test = await started({
+      routes: {
+        'GET /v1/inbox': (req) => {
+          seen = req.signal;
+          return Promise.resolve({ status: 200, body: {} });
+        },
+      },
+    });
+    expect((await test.request('/v1/inbox')).status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect((seen as AbortSignal | null)?.aborted).toBe(false);
   });
 
   it('a hook token on a ui route is 403 and reported to the audit sink once per 60 s', async () => {

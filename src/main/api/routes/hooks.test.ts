@@ -10,7 +10,8 @@ import { getSession, getSessionState } from '../../store/projections';
 import { makeTempDir, type TempDir } from '../../store/testing';
 import { coalesceAudit, createAuditWriter, type AuditSink } from '../audit';
 import type { RouteTable } from '../router';
-import { startTestApi, type TestApi } from '../testing';
+import { HttpError } from '../router';
+import { routeRequest, startTestApi, type TestApi } from '../testing';
 import { createHookRoutes, setEnvelopeListener } from './hooks';
 
 const CLAUDE_ID = 'c0ffee00-0000-4000-8000-000000000001';
@@ -224,7 +225,9 @@ describe('POST /v1/hooks/events', () => {
   it('a hook token of session A posting an envelope that matches session B is 403, writes audit.refused and appends no hook.received for B', async () => {
     addTwoSessions();
     const forged = envelope({ sessionId: CLAUDE_B, cwd: WORKTREE_B });
-    expect((await post(forged)).status).toBe(403);
+    const refused = await post(forged);
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toEqual({ error: 'The envelope belongs to another session' });
     const events = readEvents(store.db);
     expect(events.filter((e) => e.type === 'hook.received')).toHaveLength(0);
     expect(events.filter((e) => e.type === 'audit.refused').map((e) => e.payload)).toEqual([
@@ -329,5 +332,14 @@ describe('POST /v1/hooks/events', () => {
       .filter((e) => e.type === 'audit.refused')
       .map((e) => (e.payload as { reason: string }).reason);
     expect(reasons).toEqual(['envelope of another session', 'hook token on a ui route']);
+  });
+
+  it('answers 403 "A hook token is needed" to a call without a hook session', async () => {
+    const route = createHookRoutes({ store, audit })['POST /v1/hooks/events'];
+    if (route === undefined) throw new Error('route missing');
+    // A sync throw or a rejection: the server answers both the same way.
+    const call = Promise.resolve().then(() => route(routeRequest({ body: envelope() })));
+    await expect(call).rejects.toThrow(new HttpError(403, 'A hook token is needed'));
+    expect(readEvents(store.db)).toHaveLength(0);
   });
 });
