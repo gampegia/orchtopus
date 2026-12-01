@@ -35,7 +35,6 @@ import {
   checkRemovable,
   createWorktree,
   removeWorktree,
-  WORKTREE_ADD_TIMEOUT_MS,
   writeRemovalMarker,
 } from '../git/worktrees';
 import { createProjectService, type ProjectService } from '../projects/project-service';
@@ -650,7 +649,7 @@ describe('session service', { timeout: 60_000 }, () => {
       input({ projectId: project.id, task: 'report-export', base: 'local' }),
     );
     expect(view.state).toBe('failed');
-    expect(addTimeouts).toEqual([WORKTREE_ADD_TIMEOUT_MS]);
+    expect(addTimeouts).toEqual([120_000]);
     expect(git(other.root, ['worktree', 'list', '--porcelain'])).toContain('locked initializing');
     // A Claude session id seen by a poll is not a start: only `session.started` is.
     store.append({
@@ -669,6 +668,21 @@ describe('session service', { timeout: 60_000 }, () => {
       'orch/report-export',
     );
     expect(getSession(store.db, view.id)).toBeUndefined();
+  });
+
+  it('a failed start whose worktree was made counts as started: a user lock is refused', async () => {
+    trust(join(repo.root, '..', 'elsewhere'));
+    const s = service();
+    const view = await s.start(input({ task: 'report-export' }));
+    expect(view.state).toBe('failed');
+    const path = worktree('report-export');
+    git(repo.root, ['worktree', 'lock', '--reason', 'keep', path]);
+    expect(await rejection(s.remove(view.id, true))).toMatchObject({
+      status: 409,
+      message: `The worktree is locked (keep). Unlock it with git worktree unlock "${path}", then try again.`,
+    });
+    expect(existsSync(join(path, 'README.md'))).toBe(true);
+    expect(getSession(store.db, view.id)).toBeDefined();
   });
 
   it('remove passes started for a session that started', async () => {

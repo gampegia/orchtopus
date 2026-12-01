@@ -43,6 +43,7 @@ import { sessionHasEvent } from '../store/event-rows';
 import {
   getSession,
   getSessionState,
+  listActionsOfKind,
   listProjects,
   listSessions,
   type SessionRow,
@@ -621,11 +622,18 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     });
 
   /**
-   * True once a `session.started` event is logged. A Claude session id alone (from a poll)
-   * is not a start: only a session that never started may have its locked worktree repaired.
+   * True once a `session.started` event is logged, or once the start's `worktree` step
+   * finished (the add completed, so a lock on it now is the user's). A Claude session id
+   * alone (from a poll) is not a start. Only when this is false may a locked worktree be
+   * repaired as a killed add.
    */
   const hasStarted = (sessionId: string): boolean =>
-    sessionHasEvent(db, sessionId, 'session.started');
+    sessionHasEvent(db, sessionId, 'session.started') ||
+    listActionsOfKind(db, 'session.start').some(
+      (record) =>
+        planOf(record)?.sessionId === sessionId &&
+        record.steps.some((step) => step.name === 'worktree'),
+    );
 
   /** removeWorktree, retried while Windows still holds the folder (a PTY that just ended). */
   const removeFolder = async (root: string, path: string, started: boolean) => {

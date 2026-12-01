@@ -177,9 +177,9 @@ export async function listWorktrees(root: string): Promise<WorktreeEntry[]> {
   return entries;
 }
 
-function lockedText(reason: string): string {
+function lockedText(reason: string, path: string): string {
   const why = reason === '' ? '' : ` (${reason})`;
-  return `The worktree is locked${why}. Unlock it with git worktree unlock, then try again.`;
+  return `The worktree is locked${why}. Unlock it with git worktree unlock "${path}", then try again.`;
 }
 
 function leadsOutside(path: string): string {
@@ -203,7 +203,7 @@ async function clearHalfMade(
     const deleted = await removeLeftFolder(path, options, true);
     if (deleted !== 'removed') return deleted;
   }
-  const unlocked = await runGit(['worktree', 'unlock', path], { cwd: root });
+  const unlocked = await (options.runGit ?? runGit)(['worktree', 'unlock', path], { cwd: root });
   if (unlocked.code !== 0) {
     return { refused: redactUrls(gitFailure('git worktree unlock', unlocked)) };
   }
@@ -230,53 +230,44 @@ export async function createWorktree(
   const run = options.runGit ?? runGit;
 
   const existing = (await listWorktrees(input.root)).find((w) => samePath(w.path, path));
-  let args: string[];
-  if (existing?.locked != null) {
+  if (existing !== undefined && existing.locked !== null) {
     // A start runs only for a session that never started, so a locked entry at our own path
     // is an add killed while initializing (any reason: a localized git translates it). Checked
-    // before the branch: the killed add may not have set HEAD yet.
-    const cleared = await clearHalfMade(input.root, path, {});
+    // before the branch: the killed add may not have set HEAD yet. Afterwards the folder is
+    // gone and the entry is handled like any registered entry without a folder.
+    const cleared = await clearHalfMade(input.root, path, { runGit: run });
     if (cleared !== 'cleared') throw new Error(cleared.refused);
-    const branchExists = await runGit(
-      ['show-ref', '--verify', '--quiet', `refs/heads/${input.branch}`],
-      { cwd: input.root },
-    );
-    // `add --force` reuses the registered entry whose folder is now gone.
-    args =
-      branchExists.code === 0
-        ? ['worktree', 'add', '--quiet', '--force', path, input.branch]
-        : [
-            'worktree',
-            'add',
-            '--quiet',
-            '--force',
-            '--no-track',
-            '-b',
-            input.branch,
-            path,
-            input.base,
-          ];
-  } else if (existing !== undefined) {
+  }
+  if (existing !== undefined && existsSync(path)) {
     if (existing.branch !== `refs/heads/${input.branch}`) {
       throw new Error(`The worktree ${input.task} exists on another branch.`);
     }
     // Registered and present: nothing to add. A marker cannot match a registered entry.
-    if (existsSync(path)) return { path };
-    // Registered but the folder is gone (crash, or deleted by hand): one `add --force`
-    // reuses this entry and checks the branch out again. Never `git worktree prune`.
-    args = ['worktree', 'add', '--quiet', '--force', path, input.branch];
-  } else {
-    const branchExists = await runGit(
-      ['show-ref', '--verify', '--quiet', `refs/heads/${input.branch}`],
-      { cwd: input.root },
-    );
-    // `worktree add -b` writes the branch before the checkout, so after a crash only the
-    // branch may exist.
-    args =
-      branchExists.code === 0
-        ? ['worktree', 'add', '--quiet', path, input.branch]
-        : ['worktree', 'add', '--quiet', '--no-track', '-b', input.branch, path, input.base];
+    return { path };
   }
+  // A registered entry without a folder (crash, a repaired half-made add, or deleted by
+  // hand): its HEAD means nothing, and `add --force` reuses the entry. Never
+  // `git worktree prune`. `worktree add -b` writes the branch before the checkout, so after
+  // a crash only the branch may exist, or not even that.
+  const branchExists = await run(
+    ['show-ref', '--verify', '--quiet', `refs/heads/${input.branch}`],
+    { cwd: input.root },
+  );
+  const force = existing !== undefined ? ['--force'] : [];
+  const args =
+    branchExists.code === 0
+      ? ['worktree', 'add', '--quiet', ...force, path, input.branch]
+      : [
+          'worktree',
+          'add',
+          '--quiet',
+          ...force,
+          '--no-track',
+          '-b',
+          input.branch,
+          path,
+          input.base,
+        ];
   // A marker left from an earlier remove must never authorize deleting the new folder.
   await rm(await removalMarker(input.root, input.task), { force: true });
   const res = await run(args, { cwd: input.root, timeoutMs: WORKTREE_ADD_TIMEOUT_MS });
@@ -387,10 +378,12 @@ export interface RemoveWorktreeOptions {
   /** Reads a folder's identity; replaced in tests. */
   stat?: (path: string) => Promise<FolderIdentity>;
   /**
-   * False only for a session with no `session.started` event: its locked entry is a killed
-   * add that the remove repairs. Default true, so any lock is refused.
+   * False only for a session that never started and whose worktree step never finished: its
+   * locked entry is a killed add that the remove repairs. Default true, so any lock is refused.
    */
   started?: boolean;
+  /** Runs the unlock and the `worktree remove`; replaced in tests. */
+  runGit?: typeof runGit;
 }
 
 /** Written before `git worktree remove`: proves which folder Orchtopus was removing. */
@@ -589,7 +582,7 @@ export async function checkRemovable(
     return { kind: 'refused', message: notAWorktree(path) };
   }
   if (entry.locked !== null) {
-    if (input.started) return { kind: 'refused', message: lockedText(entry.locked) };
+    if (input.started) return { kind: 'refused', message: lockedText(entry.locked, path) };
     if (existsSync(path) && !(await realInsideWorktrees(root, path))) {
       return { kind: 'refused', message: leadsOutside(path) };
     }
@@ -632,20 +625,21 @@ export async function removeWorktree(
   if (entry.locked !== null) {
     // Our own half-made worktree (never started): unlock and delete the folder, then the
     // partial-remove branch below drops the entry. Any other lock is the user's.
-    if (options.started !== false) return { refused: lockedText(entry.locked) };
+    if (options.started !== false) return { refused: lockedText(entry.locked, path) };
     const cleared = await clearHalfMade(root, path, options);
     if (cleared !== 'cleared') return cleared;
   }
+  const run = options.runGit ?? runGit;
   if (!existsSync(path)) {
     // Partial remove (crash, or the folder was deleted by hand): drop only this entry's
     // metadata. Never `git worktree prune`, which would drop every stale worktree of the user.
-    const res = await runGit(['worktree', 'remove', path], { cwd: root });
+    const res = await run(['worktree', 'remove', path], { cwd: root });
     if (res.code === 0) return done('removed');
     return { refused: redactUrls(gitFailure('git worktree remove', res)) };
   }
   if (!(await worktreeIsClean(path))) return { refused: DIRTY };
   await writeRemovalMarker(root, path, options);
-  const res = await runGit(['worktree', 'remove', path], { cwd: root });
+  const res = await run(['worktree', 'remove', path], { cwd: root });
   if (res.code === 0) return done('removed');
   // A busy folder keeps the marker: the next attempt finishes a folder git already
   // unregistered.
