@@ -122,7 +122,33 @@ describe('bash reader', () => {
   it("git -c alias.x='reset --hard' x is inline-git-alias", async () => {
     expect(codes(await read("git -c alias.x='reset --hard' x"))).toEqual(['inline-git-alias']);
     expect(codes(await read('git -calias.y=status y'))).toEqual(['inline-git-alias']);
-    expect(codes(await read('git -c core.pager=cat log'))).toEqual([]);
+    expect(codes(await read('git -c core.quotepath=off log'))).toEqual([]);
+  });
+
+  it.each([
+    "git -c core.fsmonitor='rm -rf x' status",
+    'git -c CORE.SSHCOMMAND=x fetch',
+    'git -cdiff.acme.textconv=x diff',
+    'git -c diff.external=x diff',
+    'git -c filter.lfs.smudge=x checkout',
+    'git -c credential.helper=x fetch',
+    'git -c pager.log=x log',
+    'git -c core.hooksPath=/c/x commit',
+    'git -c sequence.editor=x rebase -i main',
+    'git --config-env core.pager=PAGER log',
+    'git --config-env=gpg.program=GPG commit',
+  ])('D5: %s sets a git config key that runs a command', async (text) => {
+    expect(codes(await read(text))).toEqual(['inline-git-alias']);
+  });
+
+  it('D5: a git config key that runs nothing stays clean', async () => {
+    expect(codes(await read('git -c core.longpaths=true status'))).toEqual([]);
+    // `-c` after the sub-command is the sub-command's own option.
+    expect(codes(await read('git commit -c HEAD'))).toEqual([]);
+  });
+
+  it("D2: git rebase -x'cmd' (glued) is read", async () => {
+    expect(call(await read("git rebase -x'rm -rf x' main"), 'rm').args).toEqual(['-rf', 'x']);
   });
 
   it('GIT_CONFIG_COUNT=1 ... git x is git-config-env', async () => {

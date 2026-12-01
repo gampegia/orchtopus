@@ -253,6 +253,9 @@ export function gitRuns(call: NormalCall): GitRun[] {
       if ((a === '-x' || a === '--exec') && i + 1 < args.length) {
         out.push({ kind: 'text', index: i + 1, end: i + 2, text: args[i + 1] ?? '', cwd: 'call' });
         i++;
+      } else if (a.startsWith('-x') && a.length > 2) {
+        // The glued short form: `-x'rm -rf x'` arrives as `-xrm -rf x`.
+        out.push({ kind: 'text', index: i, end: i + 1, text: a.slice(2), cwd: 'call' });
       } else if (a.startsWith('--exec=')) {
         out.push({ kind: 'text', index: i, end: i + 1, text: a.slice(7), cwd: 'call' });
       }

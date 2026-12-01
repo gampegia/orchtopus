@@ -143,14 +143,35 @@ function follow(ctx: ReadContext, call: NormalCall, scope: Scope): void {
   else unwrap(ctx, call, scope);
 }
 
-/** `git -c alias.x='reset --hard' x`: an alias defined on the command line runs anything. */
+/** Git config keys whose value git runs as a command (or as a hooks folder). */
+const RUNS_COMMAND =
+  /^(alias\..+|core\.(fsmonitor|sshcommand|pager|hookspath|editor|askpass|gitproxy)|sequence\.editor|diff\.external|diff\..+\.(textconv|command)|difftool\..+\.cmd|mergetool\..+\.cmd|merge\..+\.driver|filter\..+\.(clean|smudge|process)|credential\.(.+\.)?helper|pager\..+|gpg\.(.+\.)?program|uploadpack\.packobjectshook|remote\..+\.(uploadpack|receivepack))$/i;
+
+/** The `key=value` words git's global `-c` and `--config-env` options set. */
+function gitConfigWords(args: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] ?? '';
+    if (!a.startsWith('-')) break; // the sub-command: later `-c` words are its own
+    if (a === '-c' || a === '--config-env') out.push(args[++i] ?? '');
+    else if (a.startsWith('--config-env=')) out.push(a.slice('--config-env='.length));
+    else if (a.startsWith('-c')) out.push(a.slice(2));
+    else if (['-C', '--git-dir', '--work-tree', '--namespace', '--super-prefix'].includes(a)) i++;
+  }
+  return out;
+}
+
+/**
+ * `git -c alias.x='reset --hard' x`, `git -c core.fsmonitor=cmd status`: a config key set on
+ * the command line that makes git run a command runs anything.
+ */
 function checkGitAlias(ctx: ReadContext, call: NormalCall): void {
-  const inline = call.args.some(
-    (a, i) =>
-      /^(-c)?alias\./i.test(a) &&
-      (a.startsWith('-c') || /^(-c|--config-env)$/.test(call.args[i - 1] ?? '')),
-  );
-  if (inline) ctx.report('inline-git-alias', 'defines a git alias inline', call.text);
+  const keys = gitConfigWords(call.args).map((w) => w.split('=')[0] ?? '');
+  const alias = keys.some((k) => /^alias\./i.test(k));
+  if (alias) ctx.report('inline-git-alias', 'defines a git alias inline', call.text);
+  else if (keys.some((k) => RUNS_COMMAND.test(k))) {
+    ctx.report('inline-git-alias', 'sets a git config key that runs a command', call.text);
+  }
 }
 
 /** Text and programs git itself runs (`submodule foreach`, `rebase --exec`, `bisect run`). */
