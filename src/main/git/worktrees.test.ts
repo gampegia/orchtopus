@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -21,7 +22,9 @@ import {
   copyIntoWorktree,
   createWorktree,
   ensureWorktreesExcluded,
+  ignoredDigest,
   isSafeCopyEntry,
+  listIgnoredForRemove,
   listWorktrees,
   removalMarker,
   removeWorktree,
@@ -1004,5 +1007,109 @@ describe('locked initializing', () => {
     expect(await removeWorktree(r.root, path, { started: false })).toEqual({ refused: text });
     expect(existsSync(join(target, 'keep.txt'))).toBe(true);
     expect(git(r.root, ['worktree', 'list', '--porcelain'])).toContain('locked initializing');
+  });
+});
+
+/** A worktree of a fresh repo whose shared info/exclude also ignores `rules`. */
+async function ignoredSetup(
+  rules: readonly string[] = [],
+): Promise<{ root: string; path: string }> {
+  const r = await repo({ dirName: UMLAUT });
+  await ensureWorktreesExcluded(r.root);
+  if (rules.length > 0) {
+    const current = readFileSync(excludeFile(r.root), 'utf8');
+    writeFileSync(excludeFile(r.root), `${current}${rules.join('\n')}\n`);
+  }
+  const { path } = await createWorktree({
+    root: r.root,
+    task: 'upload-fix',
+    branch: 'orch/upload-fix',
+    base: 'main',
+  });
+  return { root: r.root, path };
+}
+
+describe('ignored files on remove', () => {
+  it('unchanged copies are not listed', async () => {
+    const { root, path } = await ignoredSetup();
+    await copyIntoWorktree(root, path, ['.env']);
+    expect(await listIgnoredForRemove(root, path, ['.env'])).toEqual([]);
+    expect(await checkRemovable(root, path, { copyList: ['.env'], started: true })).toEqual({
+      kind: 'ok',
+    });
+  });
+
+  it('an edited copy is listed', async () => {
+    const { root, path } = await ignoredSetup();
+    await copyIntoWorktree(root, path, ['.env']);
+    writeFileSync(join(path, '.env'), 'API_URL=http://localhost:8080\n');
+    expect(await listIgnoredForRemove(root, path, ['.env'])).toEqual(['.env']);
+    // Not on the copy list: listed even when unchanged.
+    expect(await listIgnoredForRemove(root, path, [])).toEqual(['.env']);
+  });
+
+  it('a copy-list folder with one changed file is listed', async () => {
+    const { root, path } = await ignoredSetup(['config/']);
+    mkdirSync(join(root, 'config', 'nested'), { recursive: true });
+    writeFileSync(join(root, 'config', 'a.json'), '{"a":1}\n');
+    writeFileSync(join(root, 'config', 'nested', 'b.json'), '{"b":1}\n');
+    await copyIntoWorktree(root, path, ['config']);
+    expect(await listIgnoredForRemove(root, path, ['config'])).toEqual([]);
+    writeFileSync(join(path, 'config', 'nested', 'b.json'), '{"b":2}\n');
+    expect(await listIgnoredForRemove(root, path, ['config'])).toEqual(['config/']);
+    writeFileSync(join(path, 'config', 'nested', 'b.json'), '{"b":1}\n');
+    writeFileSync(join(path, 'config', 'extra.json'), '{}\n');
+    expect(await listIgnoredForRemove(root, path, ['config'])).toEqual(['config/']);
+  });
+
+  it('an ignored folder holding a copy-list entry is listed as the folder', async () => {
+    const { root, path } = await ignoredSetup(['config/']);
+    mkdirSync(join(root, 'config'));
+    writeFileSync(join(root, 'config', 'a.json'), '{"a":1}\n');
+    await copyIntoWorktree(root, path, ['config/a.json']);
+    expect(await listIgnoredForRemove(root, path, ['config/a.json'])).toEqual(['config/']);
+  });
+
+  it('a non-ASCII ignored file is listed unquoted', async () => {
+    const { root, path } = await ignoredSetup(['*.log']);
+    writeFileSync(join(path, 'Ä.log'), 'log\n');
+    expect(await listIgnoredForRemove(root, path, [])).toEqual(['Ä.log']);
+  });
+
+  it('checkRemovable lists the first 20 entries, counts the rest and digests the full list', async () => {
+    const { root, path } = await ignoredSetup(['*.log']);
+    const names = Array.from({ length: 25 }, (_, i) => `run-${String(i).padStart(2, '0')}.log`);
+    for (const name of names) writeFileSync(join(path, name), 'log\n');
+    const check = await checkRemovable(root, path, { copyList: [], started: true });
+    expect(check).toEqual({
+      kind: 'ignored',
+      entries: names.slice(0, 20),
+      more: 5,
+      digest: ignoredDigest(names),
+    });
+  });
+
+  it('ignoredDigest is the sha256 of the sorted list joined by newlines', () => {
+    const expected = createHash('sha256').update('.env\nÄ.log').digest('hex');
+    expect(ignoredDigest(['Ä.log', '.env'])).toBe(expected);
+  });
+
+  it('removeWorktree keeps ignored files unless the digest of the list is confirmed', async () => {
+    const { root, path } = await ignoredSetup(['*.log']);
+    writeFileSync(join(path, 'Ä.log'), 'log\n');
+    const digest = ignoredDigest(['Ä.log']);
+    const refused = await removeWorktree(root, path, { copyList: [] });
+    expect(refused).toMatchObject({ ignored: { entries: ['Ä.log'], more: 0, digest } });
+    expect(existsSync(join(path, 'Ä.log'))).toBe(true);
+    const other = await removeWorktree(root, path, {
+      copyList: [],
+      deleteIgnored: { digest: ignoredDigest(['other.log']) },
+    });
+    expect(other).toMatchObject({ ignored: { digest } });
+    expect(existsSync(join(path, 'Ä.log'))).toBe(true);
+    expect(await removeWorktree(root, path, { copyList: [], deleteIgnored: { digest } })).toBe(
+      'removed',
+    );
+    expect(existsSync(path)).toBe(false);
   });
 });

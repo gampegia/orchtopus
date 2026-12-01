@@ -117,8 +117,15 @@ export interface SessionService {
   /** Resumes a stopped or failed session first, then opens (or returns) its attach terminal. */
   open(sessionId: string, size: TerminalSize): Promise<{ terminalId: string }>;
   stop(sessionId: string): Promise<void>;
-  /** Stops the session, closes its terminal and removes its clean worktree; the branch stays. */
-  remove(sessionId: string, confirm: true): Promise<void>;
+  /**
+   * Stops the session, closes its terminal and removes its clean worktree; the branch stays.
+   * Ignored files are deleted only when `deleteIgnored` names the digest of the list found now.
+   */
+  remove(
+    sessionId: string,
+    confirm: true,
+    deleteIgnored?: { digest: string } | null,
+  ): Promise<void>;
   reveal(sessionId: string, target: RevealTarget): Promise<void>;
   vscodeAvailable(): Promise<boolean>;
   /** Writes the settings and system prompt file of every stored session again (app start). */
@@ -148,6 +155,22 @@ interface StartedIds {
 
 interface SessionParams {
   sessionId: string;
+}
+
+/** The logged params of `session.remove`; records logged before A5 have no `deleteIgnored`. */
+interface RemoveParams extends SessionParams {
+  confirm: true;
+  deleteIgnored?: { digest: string } | null;
+}
+
+/** The 409 of a remove that would delete ignored files the user has not confirmed. */
+function ignoredFilesError(list: worktrees.IgnoredList): HttpError {
+  return new HttpError(409, worktrees.IGNORED_FILES_MESSAGE, undefined, {
+    kind: 'ignored-files',
+    entries: list.entries,
+    more: list.more,
+    digest: list.digest,
+  });
 }
 
 export const MAX_START_ATTEMPTS = 2;
@@ -636,9 +659,13 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     );
 
   /** removeWorktree, retried while Windows still holds the folder (a PTY that just ended). */
-  const removeFolder = async (root: string, path: string, started: boolean) => {
+  const removeFolder = async (
+    root: string,
+    path: string,
+    options: Pick<worktrees.RemoveWorktreeOptions, 'started' | 'copyList' | 'deleteIgnored'>,
+  ) => {
     for (let attempt = 1; ; attempt += 1) {
-      const result = await git.removeWorktree(root, path, { started });
+      const result = await git.removeWorktree(root, path, options);
       const busy = result !== 'removed' && result.refused.startsWith('Windows could not');
       if (!busy || attempt >= BUSY_RETRY_TRIES) return result;
       await sleep(BUSY_RETRY_MS);
@@ -661,11 +688,21 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       // The attached PTY runs in the worktree; end it before the folder goes.
       await terminals.closeSession(row.id);
       const project = listProjects(db).find((p) => p.id === row.projectId);
+      // Read from the log, so a resumed remove keeps the list the user confirmed.
+      const params = actions.get(actionId)?.params as RemoveParams | undefined;
       await actions.step(actionId, 'worktree', async () => {
         if (!project) return 'no-project';
-        // A resumed remove skips checkRemovable; removeWorktree checks the lock again.
-        const result = await removeFolder(project.path, row.worktreePath, hasStarted(row.id));
-        if (typeof result === 'object') throw new HttpError(409, result.refused);
+        // A resumed remove skips checkRemovable; removeWorktree checks the lock and the
+        // ignored files again.
+        const result = await removeFolder(project.path, row.worktreePath, {
+          started: hasStarted(row.id),
+          copyList: projectConfig(row.projectId).copyList,
+          deleteIgnored: params?.deleteIgnored ?? null,
+        });
+        if (typeof result === 'object') {
+          if (result.ignored !== undefined) throw ignoredFilesError(result.ignored);
+          throw new HttpError(409, result.refused);
+        }
         return result;
       });
       store.append({
@@ -692,7 +729,11 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
   };
 
   // `confirm: true` is checked by the route schema and logged with the action.
-  const remove = (sessionId: string, confirm: true) =>
+  const remove = (
+    sessionId: string,
+    confirm: true,
+    deleteIgnored: { digest: string } | null = null,
+  ) =>
     serialize(`session:${sessionId}`, async () => {
       const row = findSession(sessionId);
       if (pendingFor(sessionId)) throw new HttpError(409, STILL_STARTING_MESSAGE);
@@ -714,13 +755,12 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
           case 'refused':
             throw new HttpError(409, check.message);
           case 'ignored':
-            throw new HttpError(
-              409,
-              'The worktree holds ignored files that removing it would delete.',
-            );
+            // A list the user confirmed goes on; any other list answers a fresh 409.
+            if (deleteIgnored?.digest !== check.digest) throw ignoredFilesError(check);
+            break;
         }
       }
-      const params: SessionParams & { confirm: true } = { sessionId, confirm };
+      const params: RemoveParams = { sessionId, confirm, deleteIgnored };
       await runRemove(actions.begin('session.remove', params).id, row);
     });
 

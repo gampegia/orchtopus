@@ -83,9 +83,15 @@ function sendError(
   extra: Record<string, string> = {},
   message?: string,
   field?: string,
+  details: Readonly<Record<string, unknown>> = {},
 ): void {
-  const body: ApiError = { error: message ?? STATUS_TEXT[status] ?? 'Error' };
+  // The details never replace `error` or `field`.
+  const body: ApiError & Record<string, unknown> = {
+    ...details,
+    error: message ?? STATUS_TEXT[status] ?? 'Error',
+  };
   if (field !== undefined) body.field = field;
+  else delete body.field;
   send(res, status, body, extra);
 }
 
@@ -283,7 +289,7 @@ export async function startApiServer(options: ApiServerOptions): Promise<ApiServ
       send(res, result.status, result.body, cors);
     } catch (error) {
       if (error instanceof HttpError) {
-        sendError(res, error.status, cors, error.message, error.field);
+        sendError(res, error.status, cors, error.message, error.field, error.details);
         return;
       }
       log(

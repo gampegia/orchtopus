@@ -1,6 +1,7 @@
 // The add-project dialog (refusals, setup checklist, trust step) and the new-session dialog
-// (derived branch, fetch failure, field errors, remembered start values) against the fake CLI.
-import { mkdirSync, renameSync } from 'node:fs';
+// (derived branch, fetch failure, field errors, remembered start values) and the remove dialog's
+// ignored-files list against the fake CLI.
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { SETUP_ITEM_IDS } from '../src/main/projects/setup-check';
@@ -37,10 +38,11 @@ function sessionDialog() {
   return page.getByRole('dialog', { name: /^New session in/ });
 }
 
-function row(task: string) {
-  return page.getByRole('navigation', { name: 'Sessions' }).getByRole('option', {
-    name: new RegExp(task),
-  });
+/** A session row; `includeHidden` looks past an open modal, which hides the list. */
+function row(task: string, includeHidden = false) {
+  return page
+    .getByRole('navigation', { name: 'Sessions', includeHidden })
+    .getByRole('option', { name: new RegExp(task), includeHidden });
 }
 
 /** The text in the trust step's xterm buffer. */
@@ -274,4 +276,22 @@ test('remembers model, effort and mode for the next start', async () => {
   await expect(dialog.getByRole('radio', { name: 'Manual' })).toBeChecked();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
+});
+
+test('remove lists ignored files and offers Remove with these files', async () => {
+  // An ignored file the user changed in the worktree: removing the folder would delete it.
+  const worktree = join(repo.root, '.claude', 'worktrees', 'upload-fix');
+  writeFileSync(join(worktree, '.env'), 'API_URL=http://localhost:8080\n');
+  await row('upload-fix').click();
+  await page.getByRole('button', { name: 'More for upload-fix' }).click();
+  await page.getByRole('menuitem', { name: 'Remove session' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Remove upload-fix?' });
+  await dialog.getByRole('button', { name: 'Remove', exact: true }).click();
+  const files = dialog.getByRole('list', { name: 'Ignored files' });
+  await expect(files.getByRole('listitem')).toHaveText(['.env'], { timeout: 15_000 });
+  await expect(row('upload-fix', true)).toBeVisible();
+  await dialog.getByRole('button', { name: 'Remove with these files' }).click();
+  await expect(dialog).toHaveCount(0, { timeout: 15_000 });
+  await expect(row('upload-fix')).toHaveCount(0);
+  expect(existsSync(worktree)).toBe(false);
 });

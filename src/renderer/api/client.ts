@@ -16,6 +16,8 @@ export class ApiRequestError extends Error {
     readonly status: number,
     message: string,
     readonly field?: string,
+    /** The parsed error body, for errors that carry more than a message (ignored-files). */
+    readonly body?: unknown,
   ) {
     super(message);
     this.name = 'ApiRequestError';
@@ -64,6 +66,7 @@ async function readError(response: Response): Promise<ApiRequestError> {
     response.status,
     typeof body.error === 'string' ? body.error : response.statusText,
     typeof body.field === 'string' ? body.field : undefined,
+    body,
   );
 }
 
