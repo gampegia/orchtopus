@@ -124,7 +124,8 @@ export interface SessionService {
   start(input: StartSessionInput, actionId?: string): Promise<SessionView>;
   /** Resumes a stopped or failed session first, then opens (or returns) its attach terminal. */
   open(sessionId: string, size: TerminalSize): Promise<{ terminalId: string }>;
-  stop(sessionId: string): Promise<void>;
+  /** 'already-stopped' when the state already says stopped: no CLI call is made. */
+  stop(sessionId: string): Promise<'stopped' | 'already-stopped'>;
   /**
    * Stops the session, closes its terminal and removes its clean worktree; the branch stays.
    * Ignored files are deleted only when `deleteIgnored` names the digest of the list found now.
@@ -342,6 +343,18 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
         params.task === input.task
       ) {
         throw new HttpError(422, taken, 'task');
+      }
+      // A start that has not made its branch yet would lose the race against this one.
+      if (
+        record.kind === 'session.start' &&
+        params.projectId === input.projectId &&
+        params.branch === input.branch
+      ) {
+        throw new HttpError(
+          422,
+          `A session is already starting on the branch ${input.branch}. Pick another branch.`,
+          'branch',
+        );
       }
     }
     if (existsSync(plan.worktree)) {
@@ -577,6 +590,9 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
         // Validate and begin one at a time, so two starts cannot take the same task name.
         await serialize('start', async () => {
           const plan = await validateNew(input);
+          // The project may have been removed while validateNew awaited git: nothing is
+          // logged yet, so a plain 404 is the right answer.
+          projectConfig(input.projectId);
           const { stored, prompt } = splitStartParams(input);
           actions.begin('session.start', stored, actionId);
           await actions.step(actionId, 'validate', () => Promise.resolve(plan));
@@ -665,20 +681,36 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       return { terminalId };
     });
 
-  /** Stops the session's process; false when it never started (nothing to stop). */
+  /**
+   * Stops the session's process; false when it never started (nothing to stop). A start whose
+   * `claude --bg` timed out has no recorded ids but may have created a session, so the agents
+   * list is searched by the worktree path (a list error throws, like a stop error).
+   */
   const stopProcess = async (row: SessionRow): Promise<boolean> => {
-    if (row.claudeSessionId === null || row.shortId === null) return false;
+    if (row.claudeSessionId === null || row.shortId === null) {
+      const found = newestIn(await adapter.list(), row.worktreePath);
+      if (found?.sessionId == null) return false;
+      await adapter.stop({ sessionId: found.sessionId, shortId: found.id, cwd: row.worktreePath });
+      return true;
+    }
     await adapter.stop(refOf(row));
     return true;
   };
 
-  const runStop = async (actionId: string, row: SessionRow): Promise<void> => {
+  const runStop = async (
+    actionId: string,
+    row: SessionRow,
+  ): Promise<'stopped' | 'already-stopped'> => {
     try {
-      await actions.step(actionId, 'stop', async () => {
+      const outcome = await actions.step(actionId, 'stop', async () => {
+        // The state word is read inside the step, so a resumed stop sees the same answer.
+        if (getSessionState(db, row.id)?.word === 'stopped') return 'already-stopped';
         await stopProcess(row);
-        return true;
+        return 'stopped';
       });
-      actions.finish(actionId, null);
+      const result = outcome === 'already-stopped' ? 'already-stopped' : 'stopped';
+      actions.finish(actionId, result);
+      return result;
     } catch (error) {
       const text = message(error);
       if (actions.get(actionId)?.status === 'pending') actions.fail(actionId, text);
@@ -691,7 +723,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       const row = findSession(sessionId);
       if (pendingFor(sessionId)) throw new HttpError(409, STILL_STARTING_MESSAGE);
       const params: SessionParams = { sessionId };
-      await runStop(actions.begin('session.stop', params).id, row);
+      return runStop(actions.begin('session.stop', params).id, row);
     });
 
   /**

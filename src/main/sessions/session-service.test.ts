@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { STILL_STARTING_MESSAGE, type StreamMessage } from '../../shared/api-types';
 import type { HookEnvelope } from '../../shared/hook-envelope';
-import type { AgentAdapter } from '../adapter/agent-adapter';
+import { StartError, type AgentAdapter } from '../adapter/agent-adapter';
 import { createBackgroundAdapter } from '../adapter/background-adapter';
 import { createTerminalRegistry, type TerminalRegistry } from '../adapter/terminals';
 import {
@@ -721,6 +721,84 @@ describe('session service', { timeout: 60_000 }, () => {
     await service({ hookTokens: restarted }).rewriteSessionFiles();
     const token = readFileSync(hookTokenFile(paths, view.id), 'utf8');
     expect(restarted.sessionFor(token)).toBe(view.id);
+  });
+
+  it('a pending start on the same branch refuses another task with that branch (422, field branch)', async () => {
+    actions.begin(
+      'session.start',
+      { projectId, task: 'image-resize', branch: 'orch/shared' },
+      'req-pending-1',
+    );
+    const error = await rejection(
+      service().start(input({ task: 'upload-fix', branch: 'orch/shared' })),
+    );
+    expect(error.status).toBe(422);
+    expect(error.field).toBe('branch');
+    expect(error.message).toContain('orch/shared');
+    expect(listSessions(store.db)).toHaveLength(0);
+  });
+
+  it('a pending start in another project does not block', async () => {
+    actions.begin(
+      'session.start',
+      { projectId: 'acme-web', task: 'image-resize', branch: 'orch/shared' },
+      'req-pending-2',
+    );
+    const view = await service().start(input({ task: 'upload-fix', branch: 'orch/shared' }));
+    expect(view.state).toBe('running');
+  });
+
+  it('a start whose project was removed between validate and begin answers 404', async () => {
+    const req = input();
+    const error = await rejection(
+      service({
+        git: {
+          checkNewWorktree: async () => {
+            await projects.remove(projectId);
+            return null;
+          },
+        },
+      }).start(req),
+    );
+    expect(error.status).toBe(404);
+    expect(actions.get(req.requestId)).toBeUndefined();
+    expect(listSessions(store.db)).toHaveLength(0);
+  });
+
+  it('stop on a stopped session ends as already-stopped and calls no CLI', async () => {
+    const s = service();
+    const view = await s.start(input());
+    expect(await s.stop(view.id)).toBe('stopped');
+    await poll();
+    expect(ctx.sessionView(view.id)?.state).toBe('stopped');
+    const stopSpy = vi.spyOn(adapter, 'stop');
+    expect(await s.stop(view.id)).toBe('already-stopped');
+    expect(stopSpy).not.toHaveBeenCalled();
+    expect(listActionsOfKind(store.db, 'session.stop').at(-1)?.result).toBe('already-stopped');
+  });
+
+  it('remove stops a timed-out --bg found by worktree path', async () => {
+    // claude --bg created the session, but its answer came too late: no ids were recorded.
+    const timedOut: AgentAdapter = {
+      ...adapter,
+      start: async (startInput) => {
+        await adapter.start(startInput);
+        throw new StartError('Claude Code did not answer in time.');
+      },
+    };
+    const stopSpy = vi.spyOn(timedOut, 'stop');
+    const s = service({ adapter: timedOut });
+    const view = await s.start(input());
+    expect(view.state).toBe('failed');
+    expect(getSession(store.db, view.id)?.claudeSessionId).toBeNull();
+    const [entry] = filterByCwd(await adapter.list(), worktree());
+    if (entry === undefined) throw new Error('the fake holds no session for the worktree');
+
+    await s.remove(view.id, true);
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(stopSpy.mock.calls[0]?.[0].shortId).toBe(entry.id);
+    expect(existsSync(worktree())).toBe(false);
+    expect(getSession(store.db, view.id)).toBeUndefined();
   });
 
   it('remove refuses a dirty worktree and keeps everything', async () => {

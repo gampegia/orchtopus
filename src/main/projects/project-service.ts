@@ -303,6 +303,22 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
           return;
         }
         findProject(projectId);
+        // A start is logged before its session row exists, so the sessions check below would
+        // let the project go and the start would then fail on a missing project.
+        if (
+          actions
+            .pending()
+            .some(
+              (p) =>
+                p.kind === 'session.start' &&
+                (p.params as Partial<{ projectId: string }>).projectId === projectId,
+            )
+        ) {
+          throw new HttpError(
+            409,
+            'A session is starting in this project. Wait until it has started.',
+          );
+        }
         if (listSessions(store.db).some((s) => s.projectId === projectId)) {
           throw new HttpError(409, 'Remove the sessions of this project first.');
         }

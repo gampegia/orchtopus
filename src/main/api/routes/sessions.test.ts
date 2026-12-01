@@ -22,7 +22,7 @@ function stubService() {
       Promise.resolve({ id: 's1', state: 'running' } as SessionView),
     ),
     open: vi.fn<SessionService['open']>(() => Promise.resolve({ terminalId: 't1' })),
-    stop: vi.fn<SessionService['stop']>(() => Promise.resolve()),
+    stop: vi.fn<SessionService['stop']>(() => Promise.resolve('stopped')),
     remove: vi.fn<SessionService['remove']>(() => Promise.resolve()),
     reveal: vi.fn<SessionService['reveal']>(() => Promise.resolve()),
     vscodeAvailable: vi.fn<SessionService['vscodeAvailable']>(() => Promise.resolve(false)),

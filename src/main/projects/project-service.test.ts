@@ -282,6 +282,37 @@ describe('project service', () => {
     expect(listProjects(store.db)).toHaveLength(1);
   });
 
+  it('remove answers 409 while a session start of the project is pending', async () => {
+    const actions = createActionRunner(store, stepClock());
+    const svc = service({ actions });
+    const view = await svc.add(addInput(), 'req-0030');
+    // A start that is logged but has not created its session yet.
+    actions.begin('session.start', { projectId: view.id, task: 'upload-fix' }, 'req-0031');
+    const error = await svc.remove(view.id).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(HttpError);
+    expect((error as HttpError).status).toBe(409);
+    expect((error as HttpError).message).toBe(
+      'A session is starting in this project. Wait until it has started.',
+    );
+    expect(existsSync(projectFile(paths, view.id))).toBe(true);
+    expect(listProjects(store.db)).toHaveLength(1);
+  });
+
+  it('remove works after the start finished', async () => {
+    const actions = createActionRunner(store, stepClock());
+    const svc = service({ actions });
+    const view = await svc.add(addInput(), 'req-0032');
+    actions.begin('session.start', { projectId: view.id, task: 'upload-fix' }, 'req-0033');
+    actions.fail('req-0033', 'The start failed.');
+    // A pending start of another project does not block either.
+    actions.begin('session.start', { projectId: 'acme-web', task: 'upload-fix' }, 'req-0034');
+    await svc.remove(view.id);
+    expect(listProjects(store.db)).toEqual([]);
+  });
+
   it('remove deletes the config, never the repository', async () => {
     const svc = service();
     const view = await svc.add(addInput(), 'req-0009');
