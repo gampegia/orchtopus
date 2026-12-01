@@ -105,25 +105,6 @@ describe('quit gate', () => {
     expect(quit).not.toHaveBeenCalled();
   });
 
-  it('goes back to idle on reset, so the next close asks again', () => {
-    const { close, gate, quit, asked } = setup();
-    close();
-    gate.sheetShown();
-    gate.reset();
-    vi.advanceTimersByTime(60_000);
-    expect(quit).not.toHaveBeenCalled();
-    expect(close()).toBe(true);
-    expect(asked).toHaveBeenCalledTimes(2);
-  });
-
-  it('does not reset a gate that is already quitting', () => {
-    const { close, gate } = setup();
-    close();
-    gate.answer('quit');
-    gate.reset();
-    expect(close()).toBe(false);
-  });
-
   it('lets the window close at once when the renderer is gone', () => {
     const { close, asked, state } = setup();
     state.alive = false;
@@ -171,9 +152,9 @@ describe('main window wiring', () => {
     }
   });
 
-  it('resets the gate when the page reloads or dies', () => {
-    expect(source).toContain("'render-process-gone'");
-    expect(source).toContain("'did-start-navigation'");
-    expect(source).toContain('quitGate.reset()');
+  it('asks the gate whether the page is usable, not only whether it is destroyed', () => {
+    expect(source).toContain('rendererAlive: () => {');
+    expect(source).toContain('isRendererUsable(window.webContents)');
+    expect(source).not.toContain('webContents.isDestroyed()');
   });
 });

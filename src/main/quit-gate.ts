@@ -25,8 +25,6 @@ export interface QuitGate {
   sheetShown(): void;
   /** The app is quitting for another reason (`before-quit`): no sheet, every close goes through. */
   allowClose(): void;
-  /** The renderer was reloaded or died: the sheet is gone, so the next close asks again. */
-  reset(): void;
 }
 
 /** True while the window's page can answer: not destroyed and not crashed. */
@@ -84,11 +82,6 @@ export function createQuitGate(deps: QuitGateDeps): QuitGate {
     },
     sheetShown: () => {
       if (phase === 'asking') clearTimer();
-    },
-    reset: () => {
-      if (phase !== 'asking') return;
-      clearTimer();
-      phase = 'idle';
     },
     allowClose: () => {
       clearTimer();

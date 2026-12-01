@@ -115,13 +115,7 @@ function createMainWindow(): void {
   window.on('close', (event) => {
     quitGate.onClose(event);
   });
-  // A reloaded or crashed page has lost its sheet; Windows logoff and shutdown never wait for it.
-  window.webContents.on('did-start-navigation', (details) => {
-    if (details.isMainFrame && !details.isSameDocument) quitGate.reset();
-  });
-  window.webContents.on('render-process-gone', () => {
-    quitGate.reset();
-  });
+  // Windows logoff and shutdown never wait for the sheet.
   window.on('query-session-end', () => {
     quitGate.allowClose();
   });
