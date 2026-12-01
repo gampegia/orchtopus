@@ -407,4 +407,5 @@ Added 2026-12-01. Status: found in the reviews of the M1 fix wave (PRs 30, 31, 3
 **From the plan's lead steps**
 
 - Put the hook launcher on a version-independent path, so an app update cannot leave session settings pointing at a moved exe (the launcher then fails closed with its "update: retry" message).
+- Not listed: the setup-check hint for `disableAllHooks: true`. Lane C built it (the `hooks-disabled` item and the start hint).
 - Two copies of temp-plus-rename are left after `writeFileAtomic` (C3 moved `api.json`, settings and install writes); move them too.
