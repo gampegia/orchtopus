@@ -11,7 +11,10 @@ import { apiClient, useAppStore } from '../state/store';
 import { mountXterm, type TerminalHost } from '../terminal/create-xterm';
 import { mayTakeFocus } from '../terminal/terminal-focus';
 
-type Phase = { kind: 'opening' } | { kind: 'live' } | { kind: 'ended'; error: string | null };
+type Phase =
+  | { kind: 'opening'; resuming: boolean }
+  | { kind: 'live' }
+  | { kind: 'ended'; error: string | null };
 
 function resumable(word: SessionView['state'] | undefined): boolean {
   return word === 'stopped' || word === 'failed';
@@ -38,7 +41,7 @@ export function TerminalView({ session }: { session: SessionView }): React.JSX.E
     // until the user resumes it.
     session.terminal.status === 'elsewhere' || resumable(session.state)
       ? { kind: 'ended', error: null }
-      : { kind: 'opening' },
+      : { kind: 'opening', resuming: false },
   );
   const sessionId = session.id;
 
@@ -121,7 +124,7 @@ export function TerminalView({ session }: { session: SessionView }): React.JSX.E
   let notice: { text: string; action: boolean } | null = null;
   if (phase.kind === 'opening') {
     notice = {
-      text: resumeNext.current || stopped ? 'Resuming the session' : 'Attaching',
+      text: phase.resuming ? 'Resuming the session' : 'Attaching',
       action: false,
     };
   } else if (phase.kind === 'ended') {
@@ -144,7 +147,7 @@ export function TerminalView({ session }: { session: SessionView }): React.JSX.E
               className="btn small"
               onClick={() => {
                 resumeNext.current = stopped;
-                setPhase({ kind: 'opening' });
+                setPhase({ kind: 'opening', resuming: stopped });
                 setAttempt((n) => n + 1);
               }}
             >
