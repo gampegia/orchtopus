@@ -15,7 +15,7 @@ import {
 import { envelopeToEvent, matchSessionRow } from '../../hooks/envelope-event';
 import type { Store } from '../../store/event-log';
 import { getSession } from '../../store/projections';
-import { appendAudit, coalesceAudit } from '../audit';
+import type { AuditSink } from '../audit';
 import { HttpError, type RouteTable } from '../router';
 
 const ROUTE = 'POST /v1/hooks/events';
@@ -35,14 +35,12 @@ export function setEnvelopeListener(fn: EnvelopeListener | null): void {
 
 export function createHookRoutes(deps: {
   store: Store;
+  /** The app's one audit writer (createAuditWriter), the same the server uses. */
+  audit: AuditSink;
   log?: (message: string) => void;
   now?: () => number;
 }): RouteTable {
   const now = deps.now ?? Date.now;
-  const audit = coalesceAudit(
-    appendAudit(deps.store, () => new Date(now()).toISOString()),
-    now,
-  );
   return {
     [ROUTE]: (req) => {
       // The route is `hook` only, so the server has set the token's session.
@@ -61,7 +59,7 @@ export function createHookRoutes(deps: {
       }
       const matched = matchSessionRow(deps.store.db, envelope);
       if (matched !== null && matched.id !== sessionId) {
-        audit({
+        deps.audit({
           route: ROUTE,
           presented: 'hook',
           sessionId,

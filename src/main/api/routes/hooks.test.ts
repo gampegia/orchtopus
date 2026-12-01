@@ -8,7 +8,8 @@ import {
 import { openStore, readEvents, type Store } from '../../store/event-log';
 import { getSession, getSessionState } from '../../store/projections';
 import { makeTempDir, type TempDir } from '../../store/testing';
-import { appendAudit } from '../audit';
+import { coalesceAudit, createAuditWriter, type AuditSink } from '../audit';
+import type { RouteTable } from '../router';
 import { startTestApi, type TestApi } from '../testing';
 import { createHookRoutes, setEnvelopeListener } from './hooks';
 
@@ -21,14 +22,19 @@ const CLEARED = 'c0ffee00-0000-4000-8000-000000000003';
 let temp: TempDir;
 let store: Store;
 let api: TestApi;
+/** The one audit writer, shared by the hooks route and the server as in the app. */
+let audit: AuditSink;
 
 beforeEach(async () => {
   temp = makeTempDir();
   store = openStore(temp.file('state.db'));
-  api = await startTestApi({ routes: createHookRoutes({ store }) });
+  audit = createAuditWriter({ store, clock });
+  api = await startTestApi({ routes: createHookRoutes({ store, audit }), audit });
 });
 
-const clock = (): string => '2026-11-27T09:00:06.000Z';
+function clock(): string {
+  return '2026-11-27T09:00:06.000Z';
+}
 
 afterEach(async () => {
   setEnvelopeListener(null);
@@ -91,10 +97,10 @@ function addTwoSessions(): void {
   addSession('report-export', WORKTREE_B, CLAUDE_B);
 }
 
-/** Restarts the test API with audit entries written to the store, as the app does. */
-async function withStoreAudit(routes = createHookRoutes({ store })): Promise<void> {
+/** Restarts the test API with other routes and the same audit writer. */
+async function restartWith(routes: RouteTable): Promise<void> {
   await api.stop();
-  api = await startTestApi({ routes, audit: appendAudit(store, clock) });
+  api = await startTestApi({ routes, audit });
 }
 
 describe('POST /v1/hooks/events', () => {
@@ -150,7 +156,8 @@ describe('POST /v1/hooks/events', () => {
     await api.stop();
     const lines: string[] = [];
     api = await startTestApi({
-      routes: createHookRoutes({ store, log: (line) => lines.push(line) }),
+      audit,
+      routes: createHookRoutes({ store, audit, log: (line) => lines.push(line) }),
     });
     addSession();
     const fields = { source: 'clear' };
@@ -223,8 +230,8 @@ describe('POST /v1/hooks/events', () => {
   it('a hook token calling POST /v1/cases/:id/decision with curl-style headers is 403 with audit.refused', async () => {
     addSession();
     const decided: unknown[] = [];
-    await withStoreAudit({
-      ...createHookRoutes({ store }),
+    await restartWith({
+      ...createHookRoutes({ store, audit }),
       'POST /v1/cases/:id/decision': (req) => {
         decided.push(req.body);
         return Promise.resolve({ status: 200 });
@@ -276,5 +283,41 @@ describe('POST /v1/hooks/events', () => {
     expect((await post(clear, 'upload-fix')).status).toBe(202);
     expect(getSession(store.db, 'upload-fix')?.claudeSessionId).toBe(CLEARED);
     expect(getSession(store.db, 'report-export')?.claudeSessionId).toBe(CLAUDE_B);
+  });
+
+  it('a failing audit write keeps both refusals a 403, and the next call writes the entry', async () => {
+    addTwoSessions();
+    let fail = true;
+    const lines: string[] = [];
+    audit = coalesceAudit(
+      (entry) => {
+        if (fail) throw new Error('disk full');
+        createAuditWriter({ store, clock })(entry);
+      },
+      { log: (line) => lines.push(line) },
+    );
+    await restartWith({
+      ...createHookRoutes({ store, audit }),
+      'POST /v1/cases/:id/decision': () => Promise.resolve({ status: 200 }),
+    });
+    const forged = (): Promise<Response> =>
+      post(envelope({ sessionId: CLAUDE_B, cwd: WORKTREE_B }));
+    const decide = (): Promise<Response> =>
+      api.hookRequest('upload-fix', '/v1/cases/case-1/decision', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      });
+    expect((await forged()).status).toBe(403);
+    expect((await decide()).status).toBe(403);
+    expect(lines).toEqual(['Audit write failed: disk full', 'Audit write failed: disk full']);
+    expect(readEvents(store.db).filter((e) => e.type === 'audit.refused')).toHaveLength(0);
+    fail = false;
+    expect((await forged()).status).toBe(403);
+    expect((await decide()).status).toBe(403);
+    const reasons = readEvents(store.db)
+      .filter((e) => e.type === 'audit.refused')
+      .map((e) => (e.payload as { reason: string }).reason);
+    expect(reasons).toEqual(['envelope of another session', 'hook token on a ui route']);
   });
 });

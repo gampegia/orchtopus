@@ -13,7 +13,7 @@ import {
   createTerminalStreamHandler,
   type TerminalRegistry,
 } from './adapter/terminals';
-import { appendAudit } from './api/audit'; // Task 20c: audit sink
+import { createAuditWriter } from './api/audit'; // Task 20c: audit sink
 import { createHookTokens } from './api/hook-tokens'; // Task 20c: hook tokens
 import { createCoreRoutes } from './api/routes/core';
 import { createHookRoutes, setEnvelopeListener } from './api/routes/hooks';
@@ -212,13 +212,14 @@ export async function runStartup(deps: StartupDeps): Promise<RunningApp> {
 
   await removeLegacyTokenFile(paths.tokenFile).catch(() => false); // Task 20c: M1 api-token goes
   const helloKey = generateDecisionKeys().privateKey; // Task 20c: Task 5a's createDecisionKeys
+  const audit = createAuditWriter({ store, clock, log }); // Task 20c: one audit writer
   const api = await startApiServer({
     paths,
     preferredPort: deps.preferredPort,
     allowedOrigins: deps.allowedOrigins,
     routes: {
       ...createCoreRoutes({ appVersion: deps.appVersion, snapshot: ctx.snapshot }),
-      ...createHookRoutes({ store, log }),
+      ...createHookRoutes({ store, log, audit }), // Task 20c: one audit writer
       ...createProjectRoutes({ service: projects }),
       ...createTerminalRoutes({ registry: terminals }),
       ...createSessionRoutes({ service: sessions }),
@@ -228,7 +229,7 @@ export async function runStartup(deps: StartupDeps): Promise<RunningApp> {
     ready: () => ctx.snapshot().ready, // Task 20c: the M1 ready flag
     hookTokens, // Task 20c: hook tokens
     helloSigner: (fields) => signHello(helloKey, fields), // Task 20c: hello key
-    audit: appendAudit(store, clock), // Task 20c: audit.refused events
+    audit, // Task 20c: audit.refused events
     log,
   });
   api.registerTerminalStream(createTerminalStreamHandler(terminals));

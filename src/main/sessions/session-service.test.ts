@@ -543,7 +543,7 @@ describe('session service', { timeout: 60_000 }, () => {
     };
     setEnvelopeListener(tracker.onEnvelope);
     try {
-      const route = createHookRoutes({ store })['POST /v1/hooks/events'];
+      const route = createHookRoutes({ store, audit: () => undefined })['POST /v1/hooks/events'];
       const req = routeRequest({ body: envelope, caller: hookCaller(view.id) });
       expect((await route?.(req))?.status).toBe(202);
     } finally {

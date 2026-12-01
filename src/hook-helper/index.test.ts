@@ -427,7 +427,7 @@ describe('httpPost', () => {
   it('gets 202 from the hook route and 401 with a wrong token', async () => {
     const dir = makeTempDir();
     const store = openStore(dir.file('state.db'));
-    const api = await startTestApi({ routes: createHookRoutes({ store }) });
+    const api = await startTestApi({ routes: createHookRoutes({ store, audit: () => undefined }) });
     try {
       const url = api.url('/v1/hooks/events');
       const body = JSON.stringify({

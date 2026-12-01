@@ -384,7 +384,7 @@ describe('startApiServer', () => {
     const stub = {} as never;
     const table = {
       ...createCoreRoutes({ appVersion: '0.0.0-test', snapshot: emptySnapshot }),
-      ...createHookRoutes({ store: stub }),
+      ...createHookRoutes({ store: stub, audit: stub }),
       ...createProjectRoutes({ service: stub }),
       ...createSessionRoutes({ service: stub }),
       ...createTerminalRoutes({ registry: stub }),

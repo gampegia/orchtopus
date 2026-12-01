@@ -9,8 +9,7 @@ import type { Duplex } from 'node:stream';
 import type { DataPaths } from '../data-folder';
 import type { AppSnapshot, ApiError, StreamMessage } from '../../shared/api-types';
 import { ROUTES, type RouteSpec } from '../../shared/capabilities';
-import type { AuditEntry } from '../../shared/events';
-import { coalesceAudit } from './audit';
+import type { AuditSink } from './audit';
 import { authorize, bearerToken, checkHttpRequest, checkUpgrade, type AuthPolicy } from './auth';
 import { createHelloHandler, type HelloSigner } from './hello';
 import type { HookTokens } from './hook-tokens';
@@ -41,8 +40,8 @@ export interface ApiServerOptions {
   hookTokens: HookTokens;
   /** Signs the hello answer with the decision key (spec 5.1). */
   helloSigner: HelloSigner;
-  /** Refused requests of a known token; coalesced here before they reach the sink. */
-  audit: (entry: AuditEntry) => void;
+  /** The app's one audit writer (createAuditWriter): coalesced, never throws. */
+  audit: AuditSink;
   onTokenRenewed?: () => void;
   /** Where unexpected route errors go. Never receives the token. */
   log?: (message: string) => void;
@@ -228,7 +227,6 @@ export async function startApiServer(options: ApiServerOptions): Promise<ApiServ
     allowedOrigins: options.allowedOrigins,
   };
   const hub = createStreamHub({ snapshot: options.snapshot });
-  const audit = coalesceAudit(options.audit);
   const tokens = { ui: () => uiToken.current(), hook: options.hookTokens };
 
   const renew = (): string => {
@@ -279,14 +277,7 @@ export async function startApiServer(options: ApiServerOptions): Promise<ApiServ
     const auth = authorize(spec, bearerToken(req.headers), tokens);
     if (auth.kind === 'reject') {
       req.resume();
-      if (auth.audit !== null) {
-        try {
-          audit(auth.audit);
-        } catch (error) {
-          // A failing audit write must not turn the refusal into a 500.
-          log(`Audit write failed: ${error instanceof Error ? error.message : 'error'}`);
-        }
-      }
+      if (auth.audit !== null) options.audit(auth.audit);
       // An allowed page must be able to read the 401, so it can fetch the new token and retry.
       sendError(res, auth.status, cors);
       return;

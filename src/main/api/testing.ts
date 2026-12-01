@@ -6,6 +6,7 @@ import { initialClientState } from '../../shared/client-state';
 import type { AuditEntry } from '../../shared/events';
 import { resolveDataPaths, type DataPaths } from '../data-folder';
 import { makeTempDir, type TempDir } from '../store/testing';
+import { coalesceAudit, type AuditSink } from './audit';
 import { createHookTokens, type HookTokens } from './hook-tokens';
 import { createCoreRoutes } from './routes/core';
 import type { Caller, RouteRequest, RouteTable } from './router';
@@ -39,7 +40,7 @@ export interface TestApi {
   paths: DataPaths;
   server: ApiServer;
   hookTokens: HookTokens;
-  /** Every audit entry the server reported (after coalescing). */
+  /** Every audit entry the server passed on (to `options.audit`, or to the default writer). */
   audits: AuditEntry[];
   /** The public key that verifies the hello signatures of this server. */
   publicKeyPem: string;
@@ -59,8 +60,11 @@ export async function startTestApi(
     snapshot?: () => AppSnapshot;
     /** Default true, so mutating routes answer at once. */
     ready?: boolean;
-    /** Also receives every audit entry, for example `appendAudit(store, clock)`. */
-    audit?: (entry: AuditEntry) => void;
+    /**
+     * The app's one audit writer, shared with routes such as the hooks route; it is passed to
+     * the server as it is. Default: a coalescing writer into `audits`.
+     */
+    audit?: AuditSink;
   } = {},
 ): Promise<TestApi> {
   const temp = makeTempDir();
@@ -86,10 +90,13 @@ export async function startTestApi(
       ready: () => ready,
       hookTokens,
       helloSigner: (fields) => signHello(keys.privateKey, fields),
-      audit: (entry) => {
-        audits.push(entry);
-        options.audit?.(entry);
-      },
+      audit:
+        options.audit === undefined
+          ? coalesceAudit((entry) => audits.push(entry))
+          : (entry) => {
+              audits.push(entry);
+              options.audit?.(entry);
+            },
     });
   } catch (error) {
     temp.remove();
