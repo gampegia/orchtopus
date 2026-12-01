@@ -798,6 +798,15 @@ describe('case, release and rule projections', () => {
     emit('release.created', released('r2'));
     emit('release.expired', { releaseId: 'r2', reason: 'restart' });
     expect(getRelease(store.db, 'r2')?.state).toBe('expired');
+
+    // A restart, a resume or a gone session also ends a used release; the TTL does not.
+    for (const reason of ['restart', 'session-resume', 'session-gone'] as const) {
+      const id = `r-${reason}`;
+      emit('release.created', released(id));
+      emit('release.used', { releaseId: id, usedBy: 'tu-1', via: 'guard' });
+      emit('release.expired', { releaseId: id, reason });
+      expect(getRelease(store.db, id)?.state, reason).toBe('expired');
+    }
   });
 
   it('findRelease returns an unused release and one used by the same toolUseId, never one used by another id', () => {
@@ -818,10 +827,20 @@ describe('case, release and rule projections', () => {
     // Past its expiry it is not found.
     expect(findRelease(store.db, { ...query, now: '2026-11-27T09:31:00.000Z' })).toBeUndefined();
 
-    emit('release.used', { releaseId: 'r1', usedBy: 'tu-1', via: 'guard' });
-    expect(findRelease(store.db, query)?.id).toBe('r1');
-    expect(findRelease(store.db, { ...query, toolUseId: 'tu-2' })).toBeUndefined();
-    expect(findRelease(store.db, { ...query, toolUseId: null })).toBeUndefined();
+    const usedAt = emit('release.used', { releaseId: 'r1', usedBy: 'tu-1', via: 'guard' });
+    const afterUse = { ...query, now: usedAt };
+    expect(findRelease(store.db, afterUse)?.id).toBe('r1');
+    expect(findRelease(store.db, { ...afterUse, toolUseId: 'tu-2' })).toBeUndefined();
+    expect(findRelease(store.db, { ...afterUse, toolUseId: null })).toBeUndefined();
+    // The same call passes again only within RELEASE_TTL_S (300 s) of its use.
+    const lastPass = new Date(Date.parse(usedAt) + 299_000).toISOString();
+    const tooLate = new Date(Date.parse(usedAt) + 300_000).toISOString();
+    expect(findRelease(store.db, { ...afterUse, now: lastPass })?.id).toBe('r1');
+    expect(findRelease(store.db, { ...afterUse, now: tooLate })).toBeUndefined();
+    // Filters: another case, or a release from before this app run, is not found.
+    expect(findRelease(store.db, { ...afterUse, caseId: 'c2' })).toBeUndefined();
+    expect(findRelease(store.db, { ...afterUse, caseId: 'c1' })?.id).toBe('r1');
+    expect(findRelease(store.db, { ...afterUse, createdFrom: tooLate })).toBeUndefined();
 
     // A release without an expiry yet (delivery not confirmed) counts as unexpired.
     emit('release.created', released('r2'));
