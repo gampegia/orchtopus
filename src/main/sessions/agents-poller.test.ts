@@ -20,6 +20,7 @@ function fakeTracker(): StateTracker & { results: PollResult[] } {
     onProcessStarted: () => undefined,
     onStartFailed: () => undefined,
     clearStarting: () => undefined,
+    setNotice: () => undefined,
     tick: () => undefined,
     agentsReachable: () => true,
   };

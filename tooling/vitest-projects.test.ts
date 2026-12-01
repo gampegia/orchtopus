@@ -22,7 +22,7 @@ function sourceFiles(dir: string, test: boolean): string[] {
     if (name === 'node_modules') continue;
     const full = join(dir, name);
     if (statSync(full).isDirectory()) out.push(...sourceFiles(full, test));
-    else if (name.endsWith('.ts') && name.endsWith('.test.ts') === test) {
+    else if (/\.tsx?$/.test(name) && /\.test\.tsx?$/.test(name) === test) {
       out.push(relative(root, full).replaceAll('\\', '/'));
     }
   }

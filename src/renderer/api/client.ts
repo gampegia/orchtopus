@@ -79,7 +79,7 @@ function isStreamMessage(value: unknown): value is StreamMessage {
   );
 }
 
-export function createApiClient(preload: PreloadApi): ApiClient {
+export function createApiClient(preload: Pick<PreloadApi, 'connection'>): ApiClient {
   let cached: Promise<ApiConnection> | null = null;
   const connection = (fresh = false): Promise<ApiConnection> => {
     if (fresh || cached === null) {
