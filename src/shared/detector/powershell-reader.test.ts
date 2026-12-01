@@ -132,6 +132,16 @@ describe('powershell reader', () => {
     expect(removeItem).toMatchObject({ args: ['-Recurse', 'build'], depth: 2 });
   });
 
+  it("R1: cmd /c cd build '&&' rd /s /q dist from PowerShell reads rd", async () => {
+    const result = await read("cmd /c cd build '&&' rd /s /q dist");
+    expect(call(result, 'rd')).toMatchObject({ shell: 'cmd', args: ['/s', '/q', 'dist'] });
+  });
+
+  it('R2: an external program after if keeps ; in its tail', async () => {
+    const text = 'cmd /c "if exist x powershell -c Get-Date;Remove-Item -Recurse build"';
+    expect(call(await read(text, 'bash'), 'remove-item').args).toEqual(['-Recurse', 'build']);
+  });
+
   it('I9: InvokeScript and NewScriptBlock are computed-text', async () => {
     const text = "$ExecutionContext.InvokeCommand.InvokeScript('Remove-Item -Recurse -Force x')";
     expect(codes(await read(text))).toEqual(['computed-text']);

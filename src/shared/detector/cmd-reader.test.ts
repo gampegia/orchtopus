@@ -94,6 +94,27 @@ describe('cmd reader', () => {
     });
   });
 
+  it.each([
+    ["cmd //c cd build '&&' rd /s /q dist", 'rd /s /q dist'],
+    ['cmd //c echo a\\&rd /s /q dist', 'rd /s /q dist'],
+  ])(
+    'R1: %s reads the command after an unquoted & passed as an argument',
+    async (text, expected) => {
+      expect(summary(await read(text))).toContain(expected);
+    },
+  );
+
+  it('R2: call rd,/s,/q,build splits for the command call runs', async () => {
+    const result = await read('cmd /c "call rd,/s,/q,build"');
+    expect(result.calls.find((c) => c.wrappers.includes('call'))).toMatchObject({
+      program: 'rd',
+      args: ['/s', '/q', 'build'],
+    });
+    // An external program keeps its delimiters.
+    expect(summary(await read('cmd /c "git push origin a,b"'))).toEqual(['git push origin a,b']);
+    expect(summary(await read('cmd /c "if exist x rd,/s,/q,x"'))).toEqual(['rd /s /q x']);
+  });
+
   it('I6: a for /f set that is a command is read, an unclear set is unknown-option', async () => {
     const backq = await read('cmd /c \'for /f "usebackq" %i in (`rd /s /q x`) do echo %i\'');
     expect(summary(backq)).toContain('rd /s /q x');

@@ -11,6 +11,8 @@ interface Segment {
   words: string[];
   /** Parallel to `words`: the word had double quotes (a `start` title). */
   quoted: boolean[];
+  /** Parallel to `words`: positions of unquoted `,` `;` `=` in the word (cmd.exe delimiters). */
+  cuts: number[][];
   /** Why the segment may not run; null when it always runs in order. */
   conditional: string | null;
   /** The previous segment pipes into this one. */
@@ -25,10 +27,10 @@ interface Group {
   conditional: string | null;
 }
 
-/** cmd.exe internal commands and keywords whose words `,` `;` `=` separate. */
-const DELIMITED = new Set([
+/** cmd.exe internal commands: `,` `;` `=` separate their words. */
+const INTERNAL = new Set([
   ...['cd', 'chdir', 'rd', 'rmdir', 'del', 'erase', 'md', 'mkdir', 'copy', 'move'],
-  ...['ren', 'rename', 'type', 'pushd', 'popd', 'if', 'for', 'else', 'do'],
+  ...['ren', 'rename', 'type', 'pushd', 'popd'],
 ]);
 
 const headOf = (word: string): string => word.toLowerCase().replace(/^@/, '');
@@ -47,15 +49,17 @@ function setEnd(text: string, open: number): number {
 }
 
 /**
- * Splits cmd.exe text into commands. Carets escape, double quotes group; spaces, tabs, `,`,
- * `;` and a single `=` separate words (cmd.exe's delimiters); `==` stays in its word.
+ * Splits cmd.exe text into commands and words. Carets escape, double quotes group, whitespace
+ * separates words. Unquoted `,` `;` and a single `=` are recorded as cuts; `==` is not one.
  */
 export function splitCmd(text: string): Segment[] {
   const segments: Segment[] = [];
   const groups: Group[] = [{ conditional: null }];
   let words: string[] = [];
   let quotedWords: boolean[] = [];
+  let cuts: number[][] = [];
   let word = '';
+  let wordCuts: number[] = [];
   let wordQuoted = false;
   let quoted = false;
   let afterOr = false;
@@ -69,8 +73,10 @@ export function splitCmd(text: string): Segment[] {
     if (word !== '' || wordQuoted) {
       words.push(word);
       quotedWords.push(wordQuoted);
+      cuts.push(wordCuts);
     }
     word = '';
+    wordCuts = [];
     wordQuoted = false;
   };
   const endSegment = (): void => {
@@ -79,10 +85,19 @@ export function splitCmd(text: string): Segment[] {
       const reason =
         current().conditional ??
         (afterOr ? 'a cd right of ||' : piped || pipeNext ? 'a cd inside a pipeline' : null);
-      segments.push({ words, quoted: quotedWords, conditional: reason, piped, afterAnd, chain });
+      segments.push({
+        words,
+        quoted: quotedWords,
+        cuts,
+        conditional: reason,
+        piped,
+        afterAnd,
+        chain,
+      });
     }
     words = [];
     quotedWords = [];
+    cuts = [];
     piped = false;
   };
 
@@ -110,6 +125,7 @@ export function splitCmd(text: string): Segment[] {
         const end = close === -1 ? text.length - 1 : close;
         words.push(text.slice(i, end + 1));
         quotedWords.push(false);
+        cuts.push([]);
         i = end;
         continue;
       }
@@ -151,12 +167,9 @@ export function splitCmd(text: string): Segment[] {
       endWord();
       continue;
     }
-    // `,` `;` `=` split the program word and the words of internal commands; an external
-    // program gets them as they are (`powershell -c a; b` runs both statements).
-    if (/[,;=]/.test(ch) && (words.length === 0 || DELIMITED.has(headOf(words[0] ?? '')))) {
-      endWord();
-      continue;
-    }
+    // `,` `;` `=` stay in the word with their position: whether they split it depends on the
+    // command that runs, known only after `if`, `for` and `call` (see `commandWords`).
+    if (/[,;=]/.test(ch)) wordCuts.push(word.length);
     word += ch;
   }
   endSegment();
@@ -260,6 +273,64 @@ function withoutTitle(words: string[], quoted: boolean[]): string[] {
   return words;
 }
 
+interface Piece {
+  text: string;
+  /** The index of the word the piece comes from, and where the piece ends in it. */
+  word: number;
+  end: number;
+}
+
+/** Every word cut at its delimiters: how a keyword or an internal command reads it. */
+function piecesOf(segment: Segment): Piece[] {
+  const out: Piece[] = [];
+  segment.words.forEach((word, wi) => {
+    let start = 0;
+    for (const cut of [...(segment.cuts[wi] ?? []), word.length]) {
+      if (cut > start) out.push({ text: word.slice(start, cut), word: wi, end: cut });
+      start = cut + 1;
+    }
+  });
+  return out;
+}
+
+/** The internal command a program word names (`rd` in `rd.\x` or `rd/s`). */
+const internalName = (word: string): string => headOf(word).split(/[.\\/+[]/)[0] ?? '';
+
+/**
+ * The words of the command that starts at piece `start`. An internal command (also behind
+ * `call`) has its words cut at `,` `;` `=`; any other program gets its tail as written, as
+ * cmd.exe passes it (`powershell -c a;b` runs both statements).
+ */
+function commandWords(
+  segment: Segment,
+  pieces: Piece[],
+  start: number,
+): { words: string[]; quoted: boolean[] } | null {
+  const first = pieces[start];
+  if (first === undefined) return null;
+  const head = internalName(first.text);
+  const runs = head === 'call' ? internalName(pieces[start + 1]?.text ?? '') : head;
+  if (INTERNAL.has(runs)) {
+    const rest = pieces.slice(start);
+    return {
+      words: rest.map((p) => p.text),
+      quoted: rest.map((p) => segment.quoted[p.word] ?? false),
+    };
+  }
+  const words = [first.text];
+  const quoted = [segment.quoted[first.word] ?? false];
+  const tail = (segment.words[first.word] ?? '').slice(first.end);
+  if (tail !== '') {
+    words.push(tail);
+    quoted.push(segment.quoted[first.word] ?? false);
+  }
+  for (let wi = first.word + 1; wi < segment.words.length; wi++) {
+    words.push(segment.words[wi] ?? '');
+    quoted.push(segment.quoted[wi] ?? false);
+  }
+  return { words, quoted };
+}
+
 export function readCmd(ctx: ReadContext, item: PendingText): void {
   let prev: NormalCall['fromPipe'] = null;
   // The chain a location move right of `&&` ran in; after it the move may not have run.
@@ -269,7 +340,9 @@ export function readCmd(ctx: ReadContext, item: PendingText): void {
       loseCwd(item.cwd, 'a cd right of &&');
       movedIn = null;
     }
-    const set = forSet(segment.words);
+    const pieces = piecesOf(segment);
+    const texts = pieces.map((p) => p.text);
+    const set = forSet(texts);
     if (set?.kind === 'command')
       ctx.nested(set.text, 'cmd', item.depth + 1, item.cwd, item.wrappers);
     if (set?.kind === 'unknown') {
@@ -279,7 +352,7 @@ export function readCmd(ctx: ReadContext, item: PendingText): void {
         segment.words.join(' '),
       );
     }
-    const at = commandStart(segment.words);
+    const at = commandStart(texts);
     if (at === null) {
       ctx.report(
         'unknown-option',
@@ -289,11 +362,10 @@ export function readCmd(ctx: ReadContext, item: PendingText): void {
       prev = { literalText: null };
       continue;
     }
-    let rest = segment.words.slice(at.start);
-    if (rest.length === 0) continue;
-    if (headOf(rest[0] ?? '') === 'start') {
-      rest = withoutTitle(rest, segment.quoted.slice(at.start));
-    }
+    const command = commandWords(segment, pieces, at.start);
+    if (command === null) continue;
+    let rest = command.words;
+    if (headOf(rest[0] ?? '') === 'start') rest = withoutTitle(rest, command.quoted);
     const seg = wordsOf(rest);
     const args = seg.slice(1);
     const raw: RawCall = {
