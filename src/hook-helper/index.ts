@@ -91,13 +91,9 @@ function put(fields: Record<string, EnvelopeValue>, key: string, raw: unknown): 
   if (value !== undefined) fields[key] = value;
 }
 
-// Until Task 10 fills the M2 fields, the memory-only assistant message is not copied, so it
-// never reaches the spool or the event log.
-const COPIED_FIELDS = HOOK_FIELDS.filter((key) => key !== 'last_assistant_message');
-
 function hookFields(input: Record<string, unknown>): Record<string, EnvelopeValue> {
   const fields: Record<string, EnvelopeValue> = {};
-  for (const key of COPIED_FIELDS) put(fields, key, input[key]);
+  for (const key of HOOK_FIELDS) put(fields, key, input[key]);
   return fields;
 }
 

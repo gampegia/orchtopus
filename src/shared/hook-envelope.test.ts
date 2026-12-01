@@ -2,7 +2,15 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { hashToolInput, sha256Hex } from './hash';
-import { HOOK_FIELDS, parseEnvelope, type HookEnvelope } from './hook-envelope';
+import {
+  HOOK_FIELDS,
+  MAX_ASSISTANT_MESSAGE_LENGTH,
+  MEMORY_ONLY_FIELDS,
+  memoryOnlyFields,
+  parseEnvelope,
+  TRUNCATED_MARKER,
+  type HookEnvelope,
+} from './hook-envelope';
 
 const FIXTURES = join(__dirname, '..', '..', 'tooling', 'fake-claude', 'fixtures', '2.1.332');
 
@@ -46,12 +54,65 @@ describe('HOOK_FIELDS', () => {
       'background_running',
       'input_hash',
       'prompt_sha256',
-      'last_assistant_message',
     ]) {
       expect(HOOK_FIELDS).toContain(field);
     }
     expect(HOOK_FIELDS).not.toContain('tool_input');
     expect(HOOK_FIELDS).not.toContain('prompt');
+  });
+
+  it('last_assistant_message is memory only, never a kept field', () => {
+    expect(MEMORY_ONLY_FIELDS).toEqual(['last_assistant_message']);
+    expect(HOOK_FIELDS).not.toContain('last_assistant_message');
+    const envelope = parsed({
+      ...(envelopeFor(fixture('Stop.final.json'), {}) as object),
+      fields: { stop_hook_active: false, last_assistant_message: 'DONE' },
+    });
+    expect(envelope.fields).toEqual({ stop_hook_active: false });
+  });
+
+  it('input_hash and prompt_sha256 are kept only as 64 lowercase hex characters', () => {
+    const input = fixture('PreToolUse.bash.json');
+    const good = 'a'.repeat(64);
+    const envelope = parsed(
+      envelopeFor(input, {
+        input_hash: good,
+        prompt_sha256: 'A'.repeat(64),
+      }),
+    );
+    expect(envelope.fields).toEqual({ input_hash: good });
+    const short = parsed(envelopeFor(input, { input_hash: 'abc', prompt_sha256: good }));
+    expect(short.fields).toEqual({ prompt_sha256: good });
+  });
+});
+
+describe('memoryOnlyFields', () => {
+  it('reads last_assistant_message from the raw body', () => {
+    expect(memoryOnlyFields({ fields: { last_assistant_message: 'Which one?' } })).toEqual({
+      last_assistant_message: 'Which one?',
+    });
+    expect(memoryOnlyFields({ fields: { last_assistant_message: 5 } })).toEqual({});
+    expect(memoryOnlyFields({ fields: null })).toEqual({});
+    expect(memoryOnlyFields(null)).toEqual({});
+  });
+
+  it('truncates a 20,000-unit message to the cap with the marker', () => {
+    const text = 'x'.repeat(20_000);
+    const kept = memoryOnlyFields({ fields: { last_assistant_message: text } });
+    expect(kept.last_assistant_message).toHaveLength(MAX_ASSISTANT_MESSAGE_LENGTH);
+    expect(kept.last_assistant_message?.endsWith(TRUNCATED_MARKER)).toBe(true);
+    const exact = 'y'.repeat(MAX_ASSISTANT_MESSAGE_LENGTH);
+    expect(memoryOnlyFields({ fields: { last_assistant_message: exact } })).toEqual({
+      last_assistant_message: exact,
+    });
+  });
+
+  it('never cuts a surrogate pair in half', () => {
+    const cut = MAX_ASSISTANT_MESSAGE_LENGTH - TRUNCATED_MARKER.length;
+    const text = `${'x'.repeat(cut - 1)}😀${'z'.repeat(100)}`;
+    const kept = memoryOnlyFields({ fields: { last_assistant_message: text } });
+    expect(kept.last_assistant_message?.isWellFormed()).toBe(true);
+    expect(kept.last_assistant_message?.endsWith(`x${TRUNCATED_MARKER}`)).toBe(true);
   });
 });
 

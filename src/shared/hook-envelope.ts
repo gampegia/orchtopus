@@ -1,9 +1,10 @@
 // The envelope the hook helper sends to the local API (or appends to the spool) for every hook
-// and status line call. Shared by the helper bundle and the app, so it imports nothing: the
-// helper must start fast and must not pull in zod.
+// and status line call. Shared by the helper bundle and the app, so it imports only pure
+// modules: the helper must start fast and must not pull in zod.
 //
 // Only the fields the app needs are kept. Prompt text, tool input and transcript paths never
 // enter an envelope.
+import { capText, isIsoTime, isSha256Hex, TRUNCATED_MARKER } from './wire-values';
 
 export type EnvelopeMode = 'hook' | 'statusline';
 
@@ -46,9 +47,35 @@ export const HOOK_FIELDS = [
   'input_hash',
   // M2, derived: SHA-256 of the UserPromptSubmit prompt; the prompt itself is never kept.
   'prompt_sha256',
-  // M2: memory only. routes/hooks.ts stores its SHA-256 and length; the spool never holds it.
-  'last_assistant_message',
 ] as const;
+
+/** Kept fields that must be a SHA-256 digest (64 lowercase hex); anything else is dropped. */
+const DIGEST_FIELDS: ReadonlySet<string> = new Set(['input_hash', 'prompt_sha256']);
+
+/**
+ * Fields the hooks route reads from the raw request body and keeps in memory only: never in an
+ * envelope, the event log or the spool. `parseEnvelope` drops them.
+ */
+export const MEMORY_ONLY_FIELDS = ['last_assistant_message'] as const;
+
+export interface MemoryOnlyFields {
+  /** `Stop.last_assistant_message`, capped at `MAX_ASSISTANT_MESSAGE_LENGTH`. */
+  last_assistant_message?: string;
+}
+
+/** Cap of `last_assistant_message` in UTF-16 code units, marker included. */
+export const MAX_ASSISTANT_MESSAGE_LENGTH = 16_000;
+export { TRUNCATED_MARKER };
+
+/** The memory-only fields of a raw hook request body (`{ ..., fields: { ... } }`). */
+export function memoryOnlyFields(body: unknown): MemoryOnlyFields {
+  const fields = isRecord(body) ? body['fields'] : undefined;
+  if (!isRecord(fields)) return {};
+  const message = fields['last_assistant_message'];
+  return typeof message === 'string'
+    ? { last_assistant_message: capText(message, MAX_ASSISTANT_MESSAGE_LENGTH) }
+    : {};
+}
 
 /** Fields kept from a status line input, under the names the app uses. */
 export const STATUSLINE_FIELDS = [
@@ -106,16 +133,6 @@ export function isShortString(value: unknown, max: number): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= max;
 }
 
-/**
- * Only the canonical form the helper writes (`toISOString()`): the app compares times as text,
- * so an offset or a missing fraction would sort wrong.
- */
-function isTimestamp(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length > 40) return false;
-  const time = Date.parse(value);
-  return !Number.isNaN(time) && new Date(time).toISOString() === value;
-}
-
 function optionalString(value: unknown, max: number): string | null | undefined {
   if (value === null) return null;
   return isShortString(value, max) ? value : undefined;
@@ -131,13 +148,14 @@ export function envelopeValue(value: unknown): EnvelopeValue | undefined {
 
 /**
  * Checks an envelope from the API body or a spool line. Returns null when it is not one.
- * Unknown or non-plain fields are dropped, so nothing outside the kept list reaches the log.
+ * Unknown or non-plain fields are dropped, so nothing outside the kept list reaches the log;
+ * memory-only fields are never kept (see `memoryOnlyFields`).
  */
 export function parseEnvelope(value: unknown): HookEnvelope | null {
   if (!isRecord(value) || value['v'] !== 1) return null;
   const { id, at, mode, hook } = value;
   if (!isShortString(id, MAX_ID_LENGTH) || !ID_PATTERN.test(id)) return null;
-  if (!isTimestamp(at)) return null;
+  if (!isIsoTime(at)) return null;
   if (mode !== 'hook' && mode !== 'statusline') return null;
   if (!isShortString(hook, MAX_HOOK_LENGTH) || !HOOK_PATTERN.test(hook)) return null;
   const sessionId = optionalString(value['sessionId'], MAX_SESSION_ID_LENGTH);
@@ -148,6 +166,7 @@ export function parseEnvelope(value: unknown): HookEnvelope | null {
   const fields: Record<string, EnvelopeValue> = {};
   for (const [key, raw] of Object.entries(rawFields)) {
     if (!KEPT_FIELDS.has(key)) continue;
+    if (DIGEST_FIELDS.has(key) && !isSha256Hex(raw)) continue;
     const kept = envelopeValue(raw);
     if (kept !== undefined) fields[key] = kept;
   }
