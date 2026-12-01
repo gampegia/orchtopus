@@ -150,10 +150,6 @@
   color: var(--signal-danger);
 }
 
-[data-signal='done'] {
-  color: var(--signal-done);
-}
-
 .lamp {
   display: inline-block;
   flex: none;
@@ -729,6 +725,10 @@
   gap: var(--space-4);
 }
 
+.field.inline .field-label {
+  line-height: var(--size-control);
+}
+
 .field.inline {
   display: grid;
   grid-template-columns: calc(var(--size-command) * 2) minmax(0, 1fr);
@@ -995,8 +995,7 @@ select.input {
   color: var(--text-muted);
 }
 
-.check-item[data-status='ok'] .check-icon,
-.check-item[data-status='ok'] .check-word {
+.check-item [data-signal='done'] {
   color: var(--signal-done);
 }
 
@@ -1194,6 +1193,10 @@ select.input {
   .btn:active,
   .icon-btn:active {
     transform: none;
+  }
+
+  .advanced-trigger .icon-small {
+    transition: none;
   }
 }
 
