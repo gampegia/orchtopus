@@ -2,10 +2,16 @@
 // environment and a fixed posture: no prompts, no askpass helpers, no optional
 // locks, long paths on, English messages. A non-zero exit is a result, not an
 // error; only a missing git or a missing working folder rejects.
-import { execFile } from 'node:child_process';
+import {
+  execFile,
+  type ExecFileException,
+  type ExecFileOptionsWithStringEncoding,
+} from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { win32 } from 'node:path';
 import { cleanEnv } from '../child-env';
 import { findExeOnPath } from '../exe-on-path';
+import { systemRootDir } from '../system-root';
 
 export interface GitResult {
   code: number;
@@ -99,26 +105,86 @@ function gitExecutable(): string | null {
   return resolvedGit;
 }
 
+/** Starts git; `execFile` in production, replaced in tests. */
+export type GitSpawn = (
+  file: string,
+  args: string[],
+  options: ExecFileOptionsWithStringEncoding,
+  done: (error: ExecFileException | null, stdout: string, stderr: string) => void,
+) => { pid?: number | undefined; kill(): boolean };
+
+/** Seams of runGit for tests: the spawner, the tree kill and the platform. */
+export interface GitIo {
+  spawn?: GitSpawn;
+  killTree?: (pid: number) => Promise<void>;
+  platform?: NodeJS.Platform;
+}
+
+const TASKKILL_TIMEOUT_MS = 10_000;
+
+/** taskkill.exe from System32 of the checked %SystemRoot%, ending a process and its children. */
+export function taskkillCommand(
+  pid: number,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): { file: string; args: string[] } {
+  return {
+    file: win32.join(systemRootDir(env), 'System32', 'taskkill.exe'),
+    args: ['/T', '/F', '/PID', String(pid)],
+  };
+}
+
+/** Runs taskkill /T /F; resolves whatever its result (the caller kills the parent anyway). */
+function killTreeWithTaskkill(pid: number): Promise<void> {
+  return new Promise((done) => {
+    let command: { file: string; args: string[] };
+    try {
+      command = taskkillCommand(pid);
+    } catch {
+      done();
+      return;
+    }
+    execFile(
+      command.file,
+      command.args,
+      { windowsHide: true, timeout: TASKKILL_TIMEOUT_MS, env: cleanEnv() },
+      () => {
+        done();
+      },
+    );
+  });
+}
+
+const defaultSpawn: GitSpawn = (file, args, options, done) => execFile(file, args, options, done);
+
 export function runGit(
   args: readonly string[],
   opts: { cwd: string; timeoutMs?: number },
+  io: GitIo = {},
 ): Promise<GitResult> {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_GIT_TIMEOUT_MS;
   const file = gitExecutable();
   if (file === null) return Promise.reject(new GitMissingError());
+  const spawn = io.spawn ?? defaultSpawn;
+  const platform = io.platform ?? process.platform;
+  const killTree = io.killTree ?? killTreeWithTaskkill;
   return new Promise((resolve, reject) => {
-    execFile(
+    let timedOut = false;
+    // The exit callback always runs after this function returns, so `timer` (declared below)
+    // is set by then.
+    // Not execFile's `timeout`: it ends only the direct child, and git runs the checkout of
+    // `worktree add` in a child of its own, which would keep writing into the folder.
+    const child = spawn(
       file,
       [...GIT_CONFIG_ARGS, ...args],
       {
         cwd: opts.cwd,
         env: gitEnv(),
-        timeout: timeoutMs,
         windowsHide: true,
         maxBuffer: 64 * 1024 * 1024,
         encoding: 'utf8',
       },
       (error, stdout, stderr) => {
+        clearTimeout(timer);
         if (error === null) {
           resolve({ code: 0, stdout, stderr });
           return;
@@ -127,11 +193,7 @@ export function runGit(
           reject(existsSync(opts.cwd) ? new GitMissingError() : new FolderMissingError(opts.cwd));
           return;
         }
-        if (typeof error.code === 'number') {
-          resolve({ code: error.code, stdout, stderr });
-          return;
-        }
-        if (error.killed) {
+        if (timedOut || error.killed === true) {
           const seconds = String(Math.round(timeoutMs / 1000));
           resolve({
             code: -1,
@@ -140,9 +202,23 @@ export function runGit(
           });
           return;
         }
+        if (typeof error.code === 'number') {
+          resolve({ code: error.code, stdout, stderr });
+          return;
+        }
         reject(error instanceof Error ? error : new Error('git could not be started.'));
       },
     );
+    const timer = setTimeout(() => {
+      timedOut = true;
+      const pid = child.pid;
+      if (platform !== 'win32' || pid === undefined) {
+        child.kill();
+        return;
+      }
+      // While the parent still runs, /T finds its children; once it is gone they are orphans.
+      void killTree(pid).finally(() => child.kill());
+    }, timeoutMs);
   });
 }
 

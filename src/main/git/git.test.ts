@@ -2,7 +2,15 @@ import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { describeExit, gitEnv, gitFailure, isAuthFailure, runGit } from './git';
+import {
+  describeExit,
+  gitEnv,
+  gitFailure,
+  isAuthFailure,
+  runGit,
+  taskkillCommand,
+  type GitSpawn,
+} from './git';
 
 const dirs: string[] = [];
 
@@ -150,5 +158,91 @@ describe('git posture', () => {
     const shown = (origin.stdout.split('\u0000')[0] ?? '').replace(/^file:/, '');
     const norm = (p: string): string => resolve(p).toLowerCase();
     expect(norm(shown)).toBe(norm(file ?? ''));
+  });
+});
+
+describe('runGit timeout', () => {
+  interface FakeCall {
+    options: Record<string, unknown>;
+    done: Parameters<GitSpawn>[3];
+  }
+
+  /** A git that never exits by itself; the test ends it through the kill. */
+  function fakeGit() {
+    const calls: FakeCall[] = [];
+    const kill = vi.fn(() => true);
+    const spawn: GitSpawn = (_file, _args, options, done) => {
+      calls.push({ options: options as unknown as Record<string, unknown>, done });
+      return { pid: 4242, kill };
+    };
+    return { calls, kill, spawn };
+  }
+
+  it('on Windows kills the process tree while git is still running', async () => {
+    const git = fakeGit();
+    const order: string[] = [];
+    const killTree = vi.fn((pid: number) => {
+      order.push(`taskkill ${String(pid)}`);
+      // taskkill /F ends the parent with exit code 1.
+      git.calls[0]?.done(Object.assign(new Error('Command failed'), { code: 1 }), '', '');
+      return Promise.resolve();
+    });
+    const res = await runGit(
+      ['worktree', 'add'],
+      { cwd: tempDir(), timeoutMs: 20 },
+      { spawn: git.spawn, killTree, platform: 'win32' },
+    );
+    expect(order).toEqual(['taskkill 4242']);
+    expect(res).toEqual({ code: -1, stdout: '', stderr: 'git timed out after 0 s' });
+    // execFile's own timeout would end only the parent, so it is not used.
+    expect(git.calls[0]?.options['timeout']).toBeUndefined();
+  });
+
+  it('elsewhere kills the child', async () => {
+    const git = fakeGit();
+    git.kill.mockImplementation(() => {
+      const killed = Object.assign(new Error('killed'), {
+        killed: true,
+        signal: 'SIGTERM' as const,
+      });
+      git.calls[0]?.done(killed, '', '');
+      return true;
+    });
+    const killTree = vi.fn(() => Promise.resolve());
+    const res = await runGit(
+      ['status'],
+      { cwd: tempDir(), timeoutMs: 20 },
+      { spawn: git.spawn, killTree, platform: 'linux' },
+    );
+    expect(res.code).toBe(-1);
+    expect(killTree).not.toHaveBeenCalled();
+  });
+
+  it('a git that exits in time is never killed', async () => {
+    const killTree = vi.fn(() => Promise.resolve());
+    const kill = vi.fn(() => true);
+    const spawn: GitSpawn = (_file, _args, _options, done) => {
+      setImmediate(() => {
+        done(null, 'ok\n', '');
+      });
+      return { pid: 4242, kill };
+    };
+    const res = await runGit(
+      ['status'],
+      { cwd: tempDir(), timeoutMs: 50 },
+      { spawn, killTree, platform: 'win32' },
+    );
+    expect(res).toEqual({ code: 0, stdout: 'ok\n', stderr: '' });
+    await new Promise((done) => setTimeout(done, 80));
+    expect(killTree).not.toHaveBeenCalled();
+    expect(kill).not.toHaveBeenCalled();
+  });
+
+  it('runs taskkill from System32 of the checked system root', () => {
+    expect(taskkillCommand(4242, { SystemRoot: 'D:\\Win' })).toEqual({
+      file: 'D:\\Win\\System32\\taskkill.exe',
+      args: ['/T', '/F', '/PID', '4242'],
+    });
+    expect(() => taskkillCommand(4242, { SystemRoot: '\\\\server\\share' })).toThrow();
   });
 });
