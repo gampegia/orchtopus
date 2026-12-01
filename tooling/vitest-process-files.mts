@@ -15,6 +15,7 @@ export const processTestFiles: readonly string[] = [
   'src/main/git/repo-info.test.ts',
   'src/main/git/worktrees.test.ts',
   'src/main/hooks/launcher.test.ts',
+  'src/main/notify/registration.test.ts',
   'src/main/projects/detect.test.ts',
   'src/main/projects/project-service.test.ts',
   'src/main/projects/setup-check.test.ts',
