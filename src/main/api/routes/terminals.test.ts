@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { TerminalRegistry } from '../../adapter/terminals';
 import { makeTempDir, type TempDir } from '../../store/testing';
 import { HttpError } from '../router';
+import { routeRequest } from '../testing';
 import { createTerminalRoutes } from './terminals';
 
 let temp: TempDir;
@@ -19,7 +20,7 @@ const registry = {
 function trust(path: string): Promise<unknown> {
   const handler = createTerminalRoutes({ registry })['POST /v1/terminals/trust'];
   if (handler === undefined) throw new Error('route missing');
-  return handler({ params: {}, body: { path } });
+  return handler(routeRequest({ body: { path } }));
 }
 
 beforeEach(() => {

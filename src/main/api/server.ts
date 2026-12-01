@@ -1,20 +1,28 @@
-// The local API: HTTP and WebSocket on 127.0.0.1 only. Every request and stream needs the
-// per-installation token; Host and Origin are checked first (see auth.ts). Writes api.json for
-// the hook helper once it listens and deletes it on close.
+// The local API: HTTP and WebSocket on 127.0.0.1 only. Host and Origin are checked first (see
+// auth.ts); then the route is matched and the token checked against the route's capability in
+// ROUTES (spec 1.2): the ui token (memory only), a session's hook token, or none for hello.
+// Routes that declare `beforeReady: '503'` answer 503 until the app is ready (spec 1.6). Writes
+// api.json for the hook helper once it listens and deletes it on close.
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 import type { DataPaths } from '../data-folder';
 import type { AppSnapshot, ApiError, StreamMessage } from '../../shared/api-types';
-import { checkHttpRequest, checkUpgrade, type AuthPolicy } from './auth';
+import { ROUTES, type RouteSpec } from '../../shared/capabilities';
+import type { AuditSink } from './audit';
+import { authorize, bearerToken, checkHttpRequest, checkUpgrade, type AuthPolicy } from './auth';
+import { createHelloHandler, type HelloSigner } from './hello';
+import type { HookTokens } from './hook-tokens';
 import { removePortFile, writePortFile } from './port-file';
 import { createRouter, HttpError, type ErrorDetails, type RouteTable } from './router';
 import { createStreamHub, type TerminalStreamHandler } from './streams';
-import { ensureToken, renewToken } from './token-file';
+import type { UiToken } from './ui-token';
 
 export type { TerminalStreamHandler } from './streams';
 
 export const DEFAULT_API_PORT = 47620;
+/** Routes the server itself serves; every other handler comes from `options.routes`. */
+export const BUILT_IN_ROUTE_KEYS = ['GET /v1/hello', 'POST /v1/token/renew'] as const;
 export const MAX_BODY_BYTES = 1024 * 1024;
 const HOST = '127.0.0.1';
 
@@ -25,6 +33,15 @@ export interface ApiServerOptions {
   routes: RouteTable;
   /** The state sent as the first message of every event stream. */
   snapshot: () => AppSnapshot;
+  /** The renderer's token, in memory only. */
+  uiToken: UiToken;
+  /** False until startup has imported the spool, rebuilt cases and polled once (spec 1.6). */
+  ready: () => boolean;
+  hookTokens: HookTokens;
+  /** Signs the hello answer with the decision key (spec 5.1). */
+  helloSigner: HelloSigner;
+  /** The app's one audit writer (createAuditWriter): coalesced, never throws. */
+  audit: AuditSink;
   onTokenRenewed?: () => void;
   /** Where unexpected route errors go. Never receives the token. */
   log?: (message: string) => void;
@@ -50,7 +67,12 @@ const STATUS_TEXT: Readonly<Record<number, string>> = {
   413: 'Payload Too Large',
   415: 'Unsupported Media Type',
   421: 'Misdirected Request',
+  503: 'Not ready',
 };
+
+const SPECS: ReadonlyMap<string, RouteSpec> = new Map(
+  ROUTES.map((spec) => [`${spec.method} ${spec.path}`, spec]),
+);
 
 function send(
   res: ServerResponse,
@@ -195,41 +217,44 @@ export async function startApiServer(options: ApiServerOptions): Promise<ApiServ
     ((message: string): void => {
       console.warn(message);
     });
-  let token = await ensureToken(paths.tokenFile, log);
+  const { uiToken } = options;
   let port = 0;
   const policy: AuthPolicy = {
     get port() {
       return port;
     },
-    token: () => token,
+    token: () => uiToken.current(),
     allowedOrigins: options.allowedOrigins,
   };
   const hub = createStreamHub({ snapshot: options.snapshot });
+  const tokens = { ui: () => uiToken.current(), hook: options.hookTokens };
 
-  // Renews run one after the other, so two at once never race on the token file.
-  let renewing: Promise<unknown> = Promise.resolve();
-  const renew = (): Promise<string> => {
-    const next = renewing.then(async () => {
-      token = await renewToken(paths.tokenFile);
-      hub.closeStale(token);
-      options.onTokenRenewed?.();
-      return token;
-    });
-    renewing = next.catch(() => undefined);
-    return next;
+  const renew = (): string => {
+    const token = uiToken.renew();
+    hub.closeStale(token);
+    options.onTokenRenewed?.();
+    return token;
   };
 
   const routes: RouteTable = {
     ...options.routes,
-    'POST /v1/token/renew': async () => ({ status: 200, body: { token: await renew() } }),
+    'GET /v1/hello': createHelloHandler({
+      port: () => port,
+      pid: process.pid,
+      sign: options.helloSigner,
+    }),
+    'POST /v1/token/renew': () => Promise.resolve({ status: 200, body: { token: renew() } }),
   };
+  for (const key of Object.keys(routes)) {
+    if (!SPECS.has(key)) throw new Error(`route without capability: ${key}`);
+  }
   const route = createRouter(routes);
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const decision = checkHttpRequest({ method: req.method, headers: req.headers }, policy);
     if (decision.kind === 'reject') {
       req.resume();
-      sendError(res, decision.status, decision.corsHeaders);
+      sendError(res, decision.status);
       return;
     }
     if (decision.kind === 'preflight') {
@@ -239,12 +264,33 @@ export async function startApiServer(options: ApiServerOptions): Promise<ApiServ
     }
     const cors = decision.corsHeaders;
     const method = req.method ?? 'GET';
-    const path = new URL(req.url ?? '/', `http://${HOST}`).pathname;
+    const url = new URL(req.url ?? '/', `http://${HOST}`);
+    const path = url.pathname;
     const match = route(method, path);
     if (match.kind !== 'found') {
       req.resume();
       sendError(res, match.kind === 'not-found' ? 404 : 405, cors);
       return;
+    }
+    // Every handler key has a spec: checked when the server starts.
+    const spec = SPECS.get(match.key) as RouteSpec;
+    const auth = authorize(spec, bearerToken(req.headers), tokens);
+    if (auth.kind === 'reject') {
+      req.resume();
+      if (auth.audit !== null) options.audit(auth.audit);
+      // An allowed page must be able to read the 401, so it can fetch the new token and retry.
+      sendError(res, auth.status, cors);
+      return;
+    }
+    if (spec.beforeReady === '503' && !options.ready()) {
+      req.resume();
+      sendError(res, 503, { ...cors, 'Retry-After': '1' });
+      return;
+    }
+    // No prototype, so a name such as `__proto__` stays a plain key.
+    const query = Object.create(null) as Record<string, string>;
+    for (const [name, value] of url.searchParams) {
+      if (!Object.hasOwn(query, name)) query[name] = value;
     }
 
     let body: unknown;
@@ -283,8 +329,19 @@ export async function startApiServer(options: ApiServerOptions): Promise<ApiServ
       req.resume();
     }
 
+    // Aborted when the client goes away before the answer went out (long polls stop waiting).
+    const aborter = new AbortController();
+    res.once('close', () => {
+      if (!res.writableFinished) aborter.abort();
+    });
     try {
-      const result = await match.handler({ params: match.params, body });
+      const result = await match.handler({
+        params: match.params,
+        body,
+        caller: auth.caller,
+        query,
+        signal: aborter.signal,
+      });
       send(res, result.status, result.body, cors);
     } catch (error) {
       if (error instanceof HttpError) {
@@ -344,7 +401,7 @@ export async function startApiServer(options: ApiServerOptions): Promise<ApiServ
   return {
     port,
     address: () => address,
-    token: () => token,
+    token: () => uiToken.current(),
     publish: (message) => {
       hub.publish(message);
     },

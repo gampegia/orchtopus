@@ -23,6 +23,7 @@ import { sha256Hex } from '../../shared/hash';
 import { validateTaskName } from '../../shared/task-name';
 import type { AgentAdapter, SessionRef, TerminalSize } from '../adapter/agent-adapter';
 import type { TerminalRegistry } from '../adapter/terminals';
+import type { HookTokens } from '../api/hook-tokens';
 import { HttpError } from '../api/router';
 import type { BuildingBlock } from '../base-setup/building-blocks';
 import {
@@ -33,7 +34,7 @@ import {
 } from '../base-setup/settings';
 import type { ClaudeConfigPaths } from '../claude/claude-home';
 import { filterByCwd, type AgentEntry } from '../claude/agents';
-import { sessionFiles, type DataPaths } from '../data-folder';
+import { debugLogFile, sessionFiles, type DataPaths } from '../data-folder';
 import * as worktrees from '../git/worktrees';
 import { projectConfigSchema, type ProjectConfig } from '../projects/project-config';
 import type { LastStart } from '../projects/project-service';
@@ -108,6 +109,8 @@ export interface SessionServiceDeps {
   publish: (message: StreamMessage) => void;
   sessionView: (sessionId: string) => SessionView | undefined;
   shell: ShellOps;
+  /** One hook token per session (spec 1.2, 5.1): issued at start, deleted with the session. */
+  hookTokens: HookTokens;
   /** True when `where code` finds VS Code; defaults to running `where code`. */
   whereCode?: () => Promise<boolean>;
   git?: Partial<GitOps>;
@@ -132,7 +135,10 @@ export interface SessionService {
   ): Promise<void>;
   reveal(sessionId: string, target: RevealTarget): Promise<void>;
   vscodeAvailable(): Promise<boolean>;
-  /** Writes the settings and system prompt file of every stored session again (app start). */
+  /**
+   * Writes the settings and system prompt file of every stored session again (app start) and
+   * reads their hook tokens back, issuing the missing ones.
+   */
   rewriteSessionFiles(): Promise<void>;
   /** Continues or ends the session actions a crash left pending (restart sequence). */
   resumePending(): Promise<void>;
@@ -418,6 +424,9 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       const copy = await actions.step(actionId, 'copy', () =>
         git.copyIntoWorktree(p.root, p.worktree, config.copyList),
       );
+      // Not a logged step: the token must never reach the log. A resumed start issues a new one,
+      // which the helper reads from the file at its next call.
+      await deps.hookTokens.issue(p.sessionId);
       const files = await actions.step(actionId, 'files', () =>
         writeSessionFiles(paths, p.sessionId, filesInput(config, p.branch)),
       );
@@ -743,6 +752,14 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
         }
         return result;
       });
+      // The token and the debug log (spec 2.4) go with the session. Both deletes are idempotent
+      // and run before session.removed: after it, a crash leaves no row that a resume could find.
+      await deps.hookTokens.revoke(row.id).catch((error: unknown) => {
+        log(`Could not delete the hook token of ${row.id}: ${message(error)}`);
+      });
+      await rm(debugLogFile(paths, row.id), { force: true }).catch((error: unknown) => {
+        log(`Could not delete the debug log of ${row.id}: ${message(error)}`);
+      });
       store.append({
         id: `session:${row.id}:removed`,
         type: 'session.removed',
@@ -820,6 +837,8 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
   };
 
   const rewriteSessionFiles = async (): Promise<void> => {
+    const { failed } = await deps.hookTokens.load(listSessions(db).map((row) => row.id));
+    if (failed.length > 0) log(`Could not load the hook tokens of: ${failed.join(', ')}`);
     for (const row of listSessions(db)) {
       try {
         await writeSessionFiles(

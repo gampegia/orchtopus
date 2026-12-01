@@ -1,10 +1,23 @@
 // Route table of the local API. Keys are '<METHOD> <path>' with ':param' segments, for example
-// 'POST /v1/sessions/:id/stop'. Handlers get decoded params and the parsed JSON body.
+// 'POST /v1/sessions/:id/stop'. Handlers get decoded params, the parsed JSON body, the query
+// string, who called (spec 1.2) and a signal that aborts when the client goes away.
+import type { Capability } from '../../shared/capabilities';
+
+/** Who called a route: the capability of the token presented and, for a hook token, its session. */
+export interface Caller {
+  capability: Capability;
+  sessionId: string | null;
+}
 
 export interface RouteRequest {
   params: Record<string, string>;
   /** The parsed JSON body, or undefined when the request had none. */
   body: unknown;
+  caller: Caller;
+  /** The query string; for a repeated name the first value. */
+  query: Readonly<Record<string, string>>;
+  /** Aborted when the client closes the request before the answer went out (long polls). */
+  signal: AbortSignal;
 }
 
 export interface RouteResponse {
@@ -37,11 +50,12 @@ export class HttpError extends Error {
 }
 
 export type RouteMatch =
-  | { kind: 'found'; handler: RouteHandler; params: Record<string, string> }
+  | { kind: 'found'; key: string; handler: RouteHandler; params: Record<string, string> }
   | { kind: 'not-found' }
   | { kind: 'method-not-allowed' };
 
 interface CompiledRoute {
+  key: string;
   method: string;
   segments: string[];
   handler: RouteHandler;
@@ -55,7 +69,7 @@ function compile(key: string, handler: RouteHandler): CompiledRoute {
     throw new Error(`invalid route key: ${key}`);
   }
   if (!path.startsWith('/')) throw new Error(`route path must start with /: ${key}`);
-  return { method, segments: path.slice(1).split('/'), handler };
+  return { key, method, segments: path.slice(1).split('/'), handler };
 }
 
 /**
@@ -96,7 +110,9 @@ export function createRouter(table: RouteTable): (method: string, path: string) 
     for (const route of routes) {
       const params = matchSegments(route, parts);
       if (params === null) continue;
-      if (route.method === method) return { kind: 'found', handler: route.handler, params };
+      if (route.method === method) {
+        return { kind: 'found', key: route.key, handler: route.handler, params };
+      }
       pathKnown = true;
     }
     return pathKnown ? { kind: 'method-not-allowed' } : { kind: 'not-found' };

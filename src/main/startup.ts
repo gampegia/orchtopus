@@ -3,6 +3,7 @@
 // agents list once, applies the state rules (sessions not found are stopped) and continues or
 // ends the actions a crash left pending. Only then is the snapshot `ready`.
 import type { AppSnapshot } from '../shared/api-types';
+import { generateDecisionKeys, signHello } from '../shared/decision-signing'; // Task 20c: hello key
 import type { AgentAdapter } from './adapter/agent-adapter';
 import { AdapterError, StartError } from './adapter/agent-adapter';
 import type { PtySpawn } from './adapter/attach-terminal';
@@ -12,12 +13,16 @@ import {
   createTerminalStreamHandler,
   type TerminalRegistry,
 } from './adapter/terminals';
+import { createAuditWriter } from './api/audit'; // Task 20c: audit sink
+import { createHookTokens } from './api/hook-tokens'; // Task 20c: hook tokens
 import { createCoreRoutes } from './api/routes/core';
 import { createHookRoutes, setEnvelopeListener } from './api/routes/hooks';
 import { createProjectRoutes } from './api/routes/projects';
 import { createSessionRoutes } from './api/routes/sessions';
 import { createTerminalRoutes } from './api/routes/terminals';
 import { startApiServer, type ApiServer } from './api/server';
+import { removeLegacyTokenFile } from './api/token-file'; // Task 20c: legacy token file
+import { createUiToken } from './api/ui-token'; // Task 20c: ui token
 import { createAppContext, type AppContext } from './app-context';
 import { loadBuildingBlock, WORKFLOW_INSTRUCTION } from './base-setup/building-blocks';
 import { hookInvocation } from './base-setup/settings';
@@ -154,6 +159,8 @@ export async function runStartup(deps: StartupDeps): Promise<RunningApp> {
     publish: ctx.publish,
     log,
   });
+  // Task 20c: moves next to prepareSecretFolder; rewriteSessionFiles loads the live tokens.
+  const hookTokens = createHookTokens({ paths });
   const sessions = createSessionService({
     paths,
     store,
@@ -171,6 +178,7 @@ export async function runStartup(deps: StartupDeps): Promise<RunningApp> {
     publish: ctx.publish,
     sessionView: ctx.sessionView,
     shell: deps.shell,
+    hookTokens, // Task 20c: hook tokens
     ...(deps.whereCode === undefined ? {} : { whereCode: deps.whereCode }),
     log,
   });
@@ -202,18 +210,30 @@ export async function runStartup(deps: StartupDeps): Promise<RunningApp> {
   await importOnce();
   step('spool');
 
+  // Task 20c: the M1 api-token goes once; a failure is logged (never the content) and not fatal.
+  await removeLegacyTokenFile(paths.tokenFile).catch((error: unknown) => {
+    const code = (error as { code?: unknown } | null)?.code;
+    log(`Could not delete the M1 api-token file (${typeof code === 'string' ? code : 'error'})`);
+  });
+  const helloKey = generateDecisionKeys().privateKey; // Task 20c: Task 5a's createDecisionKeys
+  const audit = createAuditWriter({ store, clock, log }); // Task 20c: one audit writer
   const api = await startApiServer({
     paths,
     preferredPort: deps.preferredPort,
     allowedOrigins: deps.allowedOrigins,
     routes: {
       ...createCoreRoutes({ appVersion: deps.appVersion, snapshot: ctx.snapshot }),
-      ...createHookRoutes({ store, log }),
+      ...createHookRoutes({ store, log, audit }), // Task 20c: one audit writer
       ...createProjectRoutes({ service: projects }),
       ...createTerminalRoutes({ registry: terminals }),
       ...createSessionRoutes({ service: sessions }),
     },
     snapshot: ctx.snapshot,
+    uiToken: createUiToken(), // Task 20c: ui token in memory
+    ready: () => ctx.snapshot().ready, // Task 20c: the M1 ready flag
+    hookTokens, // Task 20c: hook tokens
+    helloSigner: (fields) => signHello(helloKey, fields), // Task 20c: hello key
+    audit, // Task 20c: audit.refused events
     log,
   });
   api.registerTerminalStream(createTerminalStreamHandler(terminals));
