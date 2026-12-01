@@ -12,6 +12,7 @@ import type {
   SetupItem,
   StreamMessage,
 } from '../../shared/api-types';
+import { sha256Hex } from '../../shared/hash';
 import { DEFAULT_BRANCH_PREFIX } from '../../shared/task-name';
 import { HttpError } from '../api/router';
 import { toProjectView } from '../app-context';
@@ -77,12 +78,31 @@ interface RemoveParams {
   projectId: string;
 }
 
+/**
+ * The longest slug before the `-<n>` suffix. Ids must stay within the 128 characters of
+ * `isSafeId` (state-layout.ts), suffix included.
+ */
+const MAX_SLUG_LENGTH = 100;
+
 function slug(name: string): string {
   const s = name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
-  return s === '' ? 'project' : s;
+  if (s === '') return 'project';
+  if (s.length <= MAX_SLUG_LENGTH) return s;
+  // A long name keeps its start and gets a short hash of the full name, so two long names
+  // that share a start still get two ids.
+  const hash = sha256Hex(name).slice(0, 8);
+  return `${s.slice(0, MAX_SLUG_LENGTH - 9).replace(/-+$/, '')}-${hash}`;
+}
+
+/** The id of a new project: the slug of its folder name, `-2`, `-3` … when taken. */
+export function newProjectId(name: string, taken: ReadonlySet<string>): string {
+  const base = slug(name);
+  let id = base;
+  for (let n = 2; taken.has(id); n += 1) id = `${base}-${String(n)}`;
+  return id;
 }
 
 export function createProjectService(deps: ProjectServiceDeps): ProjectService {
@@ -131,9 +151,7 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
     for (const pending of actions.pending()) {
       if (pending.kind === 'project.remove') taken.add((pending.params as RemoveParams).projectId);
     }
-    const base = slug(basename(repo.root));
-    let id = base;
-    for (let n = 2; taken.has(id); n += 1) id = `${base}-${String(n)}`;
+    const id = newProjectId(basename(repo.root), taken);
     return projectConfigSchema.parse({
       schemaVersion: PROJECT_SCHEMA_VERSION,
       id,
