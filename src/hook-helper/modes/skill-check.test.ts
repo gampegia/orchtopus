@@ -159,6 +159,23 @@ describe('skill-check', () => {
     }
   });
 
+  it.each([401, 403])(
+    'a lookup the app refused with %i blocks and spools nothing',
+    async (status) => {
+      rig.app.onOpen = () => ({ status, body: '{"error":"refused"}' });
+      const result = await skillCheck(skillCall('git push --force'));
+      expect(result.exitCode).toBe(2);
+      expect(rig.spoolLines()).toEqual([]);
+    },
+  );
+
+  it.each([500, 503])('a lookup answered %i blocks and spools one envelope', async (status) => {
+    rig.app.onOpen = () => ({ status, body: '{}' });
+    const result = await skillCheck(skillCall('git push --force'));
+    expect(result.exitCode).toBe(2);
+    expect(rig.spoolLines()).toHaveLength(1);
+  });
+
   it('a block spools an envelope with fields.blocked', async () => {
     await skillCheck(skillCall('gh pr merge 3'), { classify: () => Promise.resolve(holdAll) });
     rig.app.down = true;

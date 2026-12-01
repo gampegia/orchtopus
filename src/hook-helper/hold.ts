@@ -14,7 +14,7 @@ import type { AnswerBody } from '../shared/signed-types';
 import { POLL_S } from '../main/timings';
 import { checkAnswer, connect, sendHook, type Connection, type Endpoint } from './connection';
 import { child, parseObject } from './input';
-import type { HelperIo } from './io';
+import { isRefusal, type HelperIo } from './io';
 import type { HttpResponse } from './transport';
 
 export const CASES_PATH = '/v1/cases';
@@ -38,7 +38,7 @@ export type LookupResult =
   | { kind: 'answer'; body: AnswerBody }
   | { kind: 'none' }
   | { kind: 'unreachable' }
-  | { kind: 'failed'; why: string };
+  | { kind: 'failed'; why: string; refused?: boolean };
 
 function parseOpenResponse(text: string): OpenCaseResponse | null {
   const value = parseObject(text);
@@ -228,7 +228,11 @@ export async function lookupCase(
     const body = JSON.stringify(request);
     const response = await sendHook(io, connection, 'POST', CASES_PATH, body, timeout);
     if (response.status !== 200) {
-      return { kind: 'failed', why: `status ${String(response.status)}` };
+      return {
+        kind: 'failed',
+        why: `status ${String(response.status)}`,
+        refused: isRefusal(response.status),
+      };
     }
     const open = parseOpenResponse(response.body);
     if (open?.status === 'none') return { kind: 'none' };

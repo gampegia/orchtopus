@@ -69,7 +69,8 @@ async function skillCheck(io: HelperIo, startedAt: Date): Promise<HelperResult> 
   });
   const found = await lookupCase(io, endpoint, request, SKILL_BUDGET_MS, SKILL_REQUEST_TIMEOUT_MS);
   if (found.kind === 'answer' && found.body.outcome === 'allow') return { exitCode: 0, stdout: '' };
-  spoolBlocked(io, call.payload, 'danger');
+  // A lookup the app refused (401, 403, other 4xx) is final: nothing of it goes to the spool.
+  if (found.kind !== 'failed' || found.refused !== true) spoolBlocked(io, call.payload, 'danger');
   return block(why);
 }
 

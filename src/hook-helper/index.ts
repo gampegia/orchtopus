@@ -22,7 +22,7 @@ import { loadClassify } from './classify-port';
 import { connect, endpointFrom, sendHook, stateFrom } from './connection';
 import { buildEnvelope, liveBody } from './envelope';
 import { child, parseObject } from './input';
-import { BLOCK_EXIT, type HelperIo, type HelperResult } from './io';
+import { BLOCK_EXIT, isRefusal, type HelperIo, type HelperResult } from './io';
 import { runAsk } from './modes/ask';
 import { runCheck } from './modes/check';
 import { runClassify, runVerify } from './modes/guard-commands';
@@ -52,12 +52,19 @@ function statusText(input: Record<string, unknown> | null): string {
 }
 
 /** Posts the body after a verified hello; true only for a 2xx answer within the timeout. */
-async function deliver(io: HelperIo, body: string): Promise<boolean> {
+type Delivery = { kind: 'delivered' } | { kind: 'refused'; status: number } | { kind: 'failed' };
+
+/**
+ * Posts the body after a verified hello. A 4xx is the app's final refusal (401 and 403: this
+ * session may not post it), never spooled: the spool import would store it anyway. Only an
+ * app that cannot be reached, a network error or a 5xx (503 before ready included) is `failed`.
+ */
+async function deliver(io: HelperIo, body: string): Promise<Delivery> {
   const endpoint = endpointFrom(io.env);
-  if (endpoint === null) return false;
+  if (endpoint === null) return { kind: 'failed' };
   try {
     const connection = await connect(io, endpoint, POST_TIMEOUT_MS);
-    if (connection === null) return false;
+    if (connection === null) return { kind: 'failed' };
     const response = await sendHook(
       io,
       connection,
@@ -66,9 +73,11 @@ async function deliver(io: HelperIo, body: string): Promise<boolean> {
       body,
       POST_TIMEOUT_MS,
     );
-    return response.status >= 200 && response.status < 300;
+    if (response.status >= 200 && response.status < 300) return { kind: 'delivered' };
+    if (isRefusal(response.status)) return { kind: 'refused', status: response.status };
+    return { kind: 'failed' };
   } catch {
-    return false;
+    return { kind: 'failed' };
   }
 }
 
@@ -106,7 +115,16 @@ async function runEvent(io: HelperIo, mode: 'hook' | 'statusline'): Promise<Help
     if (input === null) return { exitCode: 0, stdout };
     const envelope = buildEnvelope(mode, input, io.now());
     if (envelope === null) return { exitCode: 0, stdout };
-    if (!(await deliver(io, liveBody(envelope, input)))) {
+    const delivery = await deliver(io, liveBody(envelope, input));
+    if (delivery.kind === 'refused') {
+      // Only the status: never the envelope, a command, a prompt or a token.
+      return {
+        exitCode: 0,
+        stdout,
+        stderr: `Orchtopus did not record this hook event: the app refused it (HTTP ${String(delivery.status)}).`,
+      };
+    }
+    if (delivery.kind === 'failed') {
       const paths = stateFrom(io.env);
       // The spool gets the envelope alone: memory-only fields never reach the disk.
       if (paths !== null) spoolEnvelope(paths, envelope);

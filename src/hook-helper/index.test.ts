@@ -219,6 +219,52 @@ describe('runHelper state', () => {
     expect(parseEnvelope(JSON.parse(lines[0] ?? 'null'))?.hook).toBe('PreToolUse');
   });
 
+  /** A post that answers the hook events route with this status; other routes go to the app. */
+  function eventsAnswer(status: number): PostFn {
+    return (url, token, body, timeoutMs) =>
+      url.endsWith('/v1/hooks/events')
+        ? Promise.resolve({ status, body: '{"error":"refused"}' })
+        : rig.app.post(url, token, body, timeoutMs);
+  }
+
+  it.each([401, 403])(
+    'never spools an envelope the app refused with %i, and says so on stderr',
+    async (status) => {
+      const result = await run(['state'], preToolUse, { post: eventsAnswer(status) });
+      expect(rig.spoolLines()).toEqual([]);
+      expect(result).toEqual({
+        exitCode: 0,
+        stdout: '',
+        stderr: `Orchtopus did not record this hook event: the app refused it (HTTP ${String(status)}).`,
+      });
+      expect(result.stderr).not.toContain('secret');
+      expect(result.stderr).not.toContain(rig.app.token);
+    },
+  );
+
+  it('never spools a status line envelope the app refused with 403', async () => {
+    const result = await run(['statusline'], JSON.stringify({ session_id: 'c0ffee00' }), {
+      post: eventsAnswer(403),
+    });
+    expect(result.stdout).toBe('ctx unknown');
+    expect(rig.spoolLines()).toEqual([]);
+  });
+
+  it.each([422, 400, 404])(
+    'does not spool an envelope the app answered with %i',
+    async (status) => {
+      const result = await run(['state'], preToolUse, { post: eventsAnswer(status) });
+      expect(result.exitCode).toBe(0);
+      expect(rig.spoolLines()).toEqual([]);
+    },
+  );
+
+  it.each([500, 502, 503])('spools the envelope once when the app answers %i', async (status) => {
+    const result = await run(['state'], preToolUse, { post: eventsAnswer(status) });
+    expect(result).toEqual({ exitCode: 0, stdout: '' });
+    expect(rig.spoolLines()).toHaveLength(1);
+  });
+
   it('spools when post rejects', async () => {
     await run(['state'], preToolUse, { post: () => Promise.reject(new Error('ECONNREFUSED')) });
     expect(rig.spoolLines()).toHaveLength(1);
