@@ -219,6 +219,27 @@ describe('selection', () => {
     expect(screen.getByRole('article').getAttribute('aria-label')).toContain('Permission');
   });
 
+  it('pins the first row at once when the selected case drops out of Recent', () => {
+    const waiting = live('perm-1', 'permission', 'report-export', 1);
+    const finals = Array.from({ length: 50 }, (_, index) => final(`final-${String(index)}`, index));
+    const onSelect = vi.fn();
+    const view = (cases: CaseView[]) => (
+      <InboxView
+        data={buildInbox(cases, [], null)}
+        selectedId="final-0"
+        onSelect={onSelect}
+        actions={actions}
+        now={FIXTURE_NOW}
+      />
+    );
+    const { rerender } = render(view([waiting, ...finals]));
+    expect(onSelect).not.toHaveBeenCalled();
+    // A newer final case pushes the oldest one out of the 50 rows; the first row stays perm-1,
+    // so only the missing selection can make the view pin again.
+    rerender(view([waiting, ...finals, final('final-new', 99)]));
+    expect(onSelect).toHaveBeenCalledWith('perm-1');
+  });
+
   it('pins the first row when the selected case is not in the list', () => {
     render(<Controlled cases={needsYouCases} first="gone-case" />);
     expect(selectedRow().getAttribute('data-case-id')).toBe('danger-1');

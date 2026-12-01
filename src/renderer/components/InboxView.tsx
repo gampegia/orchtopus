@@ -41,13 +41,13 @@ export function InboxView(props: {
   const followFocus = useRef(false);
   const { onSelect } = props;
   const firstId = rows[0]?.id ?? null;
+  const selectionListed = rows.some((row) => row.id === props.selectedId);
 
-  // Nothing selected, or the selection is not in the list: pin the first row once, so a case
-  // that arrives later and ranks first never moves the selection or the card.
+  // Nothing selected, or the selection is not in the list any more (it dropped out of Recent):
+  // pin the first row at once, so a case that arrives later and ranks first never moves it.
   useEffect(() => {
-    if (firstId !== null && !rows.some((row) => row.id === props.selectedId)) onSelect(firstId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the pin follows the selection and the first row only
-  }, [props.selectedId, firstId]);
+    if (firstId !== null && !selectionListed) onSelect(firstId);
+  }, [selectionListed, firstId, onSelect]);
 
   // After an arrow key the focus goes with the selection (a click leaves it where it is).
   useEffect(() => {
