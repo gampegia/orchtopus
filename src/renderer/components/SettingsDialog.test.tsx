@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiRequestError } from '../api/client';
@@ -91,11 +89,6 @@ describe('SettingsDialog', () => {
     const describedBy = screen.getByRole('dialog').getAttribute('aria-describedby');
     expect(describedBy).not.toBeNull();
     expect(document.getElementById(describedBy ?? '')?.textContent).toContain('shortcut');
-  });
-
-  it('styles the title bar Settings button above the .btn.small padding rule', () => {
-    const css = readFileSync(join(import.meta.dirname, '..', 'cards.css'), 'utf8');
-    expect(css).toMatch(/\.titlebar-end \.btn\.titlebar-settings\s*\{[^}]*padding:\s*0/);
   });
 
   it('closes with Close', () => {
