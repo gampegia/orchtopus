@@ -22,5 +22,6 @@ export const processTestFiles: readonly string[] = [
   'src/main/spool/import.test.ts',
   'src/main/startup.test.ts',
   'tooling/fake-claude/cli.test.ts',
+  'tooling/pre-push.test.ts',
   'tooling/standalone-bundle-plugin.test.ts',
 ];
