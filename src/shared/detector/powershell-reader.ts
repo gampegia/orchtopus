@@ -47,45 +47,6 @@ function valueOf(node: Node): string {
   return unescaped;
 }
 
-/** Why a move by this command may not apply in order; null at statement level. */
-function conditionalOf(cmd: Node): string | null {
-  const chain = cmd.parent;
-  if (chain?.type !== 'pipeline_chain') return 'a cd inside an expression';
-  if (named(chain).filter((n) => n.type === 'command').length > 1) return 'a cd inside a pipeline';
-  const pipeline = chain.parent;
-  if (pipeline?.type !== 'pipeline') return 'a cd inside an expression';
-  for (const child of pipeline.children) {
-    if (child.id === chain.id) break;
-    if (child.type === 'pipeline_chain_tail' && child.text.includes('||')) {
-      return 'a cd right of ||';
-    }
-  }
-  const list = pipeline.parent;
-  if (list?.type !== 'statement_list' || list.parent?.type !== 'program') {
-    return 'a cd inside a block';
-  }
-  return null;
-}
-
-/** The end of the pipeline when this command stands right of `&&`; null otherwise. */
-function andChainEnd(cmd: Node): number | null {
-  const chain = cmd.parent;
-  const pipeline = chain?.parent;
-  if (chain?.type !== 'pipeline_chain' || pipeline?.type !== 'pipeline') return null;
-  for (const child of pipeline.children) {
-    if (child.id === chain.id) return null;
-    if (child.type === 'pipeline_chain_tail' && child.text.includes('&&')) return pipeline.endIndex;
-  }
-  return null;
-}
-
-/** Commands this command sits inside (in its arguments, a script block, a sub-expression). */
-function nesting(cmd: Node): number {
-  let count = 0;
-  for (let n = cmd.parent; n !== null; n = n.parent) if (n.type === 'command') count++;
-  return count;
-}
-
 interface Args {
   args: string[];
   wild: Wild[];
@@ -130,7 +91,7 @@ function argsOf(elements: Node | undefined): Args {
     const wild: Wild = /^@\w/.test(n.text) ? 'any' : isDynamic(n) ? 'pos' : null;
     if (glue) {
       const last = out.args.length - 1;
-      out.args[last] = `${out.args[last] ?? ''}:${n.text}`;
+      out.args[last] = `${out.args[last] ?? ''}:${value}`;
       // A computed switch value can turn the switch on or off.
       if (wild !== null && !/^\$(true|false)$/i.test(n.text)) out.wild[last] = 'any';
       glue = false;
@@ -143,6 +104,9 @@ function argsOf(elements: Node | undefined): Args {
   return out;
 }
 
+/** PowerShell's own functions `cd..` and `cd\`. */
+const CD_FUNCTIONS: Readonly<Record<string, string>> = { 'cd..': '..', 'cd\\': '\\' };
+
 function rawCall(cmd: Node, depth: number, fromPipe: NormalCall['fromPipe']): RawCall {
   const children = named(cmd);
   const nameNode = children.find(
@@ -151,9 +115,17 @@ function rawCall(cmd: Node, depth: number, fromPipe: NormalCall['fromPipe']): Ra
   const { args, wild, globs, redirects } = argsOf(
     children.find((n) => n.type === 'command_elements'),
   );
+  let name = nameNode === undefined ? '' : valueOf(nameNode).trim();
+  const cdTarget = CD_FUNCTIONS[name.toLowerCase()];
+  if (cdTarget !== undefined) {
+    name = 'set-location';
+    args.unshift(cdTarget);
+    wild.unshift(null);
+    globs.unshift(false);
+  }
   return {
     shell: 'pwsh',
-    name: nameNode === undefined ? '' : valueOf(nameNode).trim(),
+    name,
     computedName: nameNode === undefined || isDynamic(nameNode),
     args,
     wild,
@@ -167,20 +139,101 @@ function rawCall(cmd: Node, depth: number, fromPipe: NormalCall['fromPipe']): Ra
   };
 }
 
+/** One node to visit, with what its ancestors decided (carried down, never read upward). */
+interface Frame {
+  node: Node;
+  /** Commands this node sits inside (in arguments, a script block, a sub-expression). */
+  nesting: number;
+  /** Why a location move here may not apply in order; null at statement level. */
+  conditional: string | null;
+  /** The node is on the statement level of the program. */
+  top: boolean;
+  /** The end of the pipeline when this node stands right of `&&`; null otherwise. */
+  andEnd: number | null;
+  /** The previous stage of the pipe this node is a stage of. */
+  prev: Node | null;
+}
+
+/** The frames of a node's children, in source order. */
+function childFrames(f: Frame): Frame[] {
+  const n = f.node;
+  const base = { nesting: f.nesting, top: f.top, andEnd: f.andEnd, prev: null };
+  switch (n.type) {
+    case 'program':
+      return named(n).map((c) => ({ ...base, node: c, conditional: null, top: true }));
+    case 'statement_list':
+      return named(n).map((c) => ({
+        ...base,
+        node: c,
+        conditional: f.top ? f.conditional : (f.conditional ?? 'a cd inside a block'),
+      }));
+    case 'pipeline': {
+      const out: Frame[] = [];
+      let afterOr = false;
+      let afterAnd = false;
+      for (const c of n.children) {
+        if (c.type === 'pipeline_chain_tail') {
+          if (c.text.includes('||')) afterOr = true;
+          if (c.text.includes('&&')) afterAnd = true;
+          continue;
+        }
+        if (!c.isNamed) continue;
+        out.push({
+          ...base,
+          node: c,
+          conditional: afterOr ? (f.conditional ?? 'a cd right of ||') : f.conditional,
+          andEnd: afterAnd ? n.endIndex : null,
+        });
+      }
+      return out;
+    }
+    case 'pipeline_chain': {
+      const stages = named(n).filter((c) => c.type !== 'comment');
+      const piped = stages.filter((c) => c.type === 'command').length > 1;
+      return stages.map((c, i) => ({
+        ...base,
+        node: c,
+        conditional: f.conditional ?? (piped ? 'a cd inside a pipeline' : null),
+        prev: stages[i - 1] ?? null,
+      }));
+    }
+    case 'command':
+      return named(n).map((c) => ({
+        node: c,
+        nesting: f.nesting + 1,
+        conditional: 'a cd inside an expression',
+        top: false,
+        andEnd: null,
+        prev: null,
+      }));
+    default:
+      return named(n).map((c) => ({
+        ...base,
+        node: c,
+        conditional: f.conditional ?? 'a cd inside a block',
+        top: false,
+        andEnd: null,
+      }));
+  }
+}
+
 /** What the previous stage of a pipe gives this command. */
-function previousInPipe(
-  cmd: Node,
+function fromPipeOf(
+  prev: Node | null,
   emitted: Map<number, NormalCall | null>,
 ): NormalCall['fromPipe'] {
-  if (cmd.parent?.type !== 'pipeline_chain') return null;
-  let prev = cmd.previousNamedSibling;
-  while (prev !== null && prev.type === 'comment') prev = prev.previousNamedSibling;
   if (prev === null) return null;
   if (prev.type === 'command') return emitted.get(prev.id) ?? { literalText: null };
   // An expression at the start of a pipe, such as a string piped into iex.
   return { literalText: isDynamic(prev) ? null : valueOf(prev) };
 }
 
+const BUILT_SCRIPT = /\[scriptblock\]::create\s*\(|\.InvokeScript\s*\(|\.NewScriptBlock\s*\(/i;
+
+/**
+ * Walks the tree once, top down, with an explicit stack: `.parent` and sibling lookups cost
+ * O(depth) each in web-tree-sitter, which made deep nesting quadratic.
+ */
 export function readPowerShell(ctx: ReadContext, item: PendingText, parser: TreeParser): void {
   const tree = parser.parse(item.text);
   if (tree === null) {
@@ -192,29 +245,36 @@ export function readPowerShell(ctx: ReadContext, item: PendingText, parser: Tree
   const emitted = new Map<number, NormalCall | null>();
   // End of the `&&` chain a location move ran in; after it the move may not have run.
   let movedUntil: number | null = null;
-  for (const cmd of tree.rootNode.descendantsOfType('command')) {
-    if (movedUntil !== null && cmd.startIndex >= movedUntil) {
-      loseCwd(item.cwd, 'a cd right of &&');
-      movedUntil = null;
+  const stack: Frame[] = [
+    { node: tree.rootNode, nesting: 0, conditional: null, top: true, andEnd: null, prev: null },
+  ];
+  for (let f = stack.pop(); f !== undefined; f = stack.pop()) {
+    const cmd = f.node;
+    if (cmd.type === 'command') {
+      if (movedUntil !== null && cmd.startIndex >= movedUntil) {
+        loseCwd(item.cwd, 'a cd right of &&');
+        movedUntil = null;
+      }
+      const depth = item.depth + f.nesting;
+      if (depth > maxDepth) {
+        ctx.report('too-deep', `nested deeper than ${String(maxDepth)} levels`, cmd.text);
+        continue;
+      }
+      const raw = rawCall(cmd, depth, fromPipeOf(f.prev, emitted));
+      const scope: Scope = { cwd: item.cwd, conditional: f.conditional, wrappers: item.wrappers };
+      const moves = item.cwd.moves;
+      emitted.set(cmd.id, emitCall(ctx, raw, scope));
+      if (item.cwd.moves !== moves && f.andEnd !== null) movedUntil = f.andEnd;
+      // `. ./script.ps1` runs a script in this scope; it may move the cwd.
+      if (named(cmd).some((c) => c.type === 'command_invokation_operator' && c.text === '.')) {
+        loseCwd(item.cwd, 'a dot-sourced script may change the folder');
+      }
     }
-    const depth = item.depth + nesting(cmd);
-    if (depth > maxDepth) {
-      ctx.report('too-deep', `nested deeper than ${String(maxDepth)} levels`, cmd.text);
-      continue;
-    }
-    const raw = rawCall(cmd, depth, previousInPipe(cmd, emitted));
-    const scope: Scope = {
-      cwd: item.cwd,
-      conditional: conditionalOf(cmd),
-      wrappers: item.wrappers,
-    };
-    const moves = item.cwd.moves;
-    emitted.set(cmd.id, emitCall(ctx, raw, scope));
-    const chainEnd = andChainEnd(cmd);
-    if (item.cwd.moves !== moves && chainEnd !== null) movedUntil = chainEnd;
+    const children = childFrames(f);
+    for (let i = children.length - 1; i >= 0; i--) stack.push(children[i] as Frame);
   }
   if (movedUntil !== null) loseCwd(item.cwd, 'a cd right of &&');
-  if (/\[scriptblock\]::create\s*\(/i.test(item.text)) {
+  if (BUILT_SCRIPT.test(item.text)) {
     ctx.report('computed-text', 'builds a script block at run time', item.text);
   }
   tree.delete();

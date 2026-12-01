@@ -105,6 +105,39 @@ describe('powershell reader', () => {
     expect(codes(await read('[scriptblock]::Create($s)'))).toEqual(['computed-text']);
   });
 
+  it('I1: Start-Process reads value parameters and glued forms', async () => {
+    const wd = await read("Start-Process -WorkingDirectory C:\\temp cmd '/c rd /s /q x'");
+    const rd = wd.calls.find((c) => c.program === 'rd');
+    expect(rd).toMatchObject({ args: ['/s', '/q', 'x'], cwd: { kind: 'known', path: 'C:\\temp' } });
+    for (const text of [
+      "Start-Process cmd -ArgumentList:'/c rd /s /q x'",
+      "Start-Process -FilePath:cmd -ArgumentList '/c rd /s /q x'",
+      "Start-Process -Wait -FilePath cmd -ArgumentList '/c rd /s /q x'",
+    ]) {
+      expect(call(await read(text), 'rd').args, text).toEqual(['/s', '/q', 'x']);
+    }
+    expect(
+      call(await read('Start-Process git -ArgumentList "push","--force"'), 'git').args,
+    ).toEqual(['push', '--force']);
+    expect(codes(await read("Start-Process -Bogus x cmd '/c rd x'"))).toEqual(['unknown-option']);
+  });
+
+  it('I9: InvokeScript and NewScriptBlock are computed-text', async () => {
+    const text = "$ExecutionContext.InvokeCommand.InvokeScript('Remove-Item -Recurse -Force x')";
+    expect(codes(await read(text))).toEqual(['computed-text']);
+    expect(codes(await read("$ExecutionContext.InvokeCommand.NewScriptBlock('x')"))).toEqual([
+      'computed-text',
+    ]);
+  });
+
+  it('I11: deep nesting reads in linear time', async () => {
+    const text = '('.repeat(4000) + 'Remove-Item -Recurse x' + ')'.repeat(4000);
+    const started = Date.now();
+    const result = await read(text);
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(call(result, 'remove-item').args).toEqual(['-Recurse', 'x']);
+  });
+
   it('the PowerShell tool loads the parser, Bash text does not', async () => {
     let loads = 0;
     const real = deps.parsers;

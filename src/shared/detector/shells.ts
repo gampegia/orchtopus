@@ -2,7 +2,7 @@
 // and `-EncodedCommand`, `cmd /c`, `eval`, `iex` and `Start-Process` queue their text for the
 // right reader. Text that is built at run time is reported, never guessed.
 import { Buffer } from 'node:buffer';
-import { loseCwd, unknownCwd, type CwdState } from './cwd';
+import { loseCwd, resolveCwd, unknownCwd, type CwdState } from './cwd';
 import type { ReadContext } from './read';
 import type { NormalCall, ShellKind } from './types';
 
@@ -397,22 +397,95 @@ export function cmdExe(ctx: ReadContext, call: NormalCall): void {
   stdinOfShell(ctx, call, 'cmd');
 }
 
+const START_VALUES = [
+  'filepath',
+  'path',
+  'pspath',
+  'argumentlist',
+  'args',
+  'workingdirectory',
+  'verb',
+  'windowstyle',
+  'redirectstandardinput',
+  'redirectstandardoutput',
+  'redirectstandarderror',
+  'credential',
+  'environment',
+];
+const START_SWITCHES = [
+  'wait',
+  'passthru',
+  'nonewwindow',
+  'loaduserprofile',
+  'usenewenvironment',
+  'whatif',
+  'confirm',
+  'verbose',
+  'debug',
+];
+
+/** A PowerShell parameter name from a unique prefix; null when unknown or ambiguous. */
+function parameterOf(name: string, names: readonly string[]): string | null {
+  if (names.includes(name)) return name;
+  const found = names.filter((n) => n.startsWith(name));
+  return found.length === 1 ? (found[0] ?? null) : null;
+}
+
+/** `Start-Process prog args`: the program and its argument list are read as cmd.exe text. */
 export function startProcess(ctx: ReadContext, call: NormalCall): void {
-  let file: number | null = null;
-  let list: number | null = null;
+  const values = new Map<string, number>(); // parameter -> index of its value
+  const glued = new Map<string, string>();
+  const positionals: number[] = [];
   for (let i = 0; i < call.args.length; i++) {
-    const a = (call.args[i] ?? '').toLowerCase();
-    if (a.startsWith('-f') && 'filepath'.startsWith(a.slice(1))) file = ++i;
-    else if (a.startsWith('-a') && 'argumentlist'.startsWith(a.slice(1))) list = ++i;
-    else if (a.startsWith('-')) continue;
-    else if (file === null) file = i;
-    else list ??= i;
+    const a = call.args[i] ?? '';
+    const m = /^-([a-z]+)(?::(.*))?$/is.exec(a);
+    if (m === null || call.wild[i] === 'pos') {
+      positionals.push(i);
+      continue;
+    }
+    const name = (m[1] ?? '').toLowerCase();
+    const value = parameterOf(name, START_VALUES);
+    if (value !== null) {
+      if (m[2] === undefined) values.set(value, ++i);
+      else {
+        values.set(value, i);
+        glued.set(value, m[2]);
+      }
+      continue;
+    }
+    if (parameterOf(name, START_SWITCHES) !== null) continue;
+    ctx.report('unknown-option', `Start-Process parameter -${name} is not read`, call.text);
+    return;
   }
+  const word = (
+    param: string,
+    fallback: number | undefined,
+  ): { at: number; text: string } | null => {
+    const at = values.get(param) ?? fallback;
+    if (at === undefined) return null;
+    return { at, text: glued.get(param) ?? call.args[at] ?? '' };
+  };
+  const file =
+    word('filepath', undefined) ?? word('path', undefined) ?? word('pspath', positionals[0]);
   if (file === null) return;
-  if (call.wild[file] != null || (list !== null && call.wild[list] != null)) {
+  const listFallback =
+    values.has('filepath') || values.has('path') || values.has('pspath')
+      ? positionals[0]
+      : positionals[1];
+  const list = word('argumentlist', undefined) ?? word('args', listFallback);
+  if (call.wild[file.at] != null || (list !== null && call.wild[list.at] != null)) {
     ctx.report('computed-text', 'starts a process built at run time', call.text);
     return;
   }
-  const argList = list === null ? '' : (call.args[list] ?? '').replace(/,/g, ' ');
-  nested(ctx, call, `"${call.args[file] ?? ''}" ${argList}`.trim(), 'cmd');
+  const dir = word('workingdirectory', undefined);
+  let cwd = call.cwd;
+  if (dir !== null) {
+    cwd =
+      call.wild[dir.at] != null
+        ? unknownCwd('Start-Process in a computed folder')
+        : resolveCwd(call.cwd, dir.text, 'pwsh', ctx.deps.home);
+  }
+  const argList = list === null ? '' : list.text.replace(/,/g, ' ');
+  const text = `"${file.text}" ${argList}`.trim();
+  ctx.nested(text, 'cmd', call.depth + 1, { cwd, stack: [], moves: 0 });
 }

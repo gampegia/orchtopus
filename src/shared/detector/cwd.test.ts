@@ -113,6 +113,12 @@ describe('trackCwd', () => {
     );
   });
 
+  it('I2 and I3: PowerShell cd.. and cd\\ move, a dot-sourced script makes the cwd unknown', async () => {
+    expect(await cwdOf('cd..; y', 'y', 'pwsh')).toEqual(known('C:\\work'));
+    expect(await cwdOf('cd\\; y', 'y', 'pwsh')).toEqual(known('C:\\'));
+    expect((await cwdOf('. ./setup.ps1; y', 'y', 'pwsh')).kind).toBe('unknown');
+  });
+
   it('(cd x); y keeps the old cwd', async () => {
     expect(await cwdOf('(cd x); y', 'y')).toEqual(known(CWD));
     expect(await cwdOf('echo $(cd x); y', 'y')).toEqual(known(CWD));
