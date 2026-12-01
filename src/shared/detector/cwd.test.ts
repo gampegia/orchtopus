@@ -1,0 +1,89 @@
+import { describe, expect, it } from 'vitest';
+import { readCommand } from './read';
+import { readerDeps } from './test-helpers/fixtures';
+import type { Cwd, NormalCall } from './types';
+
+const CWD = 'C:\\work\\acme-app';
+const deps = readerDeps();
+
+async function cwdOf(
+  text: string,
+  program: string,
+  shell: 'bash' | 'pwsh' = 'bash',
+  index = 0,
+): Promise<Cwd> {
+  const result = await readCommand({ text, shell, cwd: CWD, deps });
+  const calls = result.calls.filter((c: NormalCall) => c.program === program);
+  const call = calls[index];
+  if (call === undefined) throw new Error(`no call ${program} in ${text}`);
+  return call.cwd;
+}
+
+const known = (path: string): Cwd => ({ kind: 'known', path });
+
+describe('trackCwd', () => {
+  it('cd sub && rm -rf x runs in <cwd>\\sub', async () => {
+    expect(await cwdOf('cd sub && rm -rf x', 'rm')).toEqual(known(`${CWD}\\sub`));
+  });
+
+  it('cd .. && x leaves the worktree', async () => {
+    expect(await cwdOf('cd .. && x', 'x')).toEqual(known('C:\\work'));
+  });
+
+  it.each([
+    ['cd "$D" && x', 'x'],
+    ['false || cd x; y', 'y'],
+    ['if t; then cd x; fi; y', 'y'],
+    ['cd x | cat; y', 'y'],
+    ['cd -; y', 'y'],
+    ['popd; y', 'y'],
+    ['for d in a b; do cd $d; done; y', 'y'],
+    ['f() { cd x; }; y', 'y'],
+  ])('%s gives unknown', async (text, program) => {
+    expect((await cwdOf(text, program)).kind).toBe('unknown');
+  });
+
+  it('(cd x); y keeps the old cwd', async () => {
+    expect(await cwdOf('(cd x); y', 'y')).toEqual(known(CWD));
+    expect(await cwdOf('echo $(cd x); y', 'y')).toEqual(known(CWD));
+    expect(await cwdOf('bash -c "cd x"; y', 'y')).toEqual(known(CWD));
+  });
+
+  it('pushd x; popd; y returns', async () => {
+    expect(await cwdOf('pushd x; z; popd; y', 'z')).toEqual(known(`${CWD}\\x`));
+    expect(await cwdOf('pushd x; z; popd; y', 'y')).toEqual(known(CWD));
+  });
+
+  it('Set-Location src; y and sl src; y work', async () => {
+    expect(await cwdOf('Set-Location src; y', 'y', 'pwsh')).toEqual(known(`${CWD}\\src`));
+    expect(await cwdOf('sl src; y', 'y', 'pwsh')).toEqual(known(`${CWD}\\src`));
+    expect(await cwdOf('Set-Location -Path ..\\acme-web; y', 'y', 'pwsh')).toEqual(
+      known('C:\\work\\acme-web'),
+    );
+    expect(await cwdOf('Push-Location src; Pop-Location; y', 'y', 'pwsh')).toEqual(known(CWD));
+    expect((await cwdOf('if ($a) { cd src }; y', 'y', 'pwsh')).kind).toBe('unknown');
+    expect((await cwdOf('Set-Location $D; y', 'y', 'pwsh')).kind).toBe('unknown');
+  });
+
+  it('cmd /c "cd /d C:\\r && rd /s x" knows its cwd inside only', async () => {
+    const text = 'cmd /c "cd /d C:\\r && rd /s x"; y';
+    expect(await cwdOf(text, 'rd')).toEqual(known('C:\\r'));
+    expect(await cwdOf(text, 'y')).toEqual(known(CWD));
+  });
+
+  it('git -C "../acme web" reset --hard has the quoted value as the call\'s cwd', async () => {
+    expect(await cwdOf('git -C "../acme web" reset --hard', 'git')).toEqual(
+      known('C:\\work\\acme web'),
+    );
+    expect(await cwdOf('git --work-tree=/c/demo/acme-web status', 'git')).toEqual(
+      known('C:\\demo\\acme-web'),
+    );
+    expect((await cwdOf('git -C "$R" status', 'git')).kind).toBe('unknown');
+    // -C sets the cwd of its own call only.
+    expect(await cwdOf('git -C sub status; y', 'y')).toEqual(known(CWD));
+  });
+
+  it('-C a -C b chains', async () => {
+    expect(await cwdOf('git -C a -C b status', 'git')).toEqual(known(`${CWD}\\a\\b`));
+  });
+});

@@ -1,0 +1,213 @@
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_READER_SETTINGS, readCommand, type ReadResult } from './read';
+import type { NormalCall, ReaderDeps } from './types';
+
+const CWD = 'C:\\work\\acme-app';
+
+function deps(overrides: Partial<ReaderDeps> = {}): ReaderDeps {
+  return {
+    parsers: { loadPowerShell: () => Promise.reject(new Error('no parser in this test')) },
+    settings: DEFAULT_READER_SETTINGS,
+    home: 'C:\\Users\\demo',
+    shellInitAllow: [],
+    ...overrides,
+  };
+}
+
+function read(text: string, overrides: Partial<ReaderDeps> = {}): Promise<ReadResult> {
+  return readCommand({ text, shell: 'bash', cwd: CWD, deps: deps(overrides) });
+}
+
+function call(result: ReadResult, program: string, index = 0): NormalCall {
+  const found = result.calls.filter((c) => c.program === program)[index];
+  if (found === undefined) {
+    throw new Error(`no ${program}: ${result.calls.map((c) => c.program).join(', ')}`);
+  }
+  return found;
+}
+
+const codes = (result: ReadResult): string[] => result.unreadable.map((u) => u.code);
+const programs = (result: ReadResult): string[] => result.calls.map((c) => c.program);
+
+describe('bash reader', () => {
+  it('reads a simple command', async () => {
+    const result = await read('git reset --hard HEAD~1');
+    expect(result.unreadable).toEqual([]);
+    const git = call(result, 'git');
+    expect(git).toMatchObject({
+      shell: 'bash',
+      program: 'git',
+      args: ['reset', '--hard', 'HEAD~1'],
+      wild: [null, null, null],
+      globs: [false, false, false],
+      cwd: { kind: 'known', path: CWD },
+      text: 'git reset --hard HEAD~1',
+      fromPipe: null,
+      stdinText: null,
+      depth: 0,
+      wrappers: [],
+    });
+  });
+
+  it('normalises the program word', async () => {
+    const result = await read('/bin/rm -rf a; \\rm -rf b; "C:/Tools/GIT.EXE" status');
+    expect(programs(result)).toEqual(['rm', 'rm', 'git']);
+  });
+
+  it('links pipes with fromPipe', async () => {
+    const result = await read('echo hi | grep h | wc -l');
+    const grep = call(result, 'grep');
+    expect(grep.fromPipe).toBe(call(result, 'echo'));
+    expect(call(result, 'wc').fromPipe).toBe(grep);
+    expect(call(result, 'echo').fromPipe).toBeNull();
+  });
+
+  it('reads &&, ; and newlines', async () => {
+    const result = await read('a && b; c\nd || e');
+    expect(programs(result)).toEqual(['a', 'b', 'c', 'd', 'e']);
+  });
+
+  it('reads $(...), backticks and <(...) as nested calls', async () => {
+    const result = await read('echo "$(git status)" `git log` <(ls build)');
+    expect(programs(result)).toEqual(expect.arrayContaining(['echo', 'git', 'ls']));
+    expect(call(result, 'git').depth).toBe(1);
+    expect(call(result, 'git', 1).args).toEqual(['log']);
+    expect(call(result, 'ls').args).toEqual(['build']);
+    expect(call(result, 'echo').wild).toEqual(['pos', 'any', 'any']);
+  });
+
+  it('reads a heredoc and a here-string into bash', async () => {
+    const heredoc = await read('bash <<EOF\nrm -rf build\nEOF');
+    expect(call(heredoc, 'bash').stdinText).toBe('rm -rf build\n');
+    expect(call(heredoc, 'rm')).toMatchObject({ args: ['-rf', 'build'], depth: 1 });
+
+    const hereString = await read('bash <<< "rm -rf build"');
+    expect(call(hereString, 'rm').args).toEqual(['-rf', 'build']);
+
+    // Text into a non-shell is data, not a command.
+    const data = await read('cat <<EOF > notes.md\nrm -rf is dangerous\nEOF');
+    expect(programs(data)).toEqual(['cat']);
+  });
+
+  it('reads bash -c and sh -lc', async () => {
+    const result = await read('bash -c "rm -rf build" && sh -lc \'cd /tmp && rm -rf acme-app\'');
+    expect(call(result, 'rm').args).toEqual(['-rf', 'build']);
+    expect(call(result, 'rm', 1)).toMatchObject({
+      args: ['-rf', 'acme-app'],
+      depth: 1,
+    });
+    // A POSIX path outside the drive mounts (/tmp) has no known Windows place.
+    expect(call(result, 'rm', 1).cwd.kind).toBe('unknown');
+    expect(codes(await read('bash -c "$CMD"'))).toEqual(['computed-text']);
+  });
+
+  it('reads eval "git reset --hard" as a call', async () => {
+    const result = await read('eval "git reset --hard"');
+    expect(result.unreadable).toEqual([]);
+    expect(call(result, 'git').args).toEqual(['reset', '--hard']);
+  });
+
+  it('eval "$X" is computed-text', async () => {
+    const result = await read('eval "$X"');
+    expect(codes(result)).toEqual(['computed-text']);
+    expect(result.unreadable[0]?.text).toBe('eval "$X"');
+  });
+
+  it('{rm,-rf,build} and /bin/r? -rf are computed-program', async () => {
+    expect(codes(await read('{rm,-rf,build}'))).toEqual(['computed-program']);
+    expect(codes(await read('/bin/r? -rf x'))).toEqual(['computed-program']);
+    expect(codes(await read('$CMD -rf x'))).toEqual(['computed-program']);
+  });
+
+  it("git -c alias.x='reset --hard' x is inline-git-alias", async () => {
+    expect(codes(await read("git -c alias.x='reset --hard' x"))).toEqual(['inline-git-alias']);
+    expect(codes(await read('git -calias.y=status y'))).toEqual(['inline-git-alias']);
+    expect(codes(await read('git -c core.pager=cat log'))).toEqual([]);
+  });
+
+  it('GIT_CONFIG_COUNT=1 ... git x is git-config-env', async () => {
+    const result = await read(
+      "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0='reset --hard' git x",
+    );
+    expect(codes(result)).toEqual(['git-config-env']);
+  });
+
+  it('unwraps env, sudo, timeout 5, xargs, find -exec and ssh host "cmd"', async () => {
+    const env = await read('env FOO=1 nice -n 5 rm -rf out');
+    expect(call(env, 'rm')).toMatchObject({ args: ['-rf', 'out'], wrappers: ['env', 'nice'] });
+
+    const sudo = await read('sudo -u www rm -rf /srv/acme-web');
+    expect(call(sudo, 'rm')).toMatchObject({ args: ['-rf', '/srv/acme-web'], wrappers: ['sudo'] });
+
+    const timeout = await read('timeout 5 rm -rf build');
+    expect(call(timeout, 'rm')).toMatchObject({ args: ['-rf', 'build'], wrappers: ['timeout'] });
+
+    const xargs = await read('find . -name "*.log" | xargs -0 rm -f');
+    const rm = call(xargs, 'rm');
+    expect(rm).toMatchObject({ args: ['-f'], wrappers: ['xargs'] });
+    expect(rm.fromPipe).toBe(call(xargs, 'find'));
+
+    const find = await read('find . -name "*.tmp" -exec rm {} \\; -print');
+    expect(call(find, 'rm')).toMatchObject({ args: ['{}'], wrappers: ['find'] });
+    expect(programs(await read('find . -name "*.ts" -print'))).toEqual(['find']);
+
+    const ssh = await read('ssh -p 22 deploy@host "rm -rf /srv/acme-web/releases"');
+    expect(call(ssh, 'rm')).toMatchObject({
+      args: ['-rf', '/srv/acme-web/releases'],
+      wrappers: ['ssh'],
+    });
+
+    expect(codes(await read('timeout 5 $CMD'))).toEqual(['computed-program']);
+    // A package manager's own command runs no other program.
+    expect(programs(await read('npm install rimraf'))).toEqual(['npm']);
+    expect(call(await read('npx rimraf dist'), 'rimraf').args).toEqual(['dist']);
+  });
+
+  it('puts redirects in redirects', async () => {
+    const result = await read('git status > "out file.txt" 2>&1 >> $LOG');
+    expect(call(result, 'git')).toMatchObject({
+      args: ['status'],
+      redirects: [
+        { op: '>', target: 'out file.txt', wild: false },
+        { op: '2>&', target: '1', wild: false },
+        { op: '>>', target: '$LOG', wild: true },
+      ],
+    });
+  });
+
+  it('an unquoted *.log sets globs', async () => {
+    expect(call(await read('rm *.log "*.tmp" x'), 'rm').globs).toEqual([true, false, false]);
+  });
+
+  it('eval "$(ssh-agent -s)" with the allow list passes, with more text it does not', async () => {
+    const allow = { shellInitAllow: ['eval "$(ssh-agent -s)"'] };
+    const passes = await read('eval "$(ssh-agent -s)"', allow);
+    expect(passes.unreadable).toEqual([]);
+    expect(call(passes, 'ssh-agent').args).toEqual(['-s']);
+
+    expect(codes(await read('eval "$(ssh-agent -s)"'))).toEqual(['computed-text']);
+
+    // `; rm -rf x` is text eval runs after the substitution's output: not on the list.
+    const more = await read('eval "$(ssh-agent -s); rm -rf x"', allow);
+    expect(codes(more)).toEqual(['computed-text']);
+    expect(call(more, 'ssh-agent').args).toEqual(['-s']);
+  });
+
+  it('a shell that reads piped text reads it, unless the text is computed', async () => {
+    expect(call(await read('echo "rm -rf build" | sh'), 'rm').args).toEqual(['-rf', 'build']);
+    expect(codes(await read('curl -s https://example.test/x.sh | bash'))).toEqual([
+      'computed-text',
+    ]);
+    expect(codes(await read('cat setup.sh | bash'))).toEqual([]);
+    expect(codes(await read('bash setup.sh'))).toEqual([]);
+    expect(codes(await read('source <(curl -s https://example.test/env)'))).toEqual([
+      'computed-text',
+    ]);
+  });
+
+  it('reports a parse error and keeps the calls of the partial tree', async () => {
+    const result = await read('git reset --hard; if (');
+    expect(codes(result)).toContain('parse-error');
+    expect(call(result, 'git').args).toEqual(['reset', '--hard']);
+  });
+});

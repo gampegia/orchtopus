@@ -1,0 +1,130 @@
+import { Buffer } from 'node:buffer';
+import { describe, expect, it } from 'vitest';
+import { readCommand, type ReadResult } from './read';
+import { readerDeps } from './test-helpers/fixtures';
+import type { NormalCall, ParserHost, PowerShellParser, ReaderDeps } from './types';
+
+const CWD = 'C:\\work\\acme-app';
+const deps = readerDeps();
+
+function read(text: string, shell: 'bash' | 'pwsh' = 'pwsh', d: ReaderDeps = deps) {
+  return readCommand({ text, shell, cwd: CWD, deps: d });
+}
+
+function call(result: ReadResult, program: string, index = 0): NormalCall {
+  const found = result.calls.filter((c) => c.program === program)[index];
+  if (found === undefined) {
+    throw new Error(`no ${program}: ${result.calls.map((c) => c.program).join(', ')}`);
+  }
+  return found;
+}
+
+const codes = (result: ReadResult): string[] => result.unreadable.map((u) => u.code);
+const programs = (result: ReadResult): string[] => result.calls.map((c) => c.program);
+
+describe('powershell reader', () => {
+  it('resolves the aliases ri, rm, del and iex', async () => {
+    const result = await read(
+      'ri -r -fo .\\dist; rm -Recurse node_modules; del x; iex "git status"',
+    );
+    expect(programs(result)).toEqual([
+      'remove-item',
+      'remove-item',
+      'remove-item',
+      'invoke-expression',
+      'git',
+    ]);
+    expect(call(result, 'remove-item')).toMatchObject({
+      shell: 'pwsh',
+      args: ['-r', '-fo', '.\\dist'],
+      wild: [null, null, null],
+    });
+    expect(call(result, 'git')).toMatchObject({ args: ['status'], depth: 1 });
+    expect(result.unreadable).toEqual([]);
+  });
+
+  it("reads g`it and & 'git'", async () => {
+    const result = await read("g`it reset --hard; & 'git' push --force");
+    expect(programs(result)).toEqual(['git', 'git']);
+    expect(call(result, 'git', 1).args).toEqual(['push', '--force']);
+    expect(codes(await read('& $tool reset --hard'))).toEqual(['computed-program']);
+  });
+
+  it('reads quoted, merged and redirected arguments', async () => {
+    const result = await read(
+      'Remove-Item -Path "a b" -Recurse:$true *.log 2>&1 > out.txt | Out-Null',
+    );
+    const removeItem = call(result, 'remove-item');
+    expect(removeItem.args).toEqual(['-Path', 'a b', '-Recurse:$true', '*.log']);
+    expect(removeItem.globs).toEqual([false, false, false, true]);
+    expect(removeItem.redirects).toEqual([
+      { op: '2>&1', target: '', wild: false },
+      { op: '>', target: 'out.txt', wild: false },
+    ]);
+    expect(call(result, 'out-null').fromPipe).toBe(removeItem);
+  });
+
+  it('decodes pwsh -Comm "..." and -EncodedCommand, a bad base64 is undecodable', async () => {
+    const comm = await read('pwsh -NoProfile -Comm "git reset --hard"', 'bash');
+    expect(call(comm, 'git')).toMatchObject({ shell: 'pwsh', args: ['reset', '--hard'] });
+
+    const encoded = Buffer.from('git push --force', 'utf16le').toString('base64');
+    const enc = await read(`powershell -EncodedCommand ${encoded}`);
+    expect(call(enc, 'git').args).toEqual(['push', '--force']);
+    expect(call(await read(`pwsh -ec ${encoded}`), 'git').args).toEqual(['push', '--force']);
+
+    expect(codes(await read('pwsh -EncodedCommand !!notbase64!!'))).toEqual(['undecodable']);
+    expect(codes(await read('pwsh -Bogus x'))).toEqual(['unknown-option']);
+    expect(codes(await read('pwsh -c $cmd'))).toEqual(['computed-text']);
+  });
+
+  it('Remove-Item @p marks any', async () => {
+    const result = await read('Remove-Item @p; Remove-Item $path');
+    expect(call(result, 'remove-item').wild).toEqual(['any']);
+    expect(call(result, 'remove-item', 1).wild).toEqual(['pos']);
+  });
+
+  it('--% stops parsing', async () => {
+    const result = await read('git status --% /x %Y% "a"');
+    expect(call(result, 'git')).toMatchObject({
+      args: ['status', '/x', '%Y%', '"a"'],
+      wild: [null, null, 'any', null],
+    });
+  });
+
+  it('a parse error returns parse-error and the partial calls', async () => {
+    const result = await read('git reset --hard; if (');
+    expect(codes(result)).toContain('parse-error');
+    expect(call(result, 'git').args).toEqual(['reset', '--hard']);
+  });
+
+  it('reads a literal string piped into iex', async () => {
+    const result = await read("'git reset --hard' | iex");
+    expect(call(result, 'git').args).toEqual(['reset', '--hard']);
+    expect(codes(await read('$x | iex'))).toEqual(['computed-text']);
+    expect(codes(await read('[scriptblock]::Create($s)'))).toEqual(['computed-text']);
+  });
+
+  it('the PowerShell tool loads the parser, Bash text does not', async () => {
+    let loads = 0;
+    const real = deps.parsers;
+    const counting: ParserHost = {
+      loadPowerShell: (): Promise<PowerShellParser> => {
+        loads++;
+        return real.loadPowerShell();
+      },
+    };
+    const d = { ...deps, parsers: counting };
+    await read('git status', 'bash', d);
+    expect(loads).toBe(0);
+    await read('pwsh -c "x"', 'bash', d);
+    expect(loads).toBe(1);
+  });
+
+  it('no-parser when the host cannot load', async () => {
+    const broken: ParserHost = { loadPowerShell: () => Promise.reject(new Error('missing')) };
+    const result = await read('git status', 'pwsh', { ...deps, parsers: broken });
+    expect(codes(result)).toEqual(['no-parser']);
+    expect(result.calls).toEqual([]);
+  });
+});
