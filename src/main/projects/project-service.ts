@@ -16,6 +16,7 @@ import { sha256Hex } from '../../shared/hash';
 import { DEFAULT_BRANCH_PREFIX } from '../../shared/task-name';
 import { HttpError } from '../api/router';
 import { toProjectView } from '../app-context';
+import { checkDataFolderPath } from '../base-setup/settings';
 import type { ClaudeConfigPaths } from '../claude/claude-home';
 import { readTrust } from '../claude/trust';
 import { projectFile, type DataPaths } from '../data-folder';
@@ -257,6 +258,7 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
         cli: deps.cliStatus(),
         claudePaths: deps.claudePaths,
         env: deps.env,
+        dataFolderProblem: checkDataFolderPath(deps.paths),
       });
       return { repo, checkCommands, copyList, branchPrefix: DEFAULT_BRANCH_PREFIX, trust, setup };
     },
@@ -326,6 +328,7 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
         cli: deps.cliStatus(),
         claudePaths: deps.claudePaths,
         env: deps.env,
+        dataFolderProblem: checkDataFolderPath(deps.paths),
       });
     },
 

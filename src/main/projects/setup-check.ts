@@ -14,6 +14,7 @@ export type { SetupItem, SetupItemId } from '../../shared/api-types';
 
 export const SETUP_ITEM_IDS: readonly SetupItemId[] = [
   'claude-version',
+  'data-folder',
   'trust',
   'check-command',
   'claude-md-length',
@@ -34,6 +35,8 @@ export interface SetupCheckInput {
   cli: AppStatus['cli'];
   claudePaths: ClaudeConfigPaths;
   env: Readonly<Record<string, string | undefined>>;
+  /** What checkDataFolderPath says about the data folder, or null when the path works. */
+  dataFolderProblem: string | null;
 }
 
 /** Line targets from the Claude Code docs; hints, never rules. */
@@ -115,6 +118,12 @@ function item(
 
 function unreadableText(labels: string[]): string {
   return `${labels.join(', ')} could not be read.`;
+}
+
+function dataFolderItem({ dataFolderProblem }: SetupCheckInput): SetupItem {
+  const title = 'Data folder';
+  if (dataFolderProblem !== null) return item('data-folder', 'problem', title, dataFolderProblem);
+  return item('data-folder', 'ok', title, 'The data folder path works in hook command lines.');
 }
 
 interface Inputs {
@@ -508,6 +517,7 @@ export async function runSetupCheck(input: SetupCheckInput): Promise<SetupItem[]
   };
   return [
     versionItem(input),
+    dataFolderItem(input),
     await trustItem(input),
     checkCommandItem(input),
     claudeMdLengthItem(inputs.claudeMd),

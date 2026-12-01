@@ -27,6 +27,7 @@ import type { HookTokens } from '../api/hook-tokens';
 import { HttpError } from '../api/router';
 import type { BuildingBlock } from '../base-setup/building-blocks';
 import {
+  checkDataFolderPath,
   DEFAULT_SSH_DENY,
   writeSessionFiles,
   type HookInvocation,
@@ -323,6 +324,8 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
           : 'Claude Code was not found. Install it, then restart Orchtopus.',
       );
     }
+    const dataProblem = checkDataFolderPath(paths);
+    if (dataProblem !== null) throw new HttpError(409, dataProblem);
     // The name is checked before it becomes part of a path.
     const nameError = validateTaskName(input.task);
     if (nameError !== null) throw new HttpError(422, nameError, 'task');

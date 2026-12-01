@@ -5,6 +5,7 @@ import { resolveDataPaths, sessionFiles, type DataPaths } from '../data-folder';
 import { makeTempDir, type TempDir } from '../store/testing';
 import {
   buildSessionSettings,
+  checkDataFolderPath,
   DEFAULT_SSH_DENY,
   HOOK_OFF_ENV,
   hookInvocation,
@@ -241,5 +242,42 @@ describe('writeSessionFiles', () => {
         defaultBranch: 'main',
       }),
     ).rejects.toThrow(/session id/);
+  });
+});
+
+describe('checkDataFolderPath', () => {
+  const TEXT_END = 'Move the data folder to a path without & ( ) ^ % | < > $ or `.';
+
+  it.each(['&', '(', ')', '^', '%', '|', '<', '>', '$', '`'])(
+    'returns the Move-the-data-folder text for %s',
+    (char) => {
+      const inState = {
+        ...paths,
+        launcher: `C:/Users/acme${char}dev/Orchtopus/bin/hook.cmd`,
+      };
+      const message = checkDataFolderPath(inState);
+      expect(message).toContain(`contains "${char}"`);
+      expect(message?.endsWith(TEXT_END)).toBe(true);
+      // The data folder itself is checked as well, not only the launcher in the state folder.
+      const inData = { ...paths, root: `C:/Users/acme${char}dev/Orchtopus` };
+      expect(checkDataFolderPath(inData)).toContain(`contains "${char}"`);
+    },
+  );
+
+  it('returns null for a normal path', () => {
+    expect(checkDataFolderPath(paths)).toBeNull();
+    const spaced = {
+      ...paths,
+      root: 'C:/Users/acme-é O.-test/Orchtopus',
+      launcher: 'C:/Users/acme-é O.-test/Orchtopus/bin/hook.cmd',
+    };
+    expect(checkDataFolderPath(spaced)).toBeNull();
+  });
+
+  it('hookInvocation still throws with the same text', () => {
+    const broken = { ...paths, launcher: 'C:/Users/acme&dev/Orchtopus/bin/hook.cmd' };
+    expect(() => hookInvocation(broken, 'C:/Windows')).toThrow(
+      new Error(checkDataFolderPath(broken) ?? 'no text'),
+    );
   });
 });

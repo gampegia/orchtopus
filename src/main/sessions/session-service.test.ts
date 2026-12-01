@@ -257,6 +257,17 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(hints.some((h) => h.includes('turn hooks off'))).toBe(false);
   });
 
+  it('start answers 409 for a data folder the hook command line cannot carry, before session.created', async () => {
+    const odd = { ...paths, launcher: join(paths.binDir, 'a&b', 'orchtopus-hook.cmd') };
+    const req = input();
+    const error = await rejection(service({ paths: odd }).start(req));
+    expect(error.status).toBe(409);
+    expect(error.message).toMatch(/Move the data folder to a path without/);
+    expect(readEvents(store.db).some((e) => e.type === 'session.created')).toBe(false);
+    expect(actions.get(req.requestId)).toBeUndefined();
+    expect(actions.pending()).toHaveLength(0);
+  });
+
   it('start creates the worktree, files and a running session', async () => {
     const view = await service().start(input());
     expect(view.state).toBe('running');

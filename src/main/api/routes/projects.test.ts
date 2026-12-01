@@ -67,7 +67,7 @@ describe('project routes', () => {
     const body = (await res.json()) as InspectResult;
     expect(body.repo.ok).toBe(true);
     expect(body.copyList).toEqual(['.env']);
-    expect(body.setup).toHaveLength(12);
+    expect(body.setup).toHaveLength(13);
   });
 
   it('POST /v1/projects/inspect rejects a relative path with 422', async () => {
@@ -111,7 +111,7 @@ describe('project routes', () => {
     await post('/v1/projects', addBody());
     const check = await post('/v1/projects/acme-app/setup-check', {});
     expect(check.status).toBe(200);
-    expect(((await check.json()) as SetupCheckResponse).items).toHaveLength(12);
+    expect(((await check.json()) as SetupCheckResponse).items).toHaveLength(13);
 
     const del = await api.request('/v1/projects/acme-app', { method: 'DELETE' });
     expect(del.status).toBe(204);
