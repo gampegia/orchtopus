@@ -83,7 +83,7 @@ describe('resolveClaudeCommand', () => {
 
 describe('version check', () => {
   it('pins the minimum supported version', () => {
-    expect(MIN_CLAUDE_VERSION).toBe('2.1.295');
+    expect(MIN_CLAUDE_VERSION).toBe('2.1.332');
   });
 
   it('parses the leading version', () => {

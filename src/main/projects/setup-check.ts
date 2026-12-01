@@ -4,7 +4,7 @@
 import { open, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AppStatus, SetupItem, SetupItemId } from '../../shared/api-types';
-import { MIN_CLAUDE_VERSION, untestedVersionHint } from '../../shared/claude-version';
+import { claudeVersionRefusal, MIN_CLAUDE_VERSION } from '../../shared/claude-version';
 import type { ClaudeConfigPaths } from '../claude/claude-home';
 import { readTrust } from '../claude/trust';
 import { runGit } from '../git/git';
@@ -128,14 +128,12 @@ interface Inputs {
 function versionItem({ cli }: SetupCheckInput): SetupItem {
   const title = 'Claude Code version';
   if (cli.found && cli.supported) {
-    const hint = untestedVersionHint(cli.version);
-    if (hint !== null) return item('claude-version', 'hint', title, hint);
     const which = cli.version === null ? 'Claude Code' : `Claude Code ${cli.version}`;
     return item('claude-version', 'ok', title, `${which} is installed.`);
   }
   const detail = !cli.found
     ? `Claude Code was not found. Install Claude Code ${MIN_CLAUDE_VERSION} or newer; sessions cannot start without it.`
-    : `Claude Code ${cli.version ?? 'of an unknown version'} is installed; sessions need ${MIN_CLAUDE_VERSION} or newer.`;
+    : claudeVersionRefusal(cli.version);
   return item('claude-version', 'problem', title, detail, 'claude update');
 }
 
