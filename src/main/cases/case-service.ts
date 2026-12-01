@@ -1,7 +1,7 @@
 // The case service (spec section 1, 2.2): every thing that needs the user is one case. Cases are
 // a projection of the event log; this service checks each change against the one transition
 // table, logs it, then tells the asker. The full command text and tool input of a case live
-// only in this module's memory (spec 3.5); events carry SHA-256 and redacted text.
+// only in app memory (case-memory.ts, spec 3.5); events carry SHA-256 and redacted text.
 //
 // Task 5a builds open, join, the check order, releases, import of parked records, views and the
 // minimum of decide and poll. Tasks 5b (decisions, close signals, restart rules, PTY delivery)
@@ -10,247 +10,40 @@ import { randomUUID } from 'node:crypto';
 import type {
   AnswerPollResponse,
   CaseView,
-  InboxView,
-  NeedsYouCount,
   OpenCaseRequest,
   OpenCaseResponse,
-  Question,
-  StreamMessage,
 } from '../../shared/api-types';
-import { canonicalJson } from '../../shared/canonical-json';
-import {
-  caseKeyString,
-  type CaseKind,
-  type CaseSignalKind,
-  type Classify,
-  type Decision,
-  type Verdict,
-} from '../../shared/cases';
-import type {
-  AskerVia,
-  AuditEntry,
-  CaseDecidedPayload,
-  CaseFacts,
-  CaseOpenedPayload,
-  EventPayloads,
-  EventType,
-} from '../../shared/events';
+import { caseKeyString, type Decision, type Verdict } from '../../shared/cases';
+import type { CaseDecidedPayload, CaseFacts, CaseOpenedPayload } from '../../shared/events';
 import { hashToolInput, sha256Hex } from '../../shared/hash';
 import { showHidden } from '../../shared/hidden-chars';
 import { capParkCommand, type ParkRecord } from '../../shared/park-record';
 import { redact } from '../../shared/redact';
-import { SIGNATURE_TTL_S, type SignedAnswer } from '../../shared/signed-types';
-import { shellFlags, SHELL_TOOLS } from '../../shared/tool-input';
+import { SIGNATURE_TTL_S } from '../../shared/signed-types';
+import { shellFlags } from '../../shared/tool-input';
 import { capText, isIsoTime } from '../../shared/wire-values';
 import { HttpError, type Caller } from '../api/router';
-import type { Store } from '../store/event-log';
-import {
-  findCaseByKey,
-  getCase,
-  getSession,
-  lastPromptAt,
-  listCases,
-  listProjects,
-  type CaseRow,
-  type RuleRow,
-  type SessionRow,
-} from '../store/projections';
+import { findCaseByKey, getCase, getSession, type SessionRow } from '../store/projections';
 import { HOLD_DEADLINE_S, HOLD_MS, HOOK_TIMEOUT_S, POLL_S } from '../timings';
-import type { DecisionKeys } from './decision-keys';
+import { createAnswerWait } from './answer-wait';
+import { createCaseMemories, type Asker } from './case-memory';
 import {
-  answerOutput,
-  parkOutput,
-  preToolDeny,
-  ruleOfSuggestion,
-  type HookAnswer,
-} from './hook-output';
+  caseView,
+  displayText,
+  questionsOf,
+  shellCommand,
+  stringField,
+  suggestedRuleOf,
+  titleOf,
+} from './case-view';
+import { caseKeyOf, checkOrder, decisionOfRow, type CheckOrderContext } from './check-order';
+import { answerOutput } from './hook-output';
 import { createReleases } from './releases';
 import { assertTransition } from './transitions';
-
-/** A signal that can end a case without a decision (spec 4.2); Task 5b handles it. */
-export interface CaseSignal {
-  origin: 'app' | 'hook';
-  sessionId: string;
-  kind: CaseSignalKind;
-  toolUseId?: string;
-}
-
-/** Types a PTY turn into a session when it is safe (spec 1.5); built in Task 5b. */
-export interface PtyDelivery {
-  enqueue(caseId: string, sessionId: string, text: string): void;
-  tick(): void;
-  /** The case id whose typed text has this hash, or null. */
-  onPromptSubmitted(sessionId: string, promptSha256: string): string | null;
-  /** True when Orchtopus typed the prompt with this hash (it never ends a deny window). */
-  isOwnPrompt(sessionId: string, promptSha256: string): boolean;
-}
-
-/** "Always allow in this project" rules (spec 2.6); built in Task 5c. */
-export interface RuleStore {
-  add(projectId: string, ruleText: string, caseId: string): RuleRow;
-  remove(ruleId: string): void;
-  listForProject(projectId: string): string[];
-  refusal(
-    ruleText: string,
-    ctx: { cwd: string; worktree: string; projectId: string },
-  ): Promise<string | null>;
-}
-
-/**
- * A case the app derives from its own signals (auto-block, auto-paused, stalled, text question,
- * terminal-only; spec 4.1). Task 5c owns this shape and may extend it.
- */
-export interface DerivedCaseRequest {
-  sessionId: string;
-  kind: CaseKind;
-  /** Goes into the key's `toolUseId`: `stop:<event id>`, `stall:<time>`, `terminal:<time>`, or the `PermissionDenied` `tool_use_id`. */
-  derivedId: string;
-  toolName: string | null;
-  input: unknown;
-  facts: Partial<CaseFacts>;
-  counted: boolean;
-}
-
-export interface CaseServiceDeps {
-  store: Store;
-  keys: DecisionKeys;
-  clock: () => Date;
-  classify: Classify;
-  pty: PtyDelivery;
-  rules: RuleStore;
-  ready: () => boolean;
-  publish: (m: StreamMessage) => void;
-  audit: (e: AuditEntry) => void;
-  blastSummary?: (caseId: string) => string | null;
-}
-
-export interface CaseService {
-  open(req: OpenCaseRequest, caller: Caller): Promise<OpenCaseResponse>;
-  poll(
-    caseId: string,
-    q: { sessionId: string; nonce: string; waitSeconds: number },
-    abort: AbortSignal,
-  ): Promise<AnswerPollResponse | 'unknown'>;
-  decide(caseId: string, input: { decision: Decision; holdMs: number | null }): Promise<CaseView>;
-  sendAgain(caseId: string, holdMs: number | null): Promise<CaseView>;
-  signal(s: CaseSignal): void;
-  openDerived(r: DerivedCaseRequest): Promise<CaseView | null>;
-  closeDerived(sessionId: string, kind: CaseKind, reason: string): void;
-  importParked(records: readonly ParkRecord[]): void;
-  reopenAfterRestart(): void;
-  onSessionResumed(sessionId: string): void;
-  sweep(): void;
-  count(): NeedsYouCount;
-  inbox(): InboxView;
-  get(caseId: string): CaseView | undefined;
-  onChange(fn: (c: CaseView) => void): () => void;
-}
+import type { AppendEvent, CaseService, CaseServiceDeps, SignAnswer } from './types';
 
 const OPEN_ROUTE = 'POST /v1/cases';
-const EDIT_TOOLS: readonly string[] = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
 const DESCRIPTION_MAX = 1000;
-const QUESTIONS_MAX = 10;
-/** The card text of a danger case whose full command was lost to a restart (spec 3.5). */
-export const HIDDEN_AFTER_RESTART =
-  'The full command is kept only in memory, so details are hidden after a restart.';
-
-interface Asker {
-  via: AskerVia;
-  toolUseId: string | null;
-  deadlineAt: string;
-}
-
-/** What a case keeps in memory only. */
-interface CaseMemory {
-  /** The full display text (command, edit target); never logged. */
-  text: string | null;
-  input: unknown;
-  /** The decision with its free text (the deny note); the log keeps only its hash. */
-  decision: Decision | null;
-  askers: Map<string, Asker>;
-}
-
-/** The parts of a request an answer is bound to. */
-interface Bound {
-  askerNonce: string;
-  sessionId: string;
-  inputHash: string;
-  cwd: string;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function stringField(input: unknown, key: string): string | null {
-  const value = isRecord(input) ? input[key] : undefined;
-  return typeof value === 'string' ? value : null;
-}
-
-/** The command text of a shell call, or null for another tool. */
-function shellCommand(tool: string, input: unknown): string | null {
-  return SHELL_TOOLS.includes(tool) ? stringField(input, 'command') : null;
-}
-
-/** What the card shows as the call: the command, the edit target, or the input as JSON. */
-function displayText(tool: string, input: unknown): string | null {
-  if (SHELL_TOOLS.includes(tool)) return stringField(input, 'command');
-  if (EDIT_TOOLS.includes(tool)) {
-    return stringField(input, 'file_path') ?? stringField(input, 'notebook_path');
-  }
-  if (tool === 'AskUserQuestion') return null;
-  try {
-    return capText(canonicalJson(input), 4096);
-  } catch {
-    return null;
-  }
-}
-
-function titleOf(kind: CaseKind, tool: string, questions: Question[] | null): string {
-  if (kind === 'danger') {
-    return SHELL_TOOLS.includes(tool) ? 'Dangerous command' : 'Protected file change';
-  }
-  if (kind === 'question') return redact(questions?.[0]?.header ?? 'Question');
-  return `${tool} needs permission`;
-}
-
-/** The questions of an `AskUserQuestion` input (K7 shape), redacted, or null. */
-function questionsOf(input: unknown): Question[] | null {
-  const list = isRecord(input) ? input['questions'] : undefined;
-  if (!Array.isArray(list) || list.length === 0) return null;
-  const out: Question[] = [];
-  for (const q of list.slice(0, QUESTIONS_MAX)) {
-    if (!isRecord(q) || typeof q['question'] !== 'string' || !Array.isArray(q['options'])) {
-      return null;
-    }
-    const options = q['options'].flatMap((o) =>
-      isRecord(o) && typeof o['label'] === 'string'
-        ? [
-            {
-              label: redact(o['label']),
-              description: redact(typeof o['description'] === 'string' ? o['description'] : ''),
-            },
-          ]
-        : [],
-    );
-    out.push({
-      question: redact(q['question']),
-      header: redact(typeof q['header'] === 'string' ? q['header'] : ''),
-      options,
-      multiSelect: q['multiSelect'] === true,
-    });
-  }
-  return out;
-}
-
-/** Spec 2.6: the first `addRules` suggestion, else the exact rule; none in auto mode. */
-function suggestedRuleOf(req: OpenCaseRequest, session: SessionRow): string | null {
-  if (req.kind !== 'permission' || session.mode === 'auto') return null;
-  const suggested = ruleOfSuggestion(req.permissionSuggestions);
-  if (suggested !== null) return suggested;
-  const command = shellCommand(req.tool, req.input);
-  return command === null ? null : `${req.tool}(${command})`;
-}
 
 /** The decision as the log keeps it: no free text, a deny note as its SHA-256 only. */
 function decisionPayload(decision: Decision): CaseDecidedPayload['decision'] {
@@ -270,15 +63,6 @@ function decisionPayload(decision: Decision): CaseDecidedPayload['decision'] {
   }
 }
 
-/** The decision of a case whose memory a restart dropped; a deny note is lost. */
-function decisionOfRow(row: CaseRow): Decision | null {
-  if (row.decision?.kind === 'allow') return { kind: 'allow' };
-  if (row.decision?.kind === 'deny') {
-    return { kind: 'deny', note: null, stop: row.decision.stop ?? false };
-  }
-  return null;
-}
-
 function notImplemented(task: '5b' | '5c'): never {
   throw new Error(`not implemented: Task ${task}`);
 }
@@ -287,39 +71,23 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
   const { store } = deps;
   const db = store.db;
   const releases = createReleases({ store, clock: deps.clock });
-  const memory = new Map<string, CaseMemory>();
+  const memory = createCaseMemories();
   const listeners = new Set<(c: CaseView) => void>();
-  const waiters = new Map<string, Set<() => void>>();
+  const answerWait = createAnswerWait();
 
-  const nowIso = (): string => deps.clock().toISOString();
-
-  function append<T extends EventType>(
-    type: T,
-    payload: EventPayloads[T],
-    where: { sessionId: string; projectId: string | null },
-    id: string = randomUUID(),
-  ): void {
+  const append: AppendEvent = (type, payload, where, id = randomUUID()) => {
     store.append({
       id,
       type,
-      at: nowIso(),
+      at: deps.clock().toISOString(),
       sessionId: where.sessionId,
       ...(where.projectId === null ? {} : { projectId: where.projectId }),
       payload,
     });
-  }
+  };
 
-  function memoryOf(caseId: string): CaseMemory {
-    let mem = memory.get(caseId);
-    if (!mem) {
-      mem = { text: null, input: undefined, decision: null, askers: new Map() };
-      memory.set(caseId, mem);
-    }
-    return mem;
-  }
-
-  function sign(caseId: string, bound: Bound, answer: HookAnswer): SignedAnswer {
-    return deps.keys.sign({
+  const sign: SignAnswer = (caseId, bound, answer) =>
+    deps.keys.sign({
       v: 1,
       caseId,
       askerNonce: bound.askerNonce,
@@ -330,90 +98,19 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
       outcome: answer.outcome,
       hookOutput: answer.hookOutput,
     });
-  }
 
-  function view(row: CaseRow): CaseView {
-    const mem = memory.get(row.id);
-    const session = getSession(db, row.sessionId);
-    const projectId = row.projectId ?? session?.projectId ?? '';
-    const project = listProjects(db).find((p) => p.id === projectId);
-    const fullText = mem?.text ?? null;
-    const shown = fullText ?? row.text;
-    const release = releases.latestOfCase(row.id);
-    const releaseExpired =
-      release?.state === 'created' &&
-      release.expiresAt !== null &&
-      Date.parse(release.expiresAt) <= deps.clock().getTime();
-    const deadlines = [...(mem?.askers.values() ?? [])].map((a) => a.deadlineAt).sort();
-    let blastRadius: CaseView['blastRadius'] = null;
-    if (row.kind === 'danger') {
-      if (fullText === null) {
-        blastRadius = {
-          status: 'unavailable',
-          summary: null,
-          atLeast: false,
-          reason: HIDDEN_AFTER_RESTART,
-        };
-      } else {
-        const summary = deps.blastSummary?.(row.id) ?? null;
-        blastRadius = {
-          status: summary === null ? 'pending' : 'ready',
-          summary,
-          atLeast: false,
-          reason: null,
-        };
-      }
-    }
-    return {
-      id: row.id,
-      sessionId: row.sessionId,
-      sessionTask: session?.task ?? '',
-      projectId,
-      projectName: project?.name ?? projectId,
-      kind: row.kind,
-      state: row.state,
-      toolName: row.toolName,
-      title: row.facts.title,
-      description: row.facts.description,
-      command: shown === null ? null : showHidden(shown).text,
-      commandIsRedacted: fullText === null && row.text !== null,
-      cwd: row.cwd,
-      ruleIds: row.facts.ruleIds,
-      category: row.facts.category,
-      outsideWorktree: row.facts.outsideWorktree,
-      hiddenCharCount: row.facts.hiddenCharCount,
-      identicalCount: row.identicalCount,
-      retryCount: row.retryCount,
-      openedAt: row.openedAt,
-      waitUntil: row.state === 'open' ? (deadlines.at(-1) ?? row.facts.waitUntil) : null,
-      answerInTerminal: false,
-      terminalOnly: false,
-      counted: row.counted,
-      release: release
-        ? { state: releaseExpired ? 'expired' : release.state, expiresAt: release.expiresAt }
-        : null,
-      deliveryState: row.deliveredAt === null ? 'none' : 'delivered',
-      blastRadius,
-      questions: row.facts.questions,
-      lastAssistantMessage: null,
-      suggestedRule: row.facts.suggestedRule,
-      alwaysAllowRefusal: null,
-      stall: null,
-      pauseLimits: null,
-      closedText: null,
-      closedAt:
-        row.state === 'decided'
-          ? row.decidedAt
-          : row.state === 'closed-elsewhere'
-            ? row.updatedAt
-            : null,
-      shellFlags: row.facts.shellFlags,
-    };
-  }
+  const viewContext = {
+    db,
+    clock: deps.clock,
+    memory,
+    releases,
+    blastSummary: deps.blastSummary,
+  };
+  const orderContext: CheckOrderContext = { db, releases, memory, pty: deps.pty, append, sign };
 
   function get(caseId: string): CaseView | undefined {
     const row = getCase(db, caseId);
-    return row ? view(row) : undefined;
+    return row ? caseView(viewContext, row) : undefined;
   }
 
   /** After a commit: publish the view, tell listeners and wake the polls of this case. */
@@ -430,7 +127,7 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
           }
         }
       }
-      for (const wake of waiters.get(caseId) ?? []) wake();
+      answerWait.wake(caseId);
     }
   }
 
@@ -442,103 +139,6 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
       reason,
     });
     throw new HttpError(status, reason);
-  }
-
-  function keyOf(req: OpenCaseRequest): string {
-    return caseKeyString({
-      sessionId: req.sessionId,
-      kind: req.kind,
-      toolUseId: req.toolUseId,
-      inputHash: req.inputHash,
-      cwd: req.cwd,
-      askerNonce: req.askerNonce,
-    });
-  }
-
-  /**
-   * True while a denied call is still denied at once: no `UserPromptSubmit` since the decision
-   * whose prompt Orchtopus did not type itself (spec 2.2).
-   */
-  function denyWindowOpen(row: CaseRow): boolean {
-    const decidedAt = row.decidedAt;
-    if (decidedAt === null) return false;
-    const last = lastPromptAt(db, row.sessionId);
-    if (last === null || last <= decidedAt) return true;
-    const prompts = db
-      .prepare<[string, string], { payload: string }>(
-        `SELECT payload FROM events WHERE session_id = ? AND type = 'hook.received' AND at > ?
-           ORDER BY seq`,
-      )
-      .all(row.sessionId, decidedAt);
-    for (const { payload } of prompts) {
-      const p = JSON.parse(payload) as { hookEventName?: unknown; data?: unknown };
-      if (p.hookEventName !== 'UserPromptSubmit') continue;
-      const fields = isRecord(p.data) ? p.data['fields'] : undefined;
-      const sha = isRecord(fields) ? fields['prompt_sha256'] : undefined;
-      if (typeof sha !== 'string' || !deps.pty.isOwnPrompt(row.sessionId, sha)) return false;
-    }
-    return true;
-  }
-
-  /** Spec 2.2 steps 1 to 3 for a danger asker; null when the call goes on to step 4. */
-  function checkOrder(
-    req: OpenCaseRequest,
-    verdict: Verdict | null,
-    touched: string[],
-  ): OpenCaseResponse | null {
-    // Step 1: a hard block (the asker checks it locally first; this is the app's second line).
-    if (verdict?.kind === 'hard-block') {
-      return {
-        status: 'answered',
-        caseId: `hard-block:${verdict.ruleId}`,
-        signed: sign(`hard-block:${verdict.ruleId}`, req, {
-          outcome: 'deny',
-          hookOutput: preToolDeny(verdict.reason),
-        }),
-      };
-    }
-    // Step 2: a release for (session, hash, cwd), unused or used by this tool_use_id. A call
-    // without a tool_use_id cannot claim one, so it never passes on a release.
-    if (req.toolUseId !== null) {
-      const release = releases.find(req);
-      if (release) {
-        releases.claim(release, req.toolUseId, req.via);
-        touched.push(release.caseId);
-        return {
-          status: 'answered',
-          caseId: release.caseId,
-          signed: sign(release.caseId, req, answerOutput('danger', req.input, { kind: 'allow' })),
-        };
-      }
-    }
-    // Step 3: a retry of a parked command or of a denied call (another key, same call).
-    const key = keyOf(req);
-    const earlier = listCases(db, {
-      sessionId: req.sessionId,
-      kinds: ['danger'],
-      states: ['parked', 'decided'],
-    })
-      .filter((c) => c.inputHash === req.inputHash && c.cwd === req.cwd && c.key !== key)
-      .reverse();
-    for (const c of earlier) {
-      const where = { sessionId: c.sessionId, projectId: c.projectId };
-      if (c.state === 'parked') {
-        assertTransition('parked', 'parked', { kind: 'danger', origin: 'hook' });
-        append('case.joined', { caseId: c.id, reason: 'retry-parked', via: req.via }, where);
-        touched.push(c.id);
-        return { status: 'answered', caseId: c.id, signed: sign(c.id, req, parkOutput()) };
-      }
-      if (c.decision?.kind === 'deny' && denyWindowOpen(c)) {
-        assertTransition('decided', 'decided', { kind: 'danger', origin: 'hook' });
-        append('case.joined', { caseId: c.id, reason: 'retry-denied', via: req.via }, where);
-        touched.push(c.id);
-        const decision = memory.get(c.id)?.decision ?? decisionOfRow(c);
-        const answer =
-          decision === null ? parkOutput() : answerOutput('danger', req.input, decision);
-        return { status: 'answered', caseId: c.id, signed: sign(c.id, req, answer) };
-      }
-    }
-    return null;
   }
 
   function waitUntilOf(deadlineAt: string): string {
@@ -557,7 +157,7 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     verdict: Verdict | null,
     touched: string[],
   ): OpenCaseResponse {
-    const key = keyOf(req);
+    const key = caseKeyOf(req);
     const text = displayText(req.tool, req.input);
     const asker: Asker = {
       via: req.via,
@@ -566,7 +166,7 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     };
     const existing = findCaseByKey(db, key);
     if (existing) {
-      const mem = memoryOf(existing.id);
+      const mem = memory.of(existing.id);
       // The hash was checked against the stored one, so the full text may come back (spec 2.2).
       if (mem.text === null) mem.text = text;
       if (mem.input === undefined) mem.input = req.input;
@@ -647,7 +247,7 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     if (req.commandFull !== null && req.commandFull !== shellCommand(req.tool, req.input)) {
       refuse(caller, 'The command text does not match the tool input');
     }
-    const known = findCaseByKey(db, keyOf(req));
+    const known = findCaseByKey(db, caseKeyOf(req));
     if (known && (known.inputHash !== inputHash || known.cwd !== req.cwd)) {
       refuse(caller, 'The request does not match the stored tool input hash');
     }
@@ -669,7 +269,7 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     const touched: string[] = [];
     const response = store.transaction((): OpenCaseResponse => {
       if (req.kind === 'danger') {
-        const early = checkOrder(req, verdict, touched);
+        const early = checkOrder(orderContext, req, verdict, touched);
         if (early) return early;
       }
       if (req.lookupOnly) return { status: 'none' };
@@ -780,7 +380,7 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
           askerWaits ? releases.expiryFrom(deps.clock()) : null,
         );
       }
-      memoryOf(caseId).decision = decision;
+      memory.of(caseId).decision = decision;
       return true;
     });
     if (changedNow) changed([caseId]);
@@ -824,27 +424,6 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     };
   }
 
-  function waitForChange(caseId: string, ms: number, abort: AbortSignal): Promise<void> {
-    return new Promise((resolve) => {
-      let set = waiters.get(caseId);
-      if (!set) {
-        set = new Set();
-        waiters.set(caseId, set);
-      }
-      const own = set;
-      const done = (): void => {
-        clearTimeout(timer);
-        abort.removeEventListener('abort', done);
-        own.delete(done);
-        if (own.size === 0 && waiters.get(caseId) === own) waiters.delete(caseId);
-        resolve();
-      };
-      const timer = setTimeout(done, ms);
-      abort.addEventListener('abort', done, { once: true });
-      own.add(done);
-    });
-  }
-
   async function poll(
     caseId: string,
     q: { sessionId: string; nonce: string; waitSeconds: number },
@@ -859,7 +438,7 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
       if (answer === 'unknown' || answer.status !== 'pending') return answer;
       const left = until - Date.now();
       if (left <= 0 || abort.aborted) return answer;
-      await waitForChange(caseId, left, abort);
+      await answerWait.wait(caseId, left, abort);
     }
   }
 

@@ -17,14 +17,9 @@ import { HOLD_DEADLINE_S } from '../timings';
 import { appendAudit } from '../api/audit';
 import { openStore, readEvents, type StoredEvent, type Store } from '../store/event-log';
 import { makeTempDir, type TempDir } from '../store/testing';
-import {
-  createCaseService,
-  type CaseService,
-  type CaseServiceDeps,
-  type PtyDelivery,
-  type RuleStore,
-} from './case-service';
+import { createCaseService } from './case-service';
 import type { DecisionKeys } from './decision-keys';
+import type { CaseService, CaseServiceDeps, PtyDelivery, RuleStore } from './types';
 
 export const SESSION = 'upload-fix';
 export const OTHER_SESSION = 'report-export';
