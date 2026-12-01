@@ -14,6 +14,7 @@ const JWT = [
   fake('eyJ', 'zdWIiOiJkZW1vIn0'),
   'c2lnbmF0dXJlLWRlbW8tdmFsdWU',
 ].join('.');
+const USER_PASS = ['admin', 'hunter2'].join(':');
 const NPM = fake('npm', `_${'aB3dE5'.repeat(6)}`);
 const SK_PROJ = fake('sk-proj', `-${'Ab9_'.repeat(10)}`);
 const AIZA = fake('AIza', `Sy${'A1b2C3d4e5'.repeat(3)}xyz`);
@@ -123,11 +124,8 @@ describe('redact', () => {
   it.each([
     ['tool --token abc123 --verbose', `tool --token ${REDACTED} --verbose`],
     ['tool --api-key "a b" run', `tool --api-key ${REDACTED} run`],
-    [
-      'curl -u admin:hunter2 https://example.test',
-      `curl -u admin:${REDACTED} https://example.test`,
-    ],
-    ['curl --user admin:hunter2 x', `curl --user admin:${REDACTED} x`],
+    [`curl -u ${USER_PASS} https://example.test`, `curl -u admin:${REDACTED} https://example.test`],
+    [`curl --user ${USER_PASS} x`, `curl --user admin:${REDACTED} x`],
     ['curl -H "Cookie: session=abc; id=2" x', `curl -H "Cookie: ${REDACTED}" x`],
   ])('%s loses the value', (input, expected) => {
     expect(redact(input)).toBe(expected);

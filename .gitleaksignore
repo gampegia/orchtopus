@@ -5,3 +5,5 @@
 # The text was reworded later; these fingerprints cover the two earlier commits of the line.
 534ab1fb0f4a9f53c2912d4c0e90fffa54d2e7f0:docs/plans/2026-11-30-m2-needs-you.md:curl-auth-header:513
 37e9f4a521b161c2bd9dcd7bc307ff4623005938:docs/plans/2026-11-30-m2-needs-you.md:curl-auth-header:476
+# Fake curl -u credential in a redact test of Task 2, not a secret; the test now builds it at runtime.
+b8356ac407c8cc3bffd428bfa53161b54832546a:src/shared/redact.test.ts:curl-auth-user:127
