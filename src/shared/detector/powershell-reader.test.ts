@@ -123,6 +123,15 @@ describe('powershell reader', () => {
     expect(codes(await read("Start-Process -Bogus x cmd '/c rd x'"))).toEqual(['unknown-option']);
   });
 
+  it.each([
+    ['cmd //c powershell -c "Get-Date; Remove-Item -Recurse build"', 'bash'],
+    ["cmd /c powershell -c 'Get-Date; Remove-Item -Recurse build'", 'pwsh'],
+    ['cmd /c "powershell -c ""Get-Date; Remove-Item -Recurse build"""', 'bash'],
+  ] as const)('N1: %s reads the PowerShell statement after ;', async (text, shell) => {
+    const removeItem = call(await read(text, shell), 'remove-item');
+    expect(removeItem).toMatchObject({ args: ['-Recurse', 'build'], depth: 2 });
+  });
+
   it('I9: InvokeScript and NewScriptBlock are computed-text', async () => {
     const text = "$ExecutionContext.InvokeCommand.InvokeScript('Remove-Item -Recurse -Force x')";
     expect(codes(await read(text))).toEqual(['computed-text']);

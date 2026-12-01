@@ -81,6 +81,19 @@ describe('cmd reader', () => {
     expect(summary(await read('cmd /c \'start "" rd /s x\'')).at(-1)).toBe('rd /s x');
   });
 
+  it.each([
+    'cmd /c \'start /b "t" git push --force\'',
+    'cmd /c \'start /wait "" git push --force\'',
+    'cmd /c \'start "" /b git push --force\'',
+    'cmd /c \'start /d C:\\\\tmp "t" git push --force\'',
+  ])('I8 and N2: %s skips the title after or before switches', async (text) => {
+    const result = await read(text);
+    expect(result.calls.find((c) => c.wrappers.includes('start'))).toMatchObject({
+      program: 'git',
+      args: ['push', '--force'],
+    });
+  });
+
   it('I6: a for /f set that is a command is read, an unclear set is unknown-option', async () => {
     const backq = await read('cmd /c \'for /f "usebackq" %i in (`rd /s /q x`) do echo %i\'');
     expect(summary(backq)).toContain('rd /s /q x');

@@ -369,6 +369,11 @@ export function splitSwitches(word: string): string[] {
   return /^(\/[^/\s]+){2,}$/.test(word) ? word.split(/(?=\/)/) : [word];
 }
 
+/** An argument as it appears on cmd.exe's line: quoted when it holds a space or a special. */
+function cmdQuote(arg: string): string {
+  return arg === '' || /[\s&|()<>^,;=]/.test(arg) ? `"${arg}"` : arg;
+}
+
 /** cmd.exe switches that do not take the command; `/c` and `/k` do. */
 const CMD_SWITCH = /^\/(s|q|d|a|u|e:(on|off)|f:(on|off)|v:(on|off)|t:[0-9a-f]{1,2})$/i;
 
@@ -384,8 +389,13 @@ export function cmdExe(ctx: ReadContext, call: NormalCall): void {
           ctx.report('computed-text', 'runs cmd.exe text built at run time', call.text);
           return;
         }
-        const rest = [m[2] ?? '', ...parts.slice(k + 1), ...call.args.slice(i + 1)];
-        nested(ctx, call, rest.join(' ').trim(), 'cmd');
+        const glued = [m[2] ?? '', ...parts.slice(k + 1)].filter((p) => p !== '');
+        const after = call.args.slice(i + 1);
+        // One word after /c is the whole command line. Several words are separate arguments:
+        // the calling shell quoted each one that needs it when it built cmd.exe's line.
+        const words =
+          glued.length === 0 && after.length === 1 ? after : [...glued, ...after.map(cmdQuote)];
+        nested(ctx, call, words.join(' ').trim(), 'cmd');
         return;
       }
       if (!CMD_SWITCH.test(parts[k] ?? '')) {

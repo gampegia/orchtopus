@@ -25,6 +25,14 @@ interface Group {
   conditional: string | null;
 }
 
+/** cmd.exe internal commands and keywords whose words `,` `;` `=` separate. */
+const DELIMITED = new Set([
+  ...['cd', 'chdir', 'rd', 'rmdir', 'del', 'erase', 'md', 'mkdir', 'copy', 'move'],
+  ...['ren', 'rename', 'type', 'pushd', 'popd', 'if', 'for', 'else', 'do'],
+]);
+
+const headOf = (word: string): string => word.toLowerCase().replace(/^@/, '');
+
 /** The end of a `for` set that starts at `open`: the first `)` outside quotes; -1 if none. */
 function setEnd(text: string, open: number): number {
   let quote: string | null = null;
@@ -139,7 +147,13 @@ export function splitCmd(text: string): Segment[] {
       i++;
       continue;
     }
-    if (/[\s,;=]/.test(ch)) {
+    if (/\s/.test(ch)) {
+      endWord();
+      continue;
+    }
+    // `,` `;` `=` split the program word and the words of internal commands; an external
+    // program gets them as they are (`powershell -c a; b` runs both statements).
+    if (/[,;=]/.test(ch) && (words.length === 0 || DELIMITED.has(headOf(words[0] ?? '')))) {
       endWord();
       continue;
     }
@@ -232,6 +246,20 @@ function wordsOf(seg: string[]): string[] {
   ];
 }
 
+/**
+ * `start [switches] "title" program`: the first quoted word before the program is the window
+ * title, also when it is empty or comes after switches (`start /wait "" prog`).
+ */
+function withoutTitle(words: string[], quoted: boolean[]): string[] {
+  for (let i = 1; i < words.length; i++) {
+    if (quoted[i] === true) return [...words.slice(0, i), ...words.slice(i + 1)];
+    const word = (words[i] ?? '').toLowerCase();
+    if (!word.startsWith('/')) return words; // the program: no title
+    if (word === '/d') i++; // `/d path`
+  }
+  return words;
+}
+
 export function readCmd(ctx: ReadContext, item: PendingText): void {
   let prev: NormalCall['fromPipe'] = null;
   // The chain a location move right of `&&` ran in; after it the move may not have run.
@@ -263,10 +291,8 @@ export function readCmd(ctx: ReadContext, item: PendingText): void {
     }
     let rest = segment.words.slice(at.start);
     if (rest.length === 0) continue;
-    // `start "title" program`: the first quoted word is the window title.
-    const titled = segment.quoted[at.start + 1] === true;
-    if ((rest[0] ?? '').toLowerCase().replace(/^@/, '') === 'start' && titled) {
-      rest = [rest[0] ?? '', ...rest.slice(2)];
+    if (headOf(rest[0] ?? '') === 'start') {
+      rest = withoutTitle(rest, segment.quoted.slice(at.start));
     }
     const seg = wordsOf(rest);
     const args = seg.slice(1);
