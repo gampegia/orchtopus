@@ -1,5 +1,5 @@
 import { Folder, FolderTree, SquareTerminal, TriangleAlert } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { CaseView } from '../../shared/api-types';
 import { showHidden } from '../../shared/hidden-chars';
 import { HOLD_MS } from '../../main/timings';
@@ -52,6 +52,7 @@ function CaseCardBody(props: CaseCardProps): React.JSX.Element {
   const model = cardModel(view, now);
   const questions = view.questions ?? [];
 
+  const card = useRef<HTMLElement>(null);
   const [denyOpen, setDenyOpen] = useState(false);
   const [note, setNote] = useState('');
   const [picks, setPicks] = useState<QuestionPick[]>(() => emptyPicks(questions));
@@ -89,7 +90,7 @@ function CaseCardBody(props: CaseCardProps): React.JSX.Element {
     );
   };
   const deny = (stop: boolean): void => {
-    void track(actions.decide(view.id, { kind: 'deny', note: note === '' ? null : note, stop }));
+    void track(actions.decide(view.id, { kind: 'deny', note, stop }));
   };
   const openTerminal = (): void => {
     actions.openTerminal(view.sessionId);
@@ -142,7 +143,7 @@ function CaseCardBody(props: CaseCardProps): React.JSX.Element {
   // One handler for the card's keys. It leaves text fields and the terminal alone, and lets a
   // focused button handle its own Enter, so a key never acts twice.
   const onKeyDown = (event: React.KeyboardEvent<HTMLElement>): void => {
-    if (readOnly || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (readOnly || busy || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target instanceof Element ? event.target : null;
     if (within(target, EDITABLE)) return;
     if (event.key === 'Escape') {
@@ -168,6 +169,7 @@ function CaseCardBody(props: CaseCardProps): React.JSX.Element {
 
   return (
     <article
+      ref={card}
       className="case-card"
       data-kind={view.kind}
       data-state={view.state}
@@ -190,12 +192,14 @@ function CaseCardBody(props: CaseCardProps): React.JSX.Element {
           )}
           <span>{model.label}</span>
         </span>
-        <h2 className="case-title">{showHidden(view.title).text}</h2>
+        <h2 className="case-title" title={showHidden(view.title).text}>
+          {showHidden(view.title).text}
+        </h2>
         {model.waitText === null ? null : <span className="case-wait">{model.waitText}</span>}
       </header>
 
       {command === null ? null : (
-        <div className="case-command">
+        <div className="case-command" role="region" aria-label="Command" tabIndex={0}>
           <code>{command}</code>
         </div>
       )}
@@ -269,6 +273,8 @@ function CaseCardBody(props: CaseCardProps): React.JSX.Element {
           onNote={setNote}
           onDeny={deny}
           onClose={() => {
+            // Keep the card's keys working once the row (and its focused input) is gone.
+            card.current?.focus();
             setDenyOpen(false);
           }}
         />
@@ -389,6 +395,7 @@ function PrimaryButton(props: CardActionsProps & { primary: PrimaryAction }): Re
     case 'hold':
       return (
         <HoldButton
+          key={`${primary.kind}-${primary.label}`}
           label={primary.label}
           holdMs={HOLD_MS}
           doneText={primary.doneText ?? props.doneText}
@@ -399,6 +406,7 @@ function PrimaryButton(props: CardActionsProps & { primary: PrimaryAction }): Re
     case 'send-again':
       return primary.hold ? (
         <HoldButton
+          key={`${primary.kind}-${primary.label}`}
           label={primary.label}
           holdMs={HOLD_MS}
           doneText={null}

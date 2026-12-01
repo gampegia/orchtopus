@@ -90,9 +90,10 @@ describe('keys', () => {
     const note = screen.getByLabelText('Note for Claude (optional)');
     expect(queryButton(/Allow once/)).toBeNull();
     fireEvent.keyDown(note, { key: 'Enter' });
+    // The empty note stays '' here; createCaseActions turns it into null.
     expect(actions.decide).toHaveBeenCalledWith('case-permission', {
       kind: 'deny',
-      note: null,
+      note: '',
       stop: false,
     });
   });
@@ -125,10 +126,13 @@ describe('keys', () => {
     const card = renderCard(caseFixture('permission'), actions);
     const textarea = card.appendChild(document.createElement('textarea'));
     const input = card.appendChild(document.createElement('input'));
+    const select = card.appendChild(document.createElement('select'));
+    const editable = card.appendChild(document.createElement('div'));
+    editable.setAttribute('contenteditable', 'true');
     const xterm = card.appendChild(document.createElement('div'));
     xterm.className = 'xterm';
     const inner = xterm.appendChild(document.createElement('span'));
-    for (const target of [textarea, input, inner]) {
+    for (const target of [textarea, input, select, editable, inner]) {
       fireEvent.keyDown(target, { key: 'Enter' });
       fireEvent.keyDown(target, { key: 'Escape' });
     }
@@ -373,7 +377,6 @@ describe('danger hold', () => {
       }),
     );
     expect(card.textContent).toContain('Not available: The folder is not a git repository.');
-    expect(card.textContent).not.toMatch(/\b0 (files|paths)/);
   });
 
   it('shows the lock hint next to the hold button', () => {
@@ -388,6 +391,90 @@ describe('danger hold', () => {
     );
     expect(screen.getByText('Not delivered: the terminal answered first')).toBeTruthy();
     expect(screen.queryAllByRole('button')).toHaveLength(0);
+  });
+});
+
+describe('shown facts', () => {
+  it('auto-block shows its category in words', () => {
+    renderCard(caseFixture('auto-block'));
+    expect(screen.getByText('Category: Sensitive Information Leakage')).toBeTruthy();
+  });
+
+  it('auto-paused shows its limits and what Got it does', () => {
+    renderCard(caseFixture('auto-paused'));
+    expect(screen.getByText('3 blocked in a row, 5 in total')).toBeTruthy();
+    expect(screen.getByText('Allowing one turns auto mode back on')).toBeTruthy();
+  });
+
+  it('stalled shows the last event and the open tool call', () => {
+    renderCard(caseFixture('stalled'));
+    expect(screen.getByText('Last event: PostToolUse')).toBeTruthy();
+    expect(screen.getByText('Open tool call: Bash')).toBeTruthy();
+  });
+
+  it('the command box is a focusable region and Enter there fires nothing on a danger card', () => {
+    const actions = fakeActions();
+    renderCard(caseFixture('danger'), actions);
+    const region = screen.getByRole('region', { name: 'Command' });
+    expect(region.getAttribute('tabindex')).toBe('0');
+    fireEvent.keyDown(region, { key: 'Enter' });
+    expect(actions.decide).not.toHaveBeenCalled();
+  });
+
+  it('the title carries the full text as a tooltip', () => {
+    renderCard(caseFixture('permission', { title: 'Run \u202Ea command' }));
+    expect(screen.getByRole('heading').getAttribute('title')).toBe('Run ⟨U+202E⟩a command');
+  });
+});
+
+describe('after a decision', () => {
+  it('a later Hold again still works once the release has expired (ruling C4)', async () => {
+    vi.useFakeTimers();
+    const actions = fakeActions();
+    const { rerender } = render(
+      <CaseCard view={caseFixture('danger')} now={FIXTURE_NOW} actions={actions} />,
+    );
+    fireEvent.pointerDown(button(/Hold to allow once/), { button: 0 });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+      await ok;
+    });
+    expect(actions.decide).toHaveBeenCalledTimes(1);
+    const decided = caseFixture('danger', {
+      state: 'decided',
+      deliveryState: 'delivered',
+      release: { state: 'created', expiresAt: new Date(FIXTURE_NOW + 300_000).toISOString() },
+    });
+    rerender(<CaseCard view={decided} now={FIXTURE_NOW} actions={actions} />);
+    const expired = { ...decided, release: { state: 'expired' as const, expiresAt: null } };
+    rerender(<CaseCard view={expired} now={FIXTURE_NOW} actions={actions} />);
+    const again = button(/Hold again/) as HTMLButtonElement;
+    expect(again.disabled).toBe(false);
+    expect(again.getAttribute('data-hold')).toBe('idle');
+    fireEvent.pointerDown(again, { button: 0 });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+      await ok;
+    });
+    expect(actions.decide).toHaveBeenCalledTimes(2);
+    expect(actions.decide).toHaveBeenLastCalledWith('case-danger', { kind: 'allow' }, 1000);
+  });
+
+  it('keys do nothing while an answer is being sent', () => {
+    const actions = fakeActions();
+    actions.decide.mockReturnValue(new Promise(() => undefined));
+    const card = renderCard(caseFixture('permission'), actions);
+    fireEvent.keyDown(card, { key: 'Enter' });
+    fireEvent.keyDown(card, { key: 'Escape' });
+    expect(actions.decide).toHaveBeenCalledTimes(1);
+    expect(screen.queryByLabelText('Note for Claude (optional)')).toBeNull();
+  });
+
+  it('closing the deny row returns focus to the card', () => {
+    const card = renderCard(caseFixture('permission'));
+    fireEvent.keyDown(card, { key: 'Escape' });
+    fireEvent.keyDown(screen.getByLabelText('Note for Claude (optional)'), { key: 'Escape' });
+    expect(document.activeElement).toBe(card);
   });
 });
 

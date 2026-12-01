@@ -147,6 +147,7 @@
   align-items: center;
   gap: var(--space-1-5);
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .case-facts .icon-small {
@@ -258,7 +259,7 @@
 }
 
 .btn.hold:hover:not(:disabled),
-.btn.hold:disabled {
+.btn.hold[data-hold='done']:disabled {
   border-color: color-mix(in oklab, var(--signal-danger) var(--mix-hold-edge), transparent);
   color: var(--text-primary);
 }
@@ -413,4 +414,13 @@
   .question-option:active:not(:disabled) {
     transform: none;
   }
+}
+
+/* A busy hold button looks inactive like any disabled button; a done one keeps its full fill. */
+.btn.hold:disabled:not([data-hold='done']) {
+  color: var(--text-muted);
+}
+
+.btn.hold:disabled:not([data-hold='done']) .hold-sec {
+  color: var(--text-muted);
 }

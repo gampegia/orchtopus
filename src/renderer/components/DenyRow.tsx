@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef } from 'react';
 
 /**
  * The Deny row (spec 4.1): an optional note for Claude, "Deny, keep going" (Enter) and
@@ -12,18 +12,19 @@ export function DenyRow(props: {
   onClose: () => void;
 }): React.JSX.Element {
   const input = useRef<HTMLInputElement>(null);
+  const noteId = useId();
   useEffect(() => {
     input.current?.focus();
   }, []);
 
   return (
     <div className="deny-row" role="group" aria-label="Deny">
-      <label className="field-label" htmlFor="deny-note">
+      <label className="field-label" htmlFor={noteId}>
         Note for Claude (optional)
       </label>
       <input
         ref={input}
-        id="deny-note"
+        id={noteId}
         type="text"
         className="input"
         value={props.note}
