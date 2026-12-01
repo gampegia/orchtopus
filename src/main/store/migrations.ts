@@ -146,8 +146,9 @@ ALTER TABLE session_state ADD COLUMN notice TEXT;
 `;
 
 /**
- * One schema step. `sql` and `run` share one transaction with the user_version bump; `after`
- * runs once that transaction has committed (VACUUM cannot run inside one).
+ * One schema step. `sql` and `run` share one transaction with the user_version bump. With
+ * `after`, which runs once that transaction has committed (VACUUM cannot run inside one), the
+ * version is bumped only after `after` returns; such a migration must be safe to run again.
  */
 export interface Migration {
   sql?: string;
@@ -160,16 +161,21 @@ export interface Migration {
  * (`StoredStartParams`); null when there is nothing to replace (not an object, or already
  * scrubbed). A missing or non-string prompt counts as none: null hash, length 0.
  */
-function scrubStartParams(params: unknown): Record<string, unknown> | null {
+function scrubStartParams(
+  params: unknown,
+): { params: Record<string, unknown>; hadText: boolean } | null {
   if (typeof params !== 'object' || params === null || Array.isArray(params)) return null;
   const record = params as Record<string, unknown>;
   if (!('prompt' in record) && 'promptSha256' in record) return null;
   const { prompt, ...rest } = record;
   const text = typeof prompt === 'string' ? prompt : null;
   return {
-    ...rest,
-    promptSha256: text === null ? null : sha256Hex(text),
-    promptLength: text === null ? 0 : text.length,
+    params: {
+      ...rest,
+      promptSha256: text === null ? null : sha256Hex(text),
+      promptLength: text === null ? 0 : text.length,
+    },
+    hadText: text !== null,
   };
 }
 
@@ -190,10 +196,11 @@ function scrubPrompts(db: Db): void {
     // A payload that is not JSON throws here and rolls the whole scrub back.
     const payload = JSON.parse(row.payload) as { kind?: unknown; params?: unknown } | null;
     if (payload?.kind !== 'session.start') continue;
-    const params = scrubStartParams(payload.params);
-    if (params === null) continue;
-    updateEvent.run(JSON.stringify({ ...payload, params }), row.id);
-    promptsReplaced += 1;
+    const scrubbed = scrubStartParams(payload.params);
+    if (scrubbed === null) continue;
+    updateEvent.run(JSON.stringify({ ...payload, params: scrubbed.params }), row.id);
+    // Counts prompts that held text; a null prompt only changes shape.
+    if (scrubbed.hadText) promptsReplaced += 1;
   }
 
   let paramsReplaced = 0;
@@ -204,10 +211,11 @@ function scrubPrompts(db: Db): void {
     )
     .all();
   for (const row of actions) {
-    const params = scrubStartParams(JSON.parse(row.params) as unknown);
-    if (params === null) continue;
-    updateAction.run(JSON.stringify(params), row.id);
-    paramsReplaced += 1;
+    // Not JSON throws here and rolls the whole scrub back.
+    const scrubbed = scrubStartParams(JSON.parse(row.params) as unknown);
+    if (scrubbed === null) continue;
+    updateAction.run(JSON.stringify(scrubbed.params), row.id);
+    if (scrubbed.hadText) paramsReplaced += 1;
   }
 
   db.exec(`${EVENTS_NO_UPDATE}\n${EVENTS_NO_DELETE}`);
@@ -221,13 +229,31 @@ function scrubPrompts(db: Db): void {
   ).run(new Date().toISOString(), JSON.stringify(payload));
 }
 
-/** Migration 4: the scrub of stored first prompts (spec 5.4). */
+/**
+ * Copies the whole WAL into state.db and truncates it; throws when a reader blocked any part,
+ * because then old pages may still sit in the WAL.
+ */
+export function checkpointOrThrow(db: Db): void {
+  const [result] = db.pragma('wal_checkpoint(TRUNCATE)') as {
+    busy: number;
+    log: number;
+    checkpointed: number;
+  }[];
+  if (result === undefined || result.busy !== 0 || result.log !== result.checkpointed) {
+    throw new Error(`WAL checkpoint incomplete: ${JSON.stringify(result ?? null)}`);
+  }
+}
+
+/**
+ * Migration 4: the scrub of stored first prompts (spec 5.4). Safe to run again: scrubbed rows
+ * are skipped and `store.scrubbed` is inserted once.
+ */
 const MIGRATION_4: Migration = {
   run: scrubPrompts,
   after: (db) => {
     // Deleted text survives in free pages and the WAL until both run.
     db.exec('VACUUM');
-    db.pragma('wal_checkpoint(TRUNCATE)');
+    checkpointOrThrow(db);
   },
 };
 
@@ -265,11 +291,17 @@ export function migrate(db: Db, options: MigrateOptions = {}): void {
     if (migration === undefined) break;
     if (backupDir !== undefined && current >= 1) backupBeforeMigration(db, backupDir, from);
     const version = from + 1;
+    const { after } = migration;
     db.transaction(() => {
       if (migration.sql !== undefined) db.exec(migration.sql);
       migration.run?.(db);
-      db.pragma(`user_version = ${String(version)}`);
+      if (after === undefined) db.pragma(`user_version = ${String(version)}`);
     })();
-    migration.after?.(db);
+    if (after !== undefined) {
+      // The version moves only once `after` is done, so a crash or a full disk during it means
+      // the whole migration runs again on the next start.
+      after(db);
+      db.pragma(`user_version = ${String(version)}`);
+    }
   }
 }

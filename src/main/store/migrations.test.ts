@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { sha256Hex } from '../../shared/hash';
 import type { Db } from './db';
 import { openStore, readEvents, type Store } from './event-log';
-import { MIGRATIONS, migrate, type Migration } from './migrations';
+import { checkpointOrThrow, MIGRATIONS, migrate, type Migration } from './migrations';
 import { getAction } from './projections';
 import { makeTempDir, type TempDir } from './testing';
 
@@ -216,16 +216,14 @@ describe('scrub migration (4)', () => {
     expect(scrubbed).toHaveLength(1);
     expect(scrubbed[0]).toMatchObject({
       id: 'store:scrubbed:v4',
-      payload: { promptsReplaced: 2, paramsReplaced: 2 },
+      // Only prompts that held text count; a null prompt only changes shape.
+      payload: { promptsReplaced: 1, paramsReplaced: 1 },
     });
   });
 
-  it('a payload that is not JSON rolls the whole scrub back and the triggers stay', () => {
-    seed(3, (db) => {
-      seedPrompts(db);
-      insertEvent(db, 'bad', 'action.started', 'not json');
-    });
-    expect(() => open()).toThrow();
+  /** Opens a version 3 file whose scrub fails, then checks nothing changed. */
+  function expectRolledBack(): void {
+    expect(() => open()).toThrow(SyntaxError);
     const db = new Database(temp.file('state.db'));
     expect(db.pragma('user_version', { simple: true })).toBe(3);
     const triggers = db
@@ -238,8 +236,88 @@ describe('scrub migration (4)', () => {
       .prepare<[], { payload: string }>(`SELECT payload FROM events WHERE id = 'action:a1:started'`)
       .get();
     expect(payload?.payload).toContain(PROMPT);
+    const params = db
+      .prepare<[], { params: string }>(`SELECT params FROM actions WHERE id = 'a1'`)
+      .get();
+    expect(params?.params).toContain(PROMPT);
     expect(db.prepare(`SELECT 1 FROM events WHERE type = 'store.scrubbed'`).get()).toBeUndefined();
     db.close();
+  }
+
+  it('a payload that is not JSON rolls the whole scrub back and the triggers stay', () => {
+    seed(3, (db) => {
+      seedPrompts(db);
+      insertEvent(db, 'bad', 'action.started', 'not json');
+    });
+    expectRolledBack();
+  });
+
+  it('actions.params that is not JSON rolls the whole scrub back and the triggers stay', () => {
+    seed(3, (db) => {
+      seedPrompts(db);
+      db.prepare(
+        `INSERT INTO actions (id, kind, status, params, steps, attempts, created_at, updated_at)
+         VALUES ('bad', 'session.start', 'pending', 'not json', '[]', 1, '2026-11-27T09:00:00.000Z', '2026-11-27T09:00:00.000Z')`,
+      ).run();
+    });
+    expectRolledBack();
+  });
+
+  it('a crash during VACUUM leaves version 3, and the next start finishes the scrub', () => {
+    seed(3, seedPrompts);
+    const file = temp.file('state.db');
+    const backupDir = temp.file('backup');
+    const crashing = MIGRATIONS.map((m, i): Migration =>
+      i === 3
+        ? {
+            ...m,
+            after: () => {
+              throw new Error('disk full');
+            },
+          }
+        : m,
+    );
+    const db = new Database(file);
+    expect(() => {
+      migrate(db, { backupDir, migrations: crashing });
+    }).toThrow('disk full');
+    expect(db.pragma('user_version', { simple: true })).toBe(3);
+    db.close();
+
+    const s = open({ backupDir });
+    expect(s.db.pragma('user_version', { simple: true })).toBe(4);
+    for (const name of [file, `${file}-wal`]) {
+      if (existsSync(name)) expect(readFileSync(name).includes(PROMPT)).toBe(false);
+    }
+    // The rerun skipped the scrubbed rows: still one store.scrubbed, with the first counts.
+    const scrubbed = readEvents(s.db).filter((e) => e.type === 'store.scrubbed');
+    expect(scrubbed.map((e) => e.payload)).toEqual([{ promptsReplaced: 1, paramsReplaced: 1 }]);
+    expect(getAction(s.db, 'a1')?.params).toMatchObject({ promptSha256: sha256Hex(PROMPT) });
+    expect(backups(backupDir)).toEqual(['state-v3.db']);
+  });
+
+  it('checkpointOrThrow throws while a reader holds the WAL', () => {
+    seed(3, seedPrompts);
+    const s = open();
+    s.append({ id: 'e-new', type: 'project.removed', at: '2026-11-27T09:00:00.000Z', payload: {} });
+    const reader = new Database(temp.file('state.db'));
+    reader.exec('BEGIN');
+    reader.prepare('SELECT COUNT(*) FROM events').get();
+    s.append({
+      id: 'e-later',
+      type: 'project.removed',
+      at: '2026-11-27T09:00:01.000Z',
+      payload: {},
+    });
+    s.db.pragma('busy_timeout = 0');
+    expect(() => {
+      checkpointOrThrow(s.db);
+    }).toThrow('WAL checkpoint incomplete');
+    reader.exec('COMMIT');
+    reader.close();
+    expect(() => {
+      checkpointOrThrow(s.db);
+    }).not.toThrow();
   });
 
   it('a second start does not scrub twice', () => {
