@@ -111,6 +111,19 @@ describe('POST /v1/hooks/events', () => {
     expect(readEvents(store.db)).toHaveLength(0);
   });
 
+  it('answers 422 for a time that is not in canonical ISO form', async () => {
+    expect((await post(envelope({ at: '2026-11-27T09:00:05Z' }))).status).toBe(422);
+    expect((await post(envelope({ at: '2026-11-27T10:00:05.000+01:00' }))).status).toBe(422);
+    expect(readEvents(store.db)).toHaveLength(0);
+  });
+
+  it('answers 422 for a time more than 5 minutes ahead and accepts one within', async () => {
+    const ahead = (ms: number): string => new Date(Date.now() + ms).toISOString();
+    expect((await post(envelope({ at: ahead(6 * 60_000) }))).status).toBe(422);
+    expect(readEvents(store.db)).toHaveLength(0);
+    expect((await post(envelope({ at: ahead(60_000) }))).status).toBe(202);
+  });
+
   it('drops fields outside the kept list', async () => {
     const item = { ...envelope(), fields: { tool_name: 'Bash', prompt: 'secret prompt text' } };
     await post(item);

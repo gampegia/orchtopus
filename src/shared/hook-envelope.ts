@@ -69,13 +69,14 @@ export function isShortString(value: unknown, max: number): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= max;
 }
 
+/**
+ * Only the canonical form the helper writes (`toISOString()`): the app compares times as text,
+ * so an offset or a missing fraction would sort wrong.
+ */
 function isTimestamp(value: unknown): value is string {
-  return (
-    typeof value === 'string' &&
-    value.length <= 40 &&
-    /^\d{4}-\d{2}-\d{2}T/.test(value) &&
-    !Number.isNaN(Date.parse(value))
-  );
+  if (typeof value !== 'string' || value.length > 40) return false;
+  const time = Date.parse(value);
+  return !Number.isNaN(time) && new Date(time).toISOString() === value;
 }
 
 function optionalString(value: unknown, max: number): string | null | undefined {
