@@ -72,6 +72,26 @@ describe('openLogFile', () => {
     expect(readFileSync(second.path, 'utf8')).not.toContain('first run');
   });
 
+  it('keeps main.prev.log and keeps appending to main.log when the rename fails', () => {
+    const first = openLogFile(folder, deps);
+    first.log('first run');
+    first.close();
+    writeFileSync(join(folder, 'main.prev.log'), 'older run\n');
+    const busy = Object.assign(new Error('resource busy'), { code: 'EBUSY' });
+    const second = openLogFile(folder, {
+      ...deps,
+      rename: () => {
+        throw busy;
+      },
+    });
+    second.log('second run');
+    second.close();
+    expect(readFileSync(second.prevPath, 'utf8')).toBe('older run\n');
+    const text = readFileSync(second.path, 'utf8');
+    expect(text).toContain('first run');
+    expect(text).toContain('second run');
+  });
+
   it('two opens keep exactly main.log and main.prev.log', () => {
     openLogFile(folder, deps).close();
     openLogFile(folder, deps).close();

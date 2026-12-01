@@ -57,6 +57,19 @@ describe('describeStartupFailure', () => {
       new StartupError('store', new Error(`clone https://user:${password}@example.com/x failed`)),
     );
     expect(failure.detail).not.toContain(password);
+    expect(failure.detail).toContain('clone https://');
+    expect(failure.detail).toContain('failed');
+  });
+
+  it('the detail does not hold a value from secrets', () => {
+    // Built at runtime so no literal credential sits in the source.
+    const own = ['own', 'api', 'value', '42'].join('-');
+    const failure = describeStartupFailure(
+      new StartupError('api', new Error(`listen failed for ${own} on port 1`)),
+      () => [own],
+    );
+    expect(failure.detail).not.toContain(own);
+    expect(failure.detail).toContain('listen failed');
   });
 });
 
@@ -72,8 +85,9 @@ describe('showStartupFailure', () => {
     expect(options?.defaultId).toBe(1);
     expect(options?.cancelId).toBe(1);
     expect(options?.noLink).toBe(true);
-    expect(options?.message).toContain('opening the store');
-    expect(options?.detail).toContain('locked');
+    expect(options?.title).toBe('Orchtopus could not start');
+    expect(options?.message).toBe('Orchtopus stopped while opening the store.');
+    expect(options?.detail).toBe(`locked\n\nThe log is in ${LOG_FOLDER}`);
   });
 
   it('Open log folder opens the log folder and then exits with code 1', async () => {

@@ -31,13 +31,21 @@ export interface StartupFailure {
   detail: string;
 }
 
-export function describeStartupFailure(error: unknown): StartupFailure {
+/** `secrets`: exact values to remove as well (the app's own tokens), read when called. */
+export function describeStartupFailure(
+  error: unknown,
+  secrets?: () => readonly string[],
+): StartupFailure {
   const reason = error instanceof StartupError ? error.cause : error;
   const text = reason instanceof Error ? reason.message : String(reason);
   if (error instanceof StartupError) {
-    return { step: error.step, words: STEP_WORDS[error.step], detail: redact(text) };
+    return {
+      step: error.step,
+      words: STEP_WORDS[error.step],
+      detail: redact(text, secrets?.() ?? []),
+    };
   }
-  return { step: null, words: FALLBACK_WORDS, detail: redact(text) };
+  return { step: null, words: FALLBACK_WORDS, detail: redact(text, secrets?.() ?? []) };
 }
 
 export interface StartupFailureDeps {

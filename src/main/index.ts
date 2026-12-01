@@ -244,8 +244,9 @@ if (primaryInstance) {
       await startServices();
     })
     .catch(async (error: unknown) => {
-      const failure = describeStartupFailure(error);
-      console.error(error);
+      const failure = describeStartupFailure(error, () => (apiToken === null ? [] : [apiToken]));
+      // Never the raw error: its text can hold the API token or a URL with credentials.
+      console.error(`Startup failed while ${failure.words}: ${failure.detail}`);
       logFile?.log(`Startup failed while ${failure.words}: ${failure.detail}`);
       if (error instanceof Error && error.stack !== undefined) logFile?.log(error.stack);
       try {
