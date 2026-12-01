@@ -7,12 +7,13 @@ import {
   dialog,
   ipcMain,
   nativeTheme,
+  Notification,
   protocol,
   session,
   shell,
 } from 'electron';
 import { APP_ORIGIN, APP_SCHEME } from '../shared/app-origin';
-import { IPC_QUIT_REQUESTED } from '../shared/preload-api';
+import { IPC_OPEN_CASE, IPC_QUIT_REQUESTED } from '../shared/preload-api';
 import { DEFAULT_API_PORT, type ApiServer } from './api/server';
 import { buildingBlocksDir } from './base-setup/building-blocks';
 import { claudeConfigPaths } from './claude/claude-home';
@@ -21,6 +22,8 @@ import { APP_SCHEME_PRIVILEGES, createAppProtocolHandler } from './app-protocol'
 import { resolveDataPaths } from './data-folder';
 import { registerIpc } from './ipc';
 import { loadRenderer, resolveRendererTarget } from './load-renderer';
+import { createActivationRouter } from './notify/activation';
+import { configureNotificationIdentity } from './notify/identity';
 import { createQuitGate, isRendererUsable } from './quit-gate';
 import { denyAllPermissions, hardenWebContents } from './security';
 import { showMainWindow } from './show-window';
@@ -48,6 +51,9 @@ app.setPath('userData', paths.electronUserData);
 // second instance would open the same state.db, attach the same PTYs and overwrite api.json.
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.exit(0);
+
+// Before the app is ready: Electron writes the toast shortcut and COM registration with these.
+if (primaryInstance) configureNotificationIdentity(app, warn);
 
 const renderer = resolveRendererTarget({
   packaged: app.isPackaged,
@@ -82,13 +88,28 @@ const quitGate = createQuitGate({
   },
 });
 
-// A second start brings the running window to the front instead.
-app.on('second-instance', () => {
+function focusMainWindow(): void {
   const window = mainWindow;
   if (window === null || window.isDestroyed()) return;
   if (window.isMinimized()) window.restore();
   window.show();
   window.focus();
+}
+
+// A second start brings the running window to the front instead.
+app.on('second-instance', focusMainWindow);
+
+// A toast click: show the window and leave the target in one slot for the renderer. A click that
+// arrives before the window exists, or before the page listens, waits there until it is taken.
+const activation = createActivationRouter({
+  showWindow: focusMainWindow,
+  notifyRenderer: () => {
+    const window = mainWindow;
+    if (window !== null && !window.isDestroyed() && isRendererUsable(window.webContents)) {
+      window.webContents.send(IPC_OPEN_CASE);
+    }
+  },
+  log: warn,
 });
 
 function createMainWindow(): void {
@@ -146,6 +167,7 @@ function registerConnectionIpc(server: ApiServer): void {
     },
     allowedOrigins,
     quitGate,
+    takePendingCase: () => activation.takePending(),
     connection: () => ({
       baseUrl: `http://127.0.0.1:${String(server.port)}`,
       token: server.token(),
@@ -194,6 +216,11 @@ if (primaryInstance) {
   app
     .whenReady()
     .then(async () => {
+      // Early, before any window: Windows may start the app for a toast click and hand it over
+      // at once (research EV-N3).
+      Notification.handleActivation((details) => {
+        activation.handle(details);
+      });
       denyAllPermissions(session.defaultSession);
       protocol.handle(
         APP_SCHEME,
