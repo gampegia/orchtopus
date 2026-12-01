@@ -10,6 +10,8 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
+// Task 20c: the home folder for the session files.
+import { homedir } from 'node:os';
 import {
   STILL_STARTING_MESSAGE,
   type AppStatus,
@@ -34,6 +36,8 @@ import { filterByCwd, type AgentEntry } from '../claude/agents';
 import { cleanEnv } from '../child-env';
 import { sessionFiles, type DataPaths } from '../data-folder';
 import * as worktrees from '../git/worktrees';
+// Task 20c: resolve git the way the git runner does.
+import { findGitOnPath } from '../git/git';
 import { projectConfigSchema, type ProjectConfig } from '../projects/project-config';
 import type { LastStart } from '../projects/project-service';
 import { hooksDisabledBy, hooksDisabledNotice } from '../projects/setup-check';
@@ -135,6 +139,14 @@ export interface SessionService {
 }
 
 /** What the `validate` step decides once; a resumed start reads it from the log. */
+// Task 20c: the absolute git the app runs (git.ts lookup); never '' or a bare name.
+function requireGitExe(): string {
+  if (process.platform !== 'win32') return 'git';
+  const git = findGitOnPath(process.env['PATH'] ?? '');
+  if (git === null) throw new Error('Git was not found on PATH; sessions need it.');
+  return git;
+}
+
 interface StartPlan {
   sessionId: string;
   projectId: string;
@@ -355,7 +367,12 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     });
   };
 
-  const filesInput = (config: ProjectConfig, branch: string): SessionFilesInput => ({
+  const filesInput = (
+    config: ProjectConfig,
+    branch: string,
+    // Task 20c: the session the files belong to (stopgap until Task 12/20 wire the M2 inputs).
+    session: { sessionId: string; worktree: string; projectId: string },
+  ): SessionFilesInput => ({
     launcher: deps.launcher(),
     remotes: config.remotes,
     projectName: config.name,
@@ -363,6 +380,25 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     instruction: deps.instruction(),
     branch,
     defaultBranch: config.defaultBranch,
+    // Task 20c: real values the service has.
+    sessionId: session.sessionId,
+    worktree: session.worktree,
+    projectId: session.projectId,
+    home: homedir(),
+    claudeVersion: deps.cliStatus().version,
+    dataDir: paths.root,
+    // Task 20c: fail-closed defaults until the owning tasks pass real values.
+    // The default branch is the protected branch of spec 3 (push-protected-branch).
+    protectedBranches: [config.defaultBranch],
+    // The git the app itself runs; no git means no session (the worktree needs it).
+    gitExe: requireGitExe(),
+    // No "always allow" rules and no admitted deciding mods: the guard refuses every one.
+    projectAllowRules: [],
+    allowedMods: [],
+    disabledPluginIds: [],
+    // Every built-in rule at its default, nothing disabled, no regenerable-folder exemption.
+    ruleSettings: { disabled: [], enabled: [], exemptRegenerable: false },
+    projectRules: [],
   });
 
   /** Newest background entry in a folder, from the agents list. */
@@ -407,7 +443,16 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
         git.copyIntoWorktree(p.root, p.worktree, config.copyList),
       );
       const files = await actions.step(actionId, 'files', () =>
-        writeSessionFiles(paths, p.sessionId, filesInput(config, p.branch)),
+        writeSessionFiles(
+          paths,
+          p.sessionId,
+          // Task 20c: pass the session ids.
+          filesInput(config, p.branch, {
+            sessionId: p.sessionId,
+            worktree: p.worktree,
+            projectId: p.projectId,
+          }),
+        ),
       );
       // A crash between claude --bg and its log entry: the session is found by its folder and
       // adopted, so a resume never starts a second one. Checked once per attempt.
@@ -787,7 +832,12 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
         await writeSessionFiles(
           paths,
           row.id,
-          filesInput(projectConfig(row.projectId), row.branch),
+          // Task 20c: pass the session ids.
+          filesInput(projectConfig(row.projectId), row.branch, {
+            sessionId: row.id,
+            worktree: row.worktreePath,
+            projectId: row.projectId,
+          }),
         );
       } catch (error) {
         log(`Could not rewrite the session files of ${row.id}: ${message(error)}`);

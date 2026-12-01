@@ -1,0 +1,33 @@
+[
+  {
+    "id": "acme-lint@acme-market",
+    "scope": "user",
+    "enabled": true,
+    "installPath": "C:\\Users\\demo\\.claude\\plugins\\cache\\acme-market\\acme-lint\\1.0.0"
+  },
+  {
+    "id": "acme-watch@acme-market",
+    "scope": "user",
+    "enabled": true,
+    "installPath": "C:\\Users\\demo\\.claude\\plugins\\cache\\acme-market\\acme-watch\\1.0.0"
+  },
+  {
+    "id": "acme-review@acme-market",
+    "scope": "project",
+    "enabled": true,
+    "installPath": "C:\\Users\\demo\\.claude\\plugins\\cache\\acme-market\\acme-review\\1.0.0"
+  },
+  {
+    "id": "acme-notes@synced",
+    "scope": "synced",
+    "enabled": true,
+    "installPath": "C:\\Users\\demo\\.claude\\plugins\\synced\\acme-notes"
+  },
+  {
+    "id": "acme-old@acme-market",
+    "scope": "user",
+    "enabled": false,
+    "installPath": "C:\\Users\\demo\\.claude\\plugins\\cache\\acme-market\\acme-old\\1.0.0"
+  },
+  { "id": "cc-plugin-acme@builtin", "scope": "user", "enabled": true }
+]
