@@ -39,6 +39,7 @@ import type { LastStart } from '../projects/project-service';
 import { hooksDisabledBy, hooksDisabledNotice } from '../projects/setup-check';
 import type { ActionRecord, ActionRunner } from '../store/actions';
 import type { Store } from '../store/event-log';
+import { sessionHasEvent } from '../store/event-rows';
 import {
   getSession,
   getSessionState,
@@ -619,10 +620,17 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       await runStop(actions.begin('session.stop', params).id, row);
     });
 
+  /**
+   * True once a `session.started` event is logged. A Claude session id alone (from a poll)
+   * is not a start: only a session that never started may have its locked worktree repaired.
+   */
+  const hasStarted = (sessionId: string): boolean =>
+    sessionHasEvent(db, sessionId, 'session.started');
+
   /** removeWorktree, retried while Windows still holds the folder (a PTY that just ended). */
-  const removeFolder = async (root: string, path: string) => {
+  const removeFolder = async (root: string, path: string, started: boolean) => {
     for (let attempt = 1; ; attempt += 1) {
-      const result = await git.removeWorktree(root, path);
+      const result = await git.removeWorktree(root, path, { started });
       const busy = result !== 'removed' && result.refused.startsWith('Windows could not');
       if (!busy || attempt >= BUSY_RETRY_TRIES) return result;
       await sleep(BUSY_RETRY_MS);
@@ -647,7 +655,8 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       const project = listProjects(db).find((p) => p.id === row.projectId);
       await actions.step(actionId, 'worktree', async () => {
         if (!project) return 'no-project';
-        const result = await removeFolder(project.path, row.worktreePath);
+        // A resumed remove skips checkRemovable; removeWorktree checks the lock again.
+        const result = await removeFolder(project.path, row.worktreePath, hasStarted(row.id));
         if (typeof result === 'object') throw new HttpError(409, result.refused);
         return result;
       });
@@ -687,7 +696,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       if (project) {
         const check = await git.checkRemovable(project.path, row.worktreePath, {
           copyList: projectConfig(row.projectId).copyList,
-          started: row.claudeSessionId !== null,
+          started: hasStarted(row.id),
         });
         switch (check.kind) {
           case 'ok':

@@ -30,7 +30,14 @@ import {
 import { claudeConfigPaths } from '../claude/claude-home';
 import { filterByCwd } from '../claude/agents';
 import { resolveDataPaths, sessionFiles, type DataPaths } from '../data-folder';
-import { createWorktree, removeWorktree, writeRemovalMarker } from '../git/worktrees';
+import { runGit } from '../git/git';
+import {
+  checkRemovable,
+  createWorktree,
+  removeWorktree,
+  WORKTREE_ADD_TIMEOUT_MS,
+  writeRemovalMarker,
+} from '../git/worktrees';
 import { createProjectService, type ProjectService } from '../projects/project-service';
 import { createActionRunner, type ActionRunner } from '../store/actions';
 import { openStore, readEvents, type Store } from '../store/event-log';
@@ -603,6 +610,86 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(getSession(store.db, view.id)).toBeUndefined();
     // Without a project nothing reaches the folder delete.
     expect(existsSync(join(worktree(), 'README.md'))).toBe(true);
+  });
+
+  it('remove of a failed start with a locked entry ends removed', async () => {
+    const other = await createTempRepo({ dirName: 'acme app Ä' });
+    extraRepos.push(other);
+    trust(other.root);
+    const project = await projects.add({
+      path: other.root,
+      checkCommands: { test: null, lint: null, typecheck: null },
+      copyList: [],
+      branchPrefix: 'orch/',
+    });
+    const path = join(other.root, '.claude', 'worktrees', 'report-export');
+    const addTimeouts: (number | undefined)[] = [];
+    // The add runs, then is killed while initializing: our timeout fired before git unlocked.
+    const killedAdd: typeof runGit = async (args, opts) => {
+      const res = await runGit(args, opts);
+      if (args[1] !== 'add') return res;
+      addTimeouts.push(opts.timeoutMs);
+      const admin = join(other.root, '.git', 'worktrees', 'report-export');
+      writeFileSync(join(admin, 'locked'), 'initializing');
+      writeFileSync(join(admin, 'HEAD'), `${git(other.root, ['rev-parse', 'main'])}\n`);
+      rmSync(join(path, 'README.md'));
+      return { code: -1, stdout: '', stderr: 'git timed out after 120 s' };
+    };
+    let checked: unknown;
+    const s = service({
+      git: {
+        createWorktree: (i) => createWorktree(i, { runGit: killedAdd }),
+        checkRemovable: async (root, folder, i) => {
+          const result = await checkRemovable(root, folder, i);
+          checked = { started: i.started, kind: result.kind };
+          return result;
+        },
+      },
+    });
+    const view = await s.start(
+      input({ projectId: project.id, task: 'report-export', base: 'local' }),
+    );
+    expect(view.state).toBe('failed');
+    expect(addTimeouts).toEqual([WORKTREE_ADD_TIMEOUT_MS]);
+    expect(git(other.root, ['worktree', 'list', '--porcelain'])).toContain('locked initializing');
+    // A Claude session id seen by a poll is not a start: only `session.started` is.
+    store.append({
+      id: `session:${view.id}:observed:test`,
+      type: 'session.observed',
+      at: clock(),
+      projectId: project.id,
+      sessionId: view.id,
+      payload: { observed: null, claudeSessionId: 'claude-demo', shortId: 'demo' },
+    });
+    await s.remove(view.id, true);
+    expect(checked).toEqual({ started: false, kind: 'never-started' });
+    expect(existsSync(path)).toBe(false);
+    expect(git(other.root, ['worktree', 'list', '--porcelain'])).not.toContain('report-export');
+    expect(git(other.root, ['branch', '--list', 'orch/report-export'])).toContain(
+      'orch/report-export',
+    );
+    expect(getSession(store.db, view.id)).toBeUndefined();
+  });
+
+  it('remove passes started for a session that started', async () => {
+    let checked: boolean | undefined;
+    let removedWith: boolean | undefined;
+    const s = service({
+      git: {
+        checkRemovable: (root, folder, i) => {
+          checked = i.started;
+          return checkRemovable(root, folder, i);
+        },
+        removeWorktree: (root, folder, options) => {
+          removedWith = options?.started;
+          return removeWorktree(root, folder, options);
+        },
+      },
+    });
+    const view = await s.start(input());
+    await s.remove(view.id, true);
+    expect(checked).toBe(true);
+    expect(removedWith).toBe(true);
   });
 
   it('a retried remove finishes when only the empty worktree folder was left', async () => {

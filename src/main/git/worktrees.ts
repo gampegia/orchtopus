@@ -25,6 +25,8 @@ import { samePath } from './repo-info';
 export const WORKTREES_DIR = '.claude/worktrees';
 const EXCLUDE_LINE = '/.claude/worktrees/';
 export const FETCH_TIMEOUT_MS = 60_000;
+/** A checkout of a large repository on a slow disk can pass the 30 s default. */
+export const WORKTREE_ADD_TIMEOUT_MS = 120_000;
 /** Added to a fetch failure when git could not log in without a prompt (GCM_INTERACTIVE=never). */
 const SIGN_IN_HINT = 'Sign in with git in a terminal, then try again.';
 
@@ -140,24 +142,72 @@ export async function resolveBase(
   return { base: head, fetchFailed: false };
 }
 
-interface WorktreeEntry {
+export interface WorktreeEntry {
   path: string;
   branch: string | null;
+  /** The lock reason, `''` for a lock without reason, null when not locked. */
+  locked: string | null;
+  prunable: boolean;
 }
 
-async function listWorktrees(root: string): Promise<WorktreeEntry[]> {
+/** `git worktree list --porcelain`: path, branch, lock (with its reason) and prunable. */
+export async function listWorktrees(root: string): Promise<WorktreeEntry[]> {
   const out = (await gitOut(['worktree', 'list', '--porcelain'], root)) ?? '';
   const entries: WorktreeEntry[] = [];
   let current: WorktreeEntry | null = null;
   for (const line of out.split(/\r?\n/)) {
     if (line.startsWith('worktree ')) {
-      current = { path: line.slice('worktree '.length), branch: null };
+      current = {
+        path: line.slice('worktree '.length),
+        branch: null,
+        locked: null,
+        prunable: false,
+      };
       entries.push(current);
-    } else if (line.startsWith('branch ') && current !== null) {
+    } else if (current === null) {
+      continue;
+    } else if (line.startsWith('branch ')) {
       current.branch = line.slice('branch '.length);
+    } else if (line === 'locked' || line.startsWith('locked ')) {
+      current.locked = line.slice('locked'.length).trim();
+    } else if (line === 'prunable' || line.startsWith('prunable ')) {
+      current.prunable = true;
     }
   }
   return entries;
+}
+
+function lockedText(reason: string): string {
+  const why = reason === '' ? '' : ` (${reason})`;
+  return `The worktree is locked${why}. Unlock it with git worktree unlock, then try again.`;
+}
+
+function leadsOutside(path: string): string {
+  return `The folder ${path} leads outside .claude/worktrees. Delete it by hand if you no longer need it.`;
+}
+
+/**
+ * Repairs our own half-made worktree (a `worktree add` killed while initializing): checks the
+ * folder's realpath, deletes the folder and unlocks the entry, so git can reuse or drop it.
+ * The folder goes first: a busy folder keeps the lock, so the next attempt resumes here. The
+ * caller has checked that the entry is locked, under `.claude/worktrees` and belongs to a
+ * session that never started.
+ */
+async function clearHalfMade(
+  root: string,
+  path: string,
+  options: RemoveWorktreeOptions,
+): Promise<'cleared' | { refused: string }> {
+  if (existsSync(path)) {
+    if (!(await realInsideWorktrees(root, path))) return { refused: leadsOutside(path) };
+    const deleted = await removeLeftFolder(path, options, true);
+    if (deleted !== 'removed') return deleted;
+  }
+  const unlocked = await runGit(['worktree', 'unlock', path], { cwd: root });
+  if (unlocked.code !== 0) {
+    return { refused: redactUrls(gitFailure('git worktree unlock', unlocked)) };
+  }
+  return 'cleared';
 }
 
 /**
@@ -165,19 +215,48 @@ async function listWorktrees(root: string): Promise<WorktreeEntry[]> {
  * step: `checkNewWorktree` refuses an existing branch before the action starts, so a branch
  * found here was made by an earlier run of this action and is checked out as it is.
  */
-export async function createWorktree(input: {
-  root: string;
-  task: string;
-  branch: string;
-  base: string;
-}): Promise<{ path: string }> {
+export async function createWorktree(
+  input: {
+    root: string;
+    task: string;
+    branch: string;
+    base: string;
+  },
+  options: { runGit?: typeof runGit } = {},
+): Promise<{ path: string }> {
   const nameError = validateTaskName(input.task);
   if (nameError !== null) throw new Error(nameError);
   const path = worktreePath(input.root, input.task);
+  const run = options.runGit ?? runGit;
 
   const existing = (await listWorktrees(input.root)).find((w) => samePath(w.path, path));
   let args: string[];
-  if (existing !== undefined) {
+  if (existing?.locked != null) {
+    // A start runs only for a session that never started, so a locked entry at our own path
+    // is an add killed while initializing (any reason: a localized git translates it). Checked
+    // before the branch: the killed add may not have set HEAD yet.
+    const cleared = await clearHalfMade(input.root, path, {});
+    if (cleared !== 'cleared') throw new Error(cleared.refused);
+    const branchExists = await runGit(
+      ['show-ref', '--verify', '--quiet', `refs/heads/${input.branch}`],
+      { cwd: input.root },
+    );
+    // `add --force` reuses the registered entry whose folder is now gone.
+    args =
+      branchExists.code === 0
+        ? ['worktree', 'add', '--quiet', '--force', path, input.branch]
+        : [
+            'worktree',
+            'add',
+            '--quiet',
+            '--force',
+            '--no-track',
+            '-b',
+            input.branch,
+            path,
+            input.base,
+          ];
+  } else if (existing !== undefined) {
     if (existing.branch !== `refs/heads/${input.branch}`) {
       throw new Error(`The worktree ${input.task} exists on another branch.`);
     }
@@ -200,7 +279,7 @@ export async function createWorktree(input: {
   }
   // A marker left from an earlier remove must never authorize deleting the new folder.
   await rm(await removalMarker(input.root, input.task), { force: true });
-  const res = await runGit(args, { cwd: input.root });
+  const res = await run(args, { cwd: input.root, timeoutMs: WORKTREE_ADD_TIMEOUT_MS });
   if (res.code !== 0) {
     throw new Error(redactUrls(gitFailure('git worktree add', res)));
   }
@@ -307,6 +386,11 @@ export interface RemoveWorktreeOptions {
   retryMs?: number;
   /** Reads a folder's identity; replaced in tests. */
   stat?: (path: string) => Promise<FolderIdentity>;
+  /**
+   * False only for a session with no `session.started` event: its locked entry is a killed
+   * add that the remove repairs. Default true, so any lock is refused.
+   */
+  started?: boolean;
 }
 
 /** Written before `git worktree remove`: proves which folder Orchtopus was removing. */
@@ -476,8 +560,12 @@ async function removeLeftFolder(
   }
 }
 
+async function registered(root: string, path: string): Promise<WorktreeEntry | undefined> {
+  return (await listWorktrees(root)).find((w) => samePath(w.path, path));
+}
+
 async function isRegistered(root: string, path: string): Promise<boolean> {
-  return (await listWorktrees(root)).some((w) => samePath(w.path, path));
+  return (await registered(root, path)) !== undefined;
 }
 
 /**
@@ -487,17 +575,25 @@ async function isRegistered(root: string, path: string): Promise<boolean> {
 export async function checkRemovable(
   root: string,
   path: string,
-  // Read by the never-started and ignored-files checks.
-  _input: { copyList: readonly string[]; started: boolean },
+  // `copyList` is read by the ignored-files check.
+  input: { copyList: readonly string[]; started: boolean },
   options: Pick<RemoveWorktreeOptions, 'stat'> = {},
 ): Promise<Removable> {
   if (!isInside(resolve(root, WORKTREES_DIR), resolve(path))) {
     return { kind: 'refused', message: OUTSIDE };
   }
-  if (!(await isRegistered(root, path))) {
+  const entry = await registered(root, path);
+  if (entry === undefined) {
     if (!existsSync(path) || (await isEmptyFolder(path))) return { kind: 'ok' };
     if (await markerMatches(root, path, options)) return { kind: 'resume-marked' };
     return { kind: 'refused', message: notAWorktree(path) };
+  }
+  if (entry.locked !== null) {
+    if (input.started) return { kind: 'refused', message: lockedText(entry.locked) };
+    if (existsSync(path) && !(await realInsideWorktrees(root, path))) {
+      return { kind: 'refused', message: leadsOutside(path) };
+    }
+    return { kind: 'never-started' };
   }
   if (!existsSync(path)) return { kind: 'ok' };
   if (!(await worktreeIsClean(path))) return { kind: 'refused', message: DIRTY };
@@ -523,7 +619,8 @@ export async function removeWorktree(
     if (result === 'removed') await deleteMarker(root, path);
     return result;
   };
-  if (!(await isRegistered(root, path))) {
+  const entry = await registered(root, path);
+  if (entry === undefined) {
     if (!existsSync(path)) return done('removed');
     // A remove that git finished but Windows could not complete: only the empty folder is left.
     if (await isEmptyFolder(path)) return done(await removeLeftFolder(path, options, false));
@@ -531,6 +628,13 @@ export async function removeWorktree(
       return done(await removeLeftFolder(path, options, true));
     }
     return { refused: notAWorktree(path) };
+  }
+  if (entry.locked !== null) {
+    // Our own half-made worktree (never started): unlock and delete the folder, then the
+    // partial-remove branch below drops the entry. Any other lock is the user's.
+    if (options.started !== false) return { refused: lockedText(entry.locked) };
+    const cleared = await clearHalfMade(root, path, options);
+    if (cleared !== 'cleared') return cleared;
   }
   if (!existsSync(path)) {
     // Partial remove (crash, or the folder was deleted by hand): drop only this entry's

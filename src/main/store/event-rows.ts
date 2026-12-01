@@ -37,6 +37,17 @@ function toStoredEvent(row: EventRow): StoredEvent {
   return event;
 }
 
+/** True when the log holds an event of this type for the session. */
+export function sessionHasEvent(db: Db, sessionId: string, type: EventType): boolean {
+  return (
+    db
+      .prepare<[string, string], { one: number }>(
+        'SELECT 1 AS one FROM events WHERE session_id = ? AND type = ? LIMIT 1',
+      )
+      .get(sessionId, type) !== undefined
+  );
+}
+
 /** Events in log order, optionally only those after a sequence number. */
 export function readEvents(db: Db, afterSeq = 0): StoredEvent[] {
   return db

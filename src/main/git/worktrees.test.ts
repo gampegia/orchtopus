@@ -21,6 +21,7 @@ import {
   createWorktree,
   ensureWorktreesExcluded,
   isSafeCopyEntry,
+  listWorktrees,
   removalMarker,
   removeWorktree,
   resolveBase,
@@ -787,5 +788,142 @@ describe('removeWorktree', () => {
     expect(result).toEqual({ refused: OUTSIDE_TEXT });
     expect(existsSync(outside)).toBe(true);
     expectRefused(await removeWorktree(r.root, r.root));
+  });
+});
+
+/** The state a `git worktree add` killed while initializing leaves: locked, detached, half there. */
+async function killedAdd(root: string, task: string, reason = 'initializing'): Promise<string> {
+  await ensureWorktreesExcluded(root);
+  const { path } = await createWorktree({ root, task, branch: `orch/${task}`, base: 'main' });
+  const admin = join(root, '.git', 'worktrees', task);
+  writeFileSync(join(admin, 'locked'), reason);
+  writeFileSync(join(admin, 'HEAD'), `${git(root, ['rev-parse', 'main'])}\n`);
+  rmSync(join(path, 'README.md'));
+  rmSync(join(path, '.gitignore'));
+  return path;
+}
+
+const NEVER = { copyList: [], started: false } as const;
+
+describe('locked initializing', () => {
+  it('parses locked with and without a reason', async () => {
+    const r = await repo({ dirName: UMLAUT });
+    await ensureWorktreesExcluded(r.root);
+    const a = await createWorktree({
+      root: r.root,
+      task: 'upload-fix',
+      branch: 'orch/upload-fix',
+      base: 'main',
+    });
+    const b = await createWorktree({
+      root: r.root,
+      task: 'report-export',
+      branch: 'orch/report-export',
+      base: 'main',
+    });
+    git(r.root, ['worktree', 'lock', a.path]);
+    git(r.root, ['worktree', 'lock', '--reason', 'on a USB drive', b.path]);
+    const list = await listWorktrees(r.root);
+    expect(list.find((w) => resolve(w.path) === resolve(a.path))).toEqual({
+      path: expect.any(String) as unknown,
+      branch: 'refs/heads/orch/upload-fix',
+      locked: '',
+      prunable: false,
+    });
+    expect(list.find((w) => resolve(w.path) === resolve(b.path))?.locked).toBe('on a USB drive');
+    expect(list.find((w) => resolve(w.path) === resolve(r.root))?.locked).toBeNull();
+    git(r.root, ['worktree', 'unlock', a.path]);
+    rmSync(a.path, { recursive: true, force: true });
+    const pruned = (await listWorktrees(r.root)).find((w) => w.branch?.endsWith('upload-fix'));
+    expect(pruned?.prunable).toBe(true);
+  });
+
+  it('a resumed start repairs a killed add', async () => {
+    const r = await repo({ dirName: UMLAUT });
+    const path = await killedAdd(r.root, 'report-export');
+    const again = await createWorktree({
+      root: r.root,
+      task: 'report-export',
+      branch: 'orch/report-export',
+      base: 'main',
+    });
+    expect(again).toEqual({ path });
+    expect(git(r.root, ['worktree', 'list', '--porcelain'])).not.toMatch(/^locked/m);
+    expect(existsSync(join(path, 'README.md'))).toBe(true);
+    expect(git(path, ['symbolic-ref', '--short', 'HEAD'])).toBe('orch/report-export');
+  });
+
+  it('a localized lock reason counts for a never-started session', async () => {
+    const r = await repo({ dirName: UMLAUT });
+    const path = await killedAdd(r.root, 'report-export', 'wird initialisiert');
+    expect(await checkRemovable(r.root, path, NEVER)).toEqual({ kind: 'never-started' });
+    expect(await removeWorktree(r.root, path, { started: false })).toBe('removed');
+    expect(existsSync(path)).toBe(false);
+    expect(git(r.root, ['worktree', 'list', '--porcelain'])).not.toContain('report-export');
+    expect(git(r.root, ['branch', '--list', 'orch/report-export'])).toContain('orch/report-export');
+  });
+
+  it("refuses a lock on a started session's worktree", async () => {
+    const r = await repo({ dirName: UMLAUT });
+    await ensureWorktreesExcluded(r.root);
+    const { path } = await createWorktree({
+      root: r.root,
+      task: 'report-export',
+      branch: 'orch/report-export',
+      base: 'main',
+    });
+    git(r.root, ['worktree', 'lock', '--reason', 'on a USB drive', path]);
+    const check = await checkRemovable(r.root, path, NO_COPY);
+    expect(check).toMatchObject({ kind: 'refused' });
+    expect((check as { message: string }).message).toContain('on a USB drive');
+    const result = await removeWorktree(r.root, path, { started: true });
+    expectRefused(result);
+    expect((result as { refused: string }).refused).toContain('on a USB drive');
+    expect(existsSync(join(path, 'README.md'))).toBe(true);
+    expect(git(r.root, ['worktree', 'list', '--porcelain'])).toContain('locked on a USB drive');
+  });
+
+  it('an unrelated locked worktree survives', async () => {
+    const r = await repo({ dirName: UMLAUT });
+    await ensureWorktreesExcluded(r.root);
+    const other = await createWorktree({
+      root: r.root,
+      task: 'upload-fix',
+      branch: 'orch/upload-fix',
+      base: 'main',
+    });
+    git(r.root, ['worktree', 'lock', '--reason', 'initializing', other.path]);
+    const path = await killedAdd(r.root, 'report-export');
+    await createWorktree({
+      root: r.root,
+      task: 'report-export',
+      branch: 'orch/report-export',
+      base: 'main',
+    });
+    expect(await removeWorktree(r.root, path, { started: false })).toBe('removed');
+    expect(existsSync(join(other.path, 'README.md'))).toBe(true);
+    expect(git(r.root, ['worktree', 'list', '--porcelain'])).toContain('locked initializing');
+  });
+
+  it('a junction in place of the folder is refused', async () => {
+    const r = await repo({ dirName: UMLAUT });
+    const path = await killedAdd(r.root, 'report-export');
+    const target = join(r.root, '..', 'outside-target');
+    mkdirSync(target);
+    writeFileSync(join(target, 'keep.txt'), 'keep');
+    rmSync(path, { recursive: true, force: true });
+    symlinkSync(target, path, 'junction');
+    await expect(
+      createWorktree({
+        root: r.root,
+        task: 'report-export',
+        branch: 'orch/report-export',
+        base: 'main',
+      }),
+    ).rejects.toThrow(/outside \.claude\/worktrees/);
+    expect((await checkRemovable(r.root, path, NEVER)).kind).toBe('refused');
+    expectRefused(await removeWorktree(r.root, path, { started: false }));
+    expect(existsSync(join(target, 'keep.txt'))).toBe(true);
+    expect(git(r.root, ['worktree', 'list', '--porcelain'])).toContain('locked initializing');
   });
 });
