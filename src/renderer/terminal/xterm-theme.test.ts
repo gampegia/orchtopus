@@ -146,8 +146,8 @@ describe('buildTerminalOptions', () => {
     expect(buildTerminalOptions(readMode('light')).minimumContrastRatio).toBe(4.5);
   });
 
-  it('leaves the dark default alone', () => {
-    expect('minimumContrastRatio' in buildTerminalOptions(readMode('dark'))).toBe(false);
+  it('keeps the default ratio of 1 on the dark surface', () => {
+    expect(buildTerminalOptions(readMode('dark')).minimumContrastRatio).toBe(1);
   });
 
   it('carries the theme and the font', () => {
@@ -156,7 +156,7 @@ describe('buildTerminalOptions', () => {
     expect(options.fontSize).toBe(13);
   });
 
-  it('leaves the default when the surface token cannot be read', () => {
-    expect('minimumContrastRatio' in buildTerminalOptions(() => '')).toBe(false);
+  it('keeps the default ratio when the surface token cannot be read', () => {
+    expect(buildTerminalOptions(() => '').minimumContrastRatio).toBe(1);
   });
 });

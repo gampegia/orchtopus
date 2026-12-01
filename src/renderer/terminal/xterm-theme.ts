@@ -78,6 +78,8 @@ export function xtermFont(read: ReadToken): XtermFont {
 
 /** WCAG AA for text; xterm lifts any colour that falls below it against its background. */
 const LIGHT_MIN_CONTRAST = 4.5;
+/** xterm's own default: no lifting. */
+const DEFAULT_MIN_CONTRAST = 1;
 
 /** Relative luminance of a #rrggbb colour, or null when the text is not one. */
 function luminance(hex: string | undefined): number | null {
@@ -92,7 +94,7 @@ function luminance(hex: string | undefined): number | null {
 
 /**
  * The xterm options built from the tokens: font, theme and, on a light surface, a minimum
- * contrast ratio of 4.5 so program colours stay readable (spec 4.6). Dark keeps xterm's default.
+ * contrast ratio of 4.5 so program colours stay readable (spec 4.6). Dark keeps xterm's default of 1.
  */
 export function buildTerminalOptions(read: ReadToken): ITerminalOptions {
   const theme = buildXtermTheme(read);
@@ -101,6 +103,6 @@ export function buildTerminalOptions(read: ReadToken): ITerminalOptions {
   return {
     ...xtermFont(read),
     theme,
-    ...(light ? { minimumContrastRatio: LIGHT_MIN_CONTRAST } : {}),
+    minimumContrastRatio: light ? LIGHT_MIN_CONTRAST : DEFAULT_MIN_CONTRAST,
   };
 }

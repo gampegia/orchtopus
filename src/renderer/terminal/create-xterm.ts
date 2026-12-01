@@ -64,7 +64,7 @@ export function mountXterm(host: TerminalHost, options: MountOptions = {}): Moun
     // The theme and the contrast ratio both follow the colour mode.
     const { theme, minimumContrastRatio } = buildTerminalOptions(readToken);
     term.options.theme = theme;
-    term.options.minimumContrastRatio = minimumContrastRatio ?? 1;
+    term.options.minimumContrastRatio = minimumContrastRatio;
   };
   media.addEventListener('change', retheme);
 
