@@ -1,0 +1,32 @@
+// What a helper run gets from the outside world. `main()` in index.ts fills every field with
+// the real thing; tests inject a fake app transport and a fake clock.
+import type { Classify } from '../shared/cases';
+import type { GetFn, PostFn } from './transport';
+
+export interface HelperIo {
+  argv: string[];
+  stdin: string;
+  /** The process environment; the helper reads only ORCHTOPUS_STATE and ORCHTOPUS_SESSION. */
+  env: Readonly<Record<string, string | undefined>>;
+  now: () => Date;
+  sleep: (ms: number) => Promise<void>;
+  /** A fresh random nonce: 32 lowercase hex characters. */
+  nonce: () => string;
+  get: GetFn;
+  post: PostFn;
+  /** Reads a UTF-8 text file; throws when it cannot. */
+  readFile: (path: string) => string;
+  /** Loads the detector. Called lazily, so `state`, `ask` and `verify` never parse it. */
+  classify: () => Promise<Classify>;
+  /**
+   * Prints the status text at once, before the POST. When given, the result's stdout is
+   * empty, so a hanging API never holds the status line back.
+   */
+  write?: (text: string) => void;
+}
+
+export interface HelperResult {
+  exitCode: number;
+  stdout: string;
+  stderr?: string;
+}

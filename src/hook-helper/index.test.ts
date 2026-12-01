@@ -1,25 +1,26 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
-import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHookRoutes } from '../main/api/routes/hooks';
 import { startTestApi } from '../main/api/testing';
-import { resolveDataPaths } from '../main/data-folder';
 import { openStore } from '../main/store/event-log';
-import { makeTempDir, type TempDir } from '../main/store/testing';
+import { makeTempDir } from '../main/store/testing';
+import { hashToolInput, sha256Hex } from '../shared/hash';
 import { parseEnvelope } from '../shared/hook-envelope';
 import { PR_BLOCK_REASON } from '../shared/pr-block';
 import {
-  HELPER_FILES,
   httpPost,
   isProcessAlive,
   POST_TIMEOUT_MS,
   PR_BLOCK_FAIL_EXIT,
   runHelper,
+  runMain,
+  type HelperIo,
   type PostFn,
 } from './index';
+import { fixture, fixtureText, makeRig, passAll, SESSION, type Rig } from './testing/rig';
 
 // Wraps request() so a test can see the options httpPost passes; the real call still runs.
 vi.mock('node:http', async (importOriginal) => {
@@ -27,50 +28,22 @@ vi.mock('node:http', async (importOriginal) => {
   return { ...http, request: vi.fn(http.request) };
 });
 
-const TOKEN = 'a'.repeat(64);
-const NOW = new Date('2026-11-27T09:00:00.000Z');
-
-let temp: TempDir;
+let rig: Rig;
 
 beforeEach(() => {
-  temp = makeTempDir();
+  rig = makeRig();
 });
 
 afterEach(() => {
   vi.useRealTimers();
-  temp.remove();
+  rig.remove();
 });
 
-function writeApiFiles(port = 4321, pid = process.pid): void {
-  writeFileSync(join(temp.dir, 'api.json'), JSON.stringify({ port, pid, startedAt: '' }));
-  writeFileSync(join(temp.dir, 'api-token'), `${TOKEN}\n`);
+/** Pid of a process that has exited. */
+function exitedPid(): number {
+  const child = spawnSync(process.execPath, ['-e', '0']);
+  return child.pid;
 }
-
-function spoolLines(): string[] {
-  const file = join(temp.dir, 'spool', 'events.jsonl');
-  if (!existsSync(file)) return [];
-  return readFileSync(file, 'utf8').split('\n').filter(Boolean);
-}
-
-interface PostCall {
-  url: string;
-  token: string;
-  body: string;
-  timeoutMs: number;
-}
-
-function recordingPost(status: number): { calls: PostCall[]; post: typeof fakePost } {
-  const calls: PostCall[] = [];
-  return {
-    calls,
-    post: (url, token, body, timeoutMs) => {
-      calls.push({ url, token, body, timeoutMs });
-      return Promise.resolve(status);
-    },
-  };
-}
-
-const fakePost: PostFn = () => Promise.resolve(202);
 
 const preToolUse = JSON.stringify({
   session_id: 'c0ffee00-0000-4000-8000-000000000001',
@@ -83,42 +56,29 @@ const preToolUse = JSON.stringify({
   transcript_path: 'C:\\transcripts\\x.jsonl',
 });
 
-/** Pid of a process that has exited. */
-function exitedPid(): number {
-  const child = spawnSync(process.execPath, ['-e', '0']);
-  return child.pid;
+function run(argv: string[], stdin: string, overrides: Partial<HelperIo> = {}) {
+  return runHelper(rig.io(argv, stdin, overrides));
 }
 
-function run(
-  argv: string[],
-  stdin: string,
-  post: typeof fakePost,
-): Promise<{ exitCode: number; stdout: string }> {
-  return runHelper({ argv, stdin, dataDir: temp.dir, now: () => NOW, post });
+function events() {
+  return rig.app.requestsTo('/v1/hooks/events');
 }
 
-describe('runHelper', () => {
-  it('uses the data folder file names', () => {
-    const paths = resolveDataPaths({ env: { ORCHTOPUS_DATA_DIR: temp.dir }, appData: temp.dir });
-    expect(join(temp.dir, HELPER_FILES.apiFile)).toBe(paths.apiFile);
-    expect(join(temp.dir, HELPER_FILES.tokenFile)).toBe(paths.tokenFile);
-    expect(join(temp.dir, HELPER_FILES.spoolFile)).toBe(paths.spoolFile);
-  });
+function postedBody(index = 0): Record<string, unknown> {
+  return events()[index]?.body as Record<string, unknown>;
+}
 
-  it('posts the envelope with the bearer token', async () => {
-    writeApiFiles();
-    const { calls, post } = recordingPost(202);
-    const result = await run(['state'], preToolUse, post);
+describe('runHelper state', () => {
+  it('posts the envelope with the per-session hook token after a verified hello', async () => {
+    const result = await run(['state'], preToolUse);
     expect(result).toEqual({ exitCode: 0, stdout: '' });
-    expect(calls).toHaveLength(1);
-    const call = calls[0];
-    expect(call?.url).toBe('http://127.0.0.1:4321/v1/hooks/events');
-    expect(call?.token).toBe(TOKEN);
-    expect(call?.timeoutMs).toBe(POST_TIMEOUT_MS);
-    const envelope = parseEnvelope(JSON.parse(call?.body ?? 'null'));
+    expect(rig.app.requests.map((r) => r.path)).toEqual(['/v1/hello', '/v1/hooks/events']);
+    expect(rig.app.requests[0]?.token).toBeNull();
+    expect(events()[0]?.token).toBe(rig.app.token);
+    const envelope = parseEnvelope(postedBody());
     expect(envelope).toMatchObject({
       v: 1,
-      at: NOW.toISOString(),
+      at: rig.clock.now().toISOString(),
       mode: 'hook',
       hook: 'PreToolUse',
       sessionId: 'c0ffee00-0000-4000-8000-000000000001',
@@ -126,151 +86,202 @@ describe('runHelper', () => {
       fields: { tool_name: 'Bash', permission_mode: 'default' },
     });
     expect(envelope?.id).toMatch(/^[0-9a-f-]{36}$/);
-    expect(spoolLines()).toEqual([]);
+    expect(rig.spoolLines()).toEqual([]);
+  });
+
+  it('state posts only after a verified hello', async () => {
+    rig.app.helloBroken = true;
+    await run(['state'], preToolUse);
+    expect(rig.app.tokenRequests()).toEqual([]);
+    expect(rig.spoolLines()).toHaveLength(1);
   });
 
   it('keeps only the listed fields', async () => {
-    writeApiFiles();
-    const { calls, post } = recordingPost(202);
-    await run(['state'], preToolUse, post);
-    const body = calls[0]?.body ?? '';
+    await run(['state'], preToolUse);
+    const body = JSON.stringify(postedBody());
     expect(body).not.toContain('secret prompt text');
     expect(body).not.toContain('secret-command');
     expect(body).not.toContain('transcripts');
-    const parsed = JSON.parse(body) as { fields: Record<string, unknown> };
-    expect(Object.keys(parsed.fields).sort()).toEqual(['permission_mode', 'tool_name']);
+    expect(Object.keys(postedBody()['fields'] as object).sort()).toEqual([
+      'input_hash',
+      'permission_mode',
+      'tool_name',
+    ]);
   });
 
-  it('never copies last_assistant_message, so the spool cannot hold it', async () => {
-    const stop = JSON.stringify({
-      session_id: 'c0ffee00-0000-4000-8000-000000000001',
-      cwd: 'C:\\repos\\acme-app',
-      hook_event_name: 'Stop',
-      stop_hook_active: false,
-      last_assistant_message: 'secret assistant text',
-    });
-    const { calls, post } = recordingPost(202);
-    await run(['state'], stop, post);
-    expect(calls).toHaveLength(0);
-    const lines = spoolLines();
+  it('UserPromptSubmit sends prompt_sha256 and never the prompt', async () => {
+    const stdin = fixtureText('UserPromptSubmit.prompt');
+    const prompt = (JSON.parse(stdin) as { prompt: string }).prompt;
+    await run(['state'], stdin);
+    const fields = postedBody()['fields'] as Record<string, unknown>;
+    expect(fields['prompt_sha256']).toBe(sha256Hex(prompt));
+    expect(JSON.stringify(postedBody())).not.toContain('K7_PERM');
+  });
+
+  it.each(['PreToolUse.bash', 'PostToolUse.bash', 'PreToolUse.bash-timeout'])(
+    'PreToolUse and PostToolUse send input_hash and never tool_input (%s)',
+    async (name) => {
+      const stdin = fixtureText(name);
+      const input = JSON.parse(stdin) as { tool_input: { timeout?: number } };
+      await run(['state'], stdin);
+      const fields = postedBody()['fields'] as Record<string, unknown>;
+      expect(fields['input_hash']).toBe(hashToolInput('Bash', input.tool_input));
+      expect(fields['tool_use_id']).toBe('toolu_01DEMO00000000000001');
+      expect(fields['tool_timeout_ms']).toBe(input.tool_input.timeout);
+      expect(JSON.stringify(postedBody())).not.toContain('tool_input');
+      expect(JSON.stringify(postedBody())).not.toContain('K7_OK');
+    },
+  );
+
+  it('a shell call without a command is sent without input_hash', async () => {
+    await run(['state'], fixture('PreToolUse.bash', { tool_input: { description: 'x' } }));
+    expect(postedBody()['fields']).not.toHaveProperty('input_hash');
+  });
+
+  it('a spooled Stop envelope holds no last_assistant_message; the live body does', async () => {
+    const stdin = fixtureText('Stop.background-task-running');
+    await run(['state'], stdin);
+    const live = postedBody()['fields'] as Record<string, unknown>;
+    expect(live['last_assistant_message']).toBe('DONE');
+    expect(live['background_running']).toBe(1);
+
+    rig.app.down = true;
+    await run(['state'], stdin);
+    const lines = rig.spoolLines();
     expect(lines).toHaveLength(1);
-    expect(lines[0]).not.toContain('secret assistant text');
-    expect(parseEnvelope(JSON.parse(lines[0] ?? 'null'))?.fields).toEqual({
+    expect(lines[0]).not.toContain('last_assistant_message');
+    expect(parseEnvelope(JSON.parse(lines[0] ?? 'null'))?.fields).toMatchObject({
       stop_hook_active: false,
+      background_running: 1,
     });
   });
 
-  it('spools when the port file is missing', async () => {
-    writeFileSync(join(temp.dir, 'api-token'), TOKEN);
-    const { calls, post } = recordingPost(202);
-    const result = await run(['state'], preToolUse, post);
+  it('reads stdin with a BOM or CRLF', async () => {
+    await run(['state'], fixtureText('SessionStart.print.bom'));
+    await run(['state'], fixtureText('SessionStart.print.crlf'));
+    expect(events().map((e) => parseEnvelope(e.body)?.hook)).toEqual([
+      'SessionStart',
+      'SessionStart',
+    ]);
+  });
+
+  it('spools when api.json is missing', async () => {
+    rmSync(rig.app.paths.apiFile);
+    const result = await run(['state'], preToolUse);
     expect(result.exitCode).toBe(0);
-    expect(calls).toHaveLength(0);
-    const lines = spoolLines();
+    expect(rig.app.requests).toEqual([]);
+    expect(parseEnvelope(JSON.parse(rig.spoolLines()[0] ?? 'null'))?.hook).toBe('PreToolUse');
+  });
+
+  it('spools without sending the token when the app in api.json is gone', async () => {
+    rig.app.writeFiles({ pid: exitedPid() });
+    await run(['state'], preToolUse);
+    expect(rig.app.tokenRequests()).toEqual([]);
+    expect(rig.spoolLines()).toHaveLength(1);
+  });
+
+  it('spools when api.json has no pid', async () => {
+    writeFileSync(rig.app.paths.apiFile, JSON.stringify({ port: 4321 }));
+    await run(['state'], preToolUse);
+    expect(rig.app.requests).toEqual([]);
+    expect(rig.spoolLines()).toHaveLength(1);
+  });
+
+  it('spools when the token file is missing', async () => {
+    rmSync(`${rig.app.paths.secretDir}\\hook-${SESSION}`);
+    await run(['state'], preToolUse);
+    expect(rig.app.tokenRequests()).toEqual([]);
+    expect(rig.spoolLines()).toHaveLength(1);
+  });
+
+  it('spools when ORCHTOPUS_SESSION is missing', async () => {
+    rig.env['ORCHTOPUS_SESSION'] = undefined;
+    await run(['state'], preToolUse);
+    expect(rig.app.requests).toEqual([]);
+    expect(rig.spoolLines()).toHaveLength(1);
+  });
+
+  it('does nothing without ORCHTOPUS_STATE', async () => {
+    rig.env['ORCHTOPUS_STATE'] = undefined;
+    await expect(run(['state'], preToolUse)).resolves.toEqual({ exitCode: 0, stdout: '' });
+    expect(rig.app.requests).toEqual([]);
+    expect(rig.spoolLines()).toEqual([]);
+  });
+
+  it('spools the envelope when the API answers 500', async () => {
+    const post: PostFn = (url, token, body, timeoutMs) =>
+      url.endsWith('/v1/hooks/events')
+        ? Promise.resolve({ status: 500, body: '' })
+        : rig.app.post(url, token, body, timeoutMs);
+    await run(['state'], preToolUse, { post });
+    const lines = rig.spoolLines();
     expect(lines).toHaveLength(1);
     expect(parseEnvelope(JSON.parse(lines[0] ?? 'null'))?.hook).toBe('PreToolUse');
   });
 
-  it('spools without sending the token when the app in api.json is gone', async () => {
-    writeApiFiles(4321, exitedPid());
-    const { calls, post } = recordingPost(202);
-    const result = await run(['state'], preToolUse, post);
-    expect(result.exitCode).toBe(0);
-    expect(calls).toHaveLength(0);
-    expect(spoolLines()).toHaveLength(1);
-  });
-
-  it('spools when api.json has no pid', async () => {
-    writeFileSync(join(temp.dir, 'api.json'), JSON.stringify({ port: 4321 }));
-    writeFileSync(join(temp.dir, 'api-token'), TOKEN);
-    const { calls, post } = recordingPost(202);
-    await run(['state'], preToolUse, post);
-    expect(calls).toHaveLength(0);
-    expect(spoolLines()).toHaveLength(1);
-  });
-
-  it('spools when the token file is missing', async () => {
-    mkdirSync(temp.dir, { recursive: true });
-    writeFileSync(join(temp.dir, 'api.json'), JSON.stringify({ port: 4321 }));
-    const { calls, post } = recordingPost(202);
-    await run(['state'], preToolUse, post);
-    expect(calls).toHaveLength(0);
-    expect(spoolLines()).toHaveLength(1);
-  });
-
-  it('spools when the API answers 500', async () => {
-    writeApiFiles();
-    const { calls, post } = recordingPost(500);
-    await run(['state'], preToolUse, post);
-    expect(calls).toHaveLength(1);
-    const lines = spoolLines();
-    expect(lines).toHaveLength(1);
-    // The spooled line is the body that was posted, so the id stays the same.
-    expect(lines[0]).toBe(calls[0]?.body);
-  });
-
   it('spools when post rejects', async () => {
-    writeApiFiles();
-    await run(['state'], preToolUse, () => Promise.reject(new Error('ECONNREFUSED')));
-    expect(spoolLines()).toHaveLength(1);
+    await run(['state'], preToolUse, { post: () => Promise.reject(new Error('ECONNREFUSED')) });
+    expect(rig.spoolLines()).toHaveLength(1);
   });
 
   it('spools after the 500 ms timeout', async () => {
     vi.useFakeTimers();
-    writeApiFiles();
-    const pending = run(['state'], preToolUse, () => new Promise<number>(() => undefined));
+    const pending = run(['state'], preToolUse, { post: () => new Promise(() => undefined) });
     await vi.advanceTimersByTimeAsync(POST_TIMEOUT_MS - 1);
-    expect(spoolLines()).toHaveLength(0);
+    expect(rig.spoolLines()).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
     const result = await pending;
     expect(result.exitCode).toBe(0);
-    expect(spoolLines()).toHaveLength(1);
+    expect(rig.spoolLines()).toHaveLength(1);
   });
 
   it('state mode exits 0 on malformed stdin', async () => {
-    writeApiFiles();
-    const { calls, post } = recordingPost(202);
     for (const stdin of ['', '{not json', '[]', 'null', '"text"']) {
-      await expect(run(['state'], stdin, post)).resolves.toEqual({ exitCode: 0, stdout: '' });
+      await expect(run(['state'], stdin)).resolves.toEqual({ exitCode: 0, stdout: '' });
     }
-    expect(calls).toHaveLength(0);
-    expect(spoolLines()).toHaveLength(0);
+    expect(rig.app.requests).toEqual([]);
+    expect(rig.spoolLines()).toEqual([]);
   });
 
   it('state mode exits 0 when the spool cannot be written', async () => {
+    rig.app.down = true;
     // A file where the spool folder should be makes the append throw.
-    writeFileSync(join(temp.dir, 'spool'), 'not a folder');
-    await expect(run(['state'], preToolUse, fakePost)).resolves.toEqual({
-      exitCode: 0,
-      stdout: '',
-    });
+    writeFileSync(rig.app.paths.spoolDir, 'not a folder');
+    await expect(run(['state'], preToolUse)).resolves.toEqual({ exitCode: 0, stdout: '' });
   });
 
   it('exits 0 for an unknown mode without sending', async () => {
-    writeApiFiles();
-    const { calls, post } = recordingPost(202);
-    await expect(run(['other'], preToolUse, post)).resolves.toEqual({ exitCode: 0, stdout: '' });
-    await expect(run([], preToolUse, post)).resolves.toEqual({ exitCode: 0, stdout: '' });
-    expect(calls).toHaveLength(0);
+    await expect(run(['other'], preToolUse)).resolves.toEqual({ exitCode: 0, stdout: '' });
+    await expect(run([], preToolUse)).resolves.toEqual({ exitCode: 0, stdout: '' });
+    expect(rig.app.requests).toEqual([]);
   });
 
+  it('state mode never calls io.write', async () => {
+    const write = vi.fn();
+    await expect(run(['state'], preToolUse, { write })).resolves.toEqual({
+      exitCode: 0,
+      stdout: '',
+    });
+    expect(write).not.toHaveBeenCalled();
+  });
+});
+
+describe('runHelper statusline', () => {
+  const input = {
+    session_id: 'c0ffee00-0000-4000-8000-000000000001',
+    cwd: 'C:\\repos\\acme-app',
+    model: { id: 'claude-opus-5-5', display_name: 'Opus' },
+    context_window: { used_percentage: 18.4 },
+    rate_limits: {
+      five_hour: { used_percentage: 42, resets_at: 1764237600 },
+      seven_day: { used_percentage: 7, resets_at: 1764720000 },
+    },
+  };
+
   it('statusline prints ctx 18 % and ctx unknown for null', async () => {
-    writeApiFiles();
-    const { calls, post } = recordingPost(202);
-    const input = {
-      session_id: 'c0ffee00-0000-4000-8000-000000000001',
-      cwd: 'C:\\repos\\acme-app',
-      model: { id: 'claude-opus-5-5', display_name: 'Opus' },
-      context_window: { used_percentage: 18.4 },
-      rate_limits: {
-        five_hour: { used_percentage: 42, resets_at: 1764237600 },
-        seven_day: { used_percentage: 7, resets_at: 1764720000 },
-      },
-    };
-    const first = await run(['statusline'], JSON.stringify(input), post);
+    const first = await run(['statusline'], JSON.stringify(input));
     expect(first).toEqual({ exitCode: 0, stdout: 'ctx 18 %' });
-    const envelope = parseEnvelope(JSON.parse(calls[0]?.body ?? 'null'));
-    expect(envelope).toMatchObject({
+    expect(parseEnvelope(postedBody())).toMatchObject({
       mode: 'statusline',
       hook: 'statusline',
       fields: {
@@ -282,7 +293,6 @@ describe('runHelper', () => {
         model: 'claude-opus-5-5',
       },
     });
-
     const second = await run(
       ['statusline'],
       JSON.stringify({
@@ -290,57 +300,37 @@ describe('runHelper', () => {
         context_window: { used_percentage: null },
         rate_limits: undefined,
       }),
-      post,
     );
     expect(second).toEqual({ exitCode: 0, stdout: 'ctx unknown' });
-    const next = parseEnvelope(JSON.parse(calls[1]?.body ?? 'null'));
-    expect(next?.fields).toEqual({ contextPct: null, model: 'claude-opus-5-5' });
-
-    const malformed = await run(['statusline'], '{oops', post);
+    expect(parseEnvelope(postedBody(1))?.fields).toEqual({
+      contextPct: null,
+      model: 'claude-opus-5-5',
+    });
+    const malformed = await run(['statusline'], '{oops');
     expect(malformed).toEqual({ exitCode: 0, stdout: 'ctx unknown' });
-    expect(calls).toHaveLength(2);
+    expect(events()).toHaveLength(2);
   });
 
   it('statusline writes the status text through io.write before sending', async () => {
-    writeApiFiles();
     const order: string[] = [];
-    // The API hangs: the status line must not wait for it.
-    const hangingPost: PostFn = () => {
-      order.push('post');
-      return new Promise<number>(() => undefined);
+    const hangingGet: HelperIo['get'] = () => {
+      order.push('hello');
+      return new Promise(() => undefined);
     };
     vi.useFakeTimers();
-    const result = runHelper({
-      argv: ['statusline'],
-      stdin: JSON.stringify({
-        session_id: 'c0ffee00-0000-4000-8000-000000000001',
-        context_window: { used_percentage: 18 },
-      }),
-      dataDir: temp.dir,
-      now: () => NOW,
-      post: hangingPost,
-      write: (text) => {
-        order.push(`write ${text}`);
+    const result = run(
+      ['statusline'],
+      JSON.stringify({ session_id: 'c0ffee00', context_window: { used_percentage: 18 } }),
+      {
+        get: hangingGet,
+        write: (text) => {
+          order.push(`write ${text}`);
+        },
       },
-    });
+    );
     await vi.advanceTimersByTimeAsync(POST_TIMEOUT_MS);
     await expect(result).resolves.toEqual({ exitCode: 0, stdout: '' });
-    expect(order).toEqual(['write ctx 18 %', 'post']);
-  });
-
-  it('state mode never calls io.write', async () => {
-    writeApiFiles();
-    const write = vi.fn();
-    const result = await runHelper({
-      argv: ['state'],
-      stdin: preToolUse,
-      dataDir: temp.dir,
-      now: () => NOW,
-      post: fakePost,
-      write,
-    });
-    expect(result).toEqual({ exitCode: 0, stdout: '' });
-    expect(write).not.toHaveBeenCalled();
+    expect(order).toEqual(['write ctx 18 %', 'hello']);
   });
 });
 
@@ -357,8 +347,7 @@ describe('runHelper pr-block', () => {
   }
 
   it('pr-block denies gh pr create with PR_BLOCK_REASON', async () => {
-    writeApiFiles();
-    const result = await run(['pr-block'], shellCall('gh pr create --draft'), fakePost);
+    const result = await run(['pr-block'], shellCall('gh pr create --draft'));
     expect(result.exitCode).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({
       hookSpecificOutput: {
@@ -370,9 +359,8 @@ describe('runHelper pr-block', () => {
   });
 
   it('pr-block spools a hook.received envelope with the blocked kind', async () => {
-    writeApiFiles();
-    await run(['pr-block'], shellCall('glab mr merge 3'), fakePost);
-    const lines = spoolLines();
+    await run(['pr-block'], shellCall('glab mr merge 3'));
+    const lines = rig.spoolLines();
     expect(lines).toHaveLength(1);
     expect(lines[0]).not.toContain('glab mr merge');
     expect(lines[0]).not.toContain('secret description');
@@ -385,35 +373,72 @@ describe('runHelper pr-block', () => {
   });
 
   it('pr-block allows git push with empty stdout', async () => {
-    writeApiFiles();
-    const result = await run(['pr-block'], shellCall('git push -u origin upload-fix'), fakePost);
+    const result = await run(['pr-block'], shellCall('git push -u origin upload-fix'));
     expect(result).toEqual({ exitCode: 0, stdout: '' });
-    expect(spoolLines()).toHaveLength(0);
+    expect(rig.spoolLines()).toHaveLength(0);
   });
 
   it('pr-block exits non-zero on unreadable stdin', async () => {
     for (const stdin of ['', '{not json', '[]', 'null', shellCall(42), shellCall(undefined)]) {
-      const result = await run(['pr-block'], stdin, fakePost);
+      const result = await run(['pr-block'], stdin);
       expect(result.exitCode, stdin).toBe(PR_BLOCK_FAIL_EXIT);
       expect(result.stdout).toBe('');
     }
   });
 
   it('pr-block still denies when the spool cannot be written', async () => {
-    writeFileSync(join(temp.dir, 'spool'), 'not a folder');
-    const result = await run(['pr-block'], shellCall('gh pr merge 12'), fakePost);
+    writeFileSync(rig.app.paths.spoolDir, 'not a folder');
+    const result = await run(['pr-block'], shellCall('gh pr merge 12'));
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain('"permissionDecision":"deny"');
   });
 
-  it('pr-block never calls post', async () => {
-    writeApiFiles();
-    const { calls, post } = recordingPost(202);
-    await run(['pr-block'], shellCall('gh pr create'), post);
-    await run(['pr-block'], shellCall('git status'), post);
-    await run(['pr-block'], '{oops', post);
-    expect(calls).toHaveLength(0);
+  it('pr-block never calls the app', async () => {
+    await run(['pr-block'], shellCall('gh pr create'));
+    await run(['pr-block'], shellCall('git status'));
+    await run(['pr-block'], '{oops');
+    expect(rig.app.requests).toEqual([]);
   });
+});
+
+describe('runMain', () => {
+  // K8: without process.exit the PowerShell path takes 1.0 to 1.2 s instead of 0.15 s.
+  it.each([
+    ['state', fixtureText('Stop.final'), 0],
+    ['statusline', '{}', 0],
+    ['pr-block', '{oops', PR_BLOCK_FAIL_EXIT],
+    ['ask', fixtureText('PermissionRequest.bash-interactive'), 0],
+    ['check', fixtureText('PreToolUse.bash'), 0],
+    ['check', '{oops', 2],
+    ['skill-check', fixtureText('PreSkillShellCommand.skill-bash-first'), 0],
+    ['verify', '[]', 0],
+    ['classify', '{}', 0],
+    ['other', '', 0],
+  ])(
+    'every mode ends with process.exit(code) right after its output is flushed (%s)',
+    async (mode, stdin, code) => {
+      rig.app.decide(() => ({ status: 'closed' }));
+      const order: string[] = [];
+      await runMain(rig.io([mode], stdin, { classify: () => Promise.resolve(passAll) }), {
+        stdout: (text, flushed) => {
+          order.push(`stdout:${String(text.length > 0)}`);
+          setTimeout(() => {
+            order.push('flushed');
+            flushed();
+          }, 5);
+        },
+        stderr: (text) => {
+          order.push(`stderr:${String(text.length > 0)}`);
+        },
+        exit: (exitCode) => {
+          order.push(`exit ${String(exitCode)}`);
+        },
+      });
+      expect(order.at(-1)).toBe(`exit ${String(code)}`);
+      expect(order.at(-2)).toBe('flushed');
+      expect(order.filter((o) => o.startsWith('exit'))).toHaveLength(1);
+    },
+  );
 });
 
 describe('isProcessAlive', () => {
@@ -433,15 +458,17 @@ describe('httpPost', () => {
       const body = JSON.stringify({
         v: 1,
         id: randomUUID(),
-        at: NOW.toISOString(),
+        at: new Date().toISOString(),
         mode: 'hook',
         hook: 'Stop',
         sessionId: null,
         cwd: null,
         fields: {},
       });
-      await expect(httpPost(url, api.server.token(), body, POST_TIMEOUT_MS)).resolves.toBe(202);
-      await expect(httpPost(url, 'b'.repeat(64), body, POST_TIMEOUT_MS)).resolves.toBe(401);
+      const ok = await httpPost(url, api.server.token(), body, POST_TIMEOUT_MS);
+      expect(ok.status).toBe(202);
+      const refused = await httpPost(url, 'b'.repeat(64), body, POST_TIMEOUT_MS);
+      expect(refused.status).toBe(401);
     } finally {
       await api.stop();
       store.close();
@@ -453,7 +480,7 @@ describe('httpPost', () => {
     vi.mocked(request).mockClear();
     // Port 9 on 127.0.0.1 refuses the connection; only the request options matter here.
     await expect(
-      httpPost('http://127.0.0.1:9/v1/hooks/events', TOKEN, '{}', 500),
+      httpPost('http://127.0.0.1:9/v1/hooks/events', 'a'.repeat(64), '{}', 500),
     ).rejects.toThrow();
     expect(vi.mocked(request)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(request).mock.calls[0]?.[1]).toMatchObject({ agent: false });

@@ -1,0 +1,125 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { OpenCaseRequest } from '../shared/api-types';
+import { hashToolInput } from '../shared/hash';
+import { endpointFrom } from './connection';
+import { holdCase } from './hold';
+import type { GetFn } from './transport';
+import { makeRig, SESSION, type Rig } from './testing/rig';
+
+let rig: Rig;
+
+beforeEach(() => {
+  rig = makeRig();
+});
+
+afterEach(() => {
+  rig.remove();
+});
+
+const INPUT = { command: 'git push --force origin main' };
+
+function request(): OpenCaseRequest {
+  return {
+    v: 1,
+    kind: 'danger',
+    sessionId: SESSION,
+    via: 'helper',
+    toolUseId: 'toolu_01DEMO00000000000001',
+    tool: 'Bash',
+    input: INPUT,
+    inputHash: hashToolInput('Bash', INPUT),
+    cwd: 'C:\\work\\acme-app',
+    askerNonce: '0'.repeat(31) + 'a',
+    commandFull: INPUT.command,
+    commandRedacted: INPUT.command,
+    description: null,
+    ruleIds: ['demo-rule'],
+    permissionSuggestions: [],
+    questions: null,
+    deadlineAt: new Date(rig.clock.startMs + 570_000).toISOString(),
+    lookupOnly: false,
+  };
+}
+
+function hold(get?: GetFn) {
+  const endpoint = endpointFrom(rig.env);
+  if (endpoint === null) throw new Error('no endpoint');
+  const io = rig.io(['check'], '', get === undefined ? {} : { get });
+  return holdCase(io, endpoint, request(), rig.clock.startMs + 570_000);
+}
+
+describe('holdCase', () => {
+  it('each poll asks min(POLL_S, remaining) and allows the wait plus 5 s', async () => {
+    const timeouts: number[] = [];
+    const result = await hold((url, token, timeoutMs) => {
+      if (url.includes('/answer')) timeouts.push(timeoutMs);
+      return rig.app.get(url, token, timeoutMs);
+    });
+    expect(result).toEqual({ kind: 'deadline' });
+    expect(timeouts.slice(0, 2)).toEqual([25_000, 25_000]);
+    expect(timeouts.at(-1)).toBe(15_000);
+  });
+
+  it('a verified allow returns the answer body', async () => {
+    rig.app.answerWith('allow', {}, 30_000);
+    const result = await hold();
+    expect(result).toMatchObject({ kind: 'answer', body: { outcome: 'allow', caseId: 'case-1' } });
+  });
+
+  it('a network error mid-hold sleeps, says hello and re-sends the same request', async () => {
+    let failed = false;
+    const result = await hold((url, token, timeoutMs) => {
+      if (!failed && url.includes('/answer') && rig.clock.elapsedMs() >= 40_000) {
+        failed = true;
+        return Promise.reject(Object.assign(new Error('reset'), { code: 'ECONNRESET' }));
+      }
+      return rig.app.get(url, token, timeoutMs);
+    });
+    expect(result).toEqual({ kind: 'deadline' });
+    const opens = rig.app.requestsTo('/v1/cases');
+    expect(opens).toHaveLength(2);
+    expect(opens[1]?.at).toBe(41_000);
+    expect(opens[1]?.body).toEqual(opens[0]?.body);
+    expect(rig.app.requestsTo('/v1/hello').map((r) => r.at)).toEqual([0, 41_000]);
+  });
+
+  it('the app going down mid-hold keeps polling until the deadline', async () => {
+    rig.app.answerWith('allow', {}, 300_000);
+    const result = await hold((url, token, timeoutMs) => {
+      rig.app.down = rig.clock.elapsedMs() >= 60_000 && rig.clock.elapsedMs() < 200_000;
+      return rig.app.get(url, token, timeoutMs);
+    });
+    expect(result).toMatchObject({ kind: 'answer' });
+    expect(rig.clock.elapsedMs()).toBe(300_000);
+  });
+
+  it('a 404 for the case re-sends the open request', async () => {
+    rig.app.answerWith('allow', {}, 100_000);
+    const result = await hold((url, token, timeoutMs) => {
+      if (url.includes('/answer') && rig.clock.elapsedMs() === 20_000) rig.app.cases.clear();
+      return rig.app.get(url, token, timeoutMs);
+    });
+    expect(result).toMatchObject({ kind: 'answer', body: { caseId: 'case-2' } });
+  });
+
+  it('a pending answer that comes at once never makes the helper spin', async () => {
+    const result = await hold((url, token, timeoutMs) =>
+      url.includes('/answer')
+        ? Promise.resolve({ status: 200, body: '{"status":"pending"}' })
+        : rig.app.get(url, token, timeoutMs),
+    );
+    expect(result).toEqual({ kind: 'deadline' });
+    expect(rig.app.requestsTo('/v1/cases')).toHaveLength(1);
+  });
+
+  it('the app unreachable before any case is open returns unreachable at once', async () => {
+    rig.app.down = true;
+    expect(await hold()).toEqual({ kind: 'unreachable' });
+    expect(rig.clock.elapsedMs()).toBe(0);
+  });
+
+  it('a 409 on open ends the hold as refused', async () => {
+    rig.app.onOpen = () => ({ status: 409, body: '{}' });
+    expect(await hold()).toEqual({ kind: 'refused', status: 409 });
+  });
+});
