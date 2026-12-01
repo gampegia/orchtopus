@@ -29,10 +29,7 @@ export function createSessionRoutes(deps: { service: SessionService }): RouteTab
     'POST /v1/sessions/:id/open': async (req) => {
       const { resume, ...size } = parseBody(openSessionSchema, req.body);
       const id = req.params['id'] ?? '';
-      const opened =
-        resume === undefined
-          ? await service.open(id, size)
-          : await service.open(id, size, { resume });
+      const opened = await service.open(id, size, { resume: resume === true });
       return { status: 200, body: opened };
     },
     'POST /v1/sessions/:id/stop': async (req) => {

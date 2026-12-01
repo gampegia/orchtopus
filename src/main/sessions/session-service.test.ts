@@ -52,6 +52,7 @@ import { createActionRunner, type ActionRunner } from '../store/actions';
 import { openStore, readEvents, type Store } from '../store/event-log';
 import { getSession, getSessionState, listActionsOfKind, listSessions } from '../store/projections';
 import { makeTempDir, type TempDir } from '../store/testing';
+import { skipUnlessLinksAllowed } from '../test-helpers/links';
 import { createTempRepo, git, type TempRepo } from '../test-helpers/temp-repo';
 import { sha256Hex } from '../../shared/hash';
 import { splitStartParams } from './start-params';
@@ -701,21 +702,16 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(resumeSpy).not.toHaveBeenCalled();
   });
 
-  /** A junction at `<folder>/.claude`; false when this machine does not allow links. */
-  function linkDotClaude(folder: string): boolean {
+  /** A junction at `<folder>/.claude` (the test is skipped first when links are not allowed). */
+  function linkDotClaude(folder: string): void {
     const target = join(temp.dir, 'elsewhere');
     mkdirSync(target, { recursive: true });
-    try {
-      symlinkSync(target, join(folder, '.claude'), 'junction');
-      return true;
-    } catch (error: unknown) {
-      if ((error as NodeJS.ErrnoException).code === 'EPERM') return false;
-      throw error;
-    }
+    symlinkSync(target, join(folder, '.claude'), 'junction');
   }
 
-  it('start refuses a repository whose .claude is a link before anything is logged', async () => {
-    if (!linkDotClaude(repo.root)) return;
+  it('start refuses a repository whose .claude is a link before anything is logged', async (t) => {
+    skipUnlessLinksAllowed(t, temp.dir);
+    linkDotClaude(repo.root);
     const req = input();
     try {
       const error = await rejection(service().start(req));
@@ -728,37 +724,43 @@ describe('session service', { timeout: 60_000 }, () => {
     }
   });
 
-  it("start fails with the reason when the worktree's .claude is a link", async () => {
-    const made = { linked: true };
-    const view = await service({
-      git: {
-        createWorktree: async (args) => {
-          const created = await createWorktree(args);
-          made.linked = linkDotClaude(worktree());
-          return created;
+  it("start fails with the reason when the worktree's .claude is a link", async (t) => {
+    skipUnlessLinksAllowed(t, temp.dir);
+    try {
+      const view = await service({
+        git: {
+          createWorktree: async (args) => {
+            const created = await createWorktree(args);
+            linkDotClaude(worktree());
+            return created;
+          },
         },
-      },
-    }).start(input());
-    if (!made.linked) return;
-    expect(view.state).toBe('failed');
-    expect(view.stateReason).toContain('.claude in the worktree is a link');
-    expect(bgCalls()).toHaveLength(0);
-    rmSync(join(worktree(), '.claude'), { recursive: true, force: true });
+      }).start(input());
+      expect(view.state).toBe('failed');
+      expect(view.stateReason).toContain('.claude in the worktree is a link');
+      expect(bgCalls()).toHaveLength(0);
+    } finally {
+      rmSync(join(worktree(), '.claude'), { recursive: true, force: true });
+    }
   });
 
-  it('open with resume refuses a worktree whose .claude is a link too', async () => {
+  it('open with resume refuses a worktree whose .claude is a link and logs nothing', async (t) => {
+    skipUnlessLinksAllowed(t, temp.dir);
     const s = service();
     const view = await s.start(input());
     await s.stop(view.id);
     await poll();
     expect(ctx.sessionView(view.id)?.state).toBe('stopped');
-    if (!linkDotClaude(worktree())) return;
+    linkDotClaude(worktree());
     const resumeSpy = vi.spyOn(adapter, 'resume');
     try {
       const error = await rejection(s.open(view.id, SIZE, { resume: true }));
       expect(error.status).toBe(409);
       expect(error.message).toContain('.claude in the worktree is a link');
       expect(resumeSpy).not.toHaveBeenCalled();
+      // Refused before anything is logged: the session stays stopped, no open action exists.
+      expect(ctx.sessionView(view.id)?.state).toBe('stopped');
+      expect(listActionsOfKind(store.db, 'session.open')).toHaveLength(0);
     } finally {
       rmSync(join(worktree(), '.claude'), { recursive: true, force: true });
     }
@@ -863,6 +865,26 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(error.field).toBe('branch');
     expect(error.message).toContain('orch/shared');
     expect(listSessions(store.db)).toHaveLength(0);
+  });
+
+  it('a pending start in the same project with a different branch does not block', async () => {
+    actions.begin(
+      'session.start',
+      { projectId, task: 'image-resize', branch: 'orch/image-resize' },
+      'req-pending-3',
+    );
+    const view = await service().start(input({ task: 'upload-fix', branch: 'orch/upload-fix' }));
+    expect(view.state).toBe('running');
+  });
+
+  it('a start answers 409 while a remove of its project is pending', async () => {
+    actions.begin('project.remove', { projectId }, 'req-remove-1');
+    const req = input();
+    const error = await rejection(service().start(req));
+    expect(error.status).toBe(409);
+    expect(error.message).toBe('This project is being removed.');
+    expect(actions.get(req.requestId)).toBeUndefined();
+    expect(readEvents(store.db).some((e) => e.type === 'session.created')).toBe(false);
   });
 
   it('a pending start in another project does not block', async () => {

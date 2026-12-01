@@ -19,6 +19,7 @@ import { openStore, readEvents, type Store } from '../store/event-log';
 import { isSafeId } from '../../shared/state-layout';
 import { listProjects } from '../store/projections';
 import { makeTempDir, stepClock, type TempDir } from '../store/testing';
+import { skipUnlessLinksAllowed } from '../test-helpers/links';
 import { createTempRepo, git, type TempRepo } from '../test-helpers/temp-repo';
 import { readProjectConfig } from './project-config';
 import {
@@ -281,15 +282,11 @@ describe('project service', () => {
     }
   });
 
-  it('add refuses a repository whose .claude is a junction (422, field path)', async () => {
+  it('add refuses a repository whose .claude is a junction (422, field path)', async (ctx) => {
+    skipUnlessLinksAllowed(ctx, temp.dir);
     const elsewhere = mkdtempSync(join(tmpdir(), 'orchtopus-elsewhere-'));
     try {
-      try {
-        symlinkSync(elsewhere, join(repo.root, '.claude'), 'junction');
-      } catch (error: unknown) {
-        if ((error as NodeJS.ErrnoException).code === 'EPERM') return;
-        throw error;
-      }
+      symlinkSync(elsewhere, join(repo.root, '.claude'), 'junction');
       const error = await service()
         .add(addInput(), 'req-0040')
         .then(
@@ -335,6 +332,17 @@ describe('project service', () => {
     );
     expect(existsSync(projectFile(paths, view.id))).toBe(true);
     expect(listProjects(store.db)).toHaveLength(1);
+  });
+
+  it('remove is not blocked by a pending action of another kind for the project', async () => {
+    const actions = createActionRunner(store, stepClock());
+    const svc = service({ actions });
+    const view = await svc.add(addInput(), 'req-0035');
+    // Only a pending session start holds the project; an open or stop of a session does not.
+    actions.begin('session.open', { sessionId: 's1', projectId: view.id }, 'req-0036');
+    actions.begin('session.stop', { sessionId: 's1', projectId: view.id }, 'req-0037');
+    await svc.remove(view.id);
+    expect(listProjects(store.db)).toEqual([]);
   });
 
   it('remove works after the start finished', async () => {

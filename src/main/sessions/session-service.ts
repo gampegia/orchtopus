@@ -611,6 +611,19 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
           // The project may have been removed while validateNew awaited git: nothing is
           // logged yet, so a plain 404 is the right answer.
           projectConfig(input.projectId);
+          // A remove that is logged but not finished still has its row: refuse here, in the
+          // same tick as the check above, so the start cannot slip in behind it.
+          if (
+            actions
+              .pending()
+              .some(
+                (record) =>
+                  record.kind === 'project.remove' &&
+                  (record.params as Partial<{ projectId: string }>).projectId === input.projectId,
+              )
+          ) {
+            throw new HttpError(409, 'This project is being removed.');
+          }
           const { stored, prompt } = splitStartParams(input);
           actions.begin('session.start', stored, actionId);
           await actions.step(actionId, 'validate', () => Promise.resolve(plan));
@@ -635,8 +648,6 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     const ref = refOf(row);
     tracker.onStartBegun(row.id);
     try {
-      const problem = await checkDotClaudeFolder(row.worktreePath, 'worktree');
-      if (problem !== null) throw new Error(problem);
       const resumed = await actions.step(actionId, 'resume', async () => {
         const spawnedAt = now();
         await adapter.resume(ref);
@@ -691,6 +702,9 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       if (word === 'stopped' || word === 'failed') {
         // Looking at a session must not start a process or spend usage.
         if (options?.resume !== true) throw new HttpError(409, STOPPED_MESSAGE);
+        // Before anything is logged: a refused resume leaves the session stopped.
+        const linked = await checkDotClaudeFolder(row.worktreePath, 'worktree');
+        if (linked !== null) throw new HttpError(409, linked);
         const params: SessionParams = { sessionId };
         const record = actions.begin('session.open', params);
         // The process is gone, so any attach PTY left from it is dead even if its exit has

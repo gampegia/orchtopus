@@ -74,7 +74,7 @@ describe('session routes', () => {
   it('POST /v1/sessions/:id/open passes resume: true to the service', async () => {
     const { service, send } = await setup();
     expect((await send('POST', '/v1/sessions/s1/open', { cols: 120, rows: 30 })).status).toBe(200);
-    expect(service.open).toHaveBeenLastCalledWith('s1', { cols: 120, rows: 30 });
+    expect(service.open).toHaveBeenLastCalledWith('s1', { cols: 120, rows: 30 }, { resume: false });
     const res = await send('POST', '/v1/sessions/s1/open', { cols: 120, rows: 30, resume: true });
     expect(res.status).toBe(200);
     expect(service.open).toHaveBeenLastCalledWith('s1', { cols: 120, rows: 30 }, { resume: true });
