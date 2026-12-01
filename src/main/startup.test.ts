@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentAdapter } from './adapter/agent-adapter';
 import { createBackgroundAdapter } from './adapter/background-adapter';
 import { createTerminalRegistry } from './adapter/terminals';
+import { createHookTokens } from './api/hook-tokens';
 import { setupFakeClaude, sleep, type FakeClaude } from './adapter/testing';
 import { createAppContext } from './app-context';
 import {
@@ -179,6 +180,7 @@ function crashingService(store: Store, hang: 'createWorktree' | 'copyIntoWorktre
     sessionView: ctx.sessionView,
     shell: { openPath: () => Promise.resolve(''), openExternal: () => Promise.resolve() },
     whereCode: () => Promise.resolve(false),
+    hookTokens: createHookTokens({ paths }),
     git: hang === 'createWorktree' ? { createWorktree: never } : { copyIntoWorktree: never },
   });
 }

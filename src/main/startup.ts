@@ -44,7 +44,6 @@ import { importSpool } from './spool/import';
 import { tryStartupStep } from './startup-step';
 import { createActionRunner, type ActionRunner } from './store/actions';
 import { openStore, type Store } from './store/event-log';
-import { listSessions } from './store/projections'; // Task 20c: hook token load
 
 /** The steps in the order they run; `onStep` is called after each one. */
 export const STARTUP_STEPS = [
@@ -160,6 +159,8 @@ export async function runStartup(deps: StartupDeps): Promise<RunningApp> {
     publish: ctx.publish,
     log,
   });
+  // Task 20c: moves next to prepareSecretFolder; rewriteSessionFiles loads the live tokens.
+  const hookTokens = createHookTokens({ paths });
   const sessions = createSessionService({
     paths,
     store,
@@ -177,6 +178,7 @@ export async function runStartup(deps: StartupDeps): Promise<RunningApp> {
     publish: ctx.publish,
     sessionView: ctx.sessionView,
     shell: deps.shell,
+    hookTokens, // Task 20c: hook tokens
     ...(deps.whereCode === undefined ? {} : { whereCode: deps.whereCode }),
     log,
   });
@@ -208,8 +210,6 @@ export async function runStartup(deps: StartupDeps): Promise<RunningApp> {
   await importOnce();
   step('spool');
 
-  const hookTokens = createHookTokens({ paths }); // Task 20c: moves next to prepareSecretFolder
-  await hookTokens.load(listSessions(store.db).map((s) => s.id)); // Task 20c: live sessions
   await removeLegacyTokenFile(paths.tokenFile).catch(() => false); // Task 20c: M1 api-token goes
   const helloKey = generateDecisionKeys().privateKey; // Task 20c: Task 5a's createDecisionKeys
   const api = await startApiServer({
