@@ -331,6 +331,23 @@ describe('restart sequence', { timeout: 60_000 }, () => {
     expect(existsSync(paths.launcher)).toBe(true);
   });
 
+  it('deletes the M1 api-token, and a failed delete logs one line and still starts', async () => {
+    writeFileSync(paths.tokenFile, 'old');
+    await start();
+    expect(existsSync(paths.tokenFile)).toBe(false);
+    await running?.close();
+    running = null;
+    // A folder in place of the file makes the delete fail.
+    mkdirSync(join(paths.tokenFile, 'held'), { recursive: true });
+    writeFileSync(join(paths.tokenFile, 'held', 'secret-content'), 'never logged');
+    const lines: string[] = [];
+    const app = await start({ log: (line) => lines.push(line) });
+    expect(app.ctx.snapshot().ready).toBe(true);
+    const failed = lines.filter((line) => line.startsWith('Could not delete the M1 api-token'));
+    expect(failed).toHaveLength(1);
+    expect(lines.join('\n')).not.toContain('never logged');
+  });
+
   it('sets ready only at the end', async () => {
     const steps: [string, boolean][] = [];
     const app = await start({

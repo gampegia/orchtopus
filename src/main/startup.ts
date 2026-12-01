@@ -210,7 +210,11 @@ export async function runStartup(deps: StartupDeps): Promise<RunningApp> {
   await importOnce();
   step('spool');
 
-  await removeLegacyTokenFile(paths.tokenFile).catch(() => false); // Task 20c: M1 api-token goes
+  // Task 20c: the M1 api-token goes once; a failure is logged (never the content) and not fatal.
+  await removeLegacyTokenFile(paths.tokenFile).catch((error: unknown) => {
+    const code = (error as { code?: unknown } | null)?.code;
+    log(`Could not delete the M1 api-token file (${typeof code === 'string' ? code : 'error'})`);
+  });
   const helloKey = generateDecisionKeys().privateKey; // Task 20c: Task 5a's createDecisionKeys
   const audit = createAuditWriter({ store, clock, log }); // Task 20c: one audit writer
   const api = await startApiServer({
