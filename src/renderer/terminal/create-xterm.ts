@@ -5,8 +5,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
-import { DEFAULT_KEYMAP, resolveKey } from '../keymap';
-import { isTerminalEscapeKey } from './terminal-focus';
+import { terminalKeyFilter } from './terminal-focus';
 import { buildXtermTheme, xtermFont } from './xterm-theme';
 
 /** The host element keeps its xterm, so e2e tests can read the buffer. */
@@ -40,16 +39,8 @@ export function mountXterm(host: TerminalHost, options: MountOptions = {}): Moun
   term.loadAddon(new Unicode11Addon());
   term.unicode.activeVersion = '11';
   const { onEscape } = options;
-  term.attachCustomKeyEventHandler((event) => {
-    if (event.type !== 'keydown') return true;
-    if (onEscape !== undefined && isTerminalEscapeKey(event)) {
-      event.preventDefault();
-      onEscape();
-      return false;
-    }
-    // An app key (the inbox) is not for the PTY: xterm skips it and the window handler gets it.
-    return resolveKey(DEFAULT_KEYMAP, event) === null;
-  });
+  // An app key (the inbox) is not for the PTY: xterm skips it and the window handler gets it.
+  term.attachCustomKeyEventHandler((event) => terminalKeyFilter(event, onEscape));
   term.open(host);
   host.orchtopusTerminal = term;
   try {

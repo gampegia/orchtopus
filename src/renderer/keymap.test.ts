@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_KEYMAP, resolveKey, type KeyInput } from './keymap';
+import { CARD_KEYMAP, DEFAULT_KEYMAP, resolveKey, type KeyInput } from './keymap';
 
 function key(init: Partial<KeyInput> & { key: string }): KeyInput {
   return { ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, ...init };
@@ -28,5 +28,33 @@ describe('resolveKey', () => {
     ]) {
       expect(resolveKey(DEFAULT_KEYMAP, input)).toBeNull();
     }
+  });
+});
+
+describe('card keys', () => {
+  it('resolve Enter, Escape and the number keys in the card key table', () => {
+    expect(resolveKey(CARD_KEYMAP, key({ key: 'Enter' }))).toBe('card.primary');
+    expect(resolveKey(CARD_KEYMAP, key({ key: 'Escape' }))).toBe('card.deny');
+    expect(resolveKey(CARD_KEYMAP, key({ key: '1' }))).toBe('card.option.1');
+    expect(resolveKey(CARD_KEYMAP, key({ key: '9' }))).toBe('card.option.9');
+  });
+
+  it('ignore other keys, 0 and keys with a modifier', () => {
+    for (const input of [
+      key({ key: '0' }),
+      key({ key: 'a' }),
+      key({ key: 'Enter', ctrlKey: true }),
+      key({ key: 'Escape', altKey: true }),
+      key({ key: '1', metaKey: true }),
+    ]) {
+      expect(resolveKey(CARD_KEYMAP, input)).toBeNull();
+    }
+  });
+
+  it('are not app keys: the window and the terminal never resolve them', () => {
+    for (const name of ['Enter', 'Escape', '1']) {
+      expect(resolveKey(DEFAULT_KEYMAP, key({ key: name }))).toBeNull();
+    }
+    expect(resolveKey(CARD_KEYMAP, key({ key: 'N', ctrlKey: true, shiftKey: true }))).toBeNull();
   });
 });
