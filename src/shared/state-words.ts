@@ -8,6 +8,7 @@ export type StateSignal = 'running' | 'permission' | 'idle' | 'danger';
 /** Order of the status bar counts: what needs the user first. */
 export const STATE_WORDS: readonly SessionStateWord[] = [
   'needs-you',
+  'stalled',
   'running',
   'failed',
   'idle',
@@ -17,6 +18,7 @@ export const STATE_WORDS: readonly SessionStateWord[] = [
 export const STATE_LABEL: Record<SessionStateWord, string> = {
   running: 'running',
   'needs-you': 'needs you',
+  stalled: 'stalled',
   idle: 'idle',
   stopped: 'stopped',
   failed: 'failed',
@@ -26,6 +28,7 @@ export const STATE_LABEL: Record<SessionStateWord, string> = {
 export const STATE_SIGNAL: Record<SessionStateWord, StateSignal> = {
   running: 'running',
   'needs-you': 'permission',
+  stalled: 'danger',
   idle: 'idle',
   stopped: 'idle',
   failed: 'danger',

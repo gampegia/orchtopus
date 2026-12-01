@@ -2,6 +2,20 @@ import { describe, expect, it } from 'vitest';
 import { detectPrCommand } from './pr-block';
 
 describe('detectPrCommand', () => {
+  it('a failure inside the matcher becomes a rejection, never a sync throw', async () => {
+    let pending: Promise<unknown> | undefined;
+    expect(() => {
+      pending = detectPrCommand(null as unknown as string);
+    }).not.toThrow();
+    await expect(pending).rejects.toThrow(TypeError);
+  });
+
+  it('is async, so the detector can sit behind it later', async () => {
+    const pending = detectPrCommand('gh pr create');
+    expect(pending).toBeInstanceOf(Promise);
+    expect(await pending).toEqual({ kind: 'gh-pr-create' });
+  });
+
   it.each([
     ['gh pr create --draft', 'gh-pr-create'],
     ['gh pr merge 12', 'gh-pr-merge'],
@@ -12,8 +26,8 @@ describe('detectPrCommand', () => {
     ['glab mr merge 3', 'glab-mr-merge'],
     ['& gh pr create', 'gh-pr-create'],
     ['"gh" pr create', 'gh-pr-create'],
-  ])('matches %s', (command, kind) => {
-    expect(detectPrCommand(command)).toEqual({ kind });
+  ])('matches %s', async (command, kind) => {
+    expect(await detectPrCommand(command)).toEqual({ kind });
   });
 
   it.each([
@@ -22,8 +36,8 @@ describe('detectPrCommand', () => {
     'git commit -m "gh pr create later"',
     'echo glab mr',
     'ghq pr create',
-  ])('does not match %s', (command) => {
-    expect(detectPrCommand(command)).toBeNull();
+  ])('does not match %s', async (command) => {
+    expect(await detectPrCommand(command)).toBeNull();
   });
 
   it.each([
@@ -52,8 +66,8 @@ describe('detectPrCommand', () => {
     ['if false; then :; else gh pr create; fi', 'gh-pr-create'],
     ['if false; then :; elif gh pr create; then :; fi', 'gh-pr-create'],
     ['{ gh pr create; }', 'gh-pr-create'],
-  ])('also matches %s', (command, kind) => {
-    expect(detectPrCommand(command)).toEqual({ kind });
+  ])('also matches %s', async (command, kind) => {
+    expect(await detectPrCommand(command)).toEqual({ kind });
   });
 
   it.each([
@@ -63,16 +77,16 @@ describe('detectPrCommand', () => {
     'gh mr accept 3',
     'echo if gh pr create',
     '',
-  ])('also does not match %s', (command) => {
-    expect(detectPrCommand(command)).toBeNull();
+  ])('also does not match %s', async (command) => {
+    expect(await detectPrCommand(command)).toBeNull();
   });
 
   it.each([
     ['bash -lc "gh pr create"', 'gh-pr-create'],
     ['sh -ec "gh pr merge 1"', 'gh-pr-merge'],
     ['zsh -ic "glab mr create"', 'glab-mr-create'],
-  ])('matches combined shell flags in %s', (command, kind) => {
-    expect(detectPrCommand(command)).toEqual({ kind });
+  ])('matches combined shell flags in %s', async (command, kind) => {
+    expect(await detectPrCommand(command)).toEqual({ kind });
   });
 
   it.each([
@@ -86,21 +100,21 @@ describe('detectPrCommand', () => {
     ['wsl -d Ubuntu gh pr create', 'gh-pr-create'],
     ['wsl -e bash -c "gh pr merge 1"', 'gh-pr-merge'],
     ['sudo env A=1 nice -n 5 gh pr create', 'gh-pr-create'],
-  ])('matches through the wrapper in %s', (command, kind) => {
-    expect(detectPrCommand(command)).toEqual({ kind });
+  ])('matches through the wrapper in %s', async (command, kind) => {
+    expect(await detectPrCommand(command)).toEqual({ kind });
   });
 
   it.each(['nice -n 10 gh pr list', 'timeout 30 git push', 'npx prettier --check .'])(
     'does not match %s',
-    (command) => {
-      expect(detectPrCommand(command)).toBeNull();
+    async (command) => {
+      expect(await detectPrCommand(command)).toBeNull();
     },
   );
 
-  it('blocks a command nested deeper than it reads', () => {
+  it('blocks a command nested deeper than it reads', async () => {
     let command = 'echo hi';
     for (let i = 0; i < 6; i++) command = `bash -c ${JSON.stringify(command)}`;
-    expect(detectPrCommand(command)).toEqual({ kind: 'too-deep' });
-    expect(detectPrCommand('bash -c "echo hi"')).toBeNull();
+    expect(await detectPrCommand(command)).toEqual({ kind: 'too-deep' });
+    expect(await detectPrCommand('bash -c "echo hi"')).toBeNull();
   });
 });

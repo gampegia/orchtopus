@@ -210,7 +210,7 @@ function denyOutput(): string {
  * blocked (non-zero exit, `onFailure: "block"`), because it cannot rule a PR command out.
  * A match is also spooled with `fields.blocked`, without the command text.
  */
-function runPrBlock(io: HelperIo): HelperResult {
+async function runPrBlock(io: HelperIo): Promise<HelperResult> {
   const input = parseInput(io.stdin);
   const command = child(input?.['tool_input'], 'command');
   if (input === null || typeof command !== 'string') {
@@ -220,7 +220,7 @@ function runPrBlock(io: HelperIo): HelperResult {
       stderr: 'Orchtopus PR block could not read the shell command, so it blocked it.',
     };
   }
-  const match = detectPrCommand(command);
+  const match = await detectPrCommand(command);
   if (match === null) return { exitCode: 0, stdout: '' };
   try {
     const envelope = buildEnvelope('hook', input, io.now());
@@ -237,7 +237,7 @@ function runPrBlock(io: HelperIo): HelperResult {
 export async function runHelper(io: HelperIo): Promise<HelperResult> {
   if (io.argv[0] === 'pr-block') {
     try {
-      return runPrBlock(io);
+      return await runPrBlock(io);
     } catch {
       return { exitCode: PR_BLOCK_FAIL_EXIT, stdout: '', stderr: 'Orchtopus PR block failed.' };
     }

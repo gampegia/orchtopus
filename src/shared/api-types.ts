@@ -9,6 +9,14 @@
 // Streams (WebSocket on the same port, subprotocols `orchtopus.v1` and `orchtopus.token.<hex>`):
 // `/v1/events` sends one `snapshot` message on connect, then `StreamMessage` items as JSON text.
 // A stream opened with a token that was renewed is closed with `TOKEN_RENEWED_CLOSE_CODE`.
+//
+// M2: every route and its capability is in src/shared/capabilities.ts. Case routes:
+// `POST /v1/cases` `OpenCaseRequest` → `OpenCaseResponse`; `GET /v1/cases/:id/answer` →
+// `AnswerPollResponse` (404 for a case the app does not know); `POST /v1/danger/classify`
+// `ClassifyRequest` → `SignedVerdict`; `GET /v1/hello` → `HelloResponse`; `GET /v1/inbox` →
+// `InboxView`.
+import type { CaseKind, CaseState, ReleaseState } from './cases';
+import type { SignedAnswer } from './signed-types';
 
 export const API_VERSION = 1;
 
@@ -22,7 +30,7 @@ export const TOKEN_PROTOCOL_PREFIX = 'orchtopus.token.';
 export const TOKEN_RENEWED_CLOSE_CODE = 4401;
 
 /** The state words of the session list (spec section 6). */
-export type SessionStateWord = 'running' | 'needs-you' | 'idle' | 'stopped' | 'failed';
+export type SessionStateWord = 'running' | 'needs-you' | 'stalled' | 'idle' | 'stopped' | 'failed';
 
 export type SessionMode = 'auto' | 'manual';
 
@@ -69,6 +77,10 @@ export interface SessionView {
   effort: string | null;
   terminal: { id: string | null; status: TerminalStatus };
   createdAt: string;
+  /** A plain-words note on the session, for example a first prompt that was not sent (spec 5.4). */
+  notice: string | null;
+  /** Mods that fallback C turned off, or an organisation mod ahead of the guard (spec 2.4). */
+  modsNotice: { chip: string; text: string; severity: 'info' | 'red' } | null;
 }
 
 export interface AppStatus {
@@ -85,6 +97,10 @@ export interface AppSnapshot {
   status: AppStatus;
   projects: ProjectView[];
   sessions: SessionView[];
+  /** `keepCases` order: open and parked cases oldest first, then the 50 newest final ones. */
+  cases: CaseView[];
+  needsYou: NeedsYouCount;
+  notices: NoticeView[];
 }
 
 export type StreamMessage =
@@ -93,7 +109,10 @@ export type StreamMessage =
   | { v: 1; kind: 'project-removed'; projectId: string }
   | { v: 1; kind: 'session'; session: SessionView }
   | { v: 1; kind: 'session-removed'; sessionId: string }
-  | { v: 1; kind: 'status'; status: AppStatus; ready: boolean };
+  | { v: 1; kind: 'status'; status: AppStatus; ready: boolean }
+  | { v: 1; kind: 'case'; case: CaseView }
+  | { v: 1; kind: 'count'; count: NeedsYouCount }
+  | { v: 1; kind: 'notice'; notice: NoticeView };
 
 export interface ApiError {
   error: string;
@@ -162,7 +181,8 @@ export type SetupItemId =
   | 'hooks-disabled'
   | 'skill-length'
   | 'committed-personal-settings'
-  | 'prompt-audit';
+  | 'prompt-audit'
+  | 'data-folder';
 
 export interface SetupItem {
   id: SetupItemId;
@@ -202,4 +222,158 @@ export interface InspectResult {
 
 export interface SetupCheckResponse {
   items: SetupItem[];
+}
+
+// Cases (M2 spec sections 1 and 4).
+
+/** One question of an `AskUserQuestion` call, as Claude Code sends it (K7 fixture). */
+export interface Question {
+  question: string;
+  header: string;
+  options: { label: string; description: string }[];
+  multiSelect: boolean;
+}
+
+/**
+ * How a decision reaches the session. `not-delivered-terminal`: the terminal answered first
+ * (spec 1.1); `not-delivered-restart`: a pending PTY delivery was dropped by a restart (spec 1.5).
+ */
+export type DeliveryState =
+  'none' | 'waiting' | 'delivered' | 'not-delivered-terminal' | 'not-delivered-restart';
+
+/** A card: the one field list every case view uses. */
+export interface CaseView {
+  id: string;
+  sessionId: string;
+  sessionTask: string;
+  projectId: string;
+  projectName: string;
+  kind: CaseKind;
+  state: CaseState;
+  toolName: string | null;
+  title: string;
+  description: string | null;
+  /** Display text: the full text while it is in memory, else the redacted text. */
+  command: string | null;
+  commandIsRedacted: boolean;
+  cwd: string;
+  ruleIds: string[];
+  /** The classifier's category of an auto-block. */
+  category: string | null;
+  outsideWorktree: boolean;
+  hiddenCharCount: number;
+  identicalCount: number;
+  retryCount: number;
+  openedAt: string;
+  /** When the asker stops waiting (danger: the park), or null when nobody waits. */
+  waitUntil: string | null;
+  answerInTerminal: boolean;
+  terminalOnly: boolean;
+  /** Part of the needs-you count. */
+  counted: boolean;
+  release: { state: ReleaseState; expiresAt: string | null } | null;
+  deliveryState: DeliveryState;
+  blastRadius: {
+    status: 'pending' | 'ready' | 'unavailable';
+    summary: string | null;
+    atLeast: boolean;
+    reason: string | null;
+  } | null;
+  /** Null for a text question (no options). */
+  questions: Question[] | null;
+  lastAssistantMessage: string | null;
+  suggestedRule: string | null;
+  /** Why "Always allow" is not offered, or null. */
+  alwaysAllowRefusal: string | null;
+  stall: { idleMinutes: number; lastEvent: string; openTool: string | null } | null;
+  pauseLimits: { inARow: number; total: number } | null;
+  /** How the case ended, for a final card ("Allowed in the terminal"), or null. */
+  closedText: string | null;
+  /** When the case became final (`decided` or `closed-elsewhere`); null while it is not. */
+  closedAt: string | null;
+  /**
+   * The flags of a shell call (`dangerouslyDisableSandbox`, `run_in_background` of the tool
+   * input; `shellFlags` in tool-input.ts); null for other tools.
+   */
+  shellFlags: { sandboxOff: boolean; background: boolean } | null;
+}
+
+/** The one needs-you count; `known: false` until the app is ready. */
+export interface NeedsYouCount {
+  known: boolean;
+  count: number;
+}
+
+/** A red `integrity.changed` entry in the inbox; not a case. */
+export interface NoticeView {
+  id: string;
+  kind: 'integrity';
+  at: string;
+  text: string;
+}
+
+export interface InboxView {
+  ready: boolean;
+  count: NeedsYouCount;
+  needsYou: CaseView[];
+  fyi: CaseView[];
+  /** At most 50 final cases, newest first. */
+  recent: CaseView[];
+  notices: NoticeView[];
+}
+
+// Case wire types: lane A serves them, the hook helper and the guard ask with them.
+
+/**
+ * Opens or rejoins a case. On every open the app computes `hashToolInput(tool, input)` and
+ * refuses a request whose `inputHash` or `commandFull` does not match (422, `audit.refused`).
+ * `input` and `commandFull` live only in app memory; the app classifies again and does not
+ * trust `ruleIds`. `lookupOnly` (skill-check) runs check order steps 2 and 3 and opens nothing.
+ */
+export interface OpenCaseRequest {
+  v: 1;
+  kind: 'permission' | 'question' | 'danger';
+  sessionId: string;
+  via: 'helper' | 'guard';
+  toolUseId: string | null;
+  tool: string;
+  input: unknown;
+  inputHash: string;
+  cwd: string;
+  askerNonce: string;
+  commandFull: string | null;
+  commandRedacted: string | null;
+  description: string | null;
+  ruleIds: string[];
+  permissionSuggestions: unknown[];
+  questions: unknown[] | null;
+  deadlineAt: string;
+  lookupOnly: boolean;
+}
+
+/** `answered` at once for a released call or a retry (check order steps 2 and 3, spec 2.2). */
+export type OpenCaseResponse =
+  | { status: 'open'; caseId: string; state: CaseState; joined: boolean }
+  | { status: 'answered'; caseId: string; signed: SignedAnswer }
+  | { status: 'none' };
+
+export type AnswerPollResponse =
+  { status: 'pending' } | { status: 'answered'; signed: SignedAnswer } | { status: 'closed' };
+
+/** Answered with a `SignedVerdict`. */
+export interface ClassifyRequest {
+  v: 1;
+  sessionId: string;
+  tool: string;
+  input: unknown;
+  cwd: string;
+  askerNonce: string;
+}
+
+/** `sig` is `signHello` over the asker's nonce, the port and the app's pid. */
+export interface HelloResponse {
+  v: 1;
+  port: number;
+  pid: number;
+  sig: string;
 }

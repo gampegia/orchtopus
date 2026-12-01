@@ -5,14 +5,20 @@ import {
   isClaudeSessionId,
   isClearEnvelope,
   isTooFarAhead,
+  memoryOnlyFields,
   parseEnvelope,
   type HookEnvelope,
+  type MemoryOnlyFields,
 } from '../../../shared/hook-envelope';
 import { envelopeToEvent } from '../../hooks/envelope-event';
 import type { Store } from '../../store/event-log';
 import { HttpError, type RouteTable } from '../router';
 
-export type EnvelopeListener = (envelope: HookEnvelope) => void;
+/**
+ * Sees every new envelope. `memory` holds the memory-only fields read from the raw body (the
+ * assistant message); they never reach the log or the spool.
+ */
+export type EnvelopeListener = (envelope: HookEnvelope, memory: MemoryOnlyFields) => void;
 
 let listener: EnvelopeListener | null = null;
 
@@ -43,7 +49,7 @@ export function createHookRoutes(deps: {
       const { duplicate } = deps.store.append(envelopeToEvent(deps.store.db, envelope));
       if (!duplicate) {
         try {
-          listener?.(envelope);
+          listener?.(envelope, memoryOnlyFields(req.body));
         } catch (error) {
           // The event is stored; a failing listener must not make the helper spool it again.
           deps.log?.(

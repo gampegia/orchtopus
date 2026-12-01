@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { HookEnvelope } from '../../../shared/hook-envelope';
+import {
+  MAX_ASSISTANT_MESSAGE_LENGTH,
+  TRUNCATED_MARKER,
+  type HookEnvelope,
+} from '../../../shared/hook-envelope';
 import { openStore, readEvents, type Store } from '../../store/event-log';
 import { getSessionState } from '../../store/projections';
 import { makeTempDir, type TempDir } from '../../store/testing';
@@ -146,6 +150,30 @@ describe('POST /v1/hooks/events', () => {
     await post(item);
     const stored = JSON.stringify(readEvents(store.db));
     expect(stored).not.toContain('secret prompt text');
+  });
+
+  it('hands last_assistant_message to the listener only, capped with the marker', async () => {
+    addSession();
+    const seen: (string | undefined)[] = [];
+    setEnvelopeListener((_e, memory) => {
+      seen.push(memory.last_assistant_message);
+    });
+    const long = `${'A'.repeat(19_990)}TAILSECRET`;
+    const short = 'Which file name do you prefer?';
+    await post({
+      ...envelope(),
+      fields: { stop_hook_active: false, last_assistant_message: long },
+    });
+    await post({ ...envelope(), fields: { last_assistant_message: short } });
+    await post(envelope());
+    expect(seen[0]).toHaveLength(MAX_ASSISTANT_MESSAGE_LENGTH);
+    expect(seen[0]?.endsWith(TRUNCATED_MARKER)).toBe(true);
+    expect(seen[0]).not.toContain('TAILSECRET');
+    expect(seen.slice(1)).toEqual([short, undefined]);
+    const stored = JSON.stringify(readEvents(store.db));
+    expect(stored).not.toContain('last_assistant_message');
+    expect(stored).not.toContain('AAAAAAAAAA');
+    expect(stored).not.toContain(short);
   });
 
   it('needs the token', async () => {

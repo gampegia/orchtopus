@@ -141,6 +141,25 @@ describe('runHelper', () => {
     expect(Object.keys(parsed.fields).sort()).toEqual(['permission_mode', 'tool_name']);
   });
 
+  it('never copies last_assistant_message, so the spool cannot hold it', async () => {
+    const stop = JSON.stringify({
+      session_id: 'c0ffee00-0000-4000-8000-000000000001',
+      cwd: 'C:\\repos\\acme-app',
+      hook_event_name: 'Stop',
+      stop_hook_active: false,
+      last_assistant_message: 'secret assistant text',
+    });
+    const { calls, post } = recordingPost(202);
+    await run(['state'], stop, post);
+    expect(calls).toHaveLength(0);
+    const lines = spoolLines();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toContain('secret assistant text');
+    expect(parseEnvelope(JSON.parse(lines[0] ?? 'null'))?.fields).toEqual({
+      stop_hook_active: false,
+    });
+  });
+
   it('spools when the port file is missing', async () => {
     writeFileSync(join(temp.dir, 'api-token'), TOKEN);
     const { calls, post } = recordingPost(202);

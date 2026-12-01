@@ -25,6 +25,8 @@ function session(id: string, state: SessionStateWord): SessionView {
     effort: null,
     terminal: { id: null, status: 'none' },
     createdAt: '2026-11-28T10:00:00.000Z',
+    notice: null,
+    modsNotice: null,
   };
 }
 
@@ -37,7 +39,7 @@ const okStatus: AppStatus = {
 
 describe('state words', () => {
   it('give every word a label and a signal', () => {
-    expect(STATE_WORDS).toHaveLength(5);
+    expect(STATE_WORDS).toHaveLength(6);
     for (const word of STATE_WORDS) {
       expect(STATE_LABEL[word]).not.toBe('');
       expect(['running', 'permission', 'idle', 'danger']).toContain(STATE_SIGNAL[word]);
@@ -45,6 +47,7 @@ describe('state words', () => {
     expect(STATE_LABEL).toEqual({
       running: 'running',
       'needs-you': 'needs you',
+      stalled: 'stalled',
       idle: 'idle',
       stopped: 'stopped',
       failed: 'failed',
@@ -52,10 +55,28 @@ describe('state words', () => {
     expect(STATE_SIGNAL).toEqual({
       running: 'running',
       'needs-you': 'permission',
+      stalled: 'danger',
       idle: 'idle',
       stopped: 'idle',
       failed: 'danger',
     });
+  });
+});
+
+describe('stalled', () => {
+  it('stalled has label stalled and signal danger', () => {
+    expect(STATE_LABEL.stalled).toBe('stalled');
+    expect(STATE_SIGNAL.stalled).toBe('danger');
+  });
+
+  it('countStates includes it after needs-you', () => {
+    const sessions = [session('a', 'running'), session('b', 'stalled'), session('c', 'needs-you')];
+    expect(countStates(sessions)).toEqual([
+      { word: 'needs-you', count: 1 },
+      { word: 'stalled', count: 1 },
+      { word: 'running', count: 1 },
+    ]);
+    expect(STATE_WORDS.indexOf('stalled')).toBe(STATE_WORDS.indexOf('needs-you') + 1);
   });
 });
 

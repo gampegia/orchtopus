@@ -6,5 +6,11 @@
     "types": []
   },
   "include": ["src/renderer/**/*", "src/shared/**/*"],
-  "exclude": ["src/shared/**/*.test.ts"]
+  "exclude": [
+    "src/shared/**/*.test.ts",
+    "src/shared/hash.ts",
+    "src/shared/decision-signing.ts",
+    "src/shared/pr-block.ts",
+    "src/shared/detector/**"
+  ]
 }

@@ -24,7 +24,7 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { validateTaskName } from '../../shared/task-name';
 import { gitFailure, gitOut, isAuthFailure, runGit } from './git';
-import { redactUrls } from './remote-url';
+import { redactUrls } from '../../shared/redact';
 import { samePath } from './repo-info';
 
 export const WORKTREES_DIR = '.claude/worktrees';

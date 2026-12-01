@@ -1,5 +1,9 @@
 // Event types of the append-only event log and their payloads.
 // The log is the source of truth; the tables in src/main/store/projections.ts are derived from it.
+// No payload holds command text, prompt text or a token: SHA-256 and text that went through
+// `redact` (src/shared/redact.ts) where the event is built (M2).
+import type { Question } from './api-types';
+import type { CaseKind, CloseSignal, Decision } from './cases';
 
 /** Kinds of logged actions (src/main/store/actions.ts). */
 export type ActionKind =
@@ -113,6 +117,159 @@ export interface SpoolDamagedPayload {
   count?: number;
 }
 
+/**
+ * The card facts a case keeps in the log (`case.opened`). Every text in it is redacted where the
+ * event is built; the full command stays in app memory only.
+ */
+export interface CaseFacts {
+  title: string;
+  description: string | null;
+  ruleIds: string[];
+  /** The classifier's category of an auto-block. */
+  category: string | null;
+  outsideWorktree: boolean;
+  hiddenCharCount: number;
+  /** The questions of an `AskUserQuestion` call; null otherwise. */
+  questions: Question[] | null;
+  /** The rule "Always allow" would add, or null. */
+  suggestedRule: string | null;
+  shellFlags: { sandboxOff: boolean; background: boolean } | null;
+  /** When the asker stops waiting, or null. */
+  waitUntil: string | null;
+}
+
+/** Where a case came from: a hook asker, the guard, the app's own signals, or a spool record. */
+export type CaseOrigin = 'hook' | 'guard' | 'derived' | 'spool';
+
+/** The asker that opened, joined or re-sent a request. */
+export type AskerVia = 'helper' | 'guard';
+
+export interface CaseOpenedPayload {
+  caseId: string;
+  sessionId: string;
+  projectId: string;
+  kind: CaseKind;
+  /** `caseKeyString` of the case key. */
+  key: string;
+  toolName: string | null;
+  toolUseId: string | null;
+  inputHash: string;
+  cwd: string;
+  /** The command or input as the redaction helper leaves it; never the full text. */
+  redactedText: string | null;
+  facts: CaseFacts;
+  /** Part of the needs-you count. */
+  counted: boolean;
+  state: 'open' | 'parked';
+  origin: CaseOrigin;
+}
+
+export interface CaseJoinedPayload {
+  caseId: string;
+  reason: 'asker' | 'identical' | 'retry-parked' | 'retry-denied' | 'turn-stop';
+  via: AskerVia | 'app';
+}
+
+/** `parked → open`: the asker re-sent its request inside its deadline. */
+export interface CaseReopenedPayload {
+  caseId: string;
+  via: AskerVia;
+}
+
+export interface CaseDecidedPayload {
+  caseId: string;
+  /** The decision without free text: a deny note is kept as its SHA-256 only. */
+  decision: {
+    kind: Decision['kind'];
+    ruleId?: string;
+    stop?: boolean;
+    noteSha256?: string;
+    answerCount?: number;
+  };
+  /** How long the danger button was held, or null when no hold was needed. */
+  holdMs: number | null;
+}
+
+export interface CaseDeliveredPayload {
+  caseId: string;
+  via: 'asker' | 'pty';
+  /** SHA-256 of the typed PTY turn, confirmed by `UserPromptSubmit`; null for an asker. */
+  promptSha256: string | null;
+  releaseExpiresAt: string | null;
+}
+
+export interface CaseClosedPayload {
+  caseId: string;
+  signal: CloseSignal;
+}
+
+export interface CaseParkedPayload {
+  caseId: string;
+  reason: 'deadline' | 'asker-gone' | 'restart' | 'app-unreachable' | 'classify-failed';
+}
+
+export interface ReleaseCreatedPayload {
+  releaseId: string;
+  caseId: string;
+  sessionId: string;
+  inputHash: string;
+  cwd: string;
+  /** Null until the PTY delivery of a parked case is confirmed (spec 1.5). */
+  expiresAt: string | null;
+}
+
+export interface ReleaseUsedPayload {
+  releaseId: string;
+  /** The `tool_use_id` that claimed the release. */
+  usedBy: string;
+  via: AskerVia;
+}
+
+export interface ReleaseExpiredPayload {
+  releaseId: string;
+  reason: 'ttl' | 'restart' | 'session-resume' | 'session-gone';
+}
+
+export interface RuleAddedPayload {
+  ruleId: string;
+  projectId: string;
+  /** The rule as `redact` leaves it (the rule store refuses rules `redact` would change). */
+  ruleText: string;
+  version: number;
+}
+
+export interface RuleRemovedPayload {
+  ruleId: string;
+}
+
+/** A red inbox entry (spec 2.3, 4.2 signal 4); not a case. */
+export type IntegrityChangedPayload =
+  | {
+      kind: 'file-changed';
+      path: string;
+      expectedSha256: string;
+      actualSha256: string;
+      reverted: boolean;
+    }
+  | { kind: 'ran-without-hold'; caseId: string; sessionId: string; toolUseId: string };
+
+export interface GuardRestoredPayload {
+  files: string[];
+}
+
+/** A refused request (403 or 422): which route, which capability was presented, and why. */
+export interface AuditEntry {
+  route: string;
+  presented: 'ui' | 'hook' | 'none';
+  sessionId: string | null;
+  reason: string;
+}
+
+export interface StoreScrubbedPayload {
+  promptsReplaced: number;
+  paramsReplaced: number;
+}
+
 /** Maps every event type to its payload. */
 export interface EventPayloads {
   'project.added': ProjectAddedPayload;
@@ -130,6 +287,22 @@ export interface EventPayloads {
   'action.finished': ActionFinishedPayload;
   'action.failed': ActionFailedPayload;
   'spool.damaged': SpoolDamagedPayload;
+  'case.opened': CaseOpenedPayload;
+  'case.joined': CaseJoinedPayload;
+  'case.reopened': CaseReopenedPayload;
+  'case.decided': CaseDecidedPayload;
+  'case.delivered': CaseDeliveredPayload;
+  'case.closed': CaseClosedPayload;
+  'case.parked': CaseParkedPayload;
+  'release.created': ReleaseCreatedPayload;
+  'release.used': ReleaseUsedPayload;
+  'release.expired': ReleaseExpiredPayload;
+  'rule.added': RuleAddedPayload;
+  'rule.removed': RuleRemovedPayload;
+  'integrity.changed': IntegrityChangedPayload;
+  'guard.restored': GuardRestoredPayload;
+  'audit.refused': AuditEntry;
+  'store.scrubbed': StoreScrubbedPayload;
 }
 
 export type EventType = keyof EventPayloads;

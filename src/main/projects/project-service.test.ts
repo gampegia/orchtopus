@@ -8,12 +8,14 @@ import { claudeConfigPaths } from '../claude/claude-home';
 import { projectFile, resolveDataPaths, type DataPaths } from '../data-folder';
 import { createActionRunner } from '../store/actions';
 import { openStore, readEvents, type Store } from '../store/event-log';
+import { isSafeId } from '../../shared/state-layout';
 import { listProjects } from '../store/projections';
 import { makeTempDir, stepClock, type TempDir } from '../store/testing';
 import { createTempRepo, git, type TempRepo } from '../test-helpers/temp-repo';
 import { readProjectConfig } from './project-config';
 import {
   createProjectService,
+  newProjectId,
   type AddProjectInput,
   type ProjectService,
   type ProjectServiceDeps,
@@ -391,5 +393,26 @@ describe('project service', () => {
     const config = await readProjectConfig(projectFile(paths, view.id));
     expect(config.lastStart).toEqual(lastStart);
     expect(published).toEqual([{ v: 1, kind: 'project', project: { ...view, lastStart } }]);
+  });
+});
+
+describe('newProjectId', () => {
+  it('keeps a short folder name as its slug and counts up when it is taken', () => {
+    expect(newProjectId('Acme App', new Set())).toBe('acme-app');
+    expect(newProjectId('acme-app', new Set(['acme-app', 'acme-app-2']))).toBe('acme-app-3');
+  });
+
+  it('caps the id of a 200-character repository name within the safe-id limit', () => {
+    const long = `acme-${'a'.repeat(195)}`;
+    const id = newProjectId(long, new Set());
+    expect(id.length).toBeLessThanOrEqual(128);
+    expect(isSafeId(id)).toBe(true);
+    const other = newProjectId(`acme-${'a'.repeat(194)}b`, new Set());
+    expect(other).not.toBe(id);
+    expect(other.length).toBeLessThanOrEqual(128);
+    const taken = new Set([id]);
+    const second = newProjectId(long, taken);
+    expect(second).toBe(`${id}-2`);
+    expect(isSafeId(second)).toBe(true);
   });
 });
