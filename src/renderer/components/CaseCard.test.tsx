@@ -557,3 +557,17 @@ describe('readOnly, errors and hidden characters', () => {
     ).toBeTruthy();
   });
 });
+
+describe('digit keys with Shift', () => {
+  it('pick option 1 when the digit comes with Shift (AZERTY)', () => {
+    const view = caseFixture('question');
+    const actions = fakeActions();
+    const card = renderCard(view, actions);
+    fireEvent.keyDown(card, { key: '1', shiftKey: true });
+    fireEvent.keyDown(card, { key: 'Enter' });
+    expect(actions.decide).toHaveBeenCalledWith(view.id, {
+      kind: 'answer',
+      answers: { 'Do you prefer red or blue?': 'Red' },
+    });
+  });
+});

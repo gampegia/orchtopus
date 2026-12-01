@@ -39,6 +39,14 @@ describe('card keys', () => {
     expect(resolveKey(CARD_KEYMAP, key({ key: '9' }))).toBe('card.option.9');
   });
 
+  // On an AZERTY keyboard the top-row digits are typed with Shift.
+  it('resolve a digit with Shift, but not with Ctrl, Alt or Meta', () => {
+    expect(resolveKey(CARD_KEYMAP, key({ key: '1', shiftKey: true }))).toBe('card.option.1');
+    expect(resolveKey(CARD_KEYMAP, key({ key: '7', shiftKey: true }))).toBe('card.option.7');
+    expect(resolveKey(CARD_KEYMAP, key({ key: '1', shiftKey: true, ctrlKey: true }))).toBeNull();
+    expect(resolveKey(CARD_KEYMAP, key({ key: 'Enter', shiftKey: true }))).toBeNull();
+  });
+
   it('ignore other keys, 0 and keys with a modifier', () => {
     for (const input of [
       key({ key: '0' }),

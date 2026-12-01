@@ -58,15 +58,21 @@ function parse(combo: string): Combo {
   };
 }
 
+function isPlainDigit(combo: Combo): boolean {
+  return /^[1-9]$/.test(combo.key) && !combo.ctrl && !combo.shift && !combo.alt && !combo.meta;
+}
+
 /** The action id the event stands for, or null when it is not an app key. */
 export function resolveKey(map: KeyMap, event: KeyInput): string | null {
   const key = event.key.toLowerCase();
   for (const [action, text] of Object.entries(map)) {
     const combo = parse(text);
+    // A digit comes with Shift on some layouts (AZERTY), so Shift does not count for a plain digit.
+    const shiftMatches = isPlainDigit(combo) || combo.shift === event.shiftKey;
     if (
       combo.key === key &&
       combo.ctrl === event.ctrlKey &&
-      combo.shift === event.shiftKey &&
+      shiftMatches &&
       combo.alt === event.altKey &&
       combo.meta === event.metaKey
     ) {
