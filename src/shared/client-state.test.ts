@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import type { AppSnapshot, ProjectView, SessionView } from './api-types';
+import type {
+  AppSnapshot,
+  CaseView,
+  NoticeView,
+  ProjectView,
+  SessionView,
+  StreamMessage,
+} from './api-types';
 import { applyStreamMessage, initialClientState } from './client-state';
 
 function session(id: string, task = id): SessionView {
@@ -18,7 +25,53 @@ function session(id: string, task = id): SessionView {
     effort: null,
     terminal: { id: null, status: 'none' },
     createdAt: '2026-11-27T09:00:00.000Z',
+    notice: null,
+    modsNotice: null,
   };
+}
+
+function caseView(id: string, overrides: Partial<CaseView> = {}): CaseView {
+  return {
+    id,
+    sessionId: 's1',
+    sessionTask: 'upload-fix',
+    projectId: 'acme-app',
+    projectName: 'acme-app',
+    kind: 'danger',
+    state: 'open',
+    toolName: 'Bash',
+    title: 'Dangerous command waiting',
+    description: null,
+    command: 'git push --force origin upload-fix',
+    commandIsRedacted: false,
+    cwd: 'C:\\demo\\acme-app\\.claude\\worktrees\\upload-fix',
+    ruleIds: ['force-push'],
+    category: null,
+    outsideWorktree: false,
+    hiddenCharCount: 0,
+    identicalCount: 1,
+    retryCount: 0,
+    openedAt: '2026-12-01T10:00:00.000Z',
+    waitUntil: '2026-12-01T10:09:30.000Z',
+    answerInTerminal: false,
+    terminalOnly: false,
+    counted: true,
+    release: null,
+    deliveryState: 'none',
+    blastRadius: null,
+    questions: null,
+    lastAssistantMessage: null,
+    suggestedRule: null,
+    alwaysAllowRefusal: null,
+    stall: null,
+    pauseLimits: null,
+    closedText: null,
+    ...overrides,
+  };
+}
+
+function notice(id: string): NoticeView {
+  return { id, kind: 'integrity', at: '2026-12-01T10:00:00.000Z', text: 'A guard file changed.' };
 }
 
 function project(id: string): ProjectView {
@@ -87,5 +140,90 @@ describe('applyStreamMessage', () => {
     const fresh = snapshot({ ready: true, sessions: [session('s9')] });
     const next = applyStreamMessage(state, { v: 1, kind: 'snapshot', snapshot: fresh });
     expect(next).toEqual(fresh);
+  });
+
+  it('initialClientState has no cases, no notices and needsYou known false', () => {
+    const state = initialClientState();
+    expect(state.cases).toEqual([]);
+    expect(state.notices).toEqual([]);
+    expect(state.needsYou).toEqual({ known: false, count: 0 });
+  });
+
+  it('a case message replaces the case with the same id', () => {
+    const state = snapshot({ cases: [caseView('c1'), caseView('c2')] });
+    const decided = caseView('c1', { state: 'decided', counted: false });
+    const next = applyStreamMessage(state, { v: 1, kind: 'case', case: decided });
+    expect(next.cases).toEqual([decided, caseView('c2')]);
+    expect(state.cases[0]?.state).toBe('open');
+    const added = applyStreamMessage(next, { v: 1, kind: 'case', case: caseView('c3') });
+    expect(added.cases.map((c) => c.id)).toEqual(['c1', 'c2', 'c3']);
+  });
+
+  it('a count message replaces the count', () => {
+    const state = snapshot();
+    const next = applyStreamMessage(state, {
+      v: 1,
+      kind: 'count',
+      count: { known: true, count: 3 },
+    });
+    expect(next.needsYou).toEqual({ known: true, count: 3 });
+    expect(state.needsYou).toEqual({ known: false, count: 0 });
+  });
+
+  it('a notice message adds a notice', () => {
+    const state = snapshot({ notices: [notice('n1')] });
+    const next = applyStreamMessage(state, { v: 1, kind: 'notice', notice: notice('n2') });
+    expect(next.notices).toEqual([notice('n1'), notice('n2')]);
+    const again = applyStreamMessage(next, { v: 1, kind: 'notice', notice: notice('n2') });
+    expect(again.notices).toEqual([notice('n1'), notice('n2')]);
+  });
+
+  it('a snapshot replaces cases, notices and count', () => {
+    const state = snapshot({
+      cases: [caseView('c1')],
+      notices: [notice('n1')],
+      needsYou: { known: true, count: 1 },
+    });
+    const fresh = snapshot({
+      ready: true,
+      cases: [caseView('c9')],
+      needsYou: { known: true, count: 0 },
+    });
+    const next = applyStreamMessage(state, { v: 1, kind: 'snapshot', snapshot: fresh });
+    expect(next.cases).toEqual([caseView('c9')]);
+    expect(next.notices).toEqual([]);
+    expect(next.needsYou).toEqual({ known: true, count: 0 });
+  });
+
+  it('a fixed message sequence equals the final snapshot', () => {
+    const final = snapshot({
+      ready: true,
+      sessions: [session('s1')],
+      projects: [project('acme-app')],
+      cases: [
+        caseView('c1', {
+          state: 'decided',
+          counted: false,
+          release: { state: 'created', expiresAt: null },
+        }),
+        caseView('c2', { kind: 'permission', toolName: 'Edit' }),
+      ],
+      needsYou: { known: true, count: 1 },
+      notices: [notice('n1')],
+    });
+    const messages: StreamMessage[] = [
+      { v: 1, kind: 'status', status: final.status, ready: true },
+      { v: 1, kind: 'project', project: project('acme-app') },
+      { v: 1, kind: 'session', session: session('s1') },
+      { v: 1, kind: 'case', case: caseView('c1') },
+      { v: 1, kind: 'count', count: { known: true, count: 1 } },
+      { v: 1, kind: 'case', case: caseView('c2', { kind: 'permission', toolName: 'Edit' }) },
+      { v: 1, kind: 'count', count: { known: true, count: 2 } },
+      { v: 1, kind: 'notice', notice: notice('n1') },
+      { v: 1, kind: 'case', case: final.cases[0] as CaseView },
+      { v: 1, kind: 'count', count: { known: true, count: 1 } },
+    ];
+    const state = messages.reduce(applyStreamMessage, initialClientState());
+    expect(state).toEqual(final);
   });
 });

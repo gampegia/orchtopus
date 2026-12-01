@@ -23,7 +23,10 @@ export interface HookEnvelope {
   fields: Record<string, EnvelopeValue>;
 }
 
-/** Fields kept from a hook input, copied as they are when they are plain values. */
+/**
+ * Fields kept from a hook input. The helper copies plain values as they are and fills the
+ * derived ones itself; the raw `tool_input` and `prompt` never enter an envelope.
+ */
 export const HOOK_FIELDS = [
   'source',
   'tool_name',
@@ -33,6 +36,18 @@ export const HOOK_FIELDS = [
   'permission_mode',
   // Set by the PR block (Task 7): the matched command kind.
   'blocked',
+  // M2. Raw from the input; `PermissionRequest` has none (K7).
+  'tool_use_id',
+  // M2, derived: `tool_input.timeout` of a shell call, in milliseconds.
+  'tool_timeout_ms',
+  // M2, derived: the number of `Stop.background_tasks` with status `running`.
+  'background_running',
+  // M2, derived: `hashToolInput(tool_name, tool_input)` for PreToolUse and PostToolUse.
+  'input_hash',
+  // M2, derived: SHA-256 of the UserPromptSubmit prompt; the prompt itself is never kept.
+  'prompt_sha256',
+  // M2: memory only. routes/hooks.ts stores its SHA-256 and length; the spool never holds it.
+  'last_assistant_message',
 ] as const;
 
 /** Fields kept from a status line input, under the names the app uses. */

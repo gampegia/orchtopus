@@ -91,9 +91,13 @@ function put(fields: Record<string, EnvelopeValue>, key: string, raw: unknown): 
   if (value !== undefined) fields[key] = value;
 }
 
+// Until Task 10 fills the M2 fields, the memory-only assistant message is not copied, so it
+// never reaches the spool or the event log.
+const COPIED_FIELDS = HOOK_FIELDS.filter((key) => key !== 'last_assistant_message');
+
 function hookFields(input: Record<string, unknown>): Record<string, EnvelopeValue> {
   const fields: Record<string, EnvelopeValue> = {};
-  for (const key of HOOK_FIELDS) put(fields, key, input[key]);
+  for (const key of COPIED_FIELDS) put(fields, key, input[key]);
   return fields;
 }
 
@@ -210,7 +214,7 @@ function denyOutput(): string {
  * blocked (non-zero exit, `onFailure: "block"`), because it cannot rule a PR command out.
  * A match is also spooled with `fields.blocked`, without the command text.
  */
-function runPrBlock(io: HelperIo): HelperResult {
+async function runPrBlock(io: HelperIo): Promise<HelperResult> {
   const input = parseInput(io.stdin);
   const command = child(input?.['tool_input'], 'command');
   if (input === null || typeof command !== 'string') {
@@ -220,7 +224,7 @@ function runPrBlock(io: HelperIo): HelperResult {
       stderr: 'Orchtopus PR block could not read the shell command, so it blocked it.',
     };
   }
-  const match = detectPrCommand(command);
+  const match = await detectPrCommand(command);
   if (match === null) return { exitCode: 0, stdout: '' };
   try {
     const envelope = buildEnvelope('hook', input, io.now());
@@ -237,7 +241,7 @@ function runPrBlock(io: HelperIo): HelperResult {
 export async function runHelper(io: HelperIo): Promise<HelperResult> {
   if (io.argv[0] === 'pr-block') {
     try {
-      return runPrBlock(io);
+      return await runPrBlock(io);
     } catch {
       return { exitCode: PR_BLOCK_FAIL_EXIT, stdout: '', stderr: 'Orchtopus PR block failed.' };
     }

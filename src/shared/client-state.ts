@@ -14,6 +14,9 @@ export function initialClientState(): ClientState {
     },
     projects: [],
     sessions: [],
+    cases: [],
+    needsYou: { known: false, count: 0 },
+    notices: [],
   };
 }
 
@@ -39,5 +42,11 @@ export function applyStreamMessage(state: ClientState, message: StreamMessage): 
       return { ...state, sessions: state.sessions.filter((s) => s.id !== message.sessionId) };
     case 'status':
       return { ...state, status: message.status, ready: message.ready };
+    case 'case':
+      return { ...state, cases: upsert(state.cases, message.case) };
+    case 'count':
+      return { ...state, needsYou: message.count };
+    case 'notice':
+      return { ...state, notices: upsert(state.notices, message.notice) };
   }
 }

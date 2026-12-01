@@ -1,7 +1,7 @@
 // The state word of a session (spec section 6), derived from the last `claude agents --json`
 // entry, the hook and status line times and the app's own start actions. Pure: the tracker
 // collects the input, this file decides.
-import type { SessionStateWord } from '../../shared/api-types';
+import type { StateWord } from '../../shared/events';
 import { ACTIVITY_WINDOW_MS, STALE_AFTER_STOP_MS } from './timings';
 
 export interface ObservedTriple {
@@ -22,7 +22,7 @@ export interface StateInput {
   starting: boolean;
   startFailed: string | null;
   /** The stored word; null when none was written yet. */
-  previous: SessionStateWord | null;
+  previous: StateWord | null;
   /** Reason that goes with `previous`; kept when the word is kept. */
   previousReason?: string | null;
   /**
@@ -36,7 +36,7 @@ export interface StateInput {
 
 export interface DerivedState {
   /** Null only when the rules keep a word that was never written: nothing to write. */
-  word: SessionStateWord | null;
+  word: StateWord | null;
   reason: string | null;
 }
 
@@ -47,7 +47,7 @@ function after(a: number | null, b: number | null): boolean {
 }
 
 /** Rule 8: `working` / `idle`. */
-function workingIdle(input: StateInput, lastHookAt: number | null): SessionStateWord {
+function workingIdle(input: StateInput, lastHookAt: number | null): StateWord {
   const { now, lastStopAt, processStartedAt, lastActivityAt } = input;
   const stopSinceStart =
     lastStopAt !== null && (processStartedAt === null || lastStopAt >= processStartedAt);
@@ -62,7 +62,7 @@ function workingIdle(input: StateInput, lastHookAt: number | null): SessionState
 }
 
 /** Rule 9: `done` / `idle`. */
-function doneIdle(input: StateInput, lastHookAt: number | null): SessionStateWord {
+function doneIdle(input: StateInput, lastHookAt: number | null): StateWord {
   if (lastHookAt !== null && after(lastHookAt, input.lastStopAt)) {
     if (input.now - lastHookAt < ACTIVITY_WINDOW_MS) return 'running';
   }

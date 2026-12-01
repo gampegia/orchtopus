@@ -213,7 +213,8 @@ function detect(command: string, depth: number): PrCommandKind | null {
   return null;
 }
 
-export function detectPrCommand(command: string): { kind: PrCommandKind } | null {
+/** Async so the M2 detector can sit behind it (Task 8) without changing its callers. */
+export function detectPrCommand(command: string): Promise<{ kind: PrCommandKind } | null> {
   const kind = detect(command, 0);
-  return kind === null ? null : { kind };
+  return Promise.resolve(kind === null ? null : { kind });
 }

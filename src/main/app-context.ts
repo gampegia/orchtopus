@@ -84,6 +84,8 @@ export function toSessionView(
     effort: row.effort,
     terminal: { ...terminal },
     createdAt: row.createdAt,
+    notice: null,
+    modsNotice: null,
   };
 }
 
@@ -117,6 +119,10 @@ export function createAppContext(deps: { paths: DataPaths; store: Store }): AppC
       sessions: listSessions(store.db).map((row) =>
         toSessionView(row, getSessionState(store.db, row.id), terminals.get(row.id)),
       ),
+      // Cases arrive with the case service (M2 lane A); until then none are known.
+      cases: [],
+      needsYou: { known: false, count: 0 },
+      notices: [],
     }),
     sessionView,
     setReady: (value) => {
