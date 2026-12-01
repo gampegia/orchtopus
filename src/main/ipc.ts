@@ -1,5 +1,5 @@
-// IPC handlers behind the preload: connection details for the local API, a folder picker and
-// the quit sheet's answers.
+// IPC handlers behind the preload: connection details for the local API, a folder picker, the
+// quit sheet's answers and the pending notification target.
 // Each handler refuses a sender whose frame is not on an allowed origin (the app origin, or the
 // dev server origin when unpackaged), so no other page can read the token.
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
@@ -8,7 +8,9 @@ import {
   IPC_PICK_FOLDER,
   IPC_QUIT_ANSWER,
   IPC_QUIT_SHOWN,
+  IPC_TAKE_PENDING_CASE,
   type ApiConnection,
+  type NotificationTarget,
 } from '../shared/preload-api';
 import { originOf } from './navigation';
 import type { QuitGate } from './quit-gate';
@@ -30,6 +32,8 @@ export interface IpcDeps {
   connection: () => ApiConnection;
   /** The window-close gate that the quit sheet answers. */
   quitGate: Pick<QuitGate, 'answer' | 'sheetShown'>;
+  /** The target of the last notification click that the renderer has not taken; empties it. */
+  takePendingCase: () => NotificationTarget | null;
   log: (message: string) => void;
 }
 
@@ -61,10 +65,15 @@ export function registerIpc(deps: IpcDeps): () => void {
     checkSender(event, deps, IPC_QUIT_SHOWN);
     deps.quitGate.sheetShown();
   });
+  deps.ipcMain.handle(IPC_TAKE_PENDING_CASE, (event) => {
+    checkSender(event, deps, IPC_TAKE_PENDING_CASE);
+    return deps.takePendingCase();
+  });
   return () => {
     deps.ipcMain.removeHandler(IPC_CONNECTION);
     deps.ipcMain.removeHandler(IPC_PICK_FOLDER);
     deps.ipcMain.removeHandler(IPC_QUIT_ANSWER);
     deps.ipcMain.removeHandler(IPC_QUIT_SHOWN);
+    deps.ipcMain.removeHandler(IPC_TAKE_PENDING_CASE);
   };
 }

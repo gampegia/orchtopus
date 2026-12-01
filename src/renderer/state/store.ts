@@ -7,6 +7,7 @@ import {
   initialClientState,
   type ClientState,
 } from '../../shared/client-state';
+import type { NotificationTarget, PreloadApi } from '../../shared/preload-api';
 import type { ConnectionState } from '../../shared/state-words';
 import { createApiClient, type ApiClient, type ConnectionStatus } from '../api/client';
 import { buildInbox, inboxRows } from '../cases/inbox';
@@ -16,7 +17,8 @@ import { isLive } from '../cases/order';
 export type DialogRequest =
   | { kind: 'add-project' }
   | { kind: 'new-session'; projectId: string }
-  | { kind: 'setup-check'; projectId: string };
+  | { kind: 'setup-check'; projectId: string }
+  | { kind: 'settings' };
 
 /** The main column: the selected session, or the inbox (a detail view with a way back). */
 export type MainView = 'sessions' | 'inbox';
@@ -173,6 +175,59 @@ export function apiClient(): ApiClient {
 /** Tests only: replaces the API client (a fake), or clears it so the next use creates one. */
 export function setApiClientForTests(next: ApiClient | null): void {
   client = next;
+}
+
+/**
+ * Opens what a notification click asked for. Main keeps one target and says when one waits; this
+ * takes it at start (a click that came before the page listened) and on every message. A case id
+ * can only be placed once the snapshot has arrived, so a target that comes sooner waits for it.
+ */
+export function connectNotificationTargets(
+  preload: Pick<PreloadApi, 'onOpenCase' | 'takePendingCase'>,
+): () => void {
+  let stopped = false;
+  let waiting: NotificationTarget | null = null;
+  let stopWaiting: (() => void) | null = null;
+
+  const open = (target: NotificationTarget): void => {
+    const store = useAppStore.getState();
+    if (target.kind === 'open-case') store.openCase(target.caseId);
+    else store.showInbox();
+  };
+  const place = (target: NotificationTarget): void => {
+    if (useAppStore.getState().state.ready) {
+      open(target);
+      return;
+    }
+    // The newest click wins, as in main's slot.
+    waiting = target;
+    stopWaiting ??= useAppStore.subscribe((current) => {
+      if (!current.state.ready || waiting === null) return;
+      const target = waiting;
+      waiting = null;
+      stopWaiting?.();
+      stopWaiting = null;
+      open(target);
+    });
+  };
+  const take = (): void => {
+    preload
+      .takePendingCase()
+      .then((target) => {
+        if (!stopped && target !== null) place(target);
+      })
+      .catch(() => undefined);
+  };
+
+  const stopListening = preload.onOpenCase(take);
+  take();
+  return () => {
+    stopped = true;
+    waiting = null;
+    stopWaiting?.();
+    stopWaiting = null;
+    stopListening();
+  };
 }
 
 /** Subscribes the store to the event stream; returns a function that stops it. */

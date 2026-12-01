@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CaseView, ProjectView, SessionView } from '../../shared/api-types';
 import { initialClientState, type ClientState } from '../../shared/client-state';
 import { caseFixture } from '../test-helpers/case-fixtures';
-import { keepSelection, nextConnection, useAppStore } from './store';
+import type { NotificationTarget } from '../../shared/preload-api';
+import { connectNotificationTargets, keepSelection, nextConnection, useAppStore } from './store';
 
 function session(id: string, projectId: string): SessionView {
   return { id, projectId } as SessionView;
@@ -137,5 +138,93 @@ describe('showInbox', () => {
     useAppStore.getState().showSessions();
     useAppStore.getState().showInbox();
     expect(useAppStore.getState().selectedCaseId).toBe('perm');
+  });
+});
+
+describe('connectNotificationTargets', () => {
+  function fakePreload(initial: NotificationTarget | null) {
+    let waiting = initial;
+    let poke: (() => void) | null = null;
+    return {
+      preload: {
+        onOpenCase: vi.fn((callback: () => void) => {
+          poke = callback;
+          return () => {
+            poke = null;
+          };
+        }),
+        takePendingCase: vi.fn(() => {
+          const target = waiting;
+          waiting = null;
+          return Promise.resolve(target);
+        }),
+      },
+      click: (target: NotificationTarget) => {
+        waiting = target;
+        poke?.();
+      },
+    };
+  }
+  const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+  beforeEach(() => {
+    useAppStore.setState({
+      view: 'inbox',
+      selectedSessionId: null,
+      selectedCaseId: null,
+      shownCases: {},
+      state: {
+        ...initialClientState(),
+        ready: true,
+        sessions: [session('session-1', 'acme-app')],
+        cases: [caseFixture('permission', { id: 'a', sessionId: 'session-1' })],
+      },
+    });
+  });
+
+  it('takes a click that came before the page listened, and shows its card', async () => {
+    const { preload } = fakePreload({ kind: 'open-case', caseId: 'a' });
+    const stop = connectNotificationTargets(preload);
+    await settle();
+    expect(useAppStore.getState().view).toBe('sessions');
+    expect(useAppStore.getState().shownCases['session-1']).toBe('a');
+    stop();
+  });
+
+  it('opens the inbox for an inbox target, on a later click', async () => {
+    const { preload, click } = fakePreload(null);
+    const stop = connectNotificationTargets(preload);
+    await settle();
+    useAppStore.setState({ view: 'sessions' });
+    click({ kind: 'inbox' });
+    await settle();
+    expect(useAppStore.getState().view).toBe('inbox');
+    stop();
+  });
+
+  it('holds a target until the first snapshot has arrived', async () => {
+    useAppStore.setState({ view: 'sessions', state: { ...initialClientState(), ready: false } });
+    const { preload } = fakePreload({ kind: 'open-case', caseId: 'a' });
+    const stop = connectNotificationTargets(preload);
+    await settle();
+    expect(useAppStore.getState().view).toBe('sessions');
+    useAppStore.setState({
+      state: {
+        ...initialClientState(),
+        ready: true,
+        sessions: [session('session-1', 'acme-app')],
+        cases: [caseFixture('permission', { id: 'a', sessionId: 'session-1' })],
+      },
+    });
+    expect(useAppStore.getState().shownCases['session-1']).toBe('a');
+    stop();
+  });
+
+  it('stops listening', () => {
+    const { preload, click } = fakePreload(null);
+    const stop = connectNotificationTargets(preload);
+    stop();
+    click({ kind: 'inbox' });
+    expect(preload.takePendingCase).toHaveBeenCalledTimes(1);
   });
 });
