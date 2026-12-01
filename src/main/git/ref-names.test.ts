@@ -12,18 +12,20 @@ describe('refNameProblem', () => {
   );
 
   it('names the dash for a name that starts with one', () => {
-    expect(refNameProblem('remote', '-u')).toMatch(/dash/);
-    expect(refNameProblem('branch', '--upload-pack=x')).toMatch(/dash/);
+    expect(refNameProblem('remote', '-u')).toBe('The remote name must not start with a dash.');
+    expect(refNameProblem('branch', '--upload-pack=x')).toBe(
+      'The branch name must not start with a dash.',
+    );
   });
 
   it('refuses an empty name', () => {
-    expect(refNameProblem('branch', '')).toMatch(/empty/);
+    expect(refNameProblem('branch', '')).toBe('The branch name is empty.');
   });
 
   it('refuses a control character without echoing the name', () => {
     for (const name of ['main\u0000x', 'ma\nin', 'a\u001bb', 'a\u007fb']) {
       const text = refNameProblem('branch', name);
-      expect(text, JSON.stringify(name)).toMatch(/control character/);
+      expect(text, JSON.stringify(name)).toBe('The branch name contains a control character.');
       expect(text).not.toContain(name);
     }
   });

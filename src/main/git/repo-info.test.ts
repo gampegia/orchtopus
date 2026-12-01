@@ -2,8 +2,18 @@ import { mkdirSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTempRepo, git, type TempRepo } from '../test-helpers/temp-repo';
-import { NetworkLinkError } from '../paths/links';
+import * as links from '../paths/links';
 import { inspectRepo, samePath } from './repo-info';
+
+// The real link walk by default; a test replaces one result to stand in for a network link.
+vi.mock('../paths/links', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../paths/links')>();
+  return {
+    ...actual,
+    findNetworkLink: vi.fn(actual.findNetworkLink),
+    realpathLocal: vi.fn(actual.realpathLocal),
+  };
+});
 
 let repos: TempRepo[] = [];
 
@@ -136,16 +146,34 @@ describe('samePath', () => {
 
   it('samePath keeps the resolved path and calls no realpath for a network link', () => {
     const native = vi.spyOn(realpathSync, 'native');
+    const walk = vi.mocked(links.realpathLocal);
+    walk.mockImplementation((path) => {
+      throw new links.NetworkLinkError(path);
+    });
     try {
-      const refuse = vi.fn((path: string): string => {
-        throw new NetworkLinkError(path);
-      });
-      expect(samePath('C:/work/acme-app/link', 'C:/work/acme-app/link', refuse)).toBe(true);
-      expect(samePath('C:/work/acme-app/link', 'C:/work/acme-app/other', refuse)).toBe(false);
-      expect(refuse).toHaveBeenCalled();
+      expect(samePath('C:/work/acme-app/link', 'C:/work/acme-app/link')).toBe(true);
+      expect(samePath('C:/work/acme-app/link', 'C:/work/acme-app/other')).toBe(false);
+      expect(walk).toHaveBeenCalled();
+      // The fallback is the resolved path; samePath never reaches for the native realpath.
       expect(native).not.toHaveBeenCalled();
     } finally {
       native.mockRestore();
+      walk.mockReset();
     }
+  });
+});
+
+describe('inspectRepo and network links', () => {
+  it('refuses a project path that leads over a link to a network location', async () => {
+    const r = await repo();
+    vi.mocked(links.findNetworkLink).mockReturnValueOnce('C:/work/link');
+    // The folder is a fine repository: only the link walk can make this a refusal.
+    expect(await inspectRepo(r.root)).toEqual({
+      ok: false,
+      reason: 'not-a-repo',
+      message:
+        'This folder is, or lies behind, a link to a network location. Pick a folder on a local drive.',
+    });
+    expect(await inspectRepo(r.root)).toMatchObject({ ok: true });
   });
 });

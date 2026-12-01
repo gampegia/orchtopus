@@ -132,6 +132,16 @@ describe('findNetworkLink with a fake file system', () => {
     expect(findNetworkLink('\\\\host\\share\\x', fakeFs({}))).toBe('\\\\host\\share\\x');
   });
 
+  it.each(['\\\\?\\UNC\\host\\share\\x', '\\??\\UNC\\host\\share\\x', '\\\\?\\Volume{1}\\x'])(
+    'returns the prefixed non-drive input %s as it is, not as a relative path',
+    (path) => {
+      expect(findNetworkLink(path, fakeFs({}))).toBe(path);
+      const realpath = vi.fn((p: string) => p);
+      expect(() => realpathLocal(path, { fs: fakeFs({}), realpath })).toThrow(NetworkLinkError);
+      expect(realpath).not.toHaveBeenCalled();
+    },
+  );
+
   it('isLinkLike reads the path itself', () => {
     const fs = fakeFs({ ...base, 'C:\\work\\link': 'C:\\x', 'C:\\work\\dir': null });
     expect(isLinkLike('C:\\work\\link', fs)).toBe(true);

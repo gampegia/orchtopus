@@ -23,7 +23,7 @@ import {
 } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { validateTaskName } from '../../shared/task-name';
-import { findNetworkLink, NetworkLinkError, realpathLocal } from '../paths/links';
+import { NetworkLinkError, realpathLocal } from '../paths/links';
 import { gitFailure, gitOut, isAuthFailure, runGit } from './git';
 import { refNameProblem } from './ref-names';
 import { redactUrls } from '../../shared/redact';
@@ -327,31 +327,38 @@ export async function copyIntoWorktree(
   const copied: string[] = [];
   const missing: string[] = [];
   const refused: string[] = [];
-  const realRoot = realpathLocal(root);
+  let realRoot: string;
+  try {
+    realRoot = realpathLocal(root);
+  } catch (error) {
+    if (!(error instanceof NetworkLinkError)) throw error;
+    throw new Error(
+      'The project folder leads to a network location over a link, so no files were copied.',
+      { cause: error },
+    );
+  }
   for (const entry of list) {
     const source = resolve(root, entry);
     if (!isSafeCopyEntry(entry) || !isInside(resolve(root), source)) {
       refused.push(entry);
       continue;
     }
-    // Before stat: opening a link that leads to a network share would contact the host.
-    if (findNetworkLink(source) !== null) {
-      refused.push(entry);
-      continue;
-    }
-    try {
-      await stat(source);
-    } catch {
-      missing.push(entry);
-      continue;
-    }
+    // One call: it refuses a network link before anything opens its target and reports a
+    // missing entry.
     let realSource: string;
     try {
       realSource = realpathLocal(source);
     } catch (error) {
-      if (!(error instanceof NetworkLinkError)) throw error;
-      refused.push(entry);
-      continue;
+      if (error instanceof NetworkLinkError) {
+        refused.push(entry);
+        continue;
+      }
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        missing.push(entry);
+        continue;
+      }
+      throw error;
     }
     if (!isInside(realRoot, realSource)) {
       refused.push(entry);

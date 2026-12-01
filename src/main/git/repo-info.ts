@@ -3,7 +3,7 @@
 // stripped) and which provider hosts `origin`.
 import { existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { realpathLocal } from '../paths/links';
+import { findNetworkLink, realpathLocal } from '../paths/links';
 import { GitMissingError, gitOut, runGit } from './git';
 import { refNameProblem } from './ref-names';
 import { stripCredentials } from './remote-url';
@@ -35,6 +35,16 @@ export type RepoInspection =
 const FALLBACK_DEFAULT_BRANCH = 'main';
 
 export async function inspectRepo(path: string): Promise<RepoInspection> {
+  // First of all: the folder check and git would open the link target, which contacts the host
+  // of a network share.
+  if (findNetworkLink(path) !== null) {
+    return {
+      ok: false,
+      reason: 'not-a-repo',
+      message:
+        'This folder is, or lies behind, a link to a network location. Pick a folder on a local drive.',
+    };
+  }
   if (!isDirectory(path)) {
     return { ok: false, reason: 'not-a-repo', message: 'The folder does not exist.' };
   }
@@ -163,10 +173,10 @@ function isDirectory(path: string): boolean {
 }
 
 /** The resolved path, made canonical when that is safe: a network link or a missing path keeps it. */
-function canonical(path: string, realpath: (path: string) => string): string {
+function canonical(path: string): string {
   let p = resolve(path);
   try {
-    p = realpath(p);
+    p = realpathLocal(p);
   } catch {
     // Keep the resolved path when it cannot be canonicalised, and for a link that leads to a
     // network location (NetworkLinkError): realpath would contact the host.
@@ -174,10 +184,6 @@ function canonical(path: string, realpath: (path: string) => string): string {
   return process.platform === 'win32' ? p.toLowerCase() : p;
 }
 
-export function samePath(
-  a: string,
-  b: string,
-  realpath: (path: string) => string = realpathLocal,
-): boolean {
-  return canonical(a, realpath) === canonical(b, realpath);
+export function samePath(a: string, b: string): boolean {
+  return canonical(a) === canonical(b);
 }

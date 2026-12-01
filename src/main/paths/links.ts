@@ -62,6 +62,9 @@ function localTarget(link: string, raw: string): string | null {
  * not a drive path itself is returned as it is.
  */
 export function findNetworkLink(path: string, fs: LinkFs = realFs): string | null {
+  // Without its prefix, `\\?\UNC\host\share` would read as a relative path and resolve under the
+  // working folder. So a prefixed input that is not a drive path is returned as it is.
+  if (NT_PREFIX.test(path) && !isLocalDrivePath(path)) return path;
   let current = win32.resolve(path.replace(NT_PREFIX, ''));
   if (!isLocalDrivePath(current)) return current;
   let hops = 0;

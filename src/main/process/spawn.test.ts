@@ -1,4 +1,5 @@
 import type { execFile } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { gitEnv } from '../child-env';
 import {
@@ -24,7 +25,7 @@ interface FakeChild {
   exitCode: number | null;
   signalCode: NodeJS.Signals | null;
   kill: ReturnType<typeof vi.fn<() => boolean>>;
-  stdin: { end: ReturnType<typeof vi.fn<(text?: string) => void>> };
+  stdin: EventEmitter & { end: ReturnType<typeof vi.fn<(text?: string) => void>> };
 }
 
 const ROOT = 'C:\\Users\\demo\\acme-app';
@@ -50,7 +51,7 @@ function fakeExec(onCall?: (call: Call, index: number) => void) {
       exitCode: null,
       signalCode: null,
       kill: vi.fn(() => true),
-      stdin: { end: vi.fn() },
+      stdin: Object.assign(new EventEmitter(), { end: vi.fn<(text?: string) => void>() }),
     };
     const call: Call = { file, args, options, done, child };
     calls.push(call);
@@ -85,6 +86,21 @@ describe('spawnFile', () => {
     expect(claude).not.toHaveProperty('CLAUDECODE');
     expect(where).not.toHaveProperty('CLAUDECODE');
     expect(where).not.toHaveProperty('LC_ALL');
+  });
+
+  it('git and where-code keep NoDefaultCurrentDirectoryInExePath, claude drops it', async () => {
+    const base = { ...BASE, NoDefaultCurrentDirectoryInExePath: '1' };
+    const fake = fakeExec((call) => {
+      call.done(null, '', '');
+    });
+    const spawn = createSpawner({ execFile: fake.exec, baseEnv: base, platform: 'win32' });
+    await spawn('git', gitRequest());
+    await spawn('where-code', { file: WHERE, args: ['code'], cwd: ROOT, timeoutMs: 1000 });
+    await spawn('claude', { file: GIT, args: ['--version'], cwd: ROOT, timeoutMs: 1000 });
+    const [git, where, claude] = fake.calls.map((c) => c.options['env'] as Record<string, string>);
+    expect(git?.['NoDefaultCurrentDirectoryInExePath']).toBe('1');
+    expect(where?.['NoDefaultCurrentDirectoryInExePath']).toBe('1');
+    expect(claude).not.toHaveProperty('NoDefaultCurrentDirectoryInExePath');
   });
 
   it('forces windowsHide and no shell', async () => {
@@ -181,6 +197,24 @@ describe('spawnFile', () => {
     expect(fake.calls[0]?.options['maxBuffer']).toBe(1234);
     await spawn('git', gitRequest());
     expect(fake.calls[1]?.child.stdin.end).not.toHaveBeenCalled();
+  });
+
+  it('a stdin error (EPIPE after an early exit) is swallowed', async () => {
+    const fake = fakeExec((call) => {
+      // The child is gone before the input is written: stdin reports EPIPE.
+      call.child.stdin.end.mockImplementation(() => {
+        call.child.stdin.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+      });
+      setImmediate(() => {
+        call.done(null, '', '');
+      });
+    });
+    const spawn = createSpawner({ execFile: fake.exec, baseEnv: BASE, platform: 'win32' });
+    await expect(spawn('git', gitRequest({ input: 'hello' }))).resolves.toMatchObject({
+      kind: 'exit',
+    });
+    // The listener stays after the call, so a late error cannot become an uncaught exception.
+    expect(() => fake.calls[0]?.child.stdin.emit('error', new Error('late'))).not.toThrow();
   });
 
   describe('timeout', () => {

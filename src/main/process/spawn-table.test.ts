@@ -24,6 +24,11 @@ function sourceFiles(dir: string): string[] {
 const sources = sourceFiles(join(root, 'src')).filter((f) => !f.includes('/test-helpers/'));
 const read = (file: string): string => readFileSync(join(root, file), 'utf8');
 
+// A static import, a dynamic `import('...')` or a `require('...')` of the module. ESLint's
+// no-restricted-imports sees only the static form, so this scan covers the other two.
+const CHILD_PROCESS_IMPORT = /(?:from|import\(|require\()\s*['"](?:node:)?child_process['"]/;
+const NODE_PTY_IMPORT = /(?:from|import\(|require\()\s*['"]node-pty['"]/;
+
 /** Files that still start processes themselves; Task 20 removes them from the lint rule. */
 const LEGACY_CHILD_PROCESS = [
   'src/main/api/acl.ts',
@@ -87,14 +92,34 @@ describe('spawn table', () => {
   });
 
   it('node:child_process is imported only by spawn.ts and the legacy files of the lint rule', () => {
-    const importing = sources.filter((f) => /from\s+['"](?:node:)?child_process['"]/.test(read(f)));
+    const importing = sources.filter((f) => CHILD_PROCESS_IMPORT.test(read(f)));
     const allowed = ['src/main/process/spawn.ts', ...LEGACY_CHILD_PROCESS];
     expect(importing.filter((f) => !allowed.includes(f))).toEqual([]);
     expect(importing).toContain('src/main/process/spawn.ts');
   });
 
+  it('the scan sees static, dynamic and require forms (planted twin)', () => {
+    for (const code of [
+      "import { spawn } from 'node:child_process';",
+      "export { spawn } from 'child_process';",
+      "const cp = await import('node:child_process');",
+      "const cp = require('child_process');",
+    ]) {
+      expect(CHILD_PROCESS_IMPORT.test(code), code).toBe(true);
+    }
+    for (const code of [
+      "const pty = await import('node-pty');",
+      "const pty = require('node-pty');",
+      "import pty from 'node-pty';",
+    ]) {
+      expect(NODE_PTY_IMPORT.test(code), code).toBe(true);
+    }
+    expect(CHILD_PROCESS_IMPORT.test("import { join } from 'node:path';")).toBe(false);
+    expect(CHILD_PROCESS_IMPORT.test('// child_process is not imported here')).toBe(false);
+  });
+
   it('node-pty is imported only by attach-terminal.ts', () => {
-    const importing = sources.filter((f) => /from\s+['"]node-pty['"]/.test(read(f)));
+    const importing = sources.filter((f) => NODE_PTY_IMPORT.test(read(f)));
     expect(importing).toEqual(['src/main/adapter/attach-terminal.ts']);
   });
 });

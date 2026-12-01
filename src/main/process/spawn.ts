@@ -251,7 +251,12 @@ export function createSpawner(deps: SpawnDeps): Spawner {
         });
         return;
       }
-      if (request.input !== undefined) child.stdin?.end(request.input);
+      if (request.input !== undefined) {
+        // The child may exit before it reads its input; the write then fails with EPIPE, which
+        // must not become an uncaught exception. The outcome comes from the exit.
+        child.stdin?.on('error', () => undefined);
+        child.stdin?.end(request.input);
+      }
       if (state.finished) return;
       // Not execFile's `timeout`: it ends only the direct child, and git runs the checkout of
       // `worktree add` in a child of its own, which would keep writing into the folder.

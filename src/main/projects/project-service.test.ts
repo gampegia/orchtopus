@@ -246,7 +246,9 @@ describe('project service', () => {
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(HttpError);
     expect(err).toMatchObject({ status: 422, field: 'path' });
-    expect((err as HttpError).message).toMatch(/dash/);
+    expect((err as HttpError).message).toBe(
+      'The default branch cannot be used. The branch name must not start with a dash.',
+    );
     expect(readEvents(store.db)).toEqual([]);
     expect(actions.get('req-0030')).toBeUndefined();
     expect(actions.pending()).toEqual([]);
