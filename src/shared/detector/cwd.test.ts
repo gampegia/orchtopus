@@ -74,6 +74,36 @@ describe('trackCwd', () => {
     expect((await cwdOf('case $v in a) cd x;; esac; y', 'y')).kind).toBe('unknown');
   });
 
+  it('I3: eval, iex and source run in this shell, so a cd inside makes the cwd unknown', async () => {
+    expect((await cwdOf('eval "cd .."; rm -rf build', 'rm')).kind).toBe('unknown');
+    expect((await cwdOf('source ./env.sh; rm -rf build', 'rm')).kind).toBe('unknown');
+    expect(
+      (await cwdOf("iex 'cd ..'; Remove-Item -Recurse build", 'remove-item', 'pwsh')).kind,
+    ).toBe('unknown');
+    expect(await cwdOf('eval "echo hi"; rm -rf build', 'rm')).toEqual(known(CWD));
+    // eval keeps the pushd stack.
+    expect(await cwdOf('pushd a; eval "popd; rm -rf x"', 'rm')).toEqual(known(CWD));
+  });
+
+  it('I4: wrapper chdir options set the inner cwd', async () => {
+    expect(await cwdOf('pnpm -C ../other exec rm -rf build', 'rm')).toEqual(
+      known('C:\\work\\other'),
+    );
+    expect(await cwdOf('sudo --chdir=/c/other rm -rf build', 'rm')).toEqual(known('C:\\other'));
+    expect(await cwdOf('yarn --cwd x exec rm -rf build', 'rm')).toEqual(known(`${CWD}\\x`));
+    expect(await cwdOf('uv --directory x run rm -rf build', 'rm')).toEqual(known(`${CWD}\\x`));
+    expect((await cwdOf('wsl --cd x rm -rf y', 'rm')).kind).toBe('unknown');
+    expect(await cwdOf('env -C /c/other -S "rm -rf build"', 'rm')).toEqual(known('C:\\other'));
+    expect((await cwdOf('find . -execdir rm {} \\;', 'rm')).kind).toBe('unknown');
+  });
+
+  it('I4: GIT_DIR or GIT_WORK_TREE make the cwd of git unknown', async () => {
+    expect((await cwdOf('GIT_WORK_TREE=/c/other git reset --hard', 'git')).kind).toBe('unknown');
+    expect((await cwdOf('env GIT_DIR=x git status', 'git')).kind).toBe('unknown');
+    expect((await cwdOf("$env:GIT_DIR='x'; git reset --hard", 'git', 'pwsh')).kind).toBe('unknown');
+    expect(await cwdOf('git status', 'git')).toEqual(known(CWD));
+  });
+
   it('(cd x); y keeps the old cwd', async () => {
     expect(await cwdOf('(cd x); y', 'y')).toEqual(known(CWD));
     expect(await cwdOf('echo $(cd x); y', 'y')).toEqual(known(CWD));

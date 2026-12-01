@@ -84,6 +84,20 @@ describe('readCommand', () => {
     expect(codes(inner)).toContain('hidden-characters');
   });
 
+  it('M4: GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM and GIT_CONFIG are git-config-env', async () => {
+    expect(codes(await read('GIT_CONFIG_GLOBAL=/c/x/cfg git x'))).toEqual(['git-config-env']);
+    expect(codes(await read('GIT_CONFIG_SYSTEM=/c/x/cfg git x'))).toEqual(['git-config-env']);
+    expect(codes(await read("$env:GIT_CONFIG='x'; git x", 'pwsh'))).toEqual(['git-config-env']);
+    expect(codes(await read('GIT_CONFIG_NOSYSTEM=1 git status'))).toEqual([]);
+  });
+
+  it('a reason names its code, plain detail and the text it is about', async () => {
+    const result = await read('eval "$X"; git status');
+    expect(result.unreadable).toEqual([
+      { code: 'computed-text', detail: 'runs text that is built at run time', text: 'eval "$X"' },
+    ]);
+  });
+
   it('a syntax error keeps the calls before it', async () => {
     for (const shell of ['bash', 'pwsh'] as const) {
       const result = await read('git reset --hard; if (', shell);

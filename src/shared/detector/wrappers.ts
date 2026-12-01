@@ -36,6 +36,10 @@ export interface WrapperSpec {
   noRun?: readonly string[];
   /** cmd.exe-style switches (`/user:x`). */
   slashOptions?: boolean;
+  /** Options whose value is the folder the command runs in (`env -C dir`). */
+  chdir?: readonly string[];
+  /** The `chdir` folder is not on this machine's file system (`wsl --cd`). */
+  foreignChdir?: boolean;
 }
 
 /** `w('-a -b')` is `['-a', '-b']`: keeps the tables short. */
@@ -71,6 +75,7 @@ export const WRAPPERS: Readonly<Record<string, WrapperSpec>> = {
     skipWords: ['-'],
     stringCommand: w('-S --split-string'),
     assignments: true,
+    chdir: w('-C --chdir'),
   },
   sudo: {
     local: true,
@@ -84,6 +89,7 @@ export const WRAPPERS: Readonly<Record<string, WrapperSpec>> = {
         '--non-interactive --preserve-groups --stdin --shell --version --validate',
     ),
     assignments: true,
+    chdir: w('-D --chdir'),
   },
   doas: { local: true, values: w('-u -C'), switches: w('-n -s -L') },
   timeout: TIMEOUT,
@@ -158,6 +164,7 @@ export const WRAPPERS: Readonly<Record<string, WrapperSpec>> = {
     sub: { run: 0 },
     subRequired: true,
     values: w('--with --python -p --directory --project --package --from'),
+    chdir: w('--directory'),
     switches: w('-q --quiet -v --verbose --no-sync --frozen --locked --isolated --no-project'),
   },
   poetry: { local: true, sub: { run: 0 }, subRequired: true },
@@ -174,10 +181,23 @@ export const WRAPPERS: Readonly<Record<string, WrapperSpec>> = {
     local: true,
     sub: { exec: 0, dlx: 0 },
     values: w('-C --dir -F --filter'),
+    chdir: w('-C --dir'),
     switches: w('-r --recursive -w --workspace-root -s --silent'),
   },
-  yarn: { local: true, sub: { exec: 0, dlx: 0 }, values: w('--cwd'), switches: w('--silent') },
-  bun: { local: true, sub: { x: 0 }, values: w('--cwd'), switches: w('--bun --silent') },
+  yarn: {
+    local: true,
+    sub: { exec: 0, dlx: 0 },
+    values: w('--cwd'),
+    switches: w('--silent'),
+    chdir: w('--cwd'),
+  },
+  bun: {
+    local: true,
+    sub: { x: 0 },
+    values: w('--cwd'),
+    switches: w('--bun --silent'),
+    chdir: w('--cwd'),
+  },
   runas: {
     local: true,
     values: w('/user /trustlevel'),
@@ -233,6 +253,8 @@ export const WRAPPERS: Readonly<Record<string, WrapperSpec>> = {
   wsl: {
     values: w('-d --distribution -u --user --cd --shell-type'),
     commandAfter: w('-e --exec --'),
+    chdir: w('--cd'),
+    foreignChdir: true,
   },
   ssh: {
     values: w('-B -b -c -D -E -e -F -I -i -J -L -l -m -O -o -p -Q -R -S -W -w'),

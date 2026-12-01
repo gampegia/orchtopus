@@ -203,6 +203,66 @@ describe('bash reader', () => {
     expect(call(await read('export X=$(date)'), 'export').wild).toEqual(['pos']);
   });
 
+  it('C2: literal text piped into a shell keeps its dash words', async () => {
+    expect(call(await read('echo rm -rf build | bash'), 'rm').args).toEqual(['-rf', 'build']);
+    expect(call(await read('echo git push --force origin main | sh'), 'git').args).toEqual([
+      'push',
+      '--force',
+      'origin',
+      'main',
+    ]);
+    expect(call(await read('echo -n rm -rf x | sh'), 'rm').args).toEqual(['-rf', 'x']);
+  });
+
+  it('C2: printf with a format is computed-text, without one it is read', async () => {
+    const format = await read("printf '%s\\n' 'rm -rf build' | bash");
+    expect(codes(format)).toEqual(['computed-text']);
+    expect(programs(format)).toEqual(['printf', 'bash']);
+    expect(call(await read("printf 'rm -rf build' | bash"), 'rm').args).toEqual(['-rf', 'build']);
+  });
+
+  it('C2: cat of a heredoc into a shell is read, cat of stdin is computed-text', async () => {
+    const heredoc = await read("cat <<'EOF' | sh\nrm -rf build\nEOF");
+    expect(call(heredoc, 'rm').args).toEqual(['-rf', 'build']);
+    expect(codes(await read('cat | sh'))).toEqual(['computed-text']);
+    expect(codes(await read('cat setup.sh | bash'))).toEqual([]);
+  });
+
+  it('I5: bash -c -x, bash -c -- and eval -- still read the command', async () => {
+    for (const text of [
+      "bash -c -x 'rm -rf build'",
+      "bash -c -- 'rm -rf build'",
+      'eval -- "rm -rf build"',
+    ]) {
+      const result = await read(text);
+      expect(call(result, 'rm').args, text).toEqual(['-rf', 'build']);
+    }
+    expect(codes(await read('echo x | xargs sh -c'))).toEqual(['computed-text']);
+  });
+
+  it('I9: trap, git submodule foreach, rebase --exec, bisect run and filter-branch are read', async () => {
+    expect(call(await read("trap 'rm -rf build' EXIT"), 'rm').args).toEqual(['-rf', 'build']);
+    expect(codes(await read('trap "$X" EXIT'))).toEqual(['computed-text']);
+    expect(codes(await read('trap - EXIT'))).toEqual([]);
+    expect(call(await read("git submodule foreach 'rm -rf x'"), 'rm').args).toEqual(['-rf', 'x']);
+    expect(call(await read("git rebase --exec 'rm -rf x' main"), 'rm').args).toEqual(['-rf', 'x']);
+    expect(call(await read("git rebase -x 'rm -rf y' main"), 'rm').args).toEqual(['-rf', 'y']);
+    expect(codes(await read('git rebase -x "$C" main'))).toEqual(['computed-text']);
+    expect(call(await read('git bisect run rm -rf x'), 'rm')).toMatchObject({
+      args: ['-rf', 'x'],
+      wrappers: ['git'],
+    });
+    const filter = await read('git filter-branch --tree-filter "rm -f secrets.txt" HEAD');
+    expect(call(filter, 'rm').args).toEqual(['-f', 'secrets.txt']);
+  });
+
+  it('I9: bash /dev/stdin reads stdin, xargs -I text into sh -c is computed-text', async () => {
+    const stdin = await read('bash /dev/stdin <<EOF\nrm -rf build\nEOF');
+    expect(call(stdin, 'rm').args).toEqual(['-rf', 'build']);
+    const xargs = await read("echo rm -rf build | xargs -I{} sh -c '{}'");
+    expect(codes(xargs)).toEqual(['computed-text']);
+  });
+
   it('puts redirects in redirects', async () => {
     const result = await read('git status > "out file.txt" 2>&1 >> $LOG');
     expect(call(result, 'git')).toMatchObject({
