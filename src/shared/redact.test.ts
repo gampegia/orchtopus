@@ -14,6 +14,16 @@ const JWT = [
   fake('eyJ', 'zdWIiOiJkZW1vIn0'),
   'c2lnbmF0dXJlLWRlbW8tdmFsdWU',
 ].join('.');
+const NPM = fake('npm', `_${'aB3dE5'.repeat(6)}`);
+const SK_PROJ = fake('sk-proj', `-${'Ab9_'.repeat(10)}`);
+const AIZA = fake('AIza', `Sy${'A1b2C3d4e5'.repeat(3)}xyz`);
+// Built from parts so secret scanners do not read a key block in this file.
+const PEM_KIND = ['RSA', 'PRIVATE'].join(' ');
+const PEM = [
+  `-----BEGIN ${PEM_KIND} KEY-----`,
+  'MIIBOgIBAAJBAKj34GkxFhD90vcNLYLInFEX6Ppy1tPf9Cnzj4p4WGeKLs1Pt8Qu',
+  `-----END ${PEM_KIND} KEY-----`,
+].join('\n');
 
 describe('stripCredentials', () => {
   it.each([
@@ -51,9 +61,27 @@ describe('redactUrls', () => {
 });
 
 describe('redact', () => {
-  it('removes URL credentials like redactUrls', () => {
-    const out = redact('git clone https://user:FAKE_TOKEN@github.com/acme/acme-app.git');
-    expect(out).toBe('git clone https://github.com/acme/acme-app.git');
+  it('replaces URL user info with the marker and keeps the rest of the URL', () => {
+    expect(redact('git clone https://user:FAKE_TOKEN@github.com/acme/acme-app.git')).toBe(
+      `git clone https://${REDACTED}@github.com/acme/acme-app.git`,
+    );
+    expect(redact('curl "https://x:y@Example.com/a?page=2"')).toBe(
+      `curl "https://${REDACTED}@Example.com/a?page=2"`,
+    );
+  });
+
+  it('never rewrites a URL without user info', () => {
+    for (const command of [
+      'git clone https://example.com',
+      'curl https://Example.com',
+      'curl "https://api.example.com/items?page=2&force=true"',
+    ]) {
+      expect(redact(command)).toBe(command);
+      expect(isSecretShaped(command)).toBe(false);
+    }
+    expect(redact('curl "https://api.example.com/items?token=abc"')).toBe(
+      `curl "https://api.example.com/items?token=${REDACTED}"`,
+    );
   });
 
   it('Authorization: Bearer loses the value', () => {
@@ -66,6 +94,9 @@ describe('redact', () => {
 
   it.each([
     ['ghp_', GHP],
+    ['npm_', NPM],
+    ['sk-proj-', SK_PROJ],
+    ['AIza', AIZA],
     ['github_pat_', GITHUB_PAT],
     ['glpat-', GLPAT],
     ['sk-ant-', SK_ANT],
@@ -84,8 +115,60 @@ describe('redact', () => {
     ["$env:GITHUB_TOKEN = 'abc def'", `$env:GITHUB_TOKEN = ${REDACTED}`],
     ['tool --token=abc', `tool --token=${REDACTED}`],
     ['{"password": "hunter2"}', `{"password": ${REDACTED}}`],
+    ['PASSWORD="a\\"b c" npm start', `PASSWORD=${REDACTED} npm start`],
   ])('%s keeps the name and loses the value', (input, expected) => {
     expect(redact(input)).toBe(expected);
+  });
+
+  it.each([
+    ['tool --token abc123 --verbose', `tool --token ${REDACTED} --verbose`],
+    ['tool --api-key "a b" run', `tool --api-key ${REDACTED} run`],
+    [
+      'curl -u admin:hunter2 https://example.test',
+      `curl -u admin:${REDACTED} https://example.test`,
+    ],
+    ['curl --user admin:hunter2 x', `curl --user admin:${REDACTED} x`],
+    ['curl -H "Cookie: session=abc; id=2" x', `curl -H "Cookie: ${REDACTED}" x`],
+  ])('%s loses the value', (input, expected) => {
+    expect(redact(input)).toBe(expected);
+  });
+
+  it('a flag value that is another flag stays', () => {
+    expect(redact('tool --token --verbose')).toBe('tool --token --verbose');
+  });
+
+  it('a PEM private-key block is replaced whole, also when it is not closed', () => {
+    expect(redact(`cat <<EOF\n${PEM}\nEOF`)).toBe(`cat <<EOF\n${REDACTED}\nEOF`);
+    const open = PEM.split('\n').slice(0, 2).join('\n');
+    expect(redact(`echo "${open}`)).toBe(`echo "${REDACTED}`);
+  });
+
+  it('runs in linear time on pathological input', () => {
+    const inputs = [
+      'a-'.repeat(50_000),
+      'k-'.repeat(50_000),
+      'KEY-'.repeat(25_000),
+      'a.'.repeat(50_000),
+      'key '.repeat(25_000),
+      'a://'.repeat(25_000),
+      'https://a'.repeat(11_000),
+      'eyJ'.repeat(33_000),
+      'eyJabcde.'.repeat(11_000),
+      'TOKEN='.repeat(16_000),
+      'KEY="'.repeat(20_000),
+      'Bearer '.repeat(14_000),
+      'Authorization: '.repeat(6_000),
+      '-u '.repeat(33_000),
+      '--token '.repeat(12_000),
+      `-----BEGIN ${PEM_KIND} KEY-----`.repeat(3_000),
+      'x'.repeat(100_000),
+    ];
+    for (const input of inputs) {
+      const start = performance.now();
+      redact(input);
+      redactUrls(input);
+      expect(performance.now() - start, input.slice(0, 12)).toBeLessThan(200);
+    }
   });
 
   it('extraSecrets are replaced and an empty string is ignored', () => {
@@ -99,6 +182,8 @@ describe('redact', () => {
       `Authorization: Bearer abc ${GHP} ${JWT}`,
       'API_TOKEN=x password: y MY_SECRET_KEY="a b"',
       'https://user:pw@example.test/x?token=1',
+      `PASSWORD="a\\"b" --token abc -u a:b Cookie: x=1 ${NPM} ${SK_PROJ} ${AIZA}`,
+      PEM,
       `${AKIA} ${XOXB} ${SK_ANT} ${GLPAT} ${GITHUB_PAT}`,
     ];
     for (const input of inputs) {
@@ -107,20 +192,13 @@ describe('redact', () => {
     }
   });
 
-  it('isSecretShaped equals redact changing the text', () => {
-    const inputs = [
-      'npm test',
-      `echo ${GHP}`,
-      'API_TOKEN=x',
-      'git push -u origin upload-fix',
-      `password: ${REDACTED}`,
-      'Authorization: Bearer abc',
-    ];
-    for (const input of inputs) {
-      expect(isSecretShaped(input)).toBe(redact(input) !== input);
-    }
-    expect(isSecretShaped(`echo ${GHP}`)).toBe(true);
+  it('isSecretShaped is true only for text that holds a secret', () => {
     expect(isSecretShaped('npm test')).toBe(false);
+    expect(isSecretShaped(`echo ${GHP}`)).toBe(true);
+    expect(isSecretShaped('API_TOKEN=x')).toBe(true);
+    expect(isSecretShaped('git push -u origin upload-fix')).toBe(false);
+    expect(isSecretShaped(`password: ${REDACTED}`)).toBe(false);
+    expect(isSecretShaped('Authorization: Bearer abc')).toBe(true);
   });
 
   it('plain commands stay unchanged', () => {
