@@ -90,6 +90,18 @@ function decisionPayload(decision: Decision): CaseDecidedPayload['decision'] {
   }
 }
 
+/**
+ * Case facts as this service stores them. `noVerdict` marks a case whose danger check failed
+ * (at open, or in the parked record); an allow on it checks again first (Z4). The shared
+ * `CaseFacts` has no such field, and the projections keep facts as JSON, so it lives here.
+ */
+type StoredFacts = CaseFacts & { noVerdict?: true };
+const NO_VERDICT = { noVerdict: true } as const;
+
+function hasNoVerdict(row: CaseRow): boolean {
+  return (row.facts as StoredFacts).noVerdict === true;
+}
+
 function notImplemented(task: '5b' | '5c'): never {
   throw new Error(`not implemented: Task ${task}`);
 }
@@ -355,7 +367,7 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
       } else if (isNew) {
         append('case.joined', { caseId: existing.id, reason: 'asker', via: req.via }, where);
       }
-      const keepInput = existing.kind === 'question' || existing.parkReason === 'classify-failed';
+      const keepInput = existing.kind === 'question' || hasNoVerdict(existing);
       // The hash was checked against the stored one, so the full text may come back (spec 2.2).
       effects.after.push(() => {
         const mem = memory.of(existing.id);
@@ -369,7 +381,9 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     }
     const caseId = randomUUID();
     const ruleIds = verdict?.kind === 'hold' ? verdict.ruleIds : [];
-    const facts = factsOf(req, session, text, ruleIds, checkFailed ? null : asker.deadlineAt);
+    const facts: StoredFacts = checkFailed
+      ? { ...factsOf(req, session, text, ruleIds, null), ...NO_VERDICT }
+      : factsOf(req, session, text, ruleIds, asker.deadlineAt);
     const where = { sessionId: req.sessionId, projectId: session.projectId };
     append('case.opened', openedPayload(req, session, caseId, text, facts), where);
     effects.touched.push(caseId);
@@ -485,6 +499,7 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
             // The record does not carry the flags (spec 3.5 stored form).
             shellFlags: null,
             waitUntil: null,
+            ...(r.reason === 'classify-failed' ? NO_VERDICT : {}),
           },
           counted: true,
           state: 'parked',
@@ -531,7 +546,8 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     if (dangerAllow && (holdMs === null || holdMs < HOLD_MS)) {
       throw new HttpError(422, 'Hold the button to allow a dangerous command', 'holdMs');
     }
-    if (dangerAllow && before.parkReason === 'classify-failed') await recheck(before);
+    // Whatever the case went through since, an allow without a verdict checks again (Z4).
+    if (dangerAllow && hasNoVerdict(before)) await recheck(before);
     const effects = newEffects();
     store.transaction((): void => {
       const row = getCase(db, caseId);

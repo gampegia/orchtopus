@@ -631,6 +631,58 @@ describe('danger check failure (X4)', () => {
     expect((await allow()).state).toBe('decided');
     expect(h.events('release.created')).toHaveLength(1);
   });
+
+  it('a case without a verdict checks again on allow, also after a later park for deadline (Z4)', async () => {
+    let verdict: () => Promise<Verdict> = () => Promise.reject(new Error('detector down'));
+    harness({ classify: () => verdict() });
+    const req = h.danger();
+    const first = await h.service.open(req, caller);
+    const caseId = first.status === 'answered' ? first.caseId : '';
+    // The asker re-sends with a working check: the case reopens, then parks at its deadline.
+    verdict = () => Promise.resolve(HOLD);
+    expect(await h.service.open({ ...req, askerNonce: nonce() }, caller)).toMatchObject({
+      status: 'open',
+      caseId,
+    });
+    h.store.append({
+      id: randomUUID(),
+      type: 'case.parked',
+      at: h.now().toISOString(),
+      payload: { caseId, reason: 'deadline' },
+    });
+    expect(getCase(h.store.db, caseId)?.parkReason).toBe('deadline');
+    verdict = () => Promise.reject(new Error('detector down'));
+    const error = await refusal(() =>
+      h.service.decide(caseId, { decision: { kind: 'allow' }, holdMs: HOLD_MS }),
+    );
+    expect(error).toMatchObject({ status: 409, message: CHECK_FAILED_MESSAGE });
+  });
+
+  it('a parked record whose check failed is checked again on allow (Z4)', async () => {
+    let verdict: () => Promise<Verdict> = () => Promise.resolve(HOLD);
+    harness({ classify: () => verdict() });
+    const record = parkRecord({ reason: 'classify-failed' });
+    h.service.importParked([record]);
+    const caseId = `parked-${record.id}`;
+    const allow = () => h.service.decide(caseId, { decision: { kind: 'allow' }, holdMs: HOLD_MS });
+    // No input in memory yet (only the asker's re-send brings it): the check cannot run.
+    expect(await refusal(allow)).toMatchObject({ status: 409, message: CHECK_FAILED_MESSAGE });
+    await h.service.open(h.danger({ toolUseId: record.toolUseId }), caller);
+    verdict = () => Promise.resolve({ kind: 'hard-block', ruleId: 'r', reason: 'No.' });
+    // The re-send itself ran the check; the allow runs it again.
+    expect((await refusal(allow))?.status).toBe(409);
+    verdict = () => Promise.resolve(HOLD);
+    expect((await allow()).state).toBe('decided');
+    // A record parked for another reason needs no second check.
+    const plain = parkRecord({ inputHash: sha256Hex('y'), commandRedacted: 'rm -rf dist' });
+    h.service.importParked([plain]);
+    verdict = () => Promise.reject(new Error('detector down'));
+    const view = await h.service.decide(`parked-${plain.id}`, {
+      decision: { kind: 'allow' },
+      holdMs: HOLD_MS,
+    });
+    expect(view.state).toBe('decided');
+  });
 });
 
 describe('decide and poll (5a part)', () => {
