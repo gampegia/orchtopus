@@ -137,6 +137,54 @@ describe('redact', () => {
     expect(redact('tool --token --verbose')).toBe('tool --token --verbose');
   });
 
+  it('only flags named after a secret lose their value', () => {
+    for (const command of [
+      'sort --sort-key size',
+      'gpg --recv-keys 0123ABCD',
+      'tool --secret-file C:\\work\\acme-app\\secret.json',
+      'tool --keyboard us',
+    ]) {
+      expect(redact(command), command).toBe(command);
+      expect(isSecretShaped(command), command).toBe(false);
+    }
+    for (const flag of [
+      '--password',
+      '--secret',
+      '--api-key',
+      '--apikey',
+      '--auth-token',
+      '--access-token',
+      '--client-secret',
+      '--github-token',
+    ]) {
+      expect(redact(`tool ${flag} abc123`), flag).toBe(`tool ${flag} ${REDACTED}`);
+    }
+  });
+
+  it('signature and credential parameters lose their value', () => {
+    expect(redact('curl "https://store.example.test/a.zip?sig=abc123&se=2026"')).toBe(
+      `curl "https://store.example.test/a.zip?sig=${REDACTED}&se=2026"`,
+    );
+    expect(
+      redact('curl "https://bucket.example.test/x?X-Amz-Signature=abc&X-Amz-Credential=AKID%2F1"'),
+    ).toBe(
+      `curl "https://bucket.example.test/x?X-Amz-Signature=${REDACTED}&X-Amz-Credential=${REDACTED}"`,
+    );
+    expect(redact('AUTH=abc tool')).toBe(`AUTH=${REDACTED} tool`);
+    expect(redact('MY_CREDENTIALS: abc')).toBe(`MY_CREDENTIALS: ${REDACTED}`);
+  });
+
+  it('words that only contain sig or auth stay', () => {
+    for (const command of [
+      'git commit --author="Demo <demo@example.test>" -m x',
+      'tool --design=compact',
+      'kill -s SIGTERM 42',
+      'tool --signal=TERM',
+    ]) {
+      expect(redact(command), command).toBe(command);
+    }
+  });
+
   it('a PEM private-key block is replaced whole, also when it is not closed', () => {
     expect(redact(`cat <<EOF\n${PEM}\nEOF`)).toBe(`cat <<EOF\n${REDACTED}\nEOF`);
     const open = PEM.split('\n').slice(0, 2).join('\n');

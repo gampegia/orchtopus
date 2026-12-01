@@ -85,8 +85,13 @@ const COOKIE = /\b((?:Set-)?Cookie\s*:\s*)[^"'\r\n]+/gi;
 
 /** A value: a double-quoted string (with `\"` escapes), a single-quoted one, or a bare word. */
 const VALUE = String.raw`("(?:[^"\\]|\\.)*"|'[^']*'|[^\s"'&|;,)}]+)`;
-/** A name that contains a secret word, at most 128 characters, starting where a name starts. */
-const SECRET_NAME = String.raw`(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]{0,64}?(?:TOKEN|SECRET|PASSWORD|PASSWD|KEY)[A-Za-z0-9_]{0,64})`;
+/**
+ * A name that contains a secret word, at most 128 characters, starting where a name starts.
+ * TOKEN, SECRET, PASSWORD, PASSWD and KEY count anywhere in the name; SIG, SIGNATURE,
+ * CREDENTIAL(S) and AUTH only as a whole part (`?sig=`, `X-Amz-Signature`, `AUTH_X`), so
+ * `--author` and `--signal` stay.
+ */
+const SECRET_NAME = String.raw`(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]{0,64}?(?:TOKEN|SECRET|PASSWORD|PASSWD|KEY|(?<![A-Za-z0-9])(?:SIGNATURE|SIG|CREDENTIALS?|AUTH)(?![A-Za-z0-9]))[A-Za-z0-9_]{0,64})`;
 
 /**
  * `NAME=value`, `NAME: value`, `"name": "value"` where NAME contains a secret word. The name and
@@ -95,9 +100,13 @@ const SECRET_NAME = String.raw`(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]{0,64}?(?:TOKEN
  */
 const ASSIGNMENT = new RegExp(`${SECRET_NAME}(["']?\\s*[:=]\\s*)${VALUE}`, 'gi');
 
-/** `--token <value>`, `--api-key "<value>"`: a secret-named flag and its separate value. */
+/**
+ * `--token <value>`, `--api-key "<value>"`: a flag whose name is a secret word, optionally after
+ * up to two words (`--auth-token`, `--client-secret`, `--github-token`), and its separate value.
+ * `--sort-key size`, `--recv-keys X` and `--secret-file path` are not secrets.
+ */
 const SECRET_FLAG = new RegExp(
-  String.raw`(?<![A-Za-z0-9_-])(--[A-Za-z0-9-]{0,64}?(?:token|secret|password|passwd|key)[A-Za-z0-9-]{0,64})(\s+)(?!-)${VALUE}`,
+  String.raw`(?<![A-Za-z0-9_-])(--(?:[a-z0-9]{1,32}-){0,2}(?:token|secret|password|passwd|api-?key|private-key|secret-key|access-key|auth)(?![A-Za-z0-9-]))(\s+)(?!-)${VALUE}`,
   'gi',
 );
 

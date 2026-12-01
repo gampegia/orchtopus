@@ -6,6 +6,7 @@ import {
   parseParkRecord,
   type ParkRecord,
 } from './park-record';
+import { redact } from './redact';
 import { TRUNCATED_MARKER } from './wire-values';
 
 function record(overrides: Partial<ParkRecord> = {}): ParkRecord {
@@ -79,6 +80,20 @@ describe('parseParkRecord', () => {
     expect(parseParkRecord(record({ commandRedacted: capped }))).not.toBeNull();
     const tooLong = 'z'.repeat(PARK_COMMAND_MAX + TRUNCATED_MARKER.length + 1);
     expect(parseParkRecord(record({ commandRedacted: tooLong }))).toBeNull();
+  });
+
+  it('a capped redacted command is always accepted, wherever the cut falls', () => {
+    const secrets = 'API_TOKEN=abc --token xyz Authorization: Bearer qwertyuiop PASSWORD="a b" ';
+    for (let shift = 0; shift < 120; shift++) {
+      const redacted = redact(`${'x'.repeat(shift)} ${secrets.repeat(200)}`);
+      const capped = capParkCommand(redacted);
+      expect(capped.length, String(shift)).toBeLessThanOrEqual(
+        PARK_COMMAND_MAX + TRUNCATED_MARKER.length,
+      );
+      expect(capped.endsWith(TRUNCATED_MARKER)).toBe(true);
+      expect(redact(capped), String(shift)).toBe(capped);
+      expect(parseParkRecord(record({ commandRedacted: capped })), String(shift)).not.toBeNull();
+    }
   });
 
   it('PARK_REASON is the one shared text', () => {

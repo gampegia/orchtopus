@@ -50,9 +50,22 @@ const REASONS: readonly unknown[] = ['deadline', 'app-unreachable', 'classify-fa
 export const PARK_COMMAND_MAX = 4096;
 const COMMAND_LIMIT = PARK_COMMAND_MAX + TRUNCATED_MARKER.length;
 
-/** The redacted command as a park record holds it: cut to 4 KiB plus the marker. */
+/**
+ * The redacted command as a park record holds it: cut to 4 KiB plus the marker. A cut can land
+ * inside `[redacted]` or right after `TOKEN=` or `--token`, which `redact` would change again
+ * and `parseParkRecord` would refuse; then the cut moves back to the previous blank until
+ * `redact` leaves the text as it is.
+ */
 export function capParkCommand(redacted: string): string {
-  return capText(redacted, COMMAND_LIMIT);
+  let capped = capText(redacted, COMMAND_LIMIT);
+  if (capped === redacted) return capped;
+  let end = capped.length - TRUNCATED_MARKER.length;
+  while (redact(capped) !== capped) {
+    end = Math.max(redacted.lastIndexOf(' ', end - 1), redacted.lastIndexOf('\n', end - 1), 0);
+    capped = `${redacted.slice(0, end).trimEnd()}${TRUNCATED_MARKER}`;
+    if (end === 0) break;
+  }
+  return capped;
 }
 
 /**
