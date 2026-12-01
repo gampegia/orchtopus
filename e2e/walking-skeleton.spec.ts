@@ -348,7 +348,10 @@ test('adds acme-app through the dialog and shows the checklist', async () => {
   await expect(dialog.getByLabel('Folder')).toHaveValue(demo().root);
 
   const items = dialog.getByRole('list', { name: 'Setup check' }).getByRole('listitem');
-  await expect(items).toHaveCount(SETUP_ITEM_IDS.length, { timeout: 15_000 });
+  // hooks-disabled only appears while a settings file sets disableAllHooks (not in the test setup).
+  await expect(items).toHaveCount(SETUP_ITEM_IDS.filter((id) => id !== 'hooks-disabled').length, {
+    timeout: 15_000,
+  });
   for (const item of await items.all()) {
     await expect(item.locator('[data-status-word]')).toHaveText(/^(ok|hint|problem|info)$/);
   }
