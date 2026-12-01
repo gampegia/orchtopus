@@ -1,4 +1,6 @@
 // Schema migrations. Migration n brings the file to PRAGMA user_version = n.
+import type { StoreScrubbedPayload } from '../../shared/events';
+import { sha256Hex } from '../../shared/hash';
 import { backupBeforeMigration } from './backup';
 import type { Db } from './db';
 
@@ -153,8 +155,75 @@ export interface Migration {
   after?: (db: Db) => void;
 }
 
+/**
+ * A stored `session.start` input with its first prompt replaced by SHA-256 and length
+ * (`StoredStartParams`); null when there is nothing to replace (not an object, or already
+ * scrubbed). A missing or non-string prompt counts as none: null hash, length 0.
+ */
+function scrubStartParams(params: unknown): Record<string, unknown> | null {
+  if (typeof params !== 'object' || params === null || Array.isArray(params)) return null;
+  const record = params as Record<string, unknown>;
+  if (!('prompt' in record) && 'promptSha256' in record) return null;
+  const { prompt, ...rest } = record;
+  const text = typeof prompt === 'string' ? prompt : null;
+  return {
+    ...rest,
+    promptSha256: text === null ? null : sha256Hex(text),
+    promptLength: text === null ? 0 : text.length,
+  };
+}
+
+/** Rewrites stored first prompts; runs inside the migration transaction, so a throw undoes all. */
+function scrubPrompts(db: Db): void {
+  const hadEvents = db.prepare('SELECT 1 FROM events LIMIT 1').get() !== undefined;
+  // The only place that ever changes a logged event. Any throw below rolls the drop back too.
+  db.exec('DROP TRIGGER IF EXISTS events_no_update; DROP TRIGGER IF EXISTS events_no_delete;');
+
+  let promptsReplaced = 0;
+  const updateEvent = db.prepare<[string, string]>('UPDATE events SET payload = ? WHERE id = ?');
+  const events = db
+    .prepare<[], { id: string; payload: string }>(
+      `SELECT id, payload FROM events WHERE type = 'action.started' ORDER BY seq`,
+    )
+    .all();
+  for (const row of events) {
+    // A payload that is not JSON throws here and rolls the whole scrub back.
+    const payload = JSON.parse(row.payload) as { kind?: unknown; params?: unknown } | null;
+    if (payload?.kind !== 'session.start') continue;
+    const params = scrubStartParams(payload.params);
+    if (params === null) continue;
+    updateEvent.run(JSON.stringify({ ...payload, params }), row.id);
+    promptsReplaced += 1;
+  }
+
+  let paramsReplaced = 0;
+  const updateAction = db.prepare<[string, string]>('UPDATE actions SET params = ? WHERE id = ?');
+  const actions = db
+    .prepare<[], { id: string; params: string }>(
+      `SELECT id, params FROM actions WHERE kind = 'session.start'`,
+    )
+    .all();
+  for (const row of actions) {
+    const params = scrubStartParams(JSON.parse(row.params) as unknown);
+    if (params === null) continue;
+    updateAction.run(JSON.stringify(params), row.id);
+    paramsReplaced += 1;
+  }
+
+  db.exec(`${EVENTS_NO_UPDATE}\n${EVENTS_NO_DELETE}`);
+
+  // A fresh log has no history to account for.
+  if (!hadEvents) return;
+  const payload: StoreScrubbedPayload = { promptsReplaced, paramsReplaced };
+  db.prepare(
+    `INSERT INTO events (id, type, at, project_id, session_id, payload)
+     VALUES ('store:scrubbed:v4', 'store.scrubbed', ?, NULL, NULL, ?) ON CONFLICT(id) DO NOTHING`,
+  ).run(new Date().toISOString(), JSON.stringify(payload));
+}
+
 /** Migration 4: the scrub of stored first prompts (spec 5.4). */
 const MIGRATION_4: Migration = {
+  run: scrubPrompts,
   after: (db) => {
     // Deleted text survives in free pages and the WAL until both run.
     db.exec('VACUUM');
