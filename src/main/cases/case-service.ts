@@ -69,8 +69,13 @@ const DESCRIPTION_MAX = 1000;
 export const CLASSIFY_TIMEOUT_MS = 5000;
 /** The 409 of an allow on a case whose danger check failed and still fails (spec X4 ruling). */
 export const CHECK_FAILED_MESSAGE = 'The danger check failed; this command cannot be allowed now.';
-/** The audit reason of a danger check that failed while a case opened. */
+/** Audit reasons of a failed danger check, one per path (Z3). */
 export const CHECK_FAILED_AUDIT = 'The danger check failed; the call is parked';
+export const CHECK_FAILED_JOINED_AUDIT =
+  'The danger check failed; the call joined its case and is parked';
+export const CHECK_FAILED_RETRY_AUDIT =
+  'The danger check failed; the call is a retry and was answered from its case';
+export const CHECK_FAILED_NO_CASE_AUDIT = 'The danger check failed; no case was opened';
 
 /** The decision as the log keeps it: no free text, a deny note as its SHA-256 only. */
 function decisionPayload(decision: Decision): CaseDecidedPayload['decision'] {
@@ -345,7 +350,6 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     req: OpenCaseRequest,
     session: SessionRow,
     verdict: Verdict | null,
-    checkFailed: boolean,
     effects: OpenEffects,
   ): OpenCaseResponse {
     const text = displayText(req.tool, req.input);
@@ -381,21 +385,10 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     }
     const caseId = randomUUID();
     const ruleIds = verdict?.kind === 'hold' ? verdict.ruleIds : [];
-    const facts: StoredFacts = checkFailed
-      ? { ...factsOf(req, session, text, ruleIds, null), ...NO_VERDICT }
-      : factsOf(req, session, text, ruleIds, asker.deadlineAt);
+    const facts = factsOf(req, session, text, ruleIds, asker.deadlineAt);
     const where = { sessionId: req.sessionId, projectId: session.projectId };
     append('case.opened', openedPayload(req, session, caseId, text, facts), where);
     effects.touched.push(caseId);
-    if (checkFailed) {
-      // Fail closed: nobody waits, the user sees the card and may allow once the check works.
-      assertTransition('open', 'parked', { kind: 'danger', origin: 'app' });
-      append('case.parked', { caseId, reason: 'classify-failed' }, where);
-      effects.after.push(() => {
-        memory.set(caseId, { text, input: req.input, decision: null, askers: new Map() });
-      });
-      return { status: 'answered', caseId, signed: sign(caseId, req, parkOutput()) };
-    }
     effects.after.push(() => {
       memory.set(caseId, {
         text,
@@ -405,6 +398,47 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
       });
     });
     return { status: 'open', caseId, state: 'open', joined: false };
+  }
+
+  /**
+   * Step 4 when the danger check failed (X4, Y1): fail closed. A new case opens parked with
+   * `noVerdict`; a call whose case exists joins it. Either way nobody waits and the answer is a
+   * signed park. Returns the audit reason of the path taken (Z3).
+   */
+  function openWithoutVerdict(
+    req: OpenCaseRequest,
+    session: SessionRow,
+    effects: OpenEffects,
+  ): { response: OpenCaseResponse; reason: string } {
+    const text = displayText(req.tool, req.input);
+    const existing = findCaseByKey(db, caseKeyOf(req));
+    if (existing) {
+      const where = { sessionId: existing.sessionId, projectId: existing.projectId };
+      append('case.joined', { caseId: existing.id, reason: 'asker', via: req.via }, where);
+      effects.touched.push(existing.id);
+      return {
+        response: {
+          status: 'answered',
+          caseId: existing.id,
+          signed: sign(existing.id, req, parkOutput()),
+        },
+        reason: CHECK_FAILED_JOINED_AUDIT,
+      };
+    }
+    const caseId = randomUUID();
+    const facts: StoredFacts = { ...factsOf(req, session, text, [], null), ...NO_VERDICT };
+    const where = { sessionId: req.sessionId, projectId: session.projectId };
+    append('case.opened', openedPayload(req, session, caseId, text, facts), where);
+    assertTransition('open', 'parked', { kind: 'danger', origin: 'app' });
+    append('case.parked', { caseId, reason: 'classify-failed' }, where);
+    effects.touched.push(caseId);
+    effects.after.push(() => {
+      memory.set(caseId, { text, input: req.input, decision: null, askers: new Map() });
+    });
+    return {
+      response: { status: 'answered', caseId, signed: sign(caseId, req, parkOutput()) },
+      reason: CHECK_FAILED_AUDIT,
+    };
   }
 
   async function open(req: OpenCaseRequest, caller: Caller): Promise<OpenCaseResponse> {
@@ -437,6 +471,7 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
       }
     }
     const effects = newEffects();
+    const path = { reason: CHECK_FAILED_NO_CASE_AUDIT };
     const outcome = store.transaction((): OpenCaseResponse | { refused: string } => {
       // Checked inside the transaction, so two opens of one key with different input cannot
       // both pass while classify runs.
@@ -446,13 +481,21 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
       }
       if (req.kind === 'danger') {
         if (verdict?.kind === 'hard-block') return hardBlock(req, session, verdict, effects);
-        const early = checkOrder(orderContext, req, effects);
-        if (early) return early;
+        const early = checkOrder(orderContext, req, effects, { useReleases: !checkFailed });
+        if (early) {
+          path.reason = CHECK_FAILED_RETRY_AUDIT;
+          return early;
+        }
       }
       if (req.lookupOnly) return { status: 'none' };
-      return openOrJoin(req, session, verdict, checkFailed, effects);
+      if (checkFailed) {
+        const result = openWithoutVerdict(req, session, effects);
+        path.reason = result.reason;
+        return result.response;
+      }
+      return openOrJoin(req, session, verdict, effects);
     });
-    if (checkFailed) effects.audits.push(audit(caller, CHECK_FAILED_AUDIT));
+    if (checkFailed && !('refused' in outcome)) effects.audits.push(audit(caller, path.reason));
     settle(effects);
     if ('refused' in outcome) refuse(caller, outcome.refused);
     return outcome;

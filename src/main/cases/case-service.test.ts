@@ -609,7 +609,62 @@ describe('danger check failure (X4)', () => {
       status: 'none',
     });
     expect(h.events('case.opened')).toHaveLength(0);
-    expect(h.audits.map((a) => a.reason)).toEqual([CHECK_FAILED_AUDIT]);
+    expect(h.audits.map((a) => a.reason)).toEqual(['The danger check failed; no case was opened']);
+  });
+
+  it('without a verdict no release passes: a retry and a lookupOnly both park (Y1)', async () => {
+    let verdict: () => Promise<Verdict> = () => Promise.resolve(HOLD);
+    harness({ classify: () => verdict() });
+    const caseId = await openCase();
+    await h.service.decide(caseId, { decision: { kind: 'allow' }, holdMs: HOLD_MS });
+    verdict = () => Promise.reject(new Error('detector down'));
+    const retry = await h.service.open(h.danger(), caller);
+    expect(retry).toMatchObject({ status: 'answered', signed: { body: { outcome: 'park' } } });
+    // lookupOnly skips the release too and finds the call just parked: a park, never an allow.
+    expect(await h.service.open(h.danger({ lookupOnly: true }), caller)).toMatchObject({
+      status: 'answered',
+      signed: { body: { outcome: 'park' } },
+    });
+    expect(h.events('release.used')).toHaveLength(0);
+    // The same call with a working check passes on the release.
+    verdict = () => Promise.resolve(HOLD);
+    expect(await h.service.open(h.danger(), caller)).toMatchObject({
+      status: 'answered',
+      caseId,
+      signed: { body: { outcome: 'allow' } },
+    });
+  });
+
+  it('names the path in the audit reason (Z3)', async () => {
+    let verdict: () => Promise<Verdict> = () => Promise.resolve(HOLD);
+    harness({ classify: () => verdict() });
+    // Joined: the asker's case exists.
+    const req = h.danger();
+    const caseId = await openCase(req);
+    verdict = () => Promise.reject(new Error('detector down'));
+    const joined = await h.service.open({ ...req, askerNonce: nonce() }, caller);
+    expect(joined).toMatchObject({
+      status: 'answered',
+      caseId,
+      signed: { body: { outcome: 'park' } },
+    });
+    // A retry of a parked command is answered from its case.
+    h.service.importParked([
+      parkRecord({ commandRedacted: 'rm -rf build', inputHash: sha256Hex('z') }),
+    ]);
+    const record = parkRecord();
+    h.service.importParked([record]);
+    expect(await h.service.open(h.danger(), caller)).toMatchObject({
+      status: 'answered',
+      caseId: `parked-${record.id}`,
+    });
+    // A new call: a new parked case.
+    await h.service.open(h.danger({ command: 'git clean -fdx' }), caller);
+    expect(h.audits.map((a) => a.reason)).toEqual([
+      'The danger check failed; the call joined its case and is parked',
+      'The danger check failed; the call is a retry and was answered from its case',
+      'The danger check failed; the call is parked',
+    ]);
   });
 
   it('an allow on such a case checks again: still failing or a hard block is 409, a hold allows', async () => {

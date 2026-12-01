@@ -105,16 +105,21 @@ export function denyWindowOpen(ctx: CheckOrderContext, row: CaseRow): boolean {
   return true;
 }
 
-/** Spec 2.2 steps 2 and 3 for a danger asker; null when the call goes on to step 4. */
+/**
+ * Spec 2.2 steps 2 and 3 for a danger asker; null when the call goes on to step 4. Without a
+ * verdict (`useReleases: false`, the danger check failed) step 2 is skipped: no release passes
+ * a call the detector has not seen.
+ */
 export function checkOrder(
   ctx: CheckOrderContext,
   req: OpenCaseRequest,
   effects: OpenEffects,
+  options: { useReleases: boolean },
 ): OpenCaseResponse | null {
   const { releases, sign, append } = ctx;
   // Step 2: a release for (session, hash, cwd), unused or used by this tool_use_id. A call
   // without a tool_use_id cannot claim one, so it never passes on a release.
-  if (req.toolUseId !== null) {
+  if (options.useReleases && req.toolUseId !== null) {
     const release = releases.find(req);
     const owner = release ? getCase(ctx.db, release.caseId) : undefined;
     if (release && owner) {
