@@ -99,7 +99,7 @@ This section is the contract the other sections build on.
 |---|---|---|---|
 | none | a spooled danger request is imported (below) | `parked` | the card appears on the next start |
 | `open` | the user decides (compare-and-set, 4.2) | `decided` | `case.decided` first, then delivery and `case.delivered`; a danger allow also creates a release (1.4) |
-| `open`, any kind but danger | terminal answer, request closed by Claude Code, `PostToolUse` with the same `tool_use_id`, a later `UserPromptSubmit` or `Stop`, session gone (4.2) | `closed-elsewhere` | the asker's poll gets "closed" |
+| `open`, any kind but danger | terminal answer, request closed by Claude Code, `PostToolUse` with the same `tool_use_id` (or, for a `PermissionRequest` case, the same input hash and cwd), a later `UserPromptSubmit` or `Stop`, session gone (4.2) | `closed-elsewhere` | the asker's poll gets "closed" |
 | `open`, danger | the asker's deadline passes | `parked` | the asker denies with the park reason and spools a record |
 | `open`, danger | the asker is gone: terminal Esc or No (`status` goes to `idle` with no `Stop`; during a hold `agents` shows `busy / working` [EV-I18]; the contract run checks this signal, 2.8), or a later `UserPromptSubmit` | `parked` | nobody waits; the user can still decide |
 | `open`, danger, after an app restart | the asker does not re-send its request within two poll intervals after ready (**O**: 2 x `pollSeconds`; the timer starts at ready, because routes answer 503 before it, 1.6) | `parked` | the card shows redacted text (3.5) |
