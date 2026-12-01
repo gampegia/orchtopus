@@ -150,6 +150,7 @@ From the fix-wave Defer list and the 47 non-blocking findings of the final revie
 
 - The CI flake (F17) did not reproduce locally (20 runs under load, about 820 parallel `worktree add` calls). Hypothesis: git or a child of `worktree add` failed to start under CI load (`0xC0000142`), or its `reset --hard` child died. `gitFailure` now names the exit code, so the next failure shows the cause.
 - Claude Code 2.1.332 starts a new `session_id` on `/clear` (observed once: the `startup` and `clear` SessionStart inputs differ). Orchtopus follows it only from a live envelope while the session runs; whether `claude agents --json` shows the new id is unchecked.
+- The same flake class showed up again on PR 34 (docs only): a fixture `git push` to a local bare repo in `tooling/pre-push.test.ts` died with "send-pack: unexpected disconnect" (status 128); one rerun of the job passed. Watch for git children dying under CI load before adding retries.
 - zod 4 `.max()` on strings counts code points, not `string.length`; use `.refine` on `.length` where UTF-16 units matter.
 - `npm run check` does not run the e2e. Run `npm run build && npm run e2e` before pushing a change that touches the UI or the setup checklist.
 - `npm ci` outside CI installs the pre-push gate into the shared git dir (`core.hooksPath`) for every worktree; pushes then need gitleaks on PATH (`winget install Gitleaks.Gitleaks`).
