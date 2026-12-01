@@ -583,8 +583,9 @@
   flex: none;
 }
 
-/* The Settings button is an icon alone: square, at the small control size. */
-.titlebar-settings {
+/* The Settings button is an icon alone: square, at the small control size. The extra class beats
+   the padding of `.btn.small`. */
+.titlebar-end .btn.titlebar-settings {
   width: var(--size-control-small);
   padding: 0;
 }
@@ -800,4 +801,10 @@
 .settings-row {
   display: flex;
   justify-content: flex-start;
+}
+
+/* A button that waits for an answer stays focusable, so it says so with aria-disabled. */
+.btn[aria-disabled='true'] {
+  cursor: default;
+  color: var(--text-muted);
 }

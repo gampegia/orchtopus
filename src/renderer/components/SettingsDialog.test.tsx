@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiRequestError } from '../api/client';
@@ -54,7 +56,7 @@ describe('SettingsDialog', () => {
     render(<SettingsDialog onClose={vi.fn()} />);
     fireEvent.click(resetButton());
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toContain('Windows would not remove the registry entry');
+    expect(alert.textContent).toBe('Could not reset: Windows would not remove the registry entry');
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
     expect(screen.queryByText(/Notification registration removed/)).toBeNull();
   });
@@ -64,18 +66,36 @@ describe('SettingsDialog', () => {
     render(<SettingsDialog onClose={vi.fn()} />);
     fireEvent.click(resetButton());
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toContain('The key is in use');
+    expect(alert.textContent).toBe('Could not reset: The key is in use');
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
   });
 
-  it('disables the button while the request runs, so a second press sends nothing', async () => {
+  it('keeps the button focusable while the request runs, and a second press posts nothing', async () => {
     render(<SettingsDialog onClose={vi.fn()} />);
+    resetButton().focus();
     fireEvent.click(resetButton());
     await waitFor(() => {
-      expect(resetButton().hasAttribute('disabled')).toBe(true);
+      expect(resetButton().getAttribute('aria-disabled')).toBe('true');
     });
+    expect(resetButton().hasAttribute('disabled')).toBe(false);
+    expect(document.activeElement).toBe(resetButton());
+    fireEvent.click(resetButton());
     fireEvent.click(resetButton());
     expect(api.calls).toHaveLength(1);
+  });
+
+  it('names the dialog and the section, and describes the section', () => {
+    render(<SettingsDialog onClose={vi.fn()} />);
+    expect(screen.getByRole('heading', { name: 'Settings' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Notifications' })).toBeTruthy();
+    const describedBy = screen.getByRole('dialog').getAttribute('aria-describedby');
+    expect(describedBy).not.toBeNull();
+    expect(document.getElementById(describedBy ?? '')?.textContent).toContain('shortcut');
+  });
+
+  it('styles the title bar Settings button above the .btn.small padding rule', () => {
+    const css = readFileSync(join(import.meta.dirname, '..', 'cards.css'), 'utf8');
+    expect(css).toMatch(/\.titlebar-end \.btn\.titlebar-settings\s*\{[^}]*padding:\s*0/);
   });
 
   it('closes with Close', () => {

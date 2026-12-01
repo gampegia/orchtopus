@@ -8,7 +8,7 @@ import { apiClient } from '../state/store';
 type Outcome = { kind: 'done' } | { kind: 'failed'; message: string };
 
 const DONE_TEXT = 'Notification registration removed. Restart Orchtopus to register it again.';
-const FALLBACK_REASON = 'Could not remove the notification registration';
+const FALLBACK_REASON = 'the request did not go through';
 
 /** The reason in an answer that reports `ok: false`, or null when the answer says ok. */
 function refusalOf(answer: unknown): string | null {
@@ -23,6 +23,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }): React.JSX.
   const [outcome, setOutcome] = useState<Outcome | null>(null);
 
   const reset = (): void => {
+    // The button stays focusable while the request runs (aria-disabled), so this guard is what
+    // stops a second press.
     if (pending) return;
     setPending(true);
     setOutcome(null);
@@ -56,12 +58,12 @@ export function SettingsDialog({ onClose }: { onClose: () => void }): React.JSX.
             <h3 id="settings-notifications" className="settings-heading">
               Notifications
             </h3>
-            <p className="dialog-text">
+            <Dialog.Description className="dialog-text">
               Windows keeps a shortcut and a registry entry so a click on a toast reaches Orchtopus.
               If clicks stop working, remove them. The next start writes them again.
-            </p>
+            </Dialog.Description>
             <div className="settings-row">
-              <button type="button" className="btn" disabled={pending} onClick={reset}>
+              <button type="button" className="btn" aria-disabled={pending} onClick={reset}>
                 Reset notification registration
               </button>
             </div>
@@ -72,7 +74,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }): React.JSX.
             )}
             {outcome?.kind === 'failed' && (
               <p className="dialog-error" role="alert">
-                {outcome.message}
+                Could not reset: {outcome.message}
               </p>
             )}
           </section>
