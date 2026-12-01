@@ -7,7 +7,7 @@ const file = process.argv[2];
 let raw = '';
 process.stdin.setEncoding('utf8');
 for await (const chunk of process.stdin) raw += chunk;
-let input = {};
+let input;
 try {
   input = JSON.parse(raw);
 } catch {

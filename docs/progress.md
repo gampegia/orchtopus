@@ -2,7 +2,7 @@
 
 The current plan's task status outranks this file.
 
-Last update: 2026-12-01 (M1 fix wave merged: PRs 30 to 33; next is the M2 brainstorming; lead: Opus 5.5 high)
+Last update: 2026-12-01 (M2 spec and plan merged with PR 29; next is the M2 implementation lead session; lead: Opus 5.5 high)
 
 ## Goal
 
@@ -11,7 +11,8 @@ Orchtopus: a Windows desktop app (Electron, TypeScript) that runs and supervises
 ## State
 
 - M0 tooling and M1 walking skeleton are merged. Their history is in [`progress-archive.md`](progress-archive.md): what was built, versions, the M1 spike and the Claude Code internals findings.
-- M2 preparation is merged (below). The M2 brainstorming has not started.
+- M2 preparation is merged (below).
+- M2 brainstorming, spec and plan are merged (PR 29, below). The user approved spec and plan on 2026-12-01. Implementation has not started.
 - The M1 fix wave is merged (below): every item of its spec is fixed with a test or moved to `docs/backlog.md` ("M1 fix wave leftovers") with a reason.
 
 ## Milestone history
@@ -39,13 +40,22 @@ Spec `docs/specs/2026-11-30-m1-fix-wave-design.md`, plan `docs/plans/2026-11-30-
 - Lane A git and worktrees (PR 33): git call posture and exit-code names; safe remove with a removal marker; repair of a killed `worktree add`; ask before deleting ignored files; Vitest `unit` and `process` projects.
 Agents: implementer Opus (medium; A2 high) for A1 to A5, B1, B2, C1, C4 and the lane A integration; implementer Sonnet (medium; D3 high) for A6, B3, C2, C3, D1, D2, D3. spec-reviewer, ui-reviewer and privacy-reviewer Sonnet; code-reviewer and security-reviewer Opus (high), Sonnet for scoped re-reviews of small fix rounds and for C3 and D2. Lead: Opus 5.5 high.
 
+### M2 brainstorming, spec and plan (2026-11-30 to 2026-12-01, merged: PR 29)
+Spec `docs/specs/2026-11-30-m2-needs-you-design.md`, plan `docs/plans/2026-11-30-m2-needs-you.md`, spike results `docs/spikes/2026-11-30-m2-open-tests.md` (scripts in `spikes/m2-open-tests/`). superpowers 7.0.2 (brainstorming, writing-plans).
+- Threat model (user confirmed): protects against accidents and normal Claude tool use, not against a hostile process of the same user. Only the UI decides; when the app is down, deny or park.
+- Spec: one decision core (case model with one transition table, signed answers with an in-memory Ed25519 key, one-use releases), hooks plus the guard mod plus generated settings, the danger detector with rules as data, cards, inbox and private toasts, hardening (per-session hook tokens, state folder `%APPDATA%\Orchtopus\` apart from the data folder, one redaction helper, one git runner).
+- Deviation from pick 10 (user approved): "Allow once" on an auto-mode block only sends the session a message with command and risk; no one-time release, because the classifier judges every retry again. The contract run checks whether a PreToolUse allow skips the classifier; if yes, the release becomes a backlog item.
+- Minimum Claude Code 2.1.332 for M2 sessions (EV-H10 updated); older versions are refused with the reason and the update command.
+- Spike T1 passed: a `--plugin-dir` mod runs before an installed marketplace mod (the test mod is uninstalled again; user settings unchanged). T2: without `CLAUDE_CODE_PLUGIN_DIR_WATCH=0` a `--plugin-dir` mod reloads when its files change; generated settings set it. T3 (`--bg` with the bypass lock) did not run: accepting the bypass disclaimer is the user's step, so it moved to the manual contract run.
+- Reviews: spec red-team twice (code-reviewer), plan red-team once; all blocking findings fixed. Privacy review clean.
+Plan: 29 tasks. Tasks 1 and 2 first (Task 2 owns every shared name), then lanes A to E in parallel (A core, B detector, C hooks and guard mod, D UI, E hardening), then Tasks 20a to 23 (integration, adversarial rounds, contract run). Each task names its model and effort with a reason.
+Agents: spec sections 2 to 5 and the T1/T2 spike Opus (high); plan lane details, spec fix rounds and the HTML review page Sonnet (high); plan consolidation Opus (high); red-team reviews code-reviewer Opus (high); privacy-reviewer Sonnet; changelog check web-fetch. Lead: Opus 5.5 high.
+
 ## Next
 
-1. **Fresh lead session runs the M2 brainstorming** from `docs/specs/2026-11-30-m2-prep-decisions.md` (approach A and picks 1 to 12 are decided; read "Additional inputs from the 2026-11-30 review" first). Then the spec (HTML review page) and the plan with parallel lanes.
-2. **Three open spike tests for M2:**
-   - Order with an installed marketplace mod (needs one user-scope install, ask the user first).
-   - `--plugin-dir` reload on file change.
-   - `--bg` with the bypass lock.
+1. **Fresh implementation lead session (Opus 5.5 high)** runs `docs/plans/2026-11-30-m2-needs-you.md` with subagent-driven development, lanes in parallel worktrees as the plan marks them.
+   - The M1 fix wave (PRs 30 to 33) merged after the plan was written. Before Task 2, check the plan's file paths and names against the merged code (`runGit`, `cleanEnv`, launcher, `--settings` builder, Vitest projects) and fix the plan in a small PR where they differ.
+   - T3 and the other user steps run in the manual contract run (Task 23); the user accepts the bypass disclaimer there.
 
 Backlog ideas live in `docs/backlog.md`.
 
@@ -71,7 +81,7 @@ Backlog ideas live in `docs/backlog.md`.
 - Agent task board as in Anthropic's multi-agent post: build it in the SQLite event log, behind the user's gates (backlog).
 - WSL2 sandbox: a setting per project with a setup assistant, later possibly the default (backlog).
 
-Done in the M1 fix wave (from the evidence register): minimum Claude Code version 2.1.295 with a "not tested" hint below 2.1.332 [EV-H10]; drop the 120-word limit of the workflow-instruction test [EV-H8]; state timing constants in one place with their source, and measure stale-after-Stop and start grace [EV-H9]; remove the no-op `timeout` on async state hooks.
+Done in the M1 fix wave (from the evidence register): minimum Claude Code version 2.1.295 with a "not tested" hint below 2.1.332 [EV-H10] (M2 raises the minimum for its sessions to 2.1.332, see the M2 spec); drop the 120-word limit of the workflow-instruction test [EV-H8]; state timing constants in one place with their source, and measure stale-after-Stop and start grace [EV-H9]; remove the no-op `timeout` on async state hooks.
 
 ## M1 leftovers
 
