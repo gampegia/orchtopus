@@ -569,6 +569,50 @@ describe('check order (spec 2.2)', () => {
     expect(h.events('case.opened')).toHaveLength(1);
   });
 
+  it("a hard block on the check line decides the guard's open case of the same call deny (Z1)", async () => {
+    const guard = h.danger({ via: 'guard' });
+    const caseId = await openCase(guard);
+    const reason = 'Push your own branch instead.';
+    h.setVerdict({ kind: 'hard-block', ruleId: 'push-protected-branch', reason });
+    const check = { ...guard, via: 'helper' as const, askerNonce: nonce() };
+    const answer = await h.service.open(check, caller);
+    expect(answer).toMatchObject({ status: 'answered', caseId });
+    if (answer.status !== 'answered') throw new Error('not answered');
+    expect(answer.signed.body.hookOutput).toEqual(preToolDeny(reason));
+    expect(h.events('case.opened')).toHaveLength(1);
+    expect(h.events('case.decided').map((e) => e.payload)).toEqual([
+      { caseId, decision: { kind: 'deny', stop: false }, holdMs: null },
+    ]);
+    expect(h.service.get(caseId)?.state).toBe('decided');
+    // The guard's waiting poll gets the same deny.
+    expect(await pollOf(caseId, guard.askerNonce)).toMatchObject({
+      status: 'answered',
+      signed: { body: { outcome: 'deny', hookOutput: preToolDeny(reason) } },
+    });
+  });
+
+  it('only importParked makes parked- case ids; every other path makes a UUID (Y3)', async () => {
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+    let verdict: () => Promise<Verdict> = () => Promise.resolve(HOLD);
+    harness({ classify: () => verdict() });
+    await h.service.open(h.danger(), caller);
+    await h.service.open(h.permission(), caller);
+    await h.service.open(h.permission({ kind: 'question' }), caller);
+    verdict = () =>
+      Promise.resolve({ kind: 'hard-block', ruleId: 'push-protected-branch', reason: 'No.' });
+    await h.service.open(h.danger({ command: 'git push origin main' }), caller);
+    verdict = () => Promise.reject(new Error('detector down'));
+    await h.service.open(h.danger({ command: 'git clean -fdx' }), caller);
+    const opened = h.events('case.opened').map((e) => (e.payload as CaseOpenedPayload).caseId);
+    expect(opened).toHaveLength(5);
+    for (const id of opened) expect(id).toMatch(uuid);
+    const record = parkRecord();
+    h.service.importParked([record]);
+    expect((h.events('case.opened').at(-1)?.payload as CaseOpenedPayload).caseId).toBe(
+      `parked-${record.id}`,
+    );
+  });
+
   it('lookupOnly classifies too: a hard block is denied (X4)', async () => {
     h.setVerdict({ kind: 'hard-block', ruleId: 'push-protected-branch', reason: 'Blocked.' });
     const answer = await h.service.open(h.danger({ lookupOnly: true }), caller);

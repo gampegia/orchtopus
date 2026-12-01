@@ -300,6 +300,29 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
   ): OpenCaseResponse {
     const reason = redact(verdict.reason);
     const deny: Decision = { kind: 'deny', note: verdict.reason, stop: false };
+    const answer = (caseId: string): OpenCaseResponse => ({
+      status: 'answered',
+      caseId,
+      signed: sign(caseId, req, answerOutput('danger', req.input, deny)),
+    });
+    // The call's own case first: the guard may have opened it as a hold before this line of
+    // the same call got the hard block (Z1). An open or parked case is decided deny now.
+    const keyed = findCaseByKey(db, caseKeyOf(req));
+    if (keyed && (keyed.state === 'open' || keyed.state === 'parked')) {
+      const where = { sessionId: keyed.sessionId, projectId: keyed.projectId };
+      assertTransition(keyed.state, 'decided', { kind: keyed.kind, origin: 'app' });
+      append(
+        'case.decided',
+        { caseId: keyed.id, decision: decisionPayload({ ...deny, note: null }), holdMs: null },
+        where,
+        denyEventId(keyed.id),
+      );
+      effects.after.push(() => {
+        memory.of(keyed.id).decision = deny;
+      });
+      effects.touched.push(keyed.id);
+      return answer(keyed.id);
+    }
     const earlier = listCases(db, {
       sessionId: req.sessionId,
       kinds: ['danger'],
@@ -311,16 +334,13 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
         c.decision?.kind === 'deny' &&
         c.facts.ruleIds.includes(verdict.ruleId),
     );
-    const existing = earlier.at(-1);
+    // A final case of this call, or an earlier hard block of the same command, is joined.
+    const existing = keyed ?? earlier.at(-1);
     if (existing) {
       const where = { sessionId: existing.sessionId, projectId: existing.projectId };
       append('case.joined', { caseId: existing.id, reason: 'identical', via: req.via }, where);
       effects.touched.push(existing.id);
-      return {
-        status: 'answered',
-        caseId: existing.id,
-        signed: sign(existing.id, req, answerOutput('danger', req.input, deny)),
-      };
+      return answer(existing.id);
     }
     const caseId = randomUUID();
     const text = displayText(req.tool, req.input);
@@ -338,11 +358,7 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
       memory.of(caseId).decision = deny;
     });
     effects.touched.push(caseId);
-    return {
-      status: 'answered',
-      caseId,
-      signed: sign(caseId, req, answerOutput('danger', req.input, deny)),
-    };
+    return answer(caseId);
   }
 
   /** Step 4: open the case or join the one with this key. Runs inside a transaction. */
