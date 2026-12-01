@@ -97,7 +97,7 @@ export interface AppSnapshot {
   status: AppStatus;
   projects: ProjectView[];
   sessions: SessionView[];
-  /** Open cases plus the last 50 final ones. */
+  /** `keepCases` order: open and parked cases oldest first, then the 50 newest final ones. */
   cases: CaseView[];
   needsYou: NeedsYouCount;
   notices: NoticeView[];
@@ -289,6 +289,13 @@ export interface CaseView {
   pauseLimits: { inARow: number; total: number } | null;
   /** How the case ended, for a final card ("Allowed in the terminal"), or null. */
   closedText: string | null;
+  /** When the case became final (`decided` or `closed-elsewhere`); null while it is not. */
+  closedAt: string | null;
+  /**
+   * The flags of a shell call (`dangerouslyDisableSandbox`, `run_in_background` of the tool
+   * input; `shellFlags` in tool-input.ts); null for other tools.
+   */
+  shellFlags: { sandboxOff: boolean; background: boolean } | null;
 }
 
 /** The one needs-you count; `known: false` until the app is ready. */

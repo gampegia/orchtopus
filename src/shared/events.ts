@@ -1,6 +1,8 @@
 // Event types of the append-only event log and their payloads.
 // The log is the source of truth; the tables in src/main/store/projections.ts are derived from it.
-// No payload holds command text, prompt text or a token: SHA-256 and redacted text only (M2).
+// No payload holds command text, prompt text or a token: SHA-256 and text that went through
+// `redact` (src/shared/redact.ts) where the event is built (M2).
+import type { Question } from './api-types';
 import type { CaseKind, CloseSignal, Decision } from './cases';
 
 /** Kinds of logged actions (src/main/store/actions.ts). */
@@ -115,6 +117,27 @@ export interface SpoolDamagedPayload {
   count?: number;
 }
 
+/**
+ * The card facts a case keeps in the log (`case.opened`). Every text in it is redacted where the
+ * event is built; the full command stays in app memory only.
+ */
+export interface CaseFacts {
+  title: string;
+  description: string | null;
+  ruleIds: string[];
+  /** The classifier's category of an auto-block. */
+  category: string | null;
+  outsideWorktree: boolean;
+  hiddenCharCount: number;
+  /** The questions of an `AskUserQuestion` call; null otherwise. */
+  questions: Question[] | null;
+  /** The rule "Always allow" would add, or null. */
+  suggestedRule: string | null;
+  shellFlags: { sandboxOff: boolean; background: boolean } | null;
+  /** When the asker stops waiting, or null. */
+  waitUntil: string | null;
+}
+
 /** Where a case came from: a hook asker, the guard, the app's own signals, or a spool record. */
 export type CaseOrigin = 'hook' | 'guard' | 'derived' | 'spool';
 
@@ -134,8 +157,7 @@ export interface CaseOpenedPayload {
   cwd: string;
   /** The command or input as the redaction helper leaves it; never the full text. */
   redactedText: string | null;
-  /** The redacted card facts. */
-  facts: Record<string, unknown>;
+  facts: CaseFacts;
   /** Part of the needs-you count. */
   counted: boolean;
   state: 'open' | 'parked';
@@ -211,6 +233,7 @@ export interface ReleaseExpiredPayload {
 export interface RuleAddedPayload {
   ruleId: string;
   projectId: string;
+  /** The rule as `redact` leaves it (the rule store refuses rules `redact` would change). */
   ruleText: string;
   version: number;
 }

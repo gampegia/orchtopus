@@ -1,5 +1,5 @@
 // The renderer's copy of the app state, kept current by the event stream. Pure functions only.
-import type { AppSnapshot, StreamMessage } from './api-types';
+import type { AppSnapshot, CaseView, StreamMessage } from './api-types';
 
 export type ClientState = AppSnapshot;
 
@@ -27,6 +27,33 @@ function upsert<T extends { id: string }>(items: readonly T[], item: T): T[] {
   return items.map((existing, i) => (i === index ? item : existing));
 }
 
+/** How many final cases the snapshot and the client keep. */
+export const FINAL_CASES_KEPT = 50;
+
+function isFinal(item: CaseView): boolean {
+  return item.state === 'decided' || item.state === 'closed-elsewhere';
+}
+
+function byText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * The case list as the snapshot holds it and the client keeps it: open and parked cases oldest
+ * first, then the `FINAL_CASES_KEPT` newest final cases, newest first (by `closedAt`; ties by
+ * id). The app builds the snapshot with it, so the stream and the snapshot agree.
+ */
+export function keepCases(cases: readonly CaseView[]): CaseView[] {
+  const live = cases
+    .filter((item) => !isFinal(item))
+    .sort((a, b) => byText(a.openedAt, b.openedAt) || byText(a.id, b.id));
+  const final = cases
+    .filter(isFinal)
+    .sort((a, b) => byText(b.closedAt ?? '', a.closedAt ?? '') || byText(a.id, b.id))
+    .slice(0, FINAL_CASES_KEPT);
+  return [...live, ...final];
+}
+
 /** Returns the state after one stream message. The input state is never changed. */
 export function applyStreamMessage(state: ClientState, message: StreamMessage): ClientState {
   switch (message.kind) {
@@ -43,7 +70,7 @@ export function applyStreamMessage(state: ClientState, message: StreamMessage): 
     case 'status':
       return { ...state, status: message.status, ready: message.ready };
     case 'case':
-      return { ...state, cases: upsert(state.cases, message.case) };
+      return { ...state, cases: keepCases(upsert(state.cases, message.case)) };
     case 'count':
       return { ...state, needsYou: message.count };
     case 'notice':
