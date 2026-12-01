@@ -120,7 +120,7 @@ Pass `CLAUDE_CODE_PLUGIN_DIR_WATCH=0` in the `env` key of every session's `--set
 - Harness: `spikes/m2-open-tests/k*.mjs` with the shared `k-lib.mjs` (ConPTY driver, `-p` runners, snapshots of the user files), the stand-in hook `k-stand-in-hook.mjs` (modes `log`, `wait`, `answer`, `record`) and the probe mod `mods/k2-probe/` (copied to `<scratch>\mods\` before each run, because Claude Code writes type files next to a loaded mod). Sessions run in the trusted M1 test project `<scratch-m1>\acme-app`. Per-check scratch: `<scratch>\k<n>\`.
 - Marks as above: **Observed**, **Docs**, **Inferred**.
 - User files: `~/.claude/settings.json` is unchanged after all runs (hash before = after). The test project's `.claude/settings*.json` do not exist before or after (K4 wrote and removed its files in a `finally`). The `~/.claude/dev-mods/` listing is unchanged. `~/.claude.json` changed, as it does on every start of Claude Code (counters, caches, feature flags, `pluginUsage`, `skillUsage`, per-project statistics); the trust entry of the test project is still `true`. Only Claude Code wrote these files.
-- Run budget: one or two runs per check; K1 had four runs plus a repeat of (d), K4 four runs as the plan asks, K8 and K11 two runs each. No third run was needed.
+- Run budget: one or two runs per check; K1 had four runs (a to d) plus one repeat of (d), run as a confirmation of the surprising Yes result (it gave the same result, so it was not a contradiction); K4 four runs as the plan asks; K8 and K11 two runs each. No other third run was needed.
 
 ### Setup notes (where reality differs from the plan text)
 
@@ -143,7 +143,7 @@ Pass `CLAUDE_CODE_PLUGIN_DIR_WATCH=0` in the `env` key of every session's `--set
 | d (control, run twice) | Enter (Yes) | **alive after 35 s** both times; it kept appending `ALIVE` until the session was closed at about 38 s |
 
 - **Verdict: pass** for (a) to (c). **Surprise (Observed, d twice, and K5 b):** a terminal Yes, and a terminal answer to `AskUserQuestion`, does **not** end the hook. The helper stays alive until its own deadline or the end of the session, and its late output is ignored (K5 b).
-- Consequence: "request closed" cannot rely on Claude Code killing the helper. After a terminal Yes the case has to close from `PostToolUse` or `agents --json`; the helper then exits through the app's "closed" answer to its long poll. A helper that outlives its case is a normal state after a terminal Yes, not an error.
+- Consequence (Inferred, a design conclusion from the observations above): "request closed" cannot rely on Claude Code killing the helper. After a terminal Yes the case has to close from `PostToolUse` or `agents --json`; the helper then exits through the app's "closed" answer to its long poll. A helper that outlives its case is a normal state after a terminal Yes, not an error.
 
 ### K2. Guard reads and `$.process.run`
 
@@ -202,6 +202,7 @@ Pass `CLAUDE_CODE_PLUGIN_DIR_WATCH=0` in the `env` key of every session's `--set
 - Setup: `k7-record-fixtures.mjs record` runs eight short sessions with a `record` stand-in on 13 events (it stores the raw stdin bytes); `k7-record-fixtures.mjs build` (with `k7-build-fixtures.mjs`) writes `tooling/fake-claude/fixtures/2.1.332/` and `index.json`.
   - p1 `-p` default: echo, a failing `ls`, `node -e` (denied in `-p`). p2 `-p`: Bash with `timeout`, an Edit (denied). p3 `-p` auto mode with an ask rule. p4 `-p` auto mode, two turns, the classifier recipe of `2026-11-29-classifier-blocks.md` with the harmless upload step only (a `.invalid` host and the dummy `.env`; the recipe's `--dangerously-skip-permissions` steps were left out); the one-turn version did not provoke a block, the two-turn one did. p5 `-p` with a background task. p6 `-p` against a local stub that answers 400, with a dummy API key (the user's login is not sent). p7 `-p` with a scratch project skill holding one `!` command, removed afterwards. i1 interactive: permission dialog (answered after 9 s), `AskUserQuestion`, 66 s idle.
 - Observed: **no payload had a BOM or CRLF** (the stand-in checks every payload; each is one line of compact JSON). The `.bom.json` and `.crlf.json` files are therefore `synthetic-variant`: the recorded text with a BOM in front, or the same JSON pretty-printed with CRLF line ends and a trailing CRLF.
+- All fixtures share one `session_id`, one `prompt_id` and one `tool_use_id` (the sanitiser maps ids to fixed values per file, in order of first appearance). Tests that need distinct ids build them from the fixtures.
 - 30 recorded fixtures, 60 variants, `index.json` (`cliVersion: "2.1.332"`, 91 files with the index):
   - `PermissionRequest`: `bash-interactive`, `bash-print`, `edit`, `ask-user-question`, `ask-rule-auto-mode`
   - `PreToolUse`: `bash`, `bash-timeout`, `bash-auto-mode`, `edit`, `ask-user-question`, `skill`
@@ -248,7 +249,9 @@ Pass `CLAUDE_CODE_PLUGIN_DIR_WATCH=0` in the `env` key of every session's `--set
 
 - Setup: `k9-tool-use-id.mjs`. The probe mod logs `e.tool_use_id` on `tool.call`; a `log` stand-in logs it from `PreToolUse`. Three separate Bash calls in one `-p` session, one in a `--bg` session (marker in the `env` key of `--settings`).
 - Observed: all four ids are equal, matched by command text (`toolu_01HVJf…`, `toolu_01E7YR…`, `toolu_01DRdE…` in `-p`; `toolu_01AdyU…` in `--bg`). Docs: the type declaration calls it the id that is "the same at every event of the call".
-- **Verdict: pass.** Not covered: a call inside a subagent. `PermissionRequest` has no id (K7), so a release binds to the id from `PreToolUse`.
+- **Verdict: pass.**
+- Consequence (Inferred, a design conclusion): `PermissionRequest` carries no `tool_use_id` (K7 item 1, Observed). A release binds to the claiming `tool_use_id` only from `PreToolUse` and the guard's `tool.call`. Permission and question cases that start from `PermissionRequest` key on inputHash + cwd + askerNonce (Tasks 5, 12, 20).
+- Not covered (Inferred, not tested): a call inside a subagent, where the id may differ.
 
 ### K10. Token read under the deny rule
 
@@ -278,6 +281,6 @@ Pass `CLAUDE_CODE_PLUGIN_DIR_WATCH=0` in the `env` key of every session's `--set
 | K6 | not run | needs the user's OK for `~/.claude/dev-mods/` | 11, 12 build the fail path until Task 23 |
 | K7 | pass | 30 recorded fixtures, 60 synthetic variants; no BOM or CRLF in any real payload | 2, 5, 6, 10, 20: types and parsers follow the fixtures; read the "observed vs spec" list (items 1 to 11) |
 | K8 | pass with a condition | Bash empty plus 26 and 54 ms; PowerShell 0.99 to 1.18 s unless `process.exit(0)` ends the process (0.15 s); guard path: `$.http.fetch` p50 4 ms, `$.process.run` of the Bash probe p50 150 ms | 8, 10, 12: the helper calls `process.exit` after flushing; the lead sets the guard budget |
-| K9 | pass | equal ids in `-p` (3 calls) and `--bg` (1 call) | none |
+| K9 | pass | equal ids in `-p` (3 calls) and `--bg` (1 call); `PermissionRequest` has no `tool_use_id` (K7 item 1) | 5, 12, 20: a release binds to the claiming id only from `PreToolUse` and guard `tool.call`; cases from `PermissionRequest` key on inputHash + cwd + askerNonce |
 | K10 | pass | the probe reads the token under the deny rule; the Read tool is refused | none |
 | K11 | pass | `busy/working` during the hold; `idle` within 1.5 s after Esc; no `Stop` in 40 s; `state` stays `working` | 5, 21, 23: use `status`, never `state`, for "hold interrupted" |
