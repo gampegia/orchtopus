@@ -8,7 +8,7 @@ import type { DataPaths } from '../data-folder';
 import type { AppSnapshot, ApiError, StreamMessage } from '../../shared/api-types';
 import { checkHttpRequest, checkUpgrade, type AuthPolicy } from './auth';
 import { removePortFile, writePortFile } from './port-file';
-import { createRouter, HttpError, type RouteTable } from './router';
+import { createRouter, HttpError, type ErrorDetails, type RouteTable } from './router';
 import { createStreamHub, type TerminalStreamHandler } from './streams';
 import { ensureToken, renewToken } from './token-file';
 
@@ -83,15 +83,14 @@ function sendError(
   extra: Record<string, string> = {},
   message?: string,
   field?: string,
-  details: Readonly<Record<string, unknown>> = {},
+  details: ErrorDetails = {},
 ): void {
-  // The details never replace `error` or `field`.
+  // `ErrorDetails` cannot hold `error` or `field`.
   const body: ApiError & Record<string, unknown> = {
     ...details,
     error: message ?? STATUS_TEXT[status] ?? 'Error',
   };
   if (field !== undefined) body.field = field;
-  else delete body.field;
   send(res, status, body, extra);
 }
 

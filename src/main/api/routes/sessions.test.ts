@@ -99,6 +99,13 @@ describe('session routes', () => {
     });
   });
 
+  it('error details cannot carry error or field (type check)', () => {
+    // @ts-expect-error details never replace the message.
+    expect(new HttpError(409, 'x', undefined, { error: 'y' }).message).toBe('x');
+    // @ts-expect-error details never replace the field.
+    expect(new HttpError(409, 'x', undefined, { field: 'y' }).field).toBeUndefined();
+  });
+
   it('DELETE passes the confirmed digest and answers 204', async () => {
     const { service, send } = await setup();
     const res = await send('DELETE', '/v1/sessions/s1', {

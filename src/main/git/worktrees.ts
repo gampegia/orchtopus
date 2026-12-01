@@ -4,7 +4,8 @@
 // repository except `.git/info/exclude` and the metadata `git worktree add`
 // writes.
 import { createHash } from 'node:crypto';
-import { existsSync, realpathSync, type Stats } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
+import type { FileHandle } from 'node:fs/promises';
 import {
   appendFile,
   cp,
@@ -378,35 +379,68 @@ function pathKey(entry: string): string {
 
 const COMPARE_CHUNK = 64 * 1024;
 
-async function sameFileContent(a: string, b: string, size: number): Promise<boolean> {
-  const [fa, fb] = await Promise.all([open(a, 'r'), open(b, 'r')]);
+/** Git could not list the ignored files; the message says so and carries git's text. */
+export class IgnoredListError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'IgnoredListError';
+  }
+}
+
+/** The ignored list, or a refusal when git cannot produce it (never a throw to the route). */
+async function ignoredOrRefusal(
+  root: string,
+  worktree: string,
+  copyList: readonly string[],
+  run: typeof runGit,
+): Promise<string[] | { refused: string }> {
   try {
+    return await listIgnoredForRemove(root, worktree, copyList, run);
+  } catch (error) {
+    if (error instanceof IgnoredListError) return { refused: error.message };
+    throw error;
+  }
+}
+
+/** Byte compare of two files of `size` bytes. The files are opened one after the other, and
+ * whatever was opened is closed, so a failed open leaks no handle. Errors reach the caller. */
+async function sameFileContent(a: string, b: string, size: number): Promise<boolean> {
+  let fa: FileHandle | undefined;
+  let fb: FileHandle | undefined;
+  try {
+    fa = await open(a, 'r');
+    fb = await open(b, 'r');
     const ba = Buffer.alloc(COMPARE_CHUNK);
     const bb = Buffer.alloc(COMPARE_CHUNK);
     for (let position = 0; position < size; position += COMPARE_CHUNK) {
-      const [ra, rb] = await Promise.all([
-        fa.read(ba, 0, COMPARE_CHUNK, position),
-        fb.read(bb, 0, COMPARE_CHUNK, position),
-      ]);
+      const ra = await fa.read(ba, 0, COMPARE_CHUNK, position);
+      const rb = await fb.read(bb, 0, COMPARE_CHUNK, position);
       if (ra.bytesRead !== rb.bytesRead) return false;
       if (!ba.subarray(0, ra.bytesRead).equals(bb.subarray(0, rb.bytesRead))) return false;
       if (ra.bytesRead === 0) return true;
     }
     return true;
   } finally {
-    await Promise.all([fa.close(), fb.close()]);
+    await fa?.close();
+    await fb?.close();
   }
 }
 
-/** True when `copy` has the same files, folders, links and bytes as `source`. */
+/**
+ * True when `copy` has the same files, folders, links and bytes as `source`. Fails closed:
+ * anything that cannot be read (a locked file, a denied folder, an entry gone mid-walk)
+ * counts as changed, so the entry is listed and kept.
+ */
 async function sameTree(copy: string, source: string): Promise<boolean> {
-  let a: Stats;
-  let b: Stats;
   try {
-    [a, b] = await Promise.all([lstat(copy), lstat(source)]);
+    return await sameTreeOrThrow(copy, source);
   } catch {
     return false;
   }
+}
+
+async function sameTreeOrThrow(copy: string, source: string): Promise<boolean> {
+  const [a, b] = await Promise.all([lstat(copy), lstat(source)]);
   if (a.isSymbolicLink() || b.isSymbolicLink()) {
     if (!a.isSymbolicLink() || !b.isSymbolicLink()) return false;
     return (await readlink(copy)) === (await readlink(source));
@@ -420,7 +454,7 @@ async function sameTree(copy: string, source: string): Promise<boolean> {
     nb.sort();
     if (na.length !== nb.length || na.some((name, i) => name !== nb[i])) return false;
     for (const name of na) {
-      if (!(await sameTree(join(copy, name), join(source, name)))) return false;
+      if (!(await sameTreeOrThrow(join(copy, name), join(source, name)))) return false;
     }
     return true;
   }
@@ -431,28 +465,36 @@ async function sameTree(copy: string, source: string): Promise<boolean> {
  * The ignored entries `git worktree remove` would delete, sorted, as git prints them (a folder
  * git shows as one line ends in `/`). Left out: entries that are, or lie under, a copy-list
  * entry and still equal the main folder's copy (Orchtopus made them). An ignored folder that
- * only holds a copy-list entry is listed as the folder.
+ * only holds a copy-list entry is listed as the folder. Throws `IgnoredListError` when git
+ * cannot list them.
  */
 export async function listIgnoredForRemove(
   root: string,
   worktree: string,
   copyList: readonly string[],
+  run: typeof runGit = runGit,
 ): Promise<string[]> {
   // -z: paths are not quoted, so non-ASCII names come through as they are.
-  const res = await runGit(
+  const res = await run(
     ['status', '--porcelain', '-z', '--ignored=matching', '--untracked-files=normal'],
     { cwd: worktree },
   );
-  if (res.code !== 0) throw new Error(redactUrls(gitFailure('git status', res)));
+  if (res.code !== 0) {
+    throw new IgnoredListError(
+      `Git could not list the ignored files in the worktree, so nothing was removed. ${redactUrls(gitFailure('git status', res))}`,
+    );
+  }
   const ignored: string[] = [];
   const fields = res.stdout.split('\0');
   for (let i = 0; i < fields.length; i += 1) {
     const field = fields[i] ?? '';
     if (field.length < 4) continue;
-    const xy = field.slice(0, 2);
-    if (xy === '!!') ignored.push(field.slice(3));
-    // A rename or copy is followed by a field with its source path.
-    if (xy[0] === 'R' || xy[0] === 'C') i += 1;
+    const x = field[0];
+    const y = field[1];
+    if (x === '!' && y === '!') ignored.push(field.slice(3));
+    // Porcelain -z: a rename or copy in the index (X) or in the worktree (Y, an intent-to-add
+    // file) is followed by one field with its source path, which has no status letters.
+    if (x === 'R' || x === 'C' || y === 'R' || y === 'C') i += 1;
   }
   const copies = copyList.filter(isSafeCopyEntry).map(pathKey);
   const listed: string[] = [];
@@ -524,7 +566,7 @@ export interface RemoveWorktreeOptions {
 export type RemoveRefusal = { refused: string; ignored?: IgnoredList };
 
 export const IGNORED_FILES_MESSAGE =
-  'The worktree holds files Git ignores, and removing it deletes them. Check the list, then choose Remove with these files.';
+  'The worktree holds files Git ignores, and removing it deletes them. Confirm the list to remove it with these files.';
 
 /** Written before `git worktree remove`: proves which folder Orchtopus was removing. */
 interface RemovalMarker {
@@ -708,9 +750,9 @@ async function isRegistered(root: string, path: string): Promise<boolean> {
 export async function checkRemovable(
   root: string,
   path: string,
-  // `copyList` is read by the ignored-files check.
   input: { copyList: readonly string[]; started: boolean },
-  options: Pick<RemoveWorktreeOptions, 'stat'> = {},
+  // `runGit` runs the ignored-files listing; replaced in tests.
+  options: Pick<RemoveWorktreeOptions, 'stat' | 'runGit'> = {},
 ): Promise<Removable> {
   if (!isInside(resolve(root, WORKTREES_DIR), resolve(path))) {
     return { kind: 'refused', message: OUTSIDE };
@@ -730,7 +772,8 @@ export async function checkRemovable(
   }
   if (!existsSync(path)) return { kind: 'ok' };
   if (!(await worktreeIsClean(path))) return { kind: 'refused', message: DIRTY };
-  const ignored = await listIgnoredForRemove(root, path, input.copyList);
+  const ignored = await ignoredOrRefusal(root, path, input.copyList, options.runGit ?? runGit);
+  if (!Array.isArray(ignored)) return { kind: 'refused', message: ignored.refused };
   if (ignored.length > 0) return { kind: 'ignored', ...ignoredList(ignored) };
   return { kind: 'ok' };
 }
@@ -781,7 +824,8 @@ export async function removeWorktree(
   }
   if (!(await worktreeIsClean(path))) return { refused: DIRTY };
   // `git worktree remove` deletes ignored files without asking: only a confirmed list goes.
-  const ignored = await listIgnoredForRemove(root, path, options.copyList ?? []);
+  const ignored = await ignoredOrRefusal(root, path, options.copyList ?? [], run);
+  if (!Array.isArray(ignored)) return ignored;
   if (ignored.length > 0 && options.deleteIgnored?.digest !== ignoredDigest(ignored)) {
     return { refused: IGNORED_FILES_MESSAGE, ignored: ignoredList(ignored) };
   }

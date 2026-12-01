@@ -5,6 +5,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -1111,5 +1112,83 @@ describe('ignored files on remove', () => {
       'removed',
     );
     expect(existsSync(path)).toBe(false);
+  });
+
+  it.runIf(process.platform === 'win32')(
+    'a copy that cannot be read counts as changed and is listed',
+    async () => {
+      const { root, path } = await ignoredSetup(['config/']);
+      mkdirSync(join(root, 'config'));
+      writeFileSync(join(root, 'config', 'a.json'), '{"a":1}\n');
+      await copyIntoWorktree(root, path, ['config']);
+      const locked = join(path, 'config', 'a.json');
+      const user = process.env['USERNAME'] ?? '';
+      // Read denied: lstat works, open fails (EPERM), as for a file another process locks.
+      execFileSync('icacls', [locked, '/deny', `${user}:(R)`], { stdio: 'ignore' });
+      try {
+        expect(await listIgnoredForRemove(root, path, ['config'])).toEqual(['config/']);
+      } finally {
+        execFileSync('icacls', [locked, '/remove:d', user], { stdio: 'ignore' });
+      }
+    },
+  );
+
+  it('a git status failure is a refusal, not a throw', async () => {
+    const { root, path } = await ignoredSetup();
+    const failingStatus: typeof runGit = (args, opts) =>
+      args.includes('--ignored=matching')
+        ? Promise.resolve({ code: 128, stdout: '', stderr: 'fatal: index file corrupt' })
+        : runGit(args, opts);
+    const message =
+      'Git could not list the ignored files in the worktree, so nothing was removed. git status failed: fatal: index file corrupt';
+    expect(
+      await checkRemovable(root, path, { copyList: [], started: true }, { runGit: failingStatus }),
+    ).toEqual({ kind: 'refused', message });
+    expect(await removeWorktree(root, path, { runGit: failingStatus })).toEqual({
+      refused: message,
+    });
+    expect(existsSync(path)).toBe(true);
+  });
+
+  it('a worktree rename whose source starts with R does not hide the next entry', async () => {
+    const { root, path } = await ignoredSetup(['*.log']);
+    writeFileSync(join(path, 'Ä.log'), 'log\n');
+    // An intent-to-add file that matches a deleted one is a worktree rename: git prints
+    // " R README-new.md\0README.md\0", so the source field starts with R.
+    renameSync(join(path, 'README.md'), join(path, 'README-new.md'));
+    git(path, ['add', '-N', 'README-new.md']);
+    const status = execFileSync('git', ['status', '--porcelain'], { cwd: path, encoding: 'utf8' });
+    expect(status).toMatch(/^ R README\.md -> README-new\.md$/m);
+    expect(await listIgnoredForRemove(root, path, [])).toEqual(['Ä.log']);
+  });
+
+  it('compares links by target', async () => {
+    const { root, path } = await ignoredSetup(['config/']);
+    const targetA = join(root, '..', 'target-a');
+    const targetB = join(root, '..', 'target-b');
+    mkdirSync(targetA);
+    mkdirSync(targetB);
+    mkdirSync(join(root, 'config'));
+    mkdirSync(join(path, 'config'));
+    symlinkSync(targetA, join(root, 'config', 'link'), 'junction');
+    symlinkSync(targetA, join(path, 'config', 'link'), 'junction');
+    expect(await listIgnoredForRemove(root, path, ['config'])).toEqual([]);
+    rmSync(join(path, 'config', 'link'));
+    symlinkSync(targetB, join(path, 'config', 'link'), 'junction');
+    expect(await listIgnoredForRemove(root, path, ['config'])).toEqual(['config/']);
+    rmSync(join(path, 'config', 'link'));
+    mkdirSync(join(path, 'config', 'link'));
+    expect(await listIgnoredForRemove(root, path, ['config'])).toEqual(['config/']);
+  });
+
+  it('a file over one chunk that differs after the first chunk is listed', async () => {
+    const { root, path } = await ignoredSetup(['*.bin']);
+    const data = Buffer.alloc(70 * 1024, 7);
+    writeFileSync(join(root, 'cache.bin'), data);
+    await copyIntoWorktree(root, path, ['cache.bin']);
+    expect(await listIgnoredForRemove(root, path, ['cache.bin'])).toEqual([]);
+    data[data.length - 1] = 8;
+    writeFileSync(join(path, 'cache.bin'), data);
+    expect(await listIgnoredForRemove(root, path, ['cache.bin'])).toEqual(['cache.bin']);
   });
 });

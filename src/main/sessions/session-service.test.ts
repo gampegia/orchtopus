@@ -601,7 +601,9 @@ describe('session service', { timeout: 60_000 }, () => {
     editCopiedEnv();
     expect(await rejection(s.remove(view.id, true))).toMatchObject({
       status: 409,
-      message: IGNORED_FILES_MESSAGE,
+      // Neutral wording: other API clients have no dialog button to name.
+      message:
+        'The worktree holds files Git ignores, and removing it deletes them. Confirm the list to remove it with these files.',
       details: { kind: 'ignored-files', entries: ['.env'], more: 0, digest: ENV_DIGEST },
     });
     expect(ctx.sessionView(view.id)?.state).toBe('running');
@@ -644,6 +646,36 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(existsSync(join(worktree(), 'build.log'))).toBe(true);
     expect(ctx.sessionView(view.id)?.state).toBe('running');
     expect(fake.argv().some((argv) => argv[0] === 'stop')).toBe(false);
+  });
+
+  it('a refusal after the stop carries the list', async () => {
+    // The list changes between the check and git: the check saw nothing, the remove sees .env.
+    const s = service({ git: { checkRemovable: () => Promise.resolve({ kind: 'ok' }) } });
+    const view = await s.start(input());
+    editCopiedEnv();
+    expect(await rejection(s.remove(view.id, true))).toMatchObject({
+      status: 409,
+      message: IGNORED_FILES_MESSAGE,
+      details: { kind: 'ignored-files', entries: ['.env'], more: 0, digest: ENV_DIGEST },
+    });
+    expect(fake.argv().some((argv) => argv[0] === 'stop')).toBe(true);
+    expect(readFileSync(join(worktree(), '.env'), 'utf8')).toBe(EDITED_ENV);
+    expect(getSession(store.db, view.id)).toBeDefined();
+  });
+
+  it('a resumed remove with a stale digest fails and keeps the files', async () => {
+    const s = service();
+    const view = await s.start(input());
+    editCopiedEnv();
+    const stale = actions.begin('session.remove', {
+      sessionId: view.id,
+      confirm: true,
+      deleteIgnored: { digest: ignoredDigest(['other.log']) },
+    });
+    await service().resumePending();
+    expect(actions.get(stale.id)?.status).toBe('failed');
+    expect(readFileSync(join(worktree(), '.env'), 'utf8')).toBe(EDITED_ENV);
+    expect(getSession(store.db, view.id)).toBeDefined();
   });
 
   it('a resumed remove keeps deleteIgnored', async () => {
