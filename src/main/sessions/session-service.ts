@@ -747,6 +747,14 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
         }
         return result;
       });
+      // The token and the debug log (spec 2.4) go with the session. Both deletes are idempotent
+      // and run before session.removed: after it, a crash leaves no row that a resume could find.
+      await deps.hookTokens.revoke(row.id).catch((error: unknown) => {
+        log(`Could not delete the hook token of ${row.id}: ${message(error)}`);
+      });
+      await rm(debugLogFile(paths, row.id), { force: true }).catch((error: unknown) => {
+        log(`Could not delete the debug log of ${row.id}: ${message(error)}`);
+      });
       store.append({
         id: `session:${row.id}:removed`,
         type: 'session.removed',
@@ -760,13 +768,6 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
           log(`Could not delete the session files of ${row.id}: ${message(error)}`);
         },
       );
-      // The token and the debug log (spec 2.4) go with the session.
-      await deps.hookTokens.revoke(row.id).catch((error: unknown) => {
-        log(`Could not delete the hook token of ${row.id}: ${message(error)}`);
-      });
-      await rm(debugLogFile(paths, row.id), { force: true }).catch((error: unknown) => {
-        log(`Could not delete the debug log of ${row.id}: ${message(error)}`);
-      });
       actions.finish(actionId, null);
       deps.publish({ v: 1, kind: 'session-removed', sessionId: row.id });
     } catch (error) {

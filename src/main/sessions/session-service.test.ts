@@ -680,6 +680,28 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(hookTokens.sessionFor(token)).toBeNull();
   });
 
+  it('a crash right after session.removed leaves no hook token and no debug log', async () => {
+    const view = await service().start(input());
+    const debugLog = debugLogFile(paths, view.id);
+    mkdirSync(join(debugLog, '..'), { recursive: true });
+    writeFileSync(debugLog, 'debug output');
+    // The process dies as soon as session.removed is in the log.
+    const crashing = new Proxy(store, {
+      get(target, key, receiver) {
+        if (key !== 'append') return Reflect.get(target, key, receiver) as unknown;
+        return (event: Parameters<Store['append']>[0]) => {
+          const result = target.append(event);
+          if (event.type === 'session.removed') throw new Error('crash');
+          return result;
+        };
+      },
+    });
+    await expect(service({ store: crashing }).remove(view.id, true)).rejects.toThrow();
+    expect(getSession(store.db, view.id)).toBeUndefined();
+    expect(existsSync(hookTokenFile(paths, view.id))).toBe(false);
+    expect(existsSync(debugLog)).toBe(false);
+  });
+
   it('rewriteSessionFiles issues missing tokens for live sessions', async () => {
     const view = await service().start(input());
     rmSync(hookTokenFile(paths, view.id));
