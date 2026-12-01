@@ -1,4 +1,4 @@
-import { Inbox } from 'lucide-react';
+import { Inbox, Settings } from 'lucide-react';
 import { PRODUCT_NAME } from '../../shared/product';
 import { useNeedsYou } from '../cases/use-needs-you';
 import { useAppStore } from '../state/store';
@@ -24,6 +24,7 @@ export function TitleBar(): React.JSX.Element {
   const inboxOpen = useAppStore((store) => store.view === 'inbox');
   const showInbox = useAppStore((store) => store.showInbox);
   const showSessions = useAppStore((store) => store.showSessions);
+  const openDialog = useAppStore((store) => store.openDialog);
   const name = inboxName(needsYou.count);
   return (
     <header className="titlebar">
@@ -50,6 +51,17 @@ export function TitleBar(): React.JSX.Element {
           {needsYou.count !== null && needsYou.count > 0 && (
             <span className="inbox-badge">{needsYou.count}</span>
           )}
+        </button>
+        <button
+          type="button"
+          className="btn small ghost titlebar-settings"
+          aria-label="Settings"
+          title="Settings"
+          onClick={() => {
+            openDialog({ kind: 'settings' });
+          }}
+        >
+          <Settings className="icon-small" strokeWidth={1.5} aria-hidden="true" />
         </button>
       </div>
     </header>

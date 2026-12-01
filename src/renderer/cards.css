@@ -578,8 +578,16 @@
 }
 
 /* ------------------------------------------------------------------ title bar Inbox button */
-.titlebar-inbox {
+.titlebar-inbox,
+.titlebar-settings {
   flex: none;
+}
+
+/* The Settings button is an icon alone: square, at the small control size. The extra class beats
+   the padding of `.btn.small`. */
+.titlebar-end .btn.titlebar-settings {
+  width: var(--size-control-small);
+  padding: 0;
 }
 
 /* At 1100 px the project crumb shrinks first; the note and the Inbox button keep their size. */
@@ -775,4 +783,28 @@
   font-size: var(--type-small);
   line-height: var(--leading-small);
   text-overflow: ellipsis;
+}
+
+/* ------------------------------------------------------------------ settings dialog */
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.settings-heading {
+  font-size: var(--type-body);
+  line-height: var(--leading-body);
+  font-weight: var(--weight-medium);
+}
+
+.settings-row {
+  display: flex;
+  justify-content: flex-start;
+}
+
+/* A button that waits for an answer stays focusable, so it says so with aria-disabled. */
+.btn[aria-disabled='true'] {
+  cursor: default;
+  color: var(--text-muted);
 }
