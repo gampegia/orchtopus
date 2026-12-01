@@ -65,7 +65,7 @@ export function defaultRunTool(file: string, args: string[]): Promise<ToolResult
         const code = (error as { code?: unknown }).code;
         // A string code (ENOENT) or none (killed) means the program did not finish on its own.
         if (typeof code !== 'number') {
-          reject(error);
+          reject(new Error(error.message));
           return;
         }
         resolve({ code, output });
