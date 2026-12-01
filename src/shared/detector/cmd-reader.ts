@@ -262,12 +262,11 @@ export function readCmd(ctx: ReadContext, item: PendingText): void {
       continue;
     }
     let rest = segment.words.slice(at.start);
-    let restQuoted = segment.quoted.slice(at.start);
     if (rest.length === 0) continue;
     // `start "title" program`: the first quoted word is the window title.
-    if ((rest[0] ?? '').toLowerCase().replace(/^@/, '') === 'start' && restQuoted[1] === true) {
+    const titled = segment.quoted[at.start + 1] === true;
+    if ((rest[0] ?? '').toLowerCase().replace(/^@/, '') === 'start' && titled) {
       rest = [rest[0] ?? '', ...rest.slice(2)];
-      restQuoted = [false, ...restQuoted.slice(2)];
     }
     const seg = wordsOf(rest);
     const args = seg.slice(1);
