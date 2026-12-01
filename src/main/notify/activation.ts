@@ -7,13 +7,21 @@ import type { NotificationTarget } from '../../shared/preload-api';
 import { CASE_ID_PATTERN } from './toast-xml';
 
 const LOG_LIMIT = 80;
+// Untrusted input is cut to this before redaction, whose patterns are not linear on huge text.
+const REDACT_LIMIT = 1024;
+
+interface ActivationDetails {
+  type: string;
+  arguments: string;
+}
 const ACTIVATION = new RegExp(`^case=(${CASE_ID_PATTERN.source.slice(1, -1)})$`);
 
 /** Pure: reads the activation and returns where it goes. */
-export function parseActivation(details: { type: string; arguments: string }): NotificationTarget {
+export function parseActivation(details: ActivationDetails): NotificationTarget {
   // The values come from Windows through Electron; a type that is not a string is not a click.
-  if (details.type !== 'click' || typeof details.arguments !== 'string') return { kind: 'inbox' };
-  const match = ACTIVATION.exec(details.arguments);
+  const input = details as Partial<ActivationDetails> | null | undefined;
+  if (input?.type !== 'click' || typeof input.arguments !== 'string') return { kind: 'inbox' };
+  const match = ACTIVATION.exec(input.arguments);
   const caseId = match?.[1];
   return caseId === undefined ? { kind: 'inbox' } : { kind: 'open-case', caseId };
 }
@@ -21,17 +29,15 @@ export function parseActivation(details: { type: string; arguments: string }): N
 /** A log-safe, cut copy of an untrusted value: redacted first, so a cut never splits a secret. */
 function forLog(value: unknown): string {
   const text = typeof value === 'string' ? value : typeof value;
-  return withoutControls(redact(text)).slice(0, LOG_LIMIT);
+  return withoutControls(redact(text.slice(0, REDACT_LIMIT))).slice(0, LOG_LIMIT);
 }
 
-/** Control characters (NUL, newlines, escapes) would let a value forge or hide log lines. */
+/**
+ * Control and format characters (NUL, newlines, C1 controls, zero-width and bidi overrides) and
+ * the line and paragraph separators would let a value forge or hide log lines.
+ */
 function withoutControls(text: string): string {
-  let result = '';
-  for (const char of text) {
-    const code = char.charCodeAt(0);
-    result += code < 0x20 || code === 0x7f ? '?' : char;
-  }
-  return result;
+  return text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '?');
 }
 
 export interface ActivationDeps {
@@ -44,7 +50,7 @@ export interface ActivationDeps {
 
 export interface ActivationRouter {
   /** The `Notification.handleActivation` callback. Never throws. */
-  handle(details: { type: string; arguments: string }): void;
+  handle(details: ActivationDetails): void;
   /** The waiting target, then forgets it. */
   takePending(): NotificationTarget | null;
 }
@@ -63,9 +69,12 @@ export function createActivationRouter(deps: ActivationDeps): ActivationRouter {
     handle: (details) => {
       const target = parseActivation(details);
       if (target.kind === 'inbox') {
-        deps.log(
-          `Notification click opens the inbox: type "${forLog(details.type)}", arguments "${forLog(details.arguments)}"`,
-        );
+        const input = details as Partial<ActivationDetails> | null | undefined;
+        safely(() => {
+          deps.log(
+            `Notification click opens the inbox: type "${forLog(input?.type)}", arguments "${forLog(input?.arguments)}"`,
+          );
+        }, 'logging');
       }
       pending = target;
       // Every activation shows the window, a valid id or not.

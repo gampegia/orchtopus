@@ -98,4 +98,12 @@ describe('main entry wiring', () => {
     expect(ready).toBeGreaterThan(-1);
     expect(configure).toBeLessThan(ready);
   });
+
+  it('registers handleActivation before the services start', () => {
+    const handler = source.indexOf('Notification.handleActivation(');
+    const start = source.indexOf('await startServices()');
+    expect(handler).toBeGreaterThan(-1);
+    expect(start).toBeGreaterThan(-1);
+    expect(handler).toBeLessThan(start);
+  });
 });

@@ -66,8 +66,8 @@ describe('toastXml', () => {
 
 describe('groupIdFor', () => {
   it('is the first 16 hex characters of the SHA-256 of the project id', () => {
-    // sha256("acme-app")
-    expect(groupIdFor('acme-app')).toMatch(/^[0-9a-f]{16}$/);
+    // The first 16 hex characters of sha256("acme-app"), computed with node:crypto.
+    expect(groupIdFor('acme-app')).toBe('7ebd5fef52a51aab');
     expect(groupIdFor('acme-app')).toBe(groupIdFor('acme-app'));
     expect(groupIdFor('acme-app')).not.toBe(groupIdFor('acme-web'));
     expect(groupIdFor('acme-app')).not.toContain('acme');
@@ -93,6 +93,11 @@ describe('buildToast', () => {
     expect(text).not.toContain('acme-app');
     expect(text).not.toContain('git push --force');
     expect(text).not.toContain('push');
+  });
+
+  it('titles the kinds that are off by default too', () => {
+    expect(toastXml('auto-block', 'c-1', false)).toContain('<text>Session blocked</text>');
+    expect(toastXml('auto-paused', 'c-1', false)).toContain('<text>Session paused</text>');
   });
 
   it('writes no groupTitle', () => {

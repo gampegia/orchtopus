@@ -55,6 +55,7 @@ describe('parseActivation', () => {
       seed = (seed * 1664525 + 1013904223) % 4294967296;
       return seed / 4294967296;
     };
+    const valid = ['a', 'Z', '0', '-', '_', '.', ':'];
     const alphabet = [
       'a',
       'Z',
@@ -72,14 +73,30 @@ describe('parseActivation', () => {
       '\u0000',
       ' ',
     ];
+    let opened = 0;
     for (let i = 0; i < 200; i++) {
       const length = i === 0 ? 10_000 : Math.floor(next() * 90);
-      let text = i % 2 === 0 ? 'case=' : '';
-      for (let j = 0; j < length; j++) text += alphabet[Math.floor(next() * alphabet.length)] ?? '';
+      // Every other case draws from the valid alphabet only, so the open-case branch runs often.
+      const pool = i % 2 === 1 ? valid : alphabet;
+      let text = i % 2 === 1 || i % 4 === 0 ? 'case=' : '';
+      for (let j = 0; j < length; j++) text += pool[Math.floor(next() * pool.length)] ?? '';
       const result = parseActivation({ type: 'click', arguments: text });
       const exact = /^case=([A-Za-z0-9._:-]{1,64})$/.exec(text);
       if (exact === null) expect(result).toEqual(INBOX);
-      else expect(result).toEqual({ kind: 'open-case', caseId: exact[1] });
+      else {
+        opened += 1;
+        expect(result).toEqual({ kind: 'open-case', caseId: exact[1] });
+      }
+    }
+    // The valid branch ran for a good share of the cases, not by luck.
+    expect(opened).toBeGreaterThan(40);
+  });
+
+  it('opens the inbox for details that are null or not an object', () => {
+    for (const details of [null, undefined, 'case=c-42', 5]) {
+      expect(parseActivation(details as unknown as { type: string; arguments: string })).toEqual(
+        INBOX,
+      );
     }
   });
 
@@ -144,6 +161,43 @@ describe('createActivationRouter', () => {
     // The arguments part is cut at 80 characters.
     const quoted = /arguments "(.*)"$/.exec(log[0] ?? '');
     expect(quoted?.[1]?.length).toBeLessThanOrEqual(80);
+  });
+
+  it('keeps a secret that straddles position 80 out of the log line', () => {
+    const { router, log } = setup();
+    const secret = 'ghp_' + 'b'.repeat(36);
+    router.handle({ type: 'click', arguments: `${'x'.repeat(70)} ${secret}` });
+    expect(log).toHaveLength(1);
+    expect(log[0]).not.toContain('ghp_');
+    expect(log[0]).not.toContain('bbbb');
+  });
+
+  it('cuts a huge value before it is redacted, and still logs a short line', () => {
+    const { router, log } = setup();
+    router.handle({ type: 'click', arguments: 'a'.repeat(1_000_000) });
+    expect(log).toHaveLength(1);
+    expect(log[0]?.length).toBeLessThan(300);
+  });
+
+  it('replaces C1 controls, bidi overrides and line separators in the log line', () => {
+    const { router, log } = setup();
+    router.handle({ type: 'click', arguments: 'a\u0085b\u202ec\u2028d\u2029e\u200bf' });
+    expect(log).toHaveLength(1);
+    expect(log[0]).toContain('a?b?c?d?e?f');
+    for (const char of ['\u0085', '\u202e', '\u2028', '\u2029', '\u200b']) {
+      expect(log[0]).not.toContain(char);
+    }
+  });
+
+  it('does not throw for details that are null or not an object', () => {
+    const { router, shown } = setup();
+    for (const details of [null, undefined, 'case=c-42', 5]) {
+      expect(() => {
+        router.handle(details as unknown as { type: string; arguments: string });
+      }).not.toThrow();
+      expect(router.takePending()).toEqual(INBOX);
+    }
+    expect(shown).toHaveLength(4);
   });
 
   it('does not throw when the window or the renderer fails', () => {
