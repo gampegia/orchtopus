@@ -22,7 +22,12 @@ describe('createHelloHandler', () => {
   });
 
   it('refuses a missing or malformed nonce with 422', async () => {
-    for (const query of [{}, { nonce: 'ab'.repeat(15) }, { nonce: 'xy'.repeat(16) }]) {
+    const queries: Record<string, string>[] = [
+      {},
+      { nonce: 'ab'.repeat(15) },
+      { nonce: 'xy'.repeat(16) },
+    ];
+    for (const query of queries) {
       await expect(hello(routeRequest({ query }))).rejects.toThrow(HttpError);
     }
   });
