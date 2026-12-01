@@ -1,13 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { EventPayloads, EventType } from '../../shared/events';
+import { canTransition, type CaseKind, type CaseState } from '../../shared/cases';
+import type { CaseFacts, EventPayloads, EventType } from '../../shared/events';
 import { openStore, readEvents, type Store } from './event-log';
 import {
   applyEvent,
+  findCaseByKey,
+  findRelease,
+  getCase,
+  getRelease,
   getSession,
   getSessionState,
+  lastPromptAt,
+  listCases,
   listProjects,
+  listRules,
   listSessions,
   rebuildProjections,
+  type SessionStateWithNotice,
 } from './projections';
 import { makeTempDir, stepClock, type TempDir } from './testing';
 
@@ -49,7 +58,7 @@ const created: EventPayloads['session.created'] = {
 };
 
 function snapshot(): Record<string, unknown[]> {
-  const tables = ['projects', 'sessions', 'session_state', 'actions'];
+  const tables = ['projects', 'sessions', 'session_state', 'actions', 'cases', 'releases', 'rules'];
   return Object.fromEntries(
     tables.map((t) => [t, store.db.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all()]),
   );
@@ -505,9 +514,417 @@ describe('projections', () => {
       { sessionId: 's0' },
     );
     expect(counter).toBe(31);
+    const tally = randomDecisionEvents(40, 0x5eed);
+    expect(counter).toBe(71);
+    expect(listCases(store.db).length).toBeGreaterThan(0);
+    expect(tally.legal).toBeGreaterThan(0);
+    expect(tally.ignored).toBeGreaterThan(0);
 
     const before = snapshot();
     rebuildProjections(store.db);
     expect(snapshot()).toEqual(before);
+  });
+});
+
+const facts: CaseFacts = {
+  title: 'Run npm test',
+  description: null,
+  ruleIds: [],
+  category: null,
+  outsideWorktree: false,
+  hiddenCharCount: 0,
+  questions: null,
+  suggestedRule: null,
+  shellFlags: null,
+  waitUntil: null,
+};
+
+function opened(
+  caseId: string,
+  change: Partial<EventPayloads['case.opened']> = {},
+): EventPayloads['case.opened'] {
+  return {
+    caseId,
+    sessionId: 's1',
+    projectId: 'p1',
+    kind: 'danger',
+    key: JSON.stringify(['s1', 'danger', `tu-${caseId}`]),
+    toolName: 'Bash',
+    toolUseId: `tu-${caseId}`,
+    inputHash: 'hash-1',
+    cwd: 'C:\\repos\\acme-app',
+    redactedText: 'npm test',
+    facts,
+    counted: true,
+    state: 'open',
+    origin: 'hook',
+    ...change,
+  };
+}
+
+function released(
+  releaseId: string,
+  change: Partial<EventPayloads['release.created']> = {},
+): EventPayloads['release.created'] {
+  return {
+    releaseId,
+    caseId: 'c1',
+    sessionId: 's1',
+    inputHash: 'hash-1',
+    cwd: 'C:\\repos\\acme-app',
+    expiresAt: null,
+    ...change,
+  };
+}
+
+/** A small deterministic PRNG (mulberry32), so the random log is the same on every run. */
+function prng(seed: number): () => number {
+  let a = seed;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Appends `count` random case, release and rule events over a few ids. Returns how many state
+ * changes of an existing case were legal (applied) and illegal (ignored), checked against the
+ * transition table and the row after each event.
+ */
+function randomDecisionEvents(count: number, seed: number): { legal: number; ignored: number } {
+  const random = prng(seed);
+  const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)] as T;
+  const caseIds = ['c1', 'c2', 'c3'];
+  const releaseIds = ['r1', 'r2'];
+  const ruleIds = ['rule-1', 'rule-2'];
+  const kinds = ['danger', 'permission', 'question'] as const;
+  const targets: Partial<Record<number, CaseState>> = {
+    2: 'open',
+    3: 'decided',
+    5: 'closed-elsewhere',
+    6: 'parked',
+  };
+  const tally = { legal: 0, ignored: 0 };
+  for (let i = 0; i < count; i += 1) {
+    const caseId = pick(caseIds);
+    const releaseId = pick(releaseIds);
+    const choice = Math.floor(random() * 13);
+    const before = getCase(store.db, caseId);
+    const to = targets[choice];
+    emitRandom(choice, i, caseId, releaseId, pick, kinds, ruleIds);
+    if (to === undefined || before === undefined) continue;
+    const after = getCase(store.db, caseId);
+    if (canTransition(before.state, to, before.kind)) {
+      tally.legal += 1;
+      expect(after?.state).toBe(to);
+    } else {
+      tally.ignored += 1;
+      expect(after).toEqual(before);
+    }
+  }
+  return tally;
+}
+
+function emitRandom(
+  choice: number,
+  i: number,
+  caseId: string,
+  releaseId: string,
+  pick: <T>(items: readonly T[]) => T,
+  kinds: readonly CaseKind[],
+  ruleIds: readonly string[],
+): void {
+  switch (choice) {
+    case 0:
+      emit('case.opened', opened(caseId, { kind: pick(kinds), state: pick(['open', 'parked']) }));
+      break;
+    case 1:
+      emit('case.joined', {
+        caseId,
+        reason: pick(['asker', 'identical', 'retry-parked', 'retry-denied', 'turn-stop']),
+        via: 'helper',
+      });
+      break;
+    case 2:
+      emit('case.reopened', { caseId, via: 'guard' });
+      break;
+    case 3:
+      emit('case.decided', { caseId, decision: { kind: pick(['allow', 'deny']) }, holdMs: null });
+      break;
+    case 4:
+      emit('case.delivered', {
+        caseId,
+        via: 'pty',
+        promptSha256: 'p-hash',
+        releaseExpiresAt: '2026-11-27T10:00:00.000Z',
+      });
+      break;
+    case 5:
+      emit('case.closed', { caseId, signal: 'next-turn' });
+      break;
+    case 6:
+      emit('case.parked', { caseId, reason: 'deadline' });
+      break;
+    case 7:
+      emit('release.created', released(releaseId, { caseId }));
+      break;
+    case 8:
+      emit('release.used', { releaseId, usedBy: `tu-${String(i)}`, via: 'guard' });
+      break;
+    case 9:
+      emit('release.expired', { releaseId, reason: 'ttl' });
+      break;
+    case 10:
+      emit('rule.added', {
+        ruleId: pick(ruleIds),
+        projectId: 'p1',
+        ruleText: `Bash(npm run ${String(i)})`,
+        version: i,
+      });
+      break;
+    case 11:
+      emit('rule.removed', { ruleId: pick(ruleIds) });
+      break;
+    default:
+      emit('case.opened', opened(caseId));
+      break;
+  }
+}
+
+describe('case, release and rule projections', () => {
+  it('case.opened then case.decided gives state decided with decision and decided_at', () => {
+    const openedAt = emit('case.opened', opened('c1'));
+    expect(getCase(store.db, 'c1')).toMatchObject({
+      id: 'c1',
+      state: 'open',
+      kind: 'danger',
+      text: 'npm test',
+      facts,
+      counted: true,
+      identicalCount: 1,
+      retryCount: 0,
+      decision: null,
+      openedAt,
+    });
+    const decidedAt = emit('case.decided', {
+      caseId: 'c1',
+      decision: { kind: 'deny', stop: false, noteSha256: 'n-hash' },
+      holdMs: null,
+    });
+    expect(getCase(store.db, 'c1')).toMatchObject({
+      state: 'decided',
+      decision: { kind: 'deny', stop: false, noteSha256: 'n-hash' },
+      decidedAt,
+      updatedAt: decidedAt,
+    });
+    expect(findCaseByKey(store.db, opened('c1').key)?.id).toBe('c1');
+  });
+
+  it('an illegal transition event is ignored', () => {
+    emit('case.opened', opened('c1'));
+    const closedAt = emit('case.closed', { caseId: 'c1', signal: 'session-gone' });
+    emit('case.decided', { caseId: 'c1', decision: { kind: 'allow' }, holdMs: 1000 });
+    expect(getCase(store.db, 'c1')).toMatchObject({
+      state: 'closed-elsewhere',
+      closeSignal: 'session-gone',
+      decision: null,
+      decidedAt: null,
+      updatedAt: closedAt,
+    });
+    // Parking is for danger cases only.
+    emit('case.opened', opened('c2', { kind: 'permission', key: 'k-2' }));
+    emit('case.parked', { caseId: 'c2', reason: 'deadline' });
+    expect(getCase(store.db, 'c2')).toMatchObject({ state: 'open', parkReason: null });
+    // An event for an unknown case changes nothing and does not throw.
+    emit('case.decided', { caseId: 'missing', decision: { kind: 'allow' }, holdMs: null });
+    expect(getCase(store.db, 'missing')).toBeUndefined();
+  });
+
+  it('case.joined adds to identical_count or retry_count by reason, and turn-stop sets counted to 1', () => {
+    emit('case.opened', opened('c1', { counted: false }));
+    emit('case.joined', { caseId: 'c1', reason: 'identical', via: 'helper' });
+    emit('case.joined', { caseId: 'c1', reason: 'identical', via: 'guard' });
+    emit('case.joined', { caseId: 'c1', reason: 'retry-parked', via: 'helper' });
+    emit('case.joined', { caseId: 'c1', reason: 'retry-denied', via: 'helper' });
+    emit('case.joined', { caseId: 'c1', reason: 'asker', via: 'helper' });
+    expect(getCase(store.db, 'c1')).toMatchObject({
+      identicalCount: 3,
+      retryCount: 2,
+      counted: false,
+    });
+    emit('case.joined', { caseId: 'c1', reason: 'turn-stop', via: 'app' });
+    expect(getCase(store.db, 'c1')?.counted).toBe(true);
+  });
+
+  it('case.reopened moves parked to open', () => {
+    emit('case.opened', opened('c1', { state: 'parked' }));
+    expect(getCase(store.db, 'c1')?.state).toBe('parked');
+    emit('case.reopened', { caseId: 'c1', via: 'helper' });
+    expect(getCase(store.db, 'c1')?.state).toBe('open');
+    emit('case.parked', { caseId: 'c1', reason: 'asker-gone' });
+    expect(getCase(store.db, 'c1')).toMatchObject({ state: 'parked', parkReason: 'asker-gone' });
+    expect(listCases(store.db, { states: ['parked'], kinds: ['danger'] })).toHaveLength(1);
+    expect(listCases(store.db, { sessionId: 's2' })).toHaveLength(0);
+  });
+
+  it('release.created, release.used and release.expired move the release state; case.delivered with releaseExpiresAt sets expires_at', () => {
+    emit('case.opened', opened('c1', { state: 'parked' }));
+    emit('case.decided', { caseId: 'c1', decision: { kind: 'allow' }, holdMs: 1200 });
+    const createdAt = emit('release.created', released('r1'));
+    expect(getRelease(store.db, 'r1')).toMatchObject({
+      state: 'created',
+      caseId: 'c1',
+      createdAt,
+      expiresAt: null,
+      usedBy: null,
+    });
+    const deliveredAt = emit('case.delivered', {
+      caseId: 'c1',
+      via: 'pty',
+      promptSha256: 'p-hash',
+      releaseExpiresAt: '2026-11-27T09:10:00.000Z',
+    });
+    expect(getCase(store.db, 'c1')?.deliveredAt).toBe(deliveredAt);
+    expect(getRelease(store.db, 'r1')?.expiresAt).toBe('2026-11-27T09:10:00.000Z');
+    const usedAt = emit('release.used', { releaseId: 'r1', usedBy: 'tu-9', via: 'guard' });
+    expect(getRelease(store.db, 'r1')).toMatchObject({ state: 'used', usedBy: 'tu-9', usedAt });
+    // A second use and a late expiry change nothing.
+    emit('release.used', { releaseId: 'r1', usedBy: 'tu-10', via: 'helper' });
+    emit('release.expired', { releaseId: 'r1', reason: 'ttl' });
+    expect(getRelease(store.db, 'r1')).toMatchObject({ state: 'used', usedBy: 'tu-9' });
+
+    emit('release.created', released('r2'));
+    emit('release.expired', { releaseId: 'r2', reason: 'restart' });
+    expect(getRelease(store.db, 'r2')?.state).toBe('expired');
+  });
+
+  it('findRelease returns an unused release and one used by the same toolUseId, never one used by another id', () => {
+    emit('case.opened', opened('c1'));
+    emit('release.created', released('r1', { expiresAt: '2026-11-27T09:30:00.000Z' }));
+    const query = {
+      sessionId: 's1',
+      inputHash: 'hash-1',
+      cwd: 'C:\\repos\\acme-app',
+      toolUseId: 'tu-1',
+      now: '2026-11-27T09:20:00.000Z',
+    };
+    expect(findRelease(store.db, query)?.id).toBe('r1');
+    // Another session, input or folder finds nothing.
+    expect(findRelease(store.db, { ...query, sessionId: 's2' })).toBeUndefined();
+    expect(findRelease(store.db, { ...query, inputHash: 'hash-2' })).toBeUndefined();
+    expect(findRelease(store.db, { ...query, cwd: 'C:\\repos\\acme-web' })).toBeUndefined();
+    // Past its expiry it is not found.
+    expect(findRelease(store.db, { ...query, now: '2026-11-27T09:31:00.000Z' })).toBeUndefined();
+
+    emit('release.used', { releaseId: 'r1', usedBy: 'tu-1', via: 'guard' });
+    expect(findRelease(store.db, query)?.id).toBe('r1');
+    expect(findRelease(store.db, { ...query, toolUseId: 'tu-2' })).toBeUndefined();
+    expect(findRelease(store.db, { ...query, toolUseId: null })).toBeUndefined();
+
+    // A release without an expiry yet (delivery not confirmed) counts as unexpired.
+    emit('release.created', released('r2'));
+    expect(findRelease(store.db, { ...query, toolUseId: 'tu-2' })?.id).toBe('r2');
+    emit('release.expired', { releaseId: 'r2', reason: 'session-resume' });
+    expect(findRelease(store.db, { ...query, toolUseId: 'tu-2' })).toBeUndefined();
+  });
+
+  it('rule.added then rule.removed marks the rule removed', () => {
+    const addedAt = emit('rule.added', {
+      ruleId: 'rule-1',
+      projectId: 'p1',
+      ruleText: 'Bash(npm test)',
+      version: 1,
+    });
+    emit('rule.added', { ruleId: 'rule-2', projectId: 'p2', ruleText: 'Bash(ls)', version: 1 });
+    expect(listRules(store.db, 'p1')).toEqual([
+      {
+        id: 'rule-1',
+        projectId: 'p1',
+        ruleText: 'Bash(npm test)',
+        version: 1,
+        addedAt,
+        removed: false,
+      },
+    ]);
+    emit('rule.removed', { ruleId: 'rule-1' });
+    expect(listRules(store.db, 'p1')).toMatchObject([{ id: 'rule-1', removed: true }]);
+  });
+
+  it('a UserPromptSubmit hook clears session_state.notice', () => {
+    emit('session.created', created, { projectId: 'p1', sessionId: 's1' });
+    const notice = 'The first prompt was not sent. Send it again in the terminal.';
+    const state: SessionStateWithNotice = { word: 'running', reason: 'Starting', notice };
+    emit('session.state', state, { sessionId: 's1' });
+    expect(getSessionState(store.db, 's1')).toMatchObject({ word: 'running', notice });
+    emit('hook.received', { hookEventName: 'PreToolUse' }, { sessionId: 's1' });
+    expect(getSessionState(store.db, 's1')?.notice).toBe(notice);
+    expect(lastPromptAt(store.db, 's1')).toBeNull();
+    const promptAt = emit(
+      'hook.received',
+      { hookEventName: 'UserPromptSubmit' },
+      { sessionId: 's1' },
+    );
+    expect(getSessionState(store.db, 's1')?.notice).toBeNull();
+    expect(lastPromptAt(store.db, 's1')).toBe(promptAt);
+  });
+
+  it('lastPromptAt keeps the latest UserPromptSubmit, also after a rebuild', () => {
+    emit('session.created', created, { projectId: 'p1', sessionId: 's1' });
+    emit('hook.received', { hookEventName: 'UserPromptSubmit' }, { sessionId: 's1' });
+    const later = emit('hook.received', { hookEventName: 'UserPromptSubmit' }, { sessionId: 's1' });
+    // A spooled prompt imported late does not rewind it.
+    store.append({
+      id: 'late',
+      type: 'hook.received',
+      at: '2026-11-27T08:00:00.000Z',
+      sessionId: 's1',
+      payload: { hookEventName: 'UserPromptSubmit' },
+    });
+    expect(lastPromptAt(store.db, 's1')).toBe(later);
+    rebuildProjections(store.db);
+    expect(lastPromptAt(store.db, 's1')).toBe(later);
+    expect(lastPromptAt(store.db, 'unknown')).toBeNull();
+  });
+
+  it('case.joined with an unknown reason throws nothing and changes nothing', () => {
+    emit('case.opened', opened('c1'));
+    const before = getCase(store.db, 'c1');
+    const joined = { caseId: 'c1', reason: 'from-the-future', via: 'helper' };
+    expect(() =>
+      emit('case.joined', joined as unknown as EventPayloads['case.joined']),
+    ).not.toThrow();
+    expect(getCase(store.db, 'c1')).toEqual(before);
+  });
+
+  it('case.delivered on a case that is not decided changes nothing', () => {
+    emit('case.opened', opened('c1', { state: 'parked' }));
+    emit('release.created', released('r1'));
+    const before = getCase(store.db, 'c1');
+    emit('case.delivered', {
+      caseId: 'c1',
+      via: 'pty',
+      promptSha256: 'p-hash',
+      releaseExpiresAt: '2026-11-27T09:10:00.000Z',
+    });
+    expect(getCase(store.db, 'c1')).toEqual(before);
+    expect(getRelease(store.db, 'r1')?.expiresAt).toBeNull();
+  });
+
+  it('case.delivered sets expires_at on a created release only, never on a used one', () => {
+    emit('case.opened', opened('c1'));
+    emit('case.decided', { caseId: 'c1', decision: { kind: 'allow' }, holdMs: 1000 });
+    emit('release.created', released('r-used'));
+    emit('release.used', { releaseId: 'r-used', usedBy: 'tu-1', via: 'guard' });
+    emit('release.created', released('r-new'));
+    emit('case.delivered', {
+      caseId: 'c1',
+      via: 'pty',
+      promptSha256: 'p-hash',
+      releaseExpiresAt: '2026-11-27T09:10:00.000Z',
+    });
+    expect(getRelease(store.db, 'r-used')?.expiresAt).toBeNull();
+    expect(getRelease(store.db, 'r-new')?.expiresAt).toBe('2026-11-27T09:10:00.000Z');
   });
 });
