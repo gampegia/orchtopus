@@ -17,17 +17,56 @@ afterEach(() => {
 });
 
 describe('backup', () => {
-  it('deleteScrubBackup removes only state-v3.db', () => {
+  it('deleteScrubBackup removes every state-v<n>.db up to v3 and nothing else', () => {
     const dir = temp.file('backup');
     mkdirSync(dir);
-    for (const name of ['state-v2.db', 'state-v3.db', 'notes.txt']) {
+    for (const name of ['state-v1.db', 'state-v2.db', 'state-v3.db', 'state-v4.db', 'notes.txt']) {
       writeFileSync(join(dir, name), 'x');
     }
-    deleteScrubBackup(dir);
-    expect(readdirSync(dir).sort()).toEqual(['notes.txt', 'state-v2.db']);
-    // A second call (nothing left to delete) does not throw.
-    deleteScrubBackup(dir);
-    deleteScrubBackup(temp.file('missing'));
+    const result = deleteScrubBackup(dir);
+    expect(readdirSync(dir).sort()).toEqual(['notes.txt', 'state-v4.db']);
+    expect(result.failed).toEqual([]);
+    expect(result.deleted.sort()).toEqual(
+      ['state-v1.db', 'state-v2.db', 'state-v3.db'].map((n) => join(dir, n)),
+    );
+    // Nothing left to delete, or no folder at all, does not throw.
+    expect(deleteScrubBackup(dir)).toEqual({ deleted: [], failed: [] });
+    expect(deleteScrubBackup(temp.file('missing'))).toEqual({ deleted: [], failed: [] });
+  });
+
+  it('deleteScrubBackup retries a locked file, treats ENOENT as deleted and reports what stays', () => {
+    const dir = temp.file('backup');
+    mkdirSync(dir);
+    for (const name of ['state-v1.db', 'state-v2.db', 'state-v3.db']) {
+      writeFileSync(join(dir, name), 'x');
+    }
+    const fail = (code: string): never => {
+      throw Object.assign(new Error(code), { code });
+    };
+    const calls: string[] = [];
+    let busyV3 = 2;
+    const pauses: number[] = [];
+    const result = deleteScrubBackup(dir, {
+      attempts: 3,
+      pause: (ms) => pauses.push(ms),
+      rm: (path) => {
+        calls.push(path);
+        if (path.endsWith('state-v1.db')) fail('EPERM');
+        if (path.endsWith('state-v2.db')) fail('ENOENT');
+        if (busyV3 > 0) {
+          busyV3 -= 1;
+          fail('EBUSY');
+        }
+      },
+    });
+    expect(result).toEqual({
+      deleted: [join(dir, 'state-v2.db'), join(dir, 'state-v3.db')],
+      failed: [join(dir, 'state-v1.db')],
+    });
+    // v1: 3 attempts; v2: 1; v3: 2 failures, then success.
+    expect(calls.filter((c) => c.endsWith('state-v1.db'))).toHaveLength(3);
+    expect(calls.filter((c) => c.endsWith('state-v3.db'))).toHaveLength(3);
+    expect(pauses).toHaveLength(4);
   });
 
   it('a backup opens as a database with the old user_version', () => {
