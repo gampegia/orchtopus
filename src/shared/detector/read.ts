@@ -1,0 +1,156 @@
+// Entry point of the detector readers (spec 3.1): Bash text through unbash, PowerShell text
+// through tree-sitter-powershell, cmd.exe text (reached only through nesting) through a small
+// splitter. Every text is checked for limits and hidden characters before it is parsed; nested
+// shell text is queued and read by the right reader. Rule matching is Task 8's engine.
+import { readBash } from './bash-reader';
+import { readCmd } from './cmd-reader';
+import { forkCwd, newCwdState, type CwdState } from './cwd';
+import { findHiddenChars } from './find-hidden';
+import { readPowerShell, type TreeParser } from './powershell-reader';
+import type { HiddenChar } from '../hidden-chars';
+import type { NormalCall, ReaderDeps, ReaderSettings, ShellKind } from './types';
+
+export type { PathFacts } from './paths';
+
+export type UnreadableCode =
+  | 'parse-error'
+  | 'hidden-characters'
+  | 'too-deep'
+  | 'too-long'
+  | 'computed-program'
+  | 'computed-text'
+  | 'unknown-option'
+  | 'undecodable'
+  | 'inline-git-alias'
+  | 'git-config-env'
+  | 'no-parser';
+
+export interface UnreadableReason {
+  code: UnreadableCode;
+  /** Plain words for the log and the card. */
+  detail: string;
+  /** The call or text the reason is about. */
+  text: string;
+}
+
+export interface ReadResult {
+  calls: NormalCall[];
+  unreadable: UnreadableReason[];
+  /** Hidden characters of the top-level text (indexes into it). */
+  hidden: HiddenChar[];
+}
+
+export const DEFAULT_READER_SETTINGS: ReaderSettings = { maxDepth: 6, maxTextLength: 10_000 };
+
+/** One text a reader still has to read. */
+export interface PendingText {
+  text: string;
+  shell: ShellKind;
+  depth: number;
+  cwd: CwdState;
+  /** Wrappers whose command string this text is (`ssh host "..."`); prefixed to every call. */
+  wrappers: string[];
+}
+
+/** What a reader needs from the read in progress. */
+export interface ReadContext {
+  readonly deps: ReaderDeps;
+  readonly calls: NormalCall[];
+  /** A text of this read sets GIT_DIR or GIT_WORK_TREE: git may run on another repository. */
+  readonly gitEnv: boolean;
+  report(code: UnreadableCode, detail: string, text: string): void;
+  /** Queues `text` for its reader; the cwd is copied, so moves inside do not leak out. */
+  nested(text: string, shell: ShellKind, depth: number, cwd: CwdState, wrappers?: string[]): void;
+}
+
+/** Git config set through the environment can define aliases for the git call that follows. */
+const GIT_CONFIG_ENV = /\bGIT_CONFIG(_(PARAMETERS|COUNT|KEY_\d+|GLOBAL|SYSTEM))?\b/i;
+/** GIT_DIR or GIT_WORK_TREE set anywhere in the text (Bash, `env`, `$env:`, `set`). */
+const GIT_REPO_ENV = /\bGIT_(DIR|WORK_TREE)\b/i;
+
+class Reading implements ReadContext {
+  readonly calls: NormalCall[] = [];
+  readonly unreadable: UnreadableReason[] = [];
+  readonly queue: PendingText[] = [];
+  gitEnv = false;
+  private parser: Promise<TreeParser | null> | null = null;
+
+  constructor(readonly deps: ReaderDeps) {}
+
+  report(code: UnreadableCode, detail: string, text: string): void {
+    if (this.unreadable.some((u) => u.code === code && u.text === text)) return;
+    this.unreadable.push({ code, detail, text });
+  }
+
+  nested(text: string, shell: ShellKind, depth: number, cwd: CwdState, wrappers: string[] = []) {
+    this.queue.push({ text, shell, depth, cwd: forkCwd(cwd), wrappers });
+  }
+
+  /** The PowerShell parser, loaded on first use; null when the host cannot load it. */
+  powershell(): Promise<TreeParser | null> {
+    this.parser ??= this.deps.parsers.loadPowerShell().then(
+      (p) => p as unknown as TreeParser,
+      () => null,
+    );
+    return this.parser;
+  }
+
+  async read(item: PendingText): Promise<void> {
+    const { maxDepth, maxTextLength } = this.deps.settings;
+    if (item.depth > maxDepth) {
+      this.report('too-deep', `nested deeper than ${String(maxDepth)} levels`, item.text);
+      return;
+    }
+    if (item.text.length > maxTextLength) {
+      this.report('too-long', `longer than ${String(maxTextLength)} characters`, item.text);
+      return;
+    }
+    if (findHiddenChars(item.text, item.shell).some((h) => !h.quoted)) {
+      this.report('hidden-characters', 'an invisible character outside quotes', item.text);
+    }
+    if (GIT_REPO_ENV.test(item.text)) this.gitEnv = true;
+    if (GIT_CONFIG_ENV.test(item.text) && /\bgit\b/i.test(item.text)) {
+      this.report('git-config-env', 'sets git config through the environment', item.text);
+    }
+    if (item.shell === 'bash') readBash(this, item);
+    else if (item.shell === 'cmd') readCmd(this, item);
+    else {
+      const parser = await this.powershell();
+      if (parser === null) {
+        this.report('no-parser', 'the PowerShell parser could not be loaded', item.text);
+        return;
+      }
+      readPowerShell(this, item, parser);
+    }
+  }
+}
+
+export async function readCommand(input: {
+  text: string;
+  shell: 'bash' | 'pwsh';
+  cwd: string;
+  deps: ReaderDeps;
+}): Promise<ReadResult> {
+  const reading = new Reading(input.deps);
+  reading.queue.push({
+    text: input.text,
+    shell: input.shell,
+    depth: 0,
+    cwd: newCwdState(input.cwd),
+    wrappers: [],
+  });
+  for (let item = reading.queue.shift(); item !== undefined; item = reading.queue.shift()) {
+    try {
+      await reading.read(item);
+    } catch (error) {
+      // A parser or walker failure never escapes: the text is unreadable, earlier calls stay.
+      const message = error instanceof Error ? error.message : String(error);
+      reading.report('parse-error', `the reader failed: ${message}`, item.text);
+    }
+  }
+  return {
+    calls: reading.calls,
+    unreadable: reading.unreadable,
+    hidden: findHiddenChars(input.text, input.shell),
+  };
+}

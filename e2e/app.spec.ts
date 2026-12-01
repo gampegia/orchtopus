@@ -149,7 +149,15 @@ test('renderer has no Node.js access and the preload exposes only window.orchtop
     process: 'undefined',
     module: 'undefined',
     exposed: ['orchtopus'],
-    bridge: ['connection', 'pickFolder'],
+    bridge: [
+      'answerQuit',
+      'connection',
+      'onOpenCase',
+      'onQuitRequested',
+      'pickFolder',
+      'quitSheetShown',
+      'takePendingCase',
+    ],
   });
 });
 

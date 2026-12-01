@@ -7,11 +7,13 @@ import {
   dialog,
   ipcMain,
   nativeTheme,
+  Notification,
   protocol,
   session,
   shell,
 } from 'electron';
 import { APP_ORIGIN, APP_SCHEME } from '../shared/app-origin';
+import { IPC_OPEN_CASE, IPC_QUIT_REQUESTED } from '../shared/preload-api';
 import { DEFAULT_API_PORT, type ApiServer } from './api/server';
 import { buildingBlocksDir } from './base-setup/building-blocks';
 import { claudeConfigPaths } from './claude/claude-home';
@@ -20,6 +22,9 @@ import { APP_SCHEME_PRIVILEGES, createAppProtocolHandler } from './app-protocol'
 import { resolveDataPaths } from './data-folder';
 import { registerIpc } from './ipc';
 import { loadRenderer, resolveRendererTarget } from './load-renderer';
+import { createActivationRouter } from './notify/activation';
+import { configureNotificationIdentity } from './notify/identity';
+import { createQuitGate, isRendererUsable } from './quit-gate';
 import { denyAllPermissions, hardenWebContents } from './security';
 import { showMainWindow } from './show-window';
 import { runStartup, type RunningApp } from './startup';
@@ -47,6 +52,9 @@ app.setPath('userData', paths.electronUserData);
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.exit(0);
 
+// Before the app is ready: Electron writes the toast shortcut and COM registration with these.
+if (primaryInstance) configureNotificationIdentity(app, warn);
+
 const renderer = resolveRendererTarget({
   packaged: app.isPackaged,
   rendererUrl: process.env['ELECTRON_RENDERER_URL'],
@@ -66,13 +74,42 @@ app.on('web-contents-created', (_event, contents) => {
 let running: RunningApp | null = null;
 let mainWindow: BrowserWindow | null = null;
 
-// A second start brings the running window to the front instead.
-app.on('second-instance', () => {
+// A window close goes through the gate: the renderer shows the quit sheet when cases wait.
+const quitGate = createQuitGate({
+  rendererAlive: () => {
+    const window = mainWindow;
+    return window !== null && !window.isDestroyed() && isRendererUsable(window.webContents);
+  },
+  askRenderer: () => {
+    mainWindow?.webContents.send(IPC_QUIT_REQUESTED);
+  },
+  quit: () => {
+    app.quit();
+  },
+});
+
+function focusMainWindow(): void {
   const window = mainWindow;
   if (window === null || window.isDestroyed()) return;
   if (window.isMinimized()) window.restore();
   window.show();
   window.focus();
+}
+
+// A second start brings the running window to the front instead.
+app.on('second-instance', focusMainWindow);
+
+// A toast click: show the window and leave the target in one slot for the renderer. A click that
+// arrives before the window exists, or before the page listens, waits there until it is taken.
+const activation = createActivationRouter({
+  showWindow: focusMainWindow,
+  notifyRenderer: () => {
+    const window = mainWindow;
+    if (window !== null && !window.isDestroyed() && isRendererUsable(window.webContents)) {
+      window.webContents.send(IPC_OPEN_CASE);
+    }
+  },
+  log: warn,
 });
 
 function createMainWindow(): void {
@@ -96,6 +133,16 @@ function createMainWindow(): void {
     window.setTitleBarOverlay(titleBarOverlay(dark));
   };
   nativeTheme.on('updated', updateBackground);
+  window.on('close', (event) => {
+    quitGate.onClose(event);
+  });
+  // Windows logoff and shutdown never wait for the sheet.
+  window.on('query-session-end', () => {
+    quitGate.allowClose();
+  });
+  window.on('session-end', () => {
+    quitGate.allowClose();
+  });
   window.on('closed', () => {
     nativeTheme.off('updated', updateBackground);
     if (mainWindow === window) mainWindow = null;
@@ -119,6 +166,8 @@ function registerConnectionIpc(server: ApiServer): void {
       return result.canceled ? null : (result.filePaths[0] ?? null);
     },
     allowedOrigins,
+    quitGate,
+    takePendingCase: () => activation.takePending(),
     connection: () => ({
       baseUrl: `http://127.0.0.1:${String(server.port)}`,
       token: server.token(),
@@ -167,6 +216,11 @@ if (primaryInstance) {
   app
     .whenReady()
     .then(async () => {
+      // Early, before any window: Windows may start the app for a toast click and hand it over
+      // at once (research EV-N3).
+      Notification.handleActivation((details) => {
+        activation.handle(details);
+      });
       denyAllPermissions(session.defaultSession);
       protocol.handle(
         APP_SCHEME,
@@ -188,6 +242,8 @@ app.on('window-all-closed', () => {
 // supervisor), close the API (which deletes api.json) and the store before the process ends.
 let shutDown = false;
 app.on('before-quit', (event) => {
+  // Whoever asked to quit, the window closes without the sheet from here on.
+  quitGate.allowClose();
   if (shutDown) return;
   event.preventDefault();
   shutDown = true;
