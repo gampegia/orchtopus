@@ -1,11 +1,22 @@
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
+import WebSocket from 'ws';
 import { z } from 'zod';
+import { TOKEN_RENEWED_CLOSE_CODE, type HelloResponse } from '../../shared/api-types';
+import { ROUTES } from '../../shared/capabilities';
+import { verifyHello } from '../../shared/decision-signing';
+import { createCoreRoutes } from './routes/core';
+import { createHookRoutes } from './routes/hooks';
+import { createProjectRoutes } from './routes/projects';
+import { createSessionRoutes } from './routes/sessions';
+import { createTerminalRoutes } from './routes/terminals';
 import { parseBody } from './schemas';
-import { isPortUnavailable } from './server';
-import { startTestApi, type TestApi } from './testing';
+import { BUILT_IN_ROUTE_KEYS, isPortUnavailable } from './server';
+import { emptySnapshot, startTestApi, TEST_ORIGIN, type TestApi } from './testing';
 
 let api: TestApi | undefined;
 let blocker: Server | undefined;
@@ -177,9 +188,11 @@ describe('startApiServer', () => {
 
   it('rejects a 2 MiB body with 413', async () => {
     const { request } = await started({
-      routes: { 'POST /v1/echo': (req) => Promise.resolve({ status: 200, body: req.body }) },
+      routes: {
+        'POST /v1/projects/inspect': (req) => Promise.resolve({ status: 200, body: req.body }),
+      },
     });
-    const response = await request('/v1/echo', {
+    const response = await request('/v1/projects/inspect', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ blob: 'x'.repeat(2 * 1024 * 1024) }),
@@ -189,7 +202,9 @@ describe('startApiServer', () => {
 
   it('answers a chunked upload over 1 MiB with 413 and closes the connection', async () => {
     const { server } = await started({
-      routes: { 'POST /v1/echo': (req) => Promise.resolve({ status: 200, body: req.body }) },
+      routes: {
+        'POST /v1/projects/inspect': (req) => Promise.resolve({ status: 200, body: req.body }),
+      },
     });
     const result = await new Promise<{ status: number; closed: boolean }>((resolve, reject) => {
       const chunk = Buffer.alloc(64 * 1024, 0x20);
@@ -197,7 +212,7 @@ describe('startApiServer', () => {
       const req = httpRequest({
         host: '127.0.0.1',
         port: server.port,
-        path: '/v1/echo',
+        path: '/v1/projects/inspect',
         method: 'POST',
         headers: {
           host: `127.0.0.1:${String(server.port)}`,
@@ -233,9 +248,11 @@ describe('startApiServer', () => {
 
   it('rejects text/plain with 415', async () => {
     const { request } = await started({
-      routes: { 'POST /v1/echo': (req) => Promise.resolve({ status: 200, body: req.body }) },
+      routes: {
+        'POST /v1/projects/inspect': (req) => Promise.resolve({ status: 200, body: req.body }),
+      },
     });
-    const response = await request('/v1/echo', {
+    const response = await request('/v1/projects/inspect', {
       method: 'POST',
       headers: { 'content-type': 'text/plain' },
       body: '{}',
@@ -246,17 +263,17 @@ describe('startApiServer', () => {
   it('passes params and the parsed body to the route, and answers bad JSON with 400', async () => {
     const { request } = await started({
       routes: {
-        'POST /v1/things/:id/poke': (req) =>
+        'POST /v1/sessions/:id/stop': (req) =>
           Promise.resolve({ status: 200, body: { params: req.params, body: req.body } }),
       },
     });
-    const ok = await request('/v1/things/upload-fix/poke', {
+    const ok = await request('/v1/sessions/upload-fix/stop', {
       method: 'POST',
       headers: { 'content-type': 'application/json; charset=utf-8' },
       body: '{"n":1}',
     });
     expect(await ok.json()).toEqual({ params: { id: 'upload-fix' }, body: { n: 1 } });
-    const bad = await request('/v1/things/upload-fix/poke', {
+    const bad = await request('/v1/sessions/upload-fix/stop', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: '{',
@@ -274,13 +291,13 @@ describe('startApiServer', () => {
     const schema = z.object({ task: z.string().min(1) });
     const { request } = await started({
       routes: {
-        'POST /v1/validate': (req) => {
+        'POST /v1/projects': (req) => {
           const body = parseBody(schema, req.body);
           return Promise.resolve({ status: 200, body });
         },
       },
     });
-    const response = await request('/v1/validate', {
+    const response = await request('/v1/projects', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: '{"task":""}',
@@ -293,16 +310,31 @@ describe('startApiServer', () => {
 
   it('answers a throwing route with 500 and no details', async () => {
     const { request } = await started({
-      routes: { 'GET /v1/boom': () => Promise.reject(new Error('secret detail')) },
+      routes: { 'GET /v1/inbox': () => Promise.reject(new Error('secret detail')) },
     });
-    const response = await request('/v1/boom');
+    const response = await request('/v1/inbox');
     expect(response.status).toBe(500);
     expect(await response.text()).not.toContain('secret detail');
   });
 
-  it('POST /v1/token/renew invalidates the old token', async () => {
+  it('POST /v1/token/renew gives a new ui token and closes streams of the old one', async () => {
     const test = await started();
     const old = test.server.token();
+    const socket = new WebSocket(
+      `ws://127.0.0.1:${String(test.server.port)}/v1/events`,
+      ['orchtopus.v1', `orchtopus.token.${old}`],
+      { origin: TEST_ORIGIN },
+    );
+    socket.on('error', () => undefined);
+    onTestFinished(() => {
+      socket.terminate();
+    });
+    await new Promise<void>((resolve) => {
+      socket.once('message', () => {
+        resolve();
+      });
+    });
+    const closing = new Promise<number>((resolve) => socket.once('close', resolve));
     const response = await test.request('/v1/token/renew', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -312,6 +344,7 @@ describe('startApiServer', () => {
     expect(token).toMatch(/^[0-9a-f]{64}$/);
     expect(token).not.toBe(old);
     expect(test.server.token()).toBe(token);
+    expect(await closing).toBe(TOKEN_RENEWED_CLOSE_CODE);
     const withOld = await fetch(test.url('/v1/health'), {
       headers: { authorization: `Bearer ${old}` },
     });
@@ -322,20 +355,192 @@ describe('startApiServer', () => {
     expect(withNew.status).toBe(200);
   });
 
-  it('runs concurrent renews one after the other, and the last token wins', async () => {
+  it('starts without an api-token file and the ui token is not on disk', async () => {
     const test = await started();
-    const renew = (): Promise<Response> =>
-      test.request('/v1/token/renew', {
+    // A hook token puts a file into the secret folder, so the scan reads a secret file too.
+    await test.hookRequest('upload-fix', `/v1/hello?nonce=${'a'.repeat(32)}`);
+    expect(existsSync(test.paths.tokenFile)).toBe(false);
+    const token = test.server.token();
+    const files = [...filesUnder(test.paths.root), ...filesUnder(test.paths.stateRoot)];
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) expect(readFileSync(file, 'latin1'), file).not.toContain(token);
+  });
+
+  it('startApiServer throws for a handler key without a ROUTES entry, and starts while ROUTES lists routes with no handler yet', async () => {
+    await expect(
+      startTestApi({ routes: { 'GET /v1/not-listed': () => Promise.resolve({ status: 200 }) } }),
+    ).rejects.toThrow('route without capability: GET /v1/not-listed');
+    // The default test server has no case routes yet: a listed route without a handler is 404.
+    const test = await started();
+    const response = await test.request('/v1/cases/case-1/decision', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    expect(response.status).toBe(404);
+  });
+
+  it('every handler key the app registers has a ROUTES entry; exactly four are hook routes', () => {
+    const stub = {} as never;
+    const table = {
+      ...createCoreRoutes({ appVersion: '0.0.0-test', snapshot: emptySnapshot }),
+      ...createHookRoutes({ store: stub }),
+      ...createProjectRoutes({ service: stub }),
+      ...createSessionRoutes({ service: stub }),
+      ...createTerminalRoutes({ registry: stub }),
+    };
+    const listed = new Set(ROUTES.map((r) => `${r.method} ${r.path}`));
+    for (const key of [...Object.keys(table), ...BUILT_IN_ROUTE_KEYS]) {
+      expect(listed.has(key), key).toBe(true);
+    }
+    const hook = ROUTES.filter((r) => r.capability === 'hook').map((r) => `${r.method} ${r.path}`);
+    expect(hook.sort()).toEqual([
+      'GET /v1/cases/:id/answer',
+      'POST /v1/cases',
+      'POST /v1/danger/classify',
+      'POST /v1/hooks/events',
+    ]);
+  });
+
+  it('a mutating ui route answers 503 before ready and works after', async () => {
+    const test = await started({
+      ready: false,
+      routes: { 'POST /v1/projects/inspect': () => Promise.resolve({ status: 200, body: {} }) },
+    });
+    const post = (): Promise<Response> =>
+      test.request('/v1/projects/inspect', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
+        body: '{}',
       });
-    const responses = await Promise.all([renew(), renew(), renew()]);
-    expect(responses.map((r) => r.status)).toEqual([200, 200, 200]);
-    const tokens = await Promise.all(
-      responses.map(async (r) => ((await r.json()) as { token: string }).token),
-    );
-    expect(new Set(tokens).size).toBe(3);
-    expect(tokens).toContain(test.server.token());
-    expect(readFileSync(test.paths.tokenFile, 'utf8')).toBe(test.server.token());
+    const early = await post();
+    expect(early.status).toBe(503);
+    expect(early.headers.get('retry-after')).toBe('1');
+    expect(await early.json()).toEqual({ error: 'Not ready' });
+    test.setReady(true);
+    expect((await post()).status).toBe(200);
+  });
+
+  it('a beforeReady open route (snapshot, hello, hook events) answers before ready', async () => {
+    const test = await started({
+      ready: false,
+      routes: { 'POST /v1/hooks/events': () => Promise.resolve({ status: 202 }) },
+    });
+    expect((await test.request('/v1/state')).status).toBe(200);
+    expect((await fetch(test.url(`/v1/hello?nonce=${'b'.repeat(32)}`))).status).toBe(200);
+    const hook = await test.hookRequest('upload-fix', '/v1/hooks/events', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    expect(hook.status).toBe(202);
+  });
+
+  it('GET /v1/state before ready has ready: false', async () => {
+    const test = await started({
+      ready: false,
+      snapshot: () => ({ ...emptySnapshot(), ready: true }),
+    });
+    const body = (await (await test.request('/v1/state')).json()) as { ready: boolean };
+    expect(body.ready).toBe(false);
+    test.setReady(true);
+    const after = (await (await test.request('/v1/state')).json()) as { ready: boolean };
+    expect(after.ready).toBe(true);
+  });
+
+  it('hello returns a signature that verifyHello accepts for the nonce, port and pid', async () => {
+    const test = await started();
+    const nonce = randomBytes(24).toString('hex');
+    const response = await fetch(test.url(`/v1/hello?nonce=${nonce}`));
+    expect(response.status).toBe(200);
+    const hello = (await response.json()) as HelloResponse;
+    expect(hello).toMatchObject({ v: 1, port: test.server.port, pid: process.pid });
+    const fields = { nonce, port: test.server.port, pid: process.pid };
+    expect(verifyHello(test.publicKeyPem, hello.sig, fields)).toBe(true);
+    const other = { ...fields, nonce: 'c'.repeat(48) };
+    expect(verifyHello(test.publicKeyPem, hello.sig, other)).toBe(false);
+  });
+
+  it('hello rejects a nonce that is not 32 to 64 hex characters', async () => {
+    const test = await started();
+    const bad = ['', 'a'.repeat(31), 'a'.repeat(65), 'A'.repeat(32), 'g'.repeat(32)];
+    expect((await fetch(test.url('/v1/hello'))).status).toBe(422);
+    for (const nonce of bad) {
+      expect((await fetch(test.url(`/v1/hello?nonce=${nonce}`))).status, nonce).toBe(422);
+    }
+    expect((await fetch(test.url(`/v1/hello?nonce=${'a'.repeat(64)}`))).status).toBe(200);
+  });
+
+  it('a hook token on a ui route is 403 and reported to the audit sink once per 60 s', async () => {
+    const test = await started();
+    expect((await test.hookRequest('upload-fix', '/v1/health')).status).toBe(403);
+    expect((await test.hookRequest('upload-fix', '/v1/health')).status).toBe(403);
+    expect(test.audits).toEqual([
+      {
+        route: 'GET /v1/health',
+        presented: 'hook',
+        sessionId: 'upload-fix',
+        reason: 'hook token on a ui route',
+      },
+    ]);
+  });
+
+  it('a handler sees the query string of its request and its caller', async () => {
+    const test = await started({
+      routes: {
+        'GET /v1/inbox': (req) =>
+          Promise.resolve({ status: 200, body: { query: req.query, caller: req.caller } }),
+      },
+    });
+    const response = await test.request('/v1/inbox?after=case-1&limit=20');
+    expect(await response.json()).toEqual({
+      query: { after: 'case-1', limit: '20' },
+      caller: { capability: 'ui', sessionId: null },
+    });
+  });
+
+  it('a long-poll handler sees signal.aborted after the client disconnects', async () => {
+    let entered: () => void = () => undefined;
+    const inside = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let aborted: (value: boolean) => void = () => undefined;
+    const sawAbort = new Promise<boolean>((resolve) => {
+      aborted = resolve;
+    });
+    const callers: unknown[] = [];
+    const test = await started({
+      routes: {
+        'GET /v1/cases/:id/answer': (req) =>
+          new Promise((resolve) => {
+            callers.push(req.caller);
+            req.signal.addEventListener('abort', () => {
+              aborted(req.signal.aborted);
+              resolve({ status: 204 });
+            });
+            entered();
+          }),
+      },
+    });
+    const client = new AbortController();
+    const polling = test
+      .hookRequest('upload-fix', '/v1/cases/case-1/answer', { signal: client.signal })
+      .then(
+        () => 'answered',
+        () => 'aborted',
+      );
+    await inside;
+    client.abort();
+    expect(await polling).toBe('aborted');
+    expect(await sawAbort).toBe(true);
+    expect(callers).toEqual([{ capability: 'hook', sessionId: 'upload-fix' }]);
   });
 });
+
+/** Every file below `dir`. */
+function filesUnder(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name));
+}

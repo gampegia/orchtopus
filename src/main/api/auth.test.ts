@@ -1,8 +1,15 @@
-import { describe, expect, it } from 'vitest';
-import { checkHttpRequest, checkUpgrade, type AuthPolicy } from './auth';
+import { randomBytes } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ROUTES, type RouteSpec } from '../../shared/capabilities';
+import { resolveDataPaths } from '../data-folder';
+import { makeTempDir, type TempDir } from '../store/testing';
+import { authorize, checkHttpRequest, checkUpgrade, type AuthPolicy } from './auth';
+import { createHookTokens, type HookTokens } from './hook-tokens';
 
-const TOKEN = 'a'.repeat(64);
-const OTHER = 'b'.repeat(64);
+// Token-shaped values are made at run time, never written into the source.
+const TOKEN = randomBytes(32).toString('hex');
+const OTHER = randomBytes(32).toString('hex');
 const policy: AuthPolicy = {
   port: 47620,
   token: () => TOKEN,
@@ -10,7 +17,13 @@ const policy: AuthPolicy = {
 };
 
 function headers(extra: Record<string, string> = {}): Record<string, string> {
-  return { host: '127.0.0.1:47620', authorization: `Bearer ${TOKEN}`, ...extra };
+  return { host: '127.0.0.1:47620', ...extra };
+}
+
+function spec(method: RouteSpec['method'], path: string): RouteSpec {
+  const found = ROUTES.find((r) => r.method === method && r.path === path);
+  if (found === undefined) throw new Error(`no route ${method} ${path}`);
+  return found;
 }
 
 describe('checkHttpRequest', () => {
@@ -24,35 +37,6 @@ describe('checkHttpRequest', () => {
     expect(checkHttpRequest({ method: 'GET', headers: { authorization: 'x' } }, policy)).toEqual({
       kind: 'reject',
       status: 421,
-    });
-  });
-
-  it('rejects a missing or wrong token', () => {
-    const missing = { host: '127.0.0.1:47620' };
-    for (const h of [
-      missing,
-      headers({ authorization: `Bearer ${OTHER}` }),
-      headers({ authorization: TOKEN }),
-      headers({ authorization: `Bearer ${TOKEN}x` }),
-      headers({ authorization: 'Bearer ' }),
-    ]) {
-      expect(checkHttpRequest({ method: 'GET', headers: h }, policy)).toEqual({
-        kind: 'reject',
-        status: 401,
-      });
-    }
-  });
-
-  it('lets the app origin read a 401', () => {
-    expect(
-      checkHttpRequest(
-        { method: 'GET', headers: { host: '127.0.0.1:47620', origin: 'app://orchtopus' } },
-        policy,
-      ),
-    ).toEqual({
-      kind: 'reject',
-      status: 401,
-      corsHeaders: { 'Access-Control-Allow-Origin': 'app://orchtopus', Vary: 'Origin' },
     });
   });
 
@@ -105,6 +89,90 @@ describe('checkHttpRequest', () => {
       kind: 'reject',
       status: 405,
     });
+  });
+});
+
+describe('authorize', () => {
+  let temp: TempDir;
+  let hook: HookTokens;
+  let hookA: string;
+  const tokens = (): { ui: () => string; hook: HookTokens } => ({ ui: () => TOKEN, hook });
+
+  beforeEach(async () => {
+    temp = makeTempDir();
+    const paths = resolveDataPaths({ env: { ORCHTOPUS_DATA_DIR: temp.dir }, appData: temp.dir });
+    mkdirSync(paths.secretDir, { recursive: true });
+    hook = createHookTokens({ paths });
+    hookA = await hook.issue('upload-fix');
+  });
+
+  afterEach(() => {
+    temp.remove();
+  });
+
+  it('a ui route accepts only the ui token', () => {
+    const health = spec('GET', '/v1/health');
+    expect(authorize(health, TOKEN, tokens())).toEqual({
+      kind: 'ok',
+      caller: { capability: 'ui', sessionId: null },
+    });
+    expect(authorize(health, OTHER, tokens()).kind).toBe('reject');
+  });
+
+  it('a hook token on a ui route is 403 with an audit entry naming the session and the route', () => {
+    expect(authorize(spec('POST', '/v1/cases/:id/decision'), hookA, tokens())).toEqual({
+      kind: 'reject',
+      status: 403,
+      audit: {
+        route: 'POST /v1/cases/:id/decision',
+        presented: 'hook',
+        sessionId: 'upload-fix',
+        reason: 'hook token on a ui route',
+      },
+    });
+  });
+
+  it('the ui token on a hook route is 403', () => {
+    const result = authorize(spec('POST', '/v1/hooks/events'), TOKEN, tokens());
+    expect(result).toMatchObject({ kind: 'reject', status: 403 });
+  });
+
+  it('a hook route accepts the hook token and names its session', () => {
+    expect(authorize(spec('POST', '/v1/hooks/events'), hookA, tokens())).toEqual({
+      kind: 'ok',
+      caller: { capability: 'hook', sessionId: 'upload-fix' },
+    });
+  });
+
+  it('a missing or unknown token is 401', () => {
+    for (const route of [spec('GET', '/v1/health'), spec('POST', '/v1/hooks/events')]) {
+      for (const bearer of [null, OTHER, 'wrong']) {
+        expect(authorize(route, bearer, tokens())).toEqual({
+          kind: 'reject',
+          status: 401,
+          audit: null,
+        });
+      }
+    }
+  });
+
+  it('a none route needs no token', () => {
+    expect(authorize(spec('GET', '/v1/hello'), null, tokens())).toEqual({
+      kind: 'ok',
+      caller: { capability: 'none', sessionId: null },
+    });
+  });
+
+  it('a hook token never opens /v1/events or /v1/terminals/<id> (upgrade 401)', () => {
+    for (const path of ['/v1/events', '/v1/terminals/term-1']) {
+      const request = {
+        headers: {
+          host: '127.0.0.1:47620',
+          'sec-websocket-protocol': `orchtopus.v1, orchtopus.token.${hookA}`,
+        },
+      };
+      expect(checkUpgrade(request, policy), path).toEqual({ kind: 'reject', status: 401 });
+    }
   });
 });
 

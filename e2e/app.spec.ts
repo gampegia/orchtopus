@@ -216,7 +216,8 @@ test('keeps its files in the data folder and writes api.json', () => {
   };
   expect(written.port).toBeGreaterThan(0);
   expect(existsSync(join(dataDir, 'state.db'))).toBe(true);
-  expect(readFileSync(join(dataDir, 'api-token'), 'utf8')).toMatch(/^[0-9a-f]{64}$/);
+  // M2: the ui token stays in memory; the M1 api-token file is gone (spec 5.1).
+  expect(existsSync(join(dataDir, 'api-token'))).toBe(false);
   expect(existsSync(join(dataDir, 'electron'))).toBe(true);
 });
 

@@ -3,6 +3,7 @@
 // agents list once, applies the state rules (sessions not found are stopped) and continues or
 // ends the actions a crash left pending. Only then is the snapshot `ready`.
 import type { AppSnapshot } from '../shared/api-types';
+import { generateDecisionKeys, signHello } from '../shared/decision-signing'; // Task 20c: hello key
 import type { AgentAdapter } from './adapter/agent-adapter';
 import { AdapterError, StartError } from './adapter/agent-adapter';
 import type { PtySpawn } from './adapter/attach-terminal';
@@ -12,12 +13,16 @@ import {
   createTerminalStreamHandler,
   type TerminalRegistry,
 } from './adapter/terminals';
+import { appendAudit } from './api/audit'; // Task 20c: audit sink
+import { createHookTokens } from './api/hook-tokens'; // Task 20c: hook tokens
 import { createCoreRoutes } from './api/routes/core';
 import { createHookRoutes, setEnvelopeListener } from './api/routes/hooks';
 import { createProjectRoutes } from './api/routes/projects';
 import { createSessionRoutes } from './api/routes/sessions';
 import { createTerminalRoutes } from './api/routes/terminals';
 import { startApiServer, type ApiServer } from './api/server';
+import { removeLegacyTokenFile } from './api/token-file'; // Task 20c: legacy token file
+import { createUiToken } from './api/ui-token'; // Task 20c: ui token
 import { createAppContext, type AppContext } from './app-context';
 import { loadBuildingBlock, WORKFLOW_INSTRUCTION } from './base-setup/building-blocks';
 import { hookInvocation } from './base-setup/settings';
@@ -39,6 +44,7 @@ import { importSpool } from './spool/import';
 import { tryStartupStep } from './startup-step';
 import { createActionRunner, type ActionRunner } from './store/actions';
 import { openStore, type Store } from './store/event-log';
+import { listSessions } from './store/projections'; // Task 20c: hook token load
 
 /** The steps in the order they run; `onStep` is called after each one. */
 export const STARTUP_STEPS = [
@@ -202,6 +208,10 @@ export async function runStartup(deps: StartupDeps): Promise<RunningApp> {
   await importOnce();
   step('spool');
 
+  const hookTokens = createHookTokens({ paths }); // Task 20c: moves next to prepareSecretFolder
+  await hookTokens.load(listSessions(store.db).map((s) => s.id)); // Task 20c: live sessions
+  await removeLegacyTokenFile(paths.tokenFile).catch(() => false); // Task 20c: M1 api-token goes
+  const helloKey = generateDecisionKeys().privateKey; // Task 20c: Task 5a's createDecisionKeys
   const api = await startApiServer({
     paths,
     preferredPort: deps.preferredPort,
@@ -214,6 +224,11 @@ export async function runStartup(deps: StartupDeps): Promise<RunningApp> {
       ...createSessionRoutes({ service: sessions }),
     },
     snapshot: ctx.snapshot,
+    uiToken: createUiToken(), // Task 20c: ui token in memory
+    ready: () => ctx.snapshot().ready, // Task 20c: the M1 ready flag
+    hookTokens, // Task 20c: hook tokens
+    helloSigner: (fields) => signHello(helloKey, fields), // Task 20c: hello key
+    audit: appendAudit(store, clock), // Task 20c: audit.refused events
     log,
   });
   api.registerTerminalStream(createTerminalStreamHandler(terminals));

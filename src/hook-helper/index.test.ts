@@ -440,7 +440,8 @@ describe('httpPost', () => {
         cwd: null,
         fields: {},
       });
-      await expect(httpPost(url, api.server.token(), body, POST_TIMEOUT_MS)).resolves.toBe(202);
+      const hookToken = await api.hookTokens.issue('upload-fix');
+      await expect(httpPost(url, hookToken, body, POST_TIMEOUT_MS)).resolves.toBe(202);
       await expect(httpPost(url, 'b'.repeat(64), body, POST_TIMEOUT_MS)).resolves.toBe(401);
     } finally {
       await api.stop();

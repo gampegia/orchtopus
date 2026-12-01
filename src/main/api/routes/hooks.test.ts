@@ -6,13 +6,17 @@ import {
   type HookEnvelope,
 } from '../../../shared/hook-envelope';
 import { openStore, readEvents, type Store } from '../../store/event-log';
-import { getSessionState } from '../../store/projections';
+import { getSession, getSessionState } from '../../store/projections';
 import { makeTempDir, type TempDir } from '../../store/testing';
+import { appendAudit } from '../audit';
 import { startTestApi, type TestApi } from '../testing';
 import { createHookRoutes, setEnvelopeListener } from './hooks';
 
 const CLAUDE_ID = 'c0ffee00-0000-4000-8000-000000000001';
 const WORKTREE = 'C:\\repos\\acme-app\\.claude\\worktrees\\upload-fix';
+const CLAUDE_B = 'c0ffee00-0000-4000-8000-000000000002';
+const WORKTREE_B = 'C:\\repos\\acme-app\\.claude\\worktrees\\report-export';
+const CLEARED = 'c0ffee00-0000-4000-8000-000000000003';
 
 let temp: TempDir;
 let store: Store;
@@ -23,6 +27,8 @@ beforeEach(async () => {
   store = openStore(temp.file('state.db'));
   api = await startTestApi({ routes: createHookRoutes({ store }) });
 });
+
+const clock = (): string => '2026-11-27T09:00:06.000Z';
 
 afterEach(async () => {
   setEnvelopeListener(null);
@@ -45,25 +51,26 @@ function envelope(overrides: Partial<HookEnvelope> = {}): HookEnvelope {
   };
 }
 
-function post(body: unknown): Promise<Response> {
-  return api.request('/v1/hooks/events', {
+/** Posts with the hook token of `sessionId` (default: session A, `upload-fix`). */
+function post(body: unknown, sessionId = 'upload-fix'): Promise<Response> {
+  return api.hookRequest(sessionId, '/v1/hooks/events', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
 }
 
-function addSession(): void {
+function addSession(id = 'upload-fix', worktree = WORKTREE, claudeId = CLAUDE_ID): void {
   store.append({
     id: randomUUID(),
     type: 'session.created',
     at: '2026-11-27T09:00:00.000Z',
     projectId: 'acme-app',
-    sessionId: 'upload-fix',
+    sessionId: id,
     payload: {
-      task: 'upload-fix',
-      branch: 'upload-fix',
-      worktreePath: WORKTREE,
+      task: id,
+      branch: id,
+      worktreePath: worktree,
       mode: 'manual',
       model: null,
       effort: null,
@@ -74,9 +81,20 @@ function addSession(): void {
     type: 'session.started',
     at: '2026-11-27T09:00:01.000Z',
     projectId: 'acme-app',
-    sessionId: 'upload-fix',
-    payload: { claudeSessionId: CLAUDE_ID, shortId: 'c0ffee00' },
+    sessionId: id,
+    payload: { claudeSessionId: claudeId, shortId: claudeId.slice(0, 8) },
   });
+}
+
+function addTwoSessions(): void {
+  addSession();
+  addSession('report-export', WORKTREE_B, CLAUDE_B);
+}
+
+/** Restarts the test API with audit entries written to the store, as the app does. */
+async function withStoreAudit(routes = createHookRoutes({ store })): Promise<void> {
+  await api.stop();
+  api = await startTestApi({ routes, audit: appendAudit(store, clock) });
 }
 
 describe('POST /v1/hooks/events', () => {
@@ -134,6 +152,7 @@ describe('POST /v1/hooks/events', () => {
     api = await startTestApi({
       routes: createHookRoutes({ store, log: (line) => lines.push(line) }),
     });
+    addSession();
     const fields = { source: 'clear' };
     await post(envelope({ hook: 'SessionStart', sessionId: CLAUDE_ID, fields }));
     expect(lines).toEqual([]);
@@ -183,5 +202,79 @@ describe('POST /v1/hooks/events', () => {
       body: JSON.stringify(envelope()),
     });
     expect(response.status).toBe(401);
+  });
+
+  it('a hook token of session A posting an envelope that matches session B is 403, writes audit.refused and appends no hook.received for B', async () => {
+    addTwoSessions();
+    const forged = envelope({ sessionId: CLAUDE_B, cwd: WORKTREE_B });
+    expect((await post(forged)).status).toBe(403);
+    const events = readEvents(store.db);
+    expect(events.filter((e) => e.type === 'hook.received')).toHaveLength(0);
+    expect(events.filter((e) => e.type === 'audit.refused').map((e) => e.payload)).toEqual([
+      {
+        route: 'POST /v1/hooks/events',
+        presented: 'hook',
+        sessionId: 'upload-fix',
+        reason: 'envelope of another session',
+      },
+    ]);
+  });
+
+  it('a hook token calling POST /v1/cases/:id/decision with curl-style headers is 403 with audit.refused', async () => {
+    addSession();
+    const decided: unknown[] = [];
+    await withStoreAudit({
+      ...createHookRoutes({ store }),
+      'POST /v1/cases/:id/decision': (req) => {
+        decided.push(req.body);
+        return Promise.resolve({ status: 200 });
+      },
+    });
+    const response = await api.hookRequest('upload-fix', '/v1/cases/case-1/decision', {
+      method: 'POST',
+      headers: { 'user-agent': 'curl/8.4.0', accept: '*/*', 'content-type': 'application/json' },
+      body: JSON.stringify({ decision: 'allow' }),
+    });
+    expect(response.status).toBe(403);
+    expect(decided).toEqual([]);
+    const audits = readEvents(store.db).filter((e) => e.type === 'audit.refused');
+    expect(audits.map((e) => e.payload)).toEqual([
+      {
+        route: 'POST /v1/cases/:id/decision',
+        presented: 'hook',
+        sessionId: 'upload-fix',
+        reason: 'hook token on a ui route',
+      },
+    ]);
+  });
+
+  it('an envelope from session A is stored under A', async () => {
+    addTwoSessions();
+    const matched = envelope();
+    // No Claude id and no cwd: nothing matches, the token names the session.
+    const unmatched = envelope({ sessionId: null, cwd: null });
+    expect((await post(matched)).status).toBe(202);
+    expect((await post(unmatched)).status).toBe(202);
+    const stored = readEvents(store.db).filter((e) => e.type === 'hook.received');
+    expect(stored.map((e) => [e.id, e.sessionId, e.projectId])).toEqual([
+      [matched.id, 'upload-fix', 'acme-app'],
+      [unmatched.id, 'upload-fix', 'acme-app'],
+    ]);
+  });
+
+  it('a SessionStart clear envelope with a new Claude id under session A token updates only A id; the same envelope under B token is 403', async () => {
+    addTwoSessions();
+    const clear = envelope({
+      hook: 'SessionStart',
+      sessionId: CLEARED,
+      cwd: WORKTREE,
+      fields: { source: 'clear' },
+    });
+    expect((await post(clear, 'report-export')).status).toBe(403);
+    expect(getSession(store.db, 'upload-fix')?.claudeSessionId).toBe(CLAUDE_ID);
+    expect(getSession(store.db, 'report-export')?.claudeSessionId).toBe(CLAUDE_B);
+    expect((await post(clear, 'upload-fix')).status).toBe(202);
+    expect(getSession(store.db, 'upload-fix')?.claudeSessionId).toBe(CLEARED);
+    expect(getSession(store.db, 'report-export')?.claudeSessionId).toBe(CLAUDE_B);
   });
 });

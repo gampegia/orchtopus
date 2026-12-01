@@ -20,6 +20,7 @@ import {
 } from '../adapter/testing';
 import { HttpError } from '../api/router';
 import { createHookRoutes, setEnvelopeListener } from '../api/routes/hooks';
+import { hookCaller, routeRequest } from '../api/testing';
 import { createAppContext, type AppContext } from '../app-context';
 import { hookInvocation } from '../base-setup/settings';
 import {
@@ -533,7 +534,8 @@ describe('session service', { timeout: 60_000 }, () => {
     setEnvelopeListener(tracker.onEnvelope);
     try {
       const route = createHookRoutes({ store })['POST /v1/hooks/events'];
-      expect((await route?.({ params: {}, body: envelope }))?.status).toBe(202);
+      const req = routeRequest({ body: envelope, caller: hookCaller(view.id) });
+      expect((await route?.(req))?.status).toBe(202);
     } finally {
       setEnvelopeListener(null);
     }
