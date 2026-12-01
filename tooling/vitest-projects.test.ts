@@ -11,8 +11,9 @@ const spawnPattern =
   /\b(execFile|execFileSync|spawn|spawnSync|execa)\(|\b(runGit|createTempRepo)\b|node-pty|node:child_process|\bfork\(/;
 
 // Rule 2 (import graph): a test with a value import of a source file that imports
-// node:child_process or node-pty reaches a spawner through a helper.
-const spawnerImport = /node:child_process|node-pty/;
+// node:child_process, node-pty or the spawn registry (process/spawn) reaches a spawner through a
+// helper: git.ts, cli.ts and session-service.ts no longer import node:child_process themselves.
+const spawnerImport = /node:child_process|node-pty|process\/spawn/;
 const valueImport = /^import\s+(?!type\b)[^;]*?from\s+['"](\.[^'"]+)['"]/gm;
 
 function sourceFiles(dir: string, test: boolean): string[] {
@@ -114,6 +115,26 @@ describe('vitest projects', () => {
       const code = "import { runClaude } from './cli';";
       expect(spawnerSources.has('src/main/claude/cli.ts')).toBe(true);
       expect(graphSpawners(processTestFiles, [file], spawnerSources, () => code)).toEqual([file]);
+    });
+
+    it('graph rule flags a value import of a file that spawns through the registry', () => {
+      // git.ts, cli.ts and session-service.ts no longer import node:child_process themselves.
+      for (const source of [
+        'src/main/git/git.ts',
+        'src/main/claude/cli.ts',
+        'src/main/sessions/session-service.ts',
+      ]) {
+        expect(read(source)).not.toMatch(/node:child_process/);
+        expect(spawnerSources.has(source), source).toBe(true);
+      }
+      const file = 'src/main/git/planted.test.ts';
+      const code = "import { gitOut } from './git';";
+      expect(graphSpawners(processTestFiles, [file], spawnerSources, () => code)).toEqual([file]);
+    });
+
+    it('spawnerImport matches an import of process/spawn', () => {
+      expect(spawnerImport.test("import { spawnFile } from '../process/spawn';")).toBe(true);
+      expect(spawnerImport.test("import { join } from 'node:path';")).toBe(false);
     });
 
     it('graph rule ignores a type-only import and a listed file', () => {
