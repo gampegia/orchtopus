@@ -118,6 +118,22 @@ describe('event log', () => {
     expect(
       s.db.prepare('SELECT claude_session_id, claude_session_id_at FROM sessions').all(),
     ).toEqual([{ claude_session_id: 'c-1', claude_session_id_at: null }]);
+
+    // The first /clear on a migrated row (no id change time yet) takes the new id.
+    const cleared = 'c0ffee00-0000-4000-8000-000000000002';
+    s.append({
+      id: 'e-clear',
+      type: 'hook.received',
+      at: '2026-11-27T09:00:05.000Z',
+      sessionId: 's1',
+      payload: {
+        hookEventName: 'SessionStart',
+        data: { claudeSessionId: cleared, fields: { source: 'clear' } },
+      },
+    });
+    expect(
+      s.db.prepare('SELECT claude_session_id, claude_session_id_at FROM sessions').all(),
+    ).toEqual([{ claude_session_id: cleared, claude_session_id_at: '2026-11-27T09:00:05.000Z' }]);
   });
 
   it('reopens an existing file at the latest user_version', () => {

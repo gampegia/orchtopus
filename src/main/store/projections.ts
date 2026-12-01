@@ -119,9 +119,13 @@ function isNewProcessSource(data: unknown): boolean {
   return source === 'startup' || source === 'resume';
 }
 
+/** The shape of a Claude Code session id (a UUID), as the installed CLI reports it. */
+const CLAUDE_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
- * The new Claude session id of a SessionStart from `/clear`; null for any other hook data and
- * for a spooled envelope (it comes late and carries no token, so it never changes the id).
+ * The new Claude session id of a SessionStart from `/clear`; null for any other hook data, for
+ * an id that is not a UUID (it would become the resume target) and for a spooled envelope (it
+ * comes late and carries no token, so it never changes the id).
  */
 function clearedSessionId(data: unknown): string | null {
   if (typeof data !== 'object' || data === null) return null;
@@ -132,7 +136,9 @@ function clearedSessionId(data: unknown): string | null {
   };
   if (spooled === true || typeof fields !== 'object' || fields === null) return null;
   if ((fields as { source?: unknown }).source !== 'clear') return null;
-  return typeof claudeSessionId === 'string' ? claudeSessionId : null;
+  return typeof claudeSessionId === 'string' && CLAUDE_SESSION_ID.test(claudeSessionId)
+    ? claudeSessionId
+    : null;
 }
 
 function applySessionEvent(db: Db, event: StoredEvent): void {
@@ -178,12 +184,9 @@ function applySessionEvent(db: Db, event: StoredEvent): void {
     }
     case 'session.started': {
       const p = event.payload as EventPayloads['session.started'];
-      // claude_session_id_at moves only when the id really changes, so a resume with the same
-      // id does not shut out a later /clear envelope that was sent before it was logged.
+      // A /clear belongs to a running process, so one sent before this start is stale.
       db.prepare(
-        `UPDATE sessions SET
-           claude_session_id_at = CASE WHEN @claudeId IS NOT NULL
-             AND claude_session_id IS NOT @claudeId THEN @at ELSE claude_session_id_at END,
+        `UPDATE sessions SET claude_session_id_at = @at,
            claude_session_id = COALESCE(@claudeId, claude_session_id),
            short_id = COALESCE(@shortId, short_id)
          WHERE id = @id`,
@@ -206,15 +209,11 @@ function applySessionEvent(db: Db, event: StoredEvent): void {
       // The agents list only fills a missing id. It may still show the id from before a
       // /clear, and the SessionStart envelope of the clear is the authority for the new one.
       db.prepare(
-        `UPDATE sessions SET
-           claude_session_id_at = CASE WHEN claude_session_id IS NULL AND @claudeId IS NOT NULL
-             THEN @at ELSE claude_session_id_at END,
-           claude_session_id = COALESCE(claude_session_id, @claudeId),
+        `UPDATE sessions SET claude_session_id = COALESCE(claude_session_id, @claudeId),
            short_id = COALESCE(@shortId, short_id)
          WHERE id = @id`,
       ).run({
         claudeId: p.claudeSessionId ?? null,
-        at: event.at,
         shortId: p.shortId ?? null,
         id: sessionId,
       });
@@ -271,11 +270,14 @@ function applySessionEvent(db: Db, event: StoredEvent): void {
       const cleared = p.hookEventName === 'SessionStart' ? clearedSessionId(p.data) : null;
       if (cleared !== null) {
         // /clear keeps the process but starts a new conversation with a new id; `open` resumes
-        // by that id. An envelope older than the last id change changes nothing.
+        // by that id. An envelope older than the last start or clear changes nothing, and a
+        // stopped or failed session has no process that could have run /clear.
         db.prepare(
           `UPDATE sessions SET claude_session_id = @claudeId, claude_session_id_at = @at
-             WHERE id = @id AND claude_session_id IS NOT @claudeId
-               AND (claude_session_id_at IS NULL OR claude_session_id_at < @at)`,
+             WHERE id = @id
+               AND (claude_session_id_at IS NULL OR claude_session_id_at < @at)
+               AND NOT EXISTS (SELECT 1 FROM session_state
+                 WHERE session_id = @id AND word IN ('stopped', 'failed'))`,
         ).run({ claudeId: cleared, at: event.at, id: sessionId });
       }
       touch();

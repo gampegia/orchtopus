@@ -310,6 +310,11 @@ describe('projections', () => {
   });
 
   describe('session id after /clear', () => {
+    const OLD = 'c0ffee00-0000-4000-8000-000000000001';
+    const NEW = 'c0ffee00-0000-4000-8000-000000000002';
+    const NEWER = 'c0ffee00-0000-4000-8000-000000000003';
+    const STALE = 'c0ffee00-0000-4000-8000-000000000004';
+
     /** The hook.received event a SessionStart envelope becomes (envelopeToEvent). */
     function sessionStart(
       claudeSessionId: string,
@@ -326,56 +331,92 @@ describe('projections', () => {
       store.append({ id, type: 'hook.received', at, sessionId: 's1', payload });
     }
 
+    function claudeId(sessionId = 's1'): string | null | undefined {
+      return getSession(store.db, sessionId)?.claudeSessionId;
+    }
+
     beforeEach(() => {
       emit('session.created', created, { projectId: 'p1', sessionId: 's1' });
-      emit('session.started', { claudeSessionId: 'c-old', shortId: 'ab12' }, { sessionId: 's1' });
+      emit('session.started', { claudeSessionId: OLD, shortId: 'ab12' }, { sessionId: 's1' });
     });
 
     it('a SessionStart clear envelope with a new id updates the stored id', () => {
-      emit('hook.received', sessionStart('c-other', 'startup'), { sessionId: 's1' });
-      expect(getSession(store.db, 's1')?.claudeSessionId).toBe('c-old');
-      emit('hook.received', sessionStart('c-new', 'clear'), { sessionId: 's1' });
-      expect(getSession(store.db, 's1')?.claudeSessionId).toBe('c-new');
+      emit('hook.received', sessionStart(NEWER, 'startup'), { sessionId: 's1' });
+      expect(claudeId()).toBe(OLD);
+      emit('hook.received', sessionStart(NEW, 'clear'), { sessionId: 's1' });
+      expect(claudeId()).toBe(NEW);
       expect(getSession(store.db, 's1')?.shortId).toBe('ab12');
     });
 
     it('an older clear envelope does not overwrite a newer id', () => {
-      // session.started set c-old at 09:00:01; this clear is older.
-      appendAt('late-1', '2026-11-27T09:00:00.500Z', sessionStart('c-stale', 'clear'));
-      expect(getSession(store.db, 's1')?.claudeSessionId).toBe('c-old');
-      // The clear at 09:00:02 sets c-new.
-      emit('hook.received', sessionStart('c-new', 'clear'), { sessionId: 's1' });
+      // session.started set OLD at 09:00:01; this clear is older.
+      appendAt('late-1', '2026-11-27T09:00:00.500Z', sessionStart(STALE, 'clear'));
+      expect(claudeId()).toBe(OLD);
+      // The clear at 09:00:02 sets NEW.
+      emit('hook.received', sessionStart(NEW, 'clear'), { sessionId: 's1' });
       // Between the start and the newer clear: still older than the last id change.
-      appendAt('late-2', '2026-11-27T09:00:01.500Z', sessionStart('c-stale', 'clear'));
-      expect(getSession(store.db, 's1')?.claudeSessionId).toBe('c-new');
+      appendAt('late-2', '2026-11-27T09:00:01.500Z', sessionStart(STALE, 'clear'));
+      expect(claudeId()).toBe(NEW);
+    });
+
+    it('a clear envelope with a malformed id changes nothing', () => {
+      for (const bad of ['--settings=x', 'a b', 'f'.repeat(128), `${NEW}x`]) {
+        emit('hook.received', sessionStart(bad, 'clear'), { sessionId: 's1' });
+        expect(claudeId()).toBe(OLD);
+      }
+    });
+
+    it('a clear envelope for a stopped or failed session changes nothing', () => {
+      for (const word of ['stopped', 'failed'] as const) {
+        emit('session.state', { word }, { sessionId: 's1' });
+        emit('hook.received', sessionStart(NEW, 'clear'), { sessionId: 's1' });
+        expect(claudeId()).toBe(OLD);
+      }
+      emit('session.state', { word: 'running' }, { sessionId: 's1' });
+      emit('hook.received', sessionStart(NEW, 'clear'), { sessionId: 's1' });
+      expect(claudeId()).toBe(NEW);
     });
 
     it('an agents list observation does not put the old id back after a clear', () => {
-      emit('hook.received', sessionStart('c-new', 'clear'), { sessionId: 's1' });
+      emit('hook.received', sessionStart(NEW, 'clear'), { sessionId: 's1' });
       emit(
         'session.observed',
-        { observed: { state: 'done', status: 'idle' }, claudeSessionId: 'c-old', shortId: 'ab34' },
+        { observed: { state: 'done', status: 'idle' }, claudeSessionId: OLD, shortId: 'ab34' },
         { sessionId: 's1' },
       );
-      expect(getSession(store.db, 's1')?.claudeSessionId).toBe('c-new');
+      expect(claudeId()).toBe(NEW);
       expect(getSession(store.db, 's1')?.shortId).toBe('ab34');
     });
 
-    it('a spooled clear envelope does not change the id', () => {
-      emit('hook.received', sessionStart('c-new', 'clear', { spooled: true }), {
-        sessionId: 's1',
-      });
-      expect(getSession(store.db, 's1')?.claudeSessionId).toBe('c-old');
+    it('an agents list observation still fills a missing id', () => {
+      emit(
+        'session.created',
+        { ...created, task: 'docs-site' },
+        { projectId: 'p1', sessionId: 's2' },
+      );
+      emit('session.started', { claudeSessionId: null, shortId: null }, { sessionId: 's2' });
+      emit(
+        'session.observed',
+        { observed: { state: 'working', status: 'busy' }, claudeSessionId: NEW, shortId: 'cd34' },
+        { sessionId: 's2' },
+      );
+      expect(claudeId('s2')).toBe(NEW);
+      expect(getSession(store.db, 's2')?.shortId).toBe('cd34');
     });
 
-    it('applying the same envelope twice changes nothing', () => {
-      emit('hook.received', sessionStart('c-new', 'clear'), { sessionId: 's1' });
-      const before = snapshot();
-      const event = readEvents(store.db).at(-1);
-      if (event === undefined) throw new Error('no event');
-      expect(store.append({ ...event }).duplicate).toBe(true);
-      applyEvent(store.db, event);
-      expect(snapshot()).toEqual(before);
+    it('a spooled clear envelope does not change the id', () => {
+      emit('hook.received', sessionStart(NEW, 'clear', { spooled: true }), { sessionId: 's1' });
+      expect(claudeId()).toBe(OLD);
+    });
+
+    it('applying an older clear envelope again does not undo a newer one', () => {
+      emit('hook.received', sessionStart(NEW, 'clear'), { sessionId: 's1' });
+      const first = readEvents(store.db).at(-1);
+      if (first === undefined) throw new Error('no event');
+      emit('hook.received', sessionStart(NEWER, 'clear'), { sessionId: 's1' });
+      expect(store.append({ ...first }).duplicate).toBe(true);
+      applyEvent(store.db, first);
+      expect(claudeId()).toBe(NEWER);
     });
   });
 
@@ -430,7 +471,10 @@ describe('projections', () => {
       'hook.received',
       {
         hookEventName: 'SessionStart',
-        data: { claudeSessionId: 'c-0b', fields: { source: 'clear' } },
+        data: {
+          claudeSessionId: 'c0ffee00-0000-4000-8000-0000000000b0',
+          fields: { source: 'clear' },
+        },
       },
       { sessionId: 's0' },
     );

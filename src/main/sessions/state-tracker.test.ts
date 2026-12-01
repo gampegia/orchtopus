@@ -11,6 +11,7 @@ import { POLL_INTERVAL_MS, START_GRACE_MS } from './timings';
 import { createStateTracker, type StateTracker } from './state-tracker';
 
 const T0 = Date.UTC(2026, 10, 28, 9, 0, 0);
+const CLEARED = 'c0ffee00-0000-4000-8000-000000000789';
 const WORKTREE = 'C:\\repos\\acme-app\\.claude\\worktrees\\upload-fix';
 
 let temp: TempDir;
@@ -386,11 +387,11 @@ describe('state tracker', () => {
     tracker.onPoll({ ok: true, entries: [entry()] });
     clock += 1000;
     // /clear starts a new conversation in the same process: a new session id, same worktree.
-    deliver({ ...envelope('SessionStart', { source: 'clear' }), sessionId: 'c-789' });
-    expect(getSession(store.db, 's1')?.claudeSessionId).toBe('c-789');
+    deliver({ ...envelope('SessionStart', { source: 'clear' }), sessionId: CLEARED });
+    expect(getSession(store.db, 's1')?.claudeSessionId).toBe(CLEARED);
     // The next envelope matches by the new id, from any folder.
     clock += 1000;
-    const later = { ...envelope('UserPromptSubmit'), sessionId: 'c-789', cwd: 'C:\\elsewhere' };
+    const later = { ...envelope('UserPromptSubmit'), sessionId: CLEARED, cwd: 'C:\\elsewhere' };
     expect(envelopeToEvent(store.db, later).sessionId).toBe('s1');
   });
 

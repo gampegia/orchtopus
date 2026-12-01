@@ -19,9 +19,9 @@ import {
   type TrackedPtySpawn,
 } from '../adapter/testing';
 import { HttpError } from '../api/router';
+import { createHookRoutes, setEnvelopeListener } from '../api/routes/hooks';
 import { createAppContext, type AppContext } from '../app-context';
 import { hookInvocation } from '../base-setup/settings';
-import { envelopeToEvent } from '../hooks/envelope-event';
 import {
   BUILDING_BLOCKS_DIR,
   loadBuildingBlock,
@@ -377,19 +377,25 @@ describe('session service', { timeout: 60_000 }, () => {
     const s = service();
     const view = await s.start(input());
     const cleared = 'c0ffee00-0000-4000-8000-00000000c1ea';
-    // What the hooks route does with the SessionStart envelope of /clear.
+    // The SessionStart envelope of /clear, through the hooks route. One second after the start,
+    // so the time guard cannot tie with the session.started of the same millisecond.
     const envelope: HookEnvelope = {
       v: 1,
       id: 'env-clear-1',
-      at: new Date().toISOString(),
+      at: new Date(Date.now() + 1000).toISOString(),
       mode: 'hook',
       hook: 'SessionStart',
       sessionId: cleared,
       cwd: worktree(),
       fields: { source: 'clear' },
     };
-    store.append(envelopeToEvent(store.db, envelope));
-    tracker.onEnvelope(envelope);
+    setEnvelopeListener(tracker.onEnvelope);
+    try {
+      const route = createHookRoutes({ store })['POST /v1/hooks/events'];
+      expect((await route?.({ params: {}, body: envelope }))?.status).toBe(202);
+    } finally {
+      setEnvelopeListener(null);
+    }
     await s.stop(view.id);
     await poll();
     expect(ctx.sessionView(view.id)?.state).toBe('stopped');
