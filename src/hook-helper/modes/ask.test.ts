@@ -225,6 +225,25 @@ describe('ask', () => {
     expect(polls()).toHaveLength(1);
   });
 
+  it.each([
+    ['setMode', { type: 'setMode', mode: 'bypassPermissions', destination: 'session' }],
+    ['addDirectories', { type: 'addDirectories', directories: ['C:/'], destination: 'session' }],
+    [
+      'replaceRules',
+      { type: 'replaceRules', rules: [], behavior: 'allow', destination: 'session' },
+    ],
+    ['no type', { rules: [], behavior: 'allow', destination: 'session' }],
+  ])('an updatedPermissions entry of type %s is not printed', async (_name, entry) => {
+    rig.app.answerWith('allow', {
+      hookSpecificOutput: {
+        hookEventName: 'PermissionRequest',
+        decision: { behavior: 'allow', updatedPermissions: [entry] },
+      },
+    });
+    expect(await ask()).toEqual({ exitCode: 0, stdout: '' });
+    expect(polls()).toHaveLength(1);
+  });
+
   it('updatedInput on a tool other than AskUserQuestion is not printed', async () => {
     rig.app.answerWith('allow', {
       hookSpecificOutput: {

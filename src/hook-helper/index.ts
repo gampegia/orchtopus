@@ -164,18 +164,23 @@ export interface OutputSink {
  * (K8: a parser runtime can keep the event loop open for a second).
  */
 export async function runMain(io: HelperIo, sink: OutputSink): Promise<void> {
-  const result = await runHelper(io);
-  const stderr = result.stderr ?? '';
-  await Promise.all([
-    new Promise<void>((resolve) => {
-      if (stderr === '') resolve();
-      else sink.stderr(stderr, resolve);
-    }),
-    new Promise<void>((resolve) => {
-      sink.stdout(result.stdout, resolve);
-    }),
-  ]);
-  sink.exit(result.exitCode);
+  try {
+    const result = await runHelper(io);
+    const stderr = result.stderr ?? '';
+    await Promise.all([
+      new Promise<void>((resolve) => {
+        if (stderr === '') resolve();
+        else sink.stderr(stderr, resolve);
+      }),
+      new Promise<void>((resolve) => {
+        sink.stdout(result.stdout, resolve);
+      }),
+    ]);
+    sink.exit(result.exitCode);
+  } catch {
+    // Writing the answer failed: a blocking mode fails closed.
+    sink.exit(BLOCKING_MODES.has(io.argv[0] ?? '') ? BLOCK_EXIT : 0);
+  }
 }
 
 function readStdin(): string {
@@ -224,8 +229,11 @@ const processSink: OutputSink = {
 };
 
 function main(): void {
-  // runHelper never rejects; its catch is the only one.
-  void runMain(defaultIo(), processSink);
+  const io = defaultIo();
+  // runMain fails closed itself; this is the last resort if even that throws.
+  runMain(io, processSink).catch(() => {
+    process.exit(BLOCKING_MODES.has(io.argv[0] ?? '') ? BLOCK_EXIT : 0);
+  });
 }
 
 // Run only as the bundled entry, never when a test imports this module.

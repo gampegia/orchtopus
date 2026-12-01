@@ -66,14 +66,41 @@ describe('holdCase', () => {
     expect(timeouts.at(-1)).toBe(15_000);
   });
 
-  it('says hello before the open request and before every poll', async () => {
+  it('says hello before the open request and before every poll after the first', async () => {
     rig.app.answerWith('allow', {}, 70_000);
     await hold();
-    const seq = sequence();
-    expect(seq.slice(0, 2)).toEqual(['/v1/hello', '/v1/cases']);
-    const polls = seq.flatMap((path, i) => (path === 'poll' ? [i] : []));
-    expect(polls).toHaveLength(4);
-    for (const i of polls) expect(seq[i - 1]).toBe('/v1/hello');
+    // The first poll follows the open request within a second: the same hello covers it.
+    expect(sequence()).toEqual([
+      '/v1/hello',
+      '/v1/cases',
+      'poll',
+      '/v1/hello',
+      'poll',
+      '/v1/hello',
+      'poll',
+      '/v1/hello',
+      'poll',
+    ]);
+  });
+
+  it('the fast path runs one hello; a poll 20 s later runs a new one', async () => {
+    rig.app.answerWith('allow', {}, 0);
+    expect(await hold()).toMatchObject({ kind: 'answer' });
+    expect(rig.app.requestsTo('/v1/hello').map((r) => r.at)).toEqual([0]);
+  });
+
+  it('a hello under 1 s old is reused; an older one is not', async () => {
+    rig.app.answerWith('allow', {}, 30_000);
+    await hold();
+    expect(rig.app.requestsTo('/v1/hello').map((r) => r.at)).toEqual([0, 20_000]);
+  });
+
+  it('after a failed request the next request always runs a fresh hello', async () => {
+    rig.app.notReadyUntilMs = 500;
+    rig.app.answerWith('allow', {}, 0);
+    await hold();
+    // 503 at 0 s; the retry after one second says hello again before the open request.
+    expect(sequence().slice(0, 4)).toEqual(['/v1/hello', '/v1/cases', '/v1/hello', '/v1/cases']);
   });
 
   it('the last poll never runs past the deadline plus 5 s, even after a slow hello', async () => {
@@ -115,9 +142,9 @@ describe('holdCase', () => {
     expect(opens[1]?.at).toBe(41_000);
     expect(opens[1]?.body).toEqual(opens[0]?.body);
     const hellos = rig.app.requestsTo('/v1/hello').map((r) => r.at);
-    expect(hellos.slice(0, 4)).toEqual([0, 0, 20_000, 40_000]);
-    // After the failed poll: one second of sleep, hello, the same open request, hello, poll.
-    expect(hellos.slice(4, 6)).toEqual([41_000, 41_000]);
+    expect(hellos.slice(0, 3)).toEqual([0, 20_000, 40_000]);
+    // After the failed poll: one second of sleep, a fresh hello, the same open request, poll.
+    expect(hellos.slice(3, 5)).toEqual([41_000, 61_000]);
   });
 
   it('the app going down mid-hold keeps polling until the deadline', async () => {

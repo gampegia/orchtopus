@@ -449,6 +449,29 @@ describe('runMain', () => {
   );
 });
 
+describe('runMain fail closed', () => {
+  it.each([
+    ['check', fixtureText('PreToolUse.bash'), 2],
+    ['skill-check', fixtureText('PreSkillShellCommand.skill-bash-first'), 2],
+    ['ask', fixtureText('PermissionRequest.bash-interactive'), 0],
+  ])('%s: an output sink that fails exits with the fail-closed code', async (mode, stdin, code) => {
+    rig.app.decide(() => ({ status: 'closed' }));
+    const exits: number[] = [];
+    await runMain(rig.io([mode], stdin, { classify: () => Promise.resolve(passAll) }), {
+      stdout: () => {
+        throw new Error('stdout closed');
+      },
+      stderr: () => {
+        throw new Error('stderr closed');
+      },
+      exit: (exitCode) => {
+        exits.push(exitCode);
+      },
+    });
+    expect(exits).toEqual([code]);
+  });
+});
+
 describe('runHelper fallback', () => {
   it('a blocking mode that fails inside the helper exits 2 with the fixed message', async () => {
     let calls = 0;

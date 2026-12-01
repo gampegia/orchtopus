@@ -24,6 +24,8 @@ export const REQUEST_TIMEOUT_MS = 5_000;
 export const POLL_GRACE_MS = 5_000;
 /** The pause before hello and re-send after a failure: "sleep(1000)" (plan Task 10). */
 export const RETRY_SLEEP_MS = 1_000;
+/** A verified hello younger than this covers the next request too (lead ruling, round 2). */
+export const HELLO_REUSE_MS = 1_000;
 
 export type HoldResult =
   | { kind: 'answer'; body: AnswerBody }
@@ -176,10 +178,20 @@ export async function holdCase(
     return { kind: 'next' };
   }
 
+  /** The last verified hello and when it passed; cleared after every failed request. */
+  let hello: { connection: Connection; at: number } | null = null;
+
   for (;;) {
     if (remainingMs() <= 0) return { kind: 'deadline' };
-    // Hello before every request: no token goes to a server that is not this app's.
-    const connection = await connect(io, endpoint, Math.min(REQUEST_TIMEOUT_MS, remainingMs()));
+    // Hello before every request, unless one passed under HELLO_REUSE_MS ago: no token goes to
+    // a server that is not this app's.
+    const now = io.now().getTime();
+    let connection: Connection | null;
+    if (hello !== null && now - hello.at < HELLO_REUSE_MS) connection = hello.connection;
+    else {
+      connection = await connect(io, endpoint, Math.min(REQUEST_TIMEOUT_MS, remainingMs()));
+      hello = connection === null ? null : { connection, at: io.now().getTime() };
+    }
     let step: Step;
     if (connection === null) step = state.reached ? { kind: 'retry' } : { kind: 'unreachable' };
     else if (state.caseId === null) {
@@ -188,8 +200,9 @@ export async function holdCase(
 
     if (step.kind === 'next') continue;
     if (step.kind !== 'retry') return step;
-    // Sleep, then hello again and re-send the open request with the same key and nonce.
+    // Sleep, then a fresh hello and the open request again with the same key and nonce.
     await pause(io, deadlineMs, RETRY_SLEEP_MS);
+    hello = null;
     state.caseId = null;
   }
 }

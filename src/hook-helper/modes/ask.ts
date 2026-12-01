@@ -26,7 +26,10 @@ function printable(body: AnswerBody, tool: string): string | null {
   const permissions = child(decision, 'updatedPermissions');
   if (permissions !== undefined) {
     if (!Array.isArray(permissions)) return null;
-    if (!permissions.every((p: unknown) => child(p, 'destination') === 'session')) return null;
+    // Only "add rules for this session"; never another update type (setMode, …) or a file.
+    const sessionRules = (p: unknown): boolean =>
+      child(p, 'type') === 'addRules' && child(p, 'destination') === 'session';
+    if (!permissions.every(sessionRules)) return null;
   }
   if (child(decision, 'updatedInput') !== undefined && tool !== 'AskUserQuestion') return null;
   return JSON.stringify(body.hookOutput);
