@@ -5,6 +5,7 @@ import type { Classify, ClassifyInput } from '../../shared/cases';
 import { generateDecisionKeys } from '../../shared/decision-signing';
 import { hashToolInput } from '../../shared/hash';
 import { PARK_REASON } from '../../shared/park-record';
+import { parseEnvelope } from '../../shared/hook-envelope';
 import { PR_BLOCK_REASON } from '../../shared/pr-block';
 import { redact } from '../../shared/redact';
 import { runHelper } from '../index';
@@ -62,6 +63,10 @@ describe('check', () => {
     expect(JSON.parse(result.stdout)).toEqual(deny(PR_BLOCK_REASON));
     expect(rig.app.requests).toEqual([]);
     expect(classify).not.toHaveBeenCalled();
+    const lines = rig.spoolLines();
+    expect(lines).toHaveLength(1);
+    expect(parseEnvelope(JSON.parse(lines[0] ?? 'null'))?.fields['blocked']).toBe('gh-pr-create');
+    expect(lines[0]).not.toContain('gh pr create');
   });
 
   it('a pass verdict prints nothing and makes no app call', async () => {
@@ -172,6 +177,84 @@ describe('check', () => {
     },
   );
 
+  it.each([
+    ['a number', 42],
+    ['an object', { text: 'no' }],
+    ['an empty string', '   '],
+    ['missing', undefined],
+  ])('a verified deny whose reason is %s prints deny with PARK_REASON', async (_n, reason) => {
+    rig.app.answerWith('deny', {
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: reason,
+      },
+    });
+    const result = await check(bashCall(DANGER));
+    expect(JSON.parse(result.stdout)).toEqual(deny(PARK_REASON));
+  });
+
+  it('a verified deny note is capped at 2,000 characters', async () => {
+    rig.app.answerWith('deny', deny('n'.repeat(5_000)));
+    const result = await check(bashCall(DANGER));
+    const reason = (JSON.parse(result.stdout) as ReturnType<typeof deny>).hookSpecificOutput
+      .permissionDecisionReason;
+    expect(reason).toHaveLength(2_000);
+    expect(reason.endsWith(' [truncated]')).toBe(true);
+  });
+
+  it('a verified allow on the open request prints allow and never polls', async () => {
+    rig.app.onOpen = (req, app) => ({
+      status: 200,
+      body: JSON.stringify({
+        status: 'answered',
+        caseId: 'case-9',
+        signed: app.signAnswer({ id: 'case-9', request: req }, 'allow', ALLOW),
+      }),
+    });
+    const result = await check(bashCall(DANGER));
+    expect(JSON.parse(result.stdout)).toEqual(ALLOW);
+    expect(rig.app.requestsTo(/\/answer$/)).toEqual([]);
+  });
+
+  it(
+    'an allow signed with a foreign key on the open request is never accepted: deny at 570 s',
+    { timeout: 90_000 },
+    async () => {
+      rig.app.onOpen = (req, app) => ({
+        status: 200,
+        body: JSON.stringify({
+          status: 'answered',
+          caseId: 'case-9',
+          signed: app.signAnswer({ id: 'case-9', request: req }, 'allow', ALLOW, {}, foreignKey),
+        }),
+      });
+      const result = await check(bashCall(DANGER));
+      expect(JSON.parse(result.stdout)).toEqual(deny(PARK_REASON));
+      expect(rig.clock.elapsedMs()).toBe(570_000);
+      expect(rig.parked()).toMatchObject([{ reason: 'deadline' }]);
+    },
+  );
+
+  it.each([409, 403, 422])('a %i on the poll prints deny with PARK_REASON', async (status) => {
+    const result = await check(bashCall(DANGER), {
+      get: (url, token, timeoutMs) =>
+        url.includes('/answer')
+          ? Promise.resolve({ status, body: '{}' })
+          : rig.app.get(url, token, timeoutMs),
+    });
+    expect(JSON.parse(result.stdout)).toEqual(deny(PARK_REASON));
+    expect(rig.clock.elapsedMs()).toBe(0);
+  });
+
+  it('a 401 on the first open request denies at once and parks as app-unreachable', async () => {
+    rig.app.token = randomBytes(32).toString('hex');
+    const result = await check(bashCall(DANGER));
+    expect(JSON.parse(result.stdout)).toEqual(deny(PARK_REASON));
+    expect(rig.clock.elapsedMs()).toBe(0);
+    expect(rig.parked()).toMatchObject([{ reason: 'app-unreachable', source: 'helper' }]);
+  });
+
   it('503 on open keeps waiting', async () => {
     rig.app.notReadyUntilMs = 6_000;
     rig.app.answerWith('allow', ALLOW);
@@ -272,8 +355,11 @@ describe('check', () => {
   it('unreadable stdin exits 2', async () => {
     for (const stdin of ['', '{oops', '[]', 'null', '{"hook_event_name":"PreToolUse"}']) {
       const result = await check(stdin);
-      expect(result.exitCode, stdin).toBe(2);
-      expect(result.stdout).toBe('');
+      expect(result).toEqual({
+        exitCode: 2,
+        stdout: '',
+        stderr: 'Orchtopus could not read this tool call, so it blocked it.',
+      });
     }
     expect(rig.app.requests).toEqual([]);
   });
@@ -314,8 +400,9 @@ describe('check', () => {
       .requestsTo('/v1/hello')
       .filter((r) => r.at >= 100_000 && r.at <= firstReopen);
     expect(hellosAfter.length).toBeGreaterThan(0);
-    // The old-key allow was served from 150 s on and never accepted.
-    const pollsAfter = rig.app.requestsTo(/\/answer$/).filter((r) => r.at >= 150_000);
-    expect(pollsAfter.length).toBeGreaterThan(0);
+    // From 150 s on, every rejoin got the old-key allow at once (check order step 2) and the
+    // helper refused it each time, until the deadline.
+    const rejoinsAfter = rig.app.requestsTo('/v1/cases').filter((r) => r.at >= 150_000);
+    expect(rejoinsAfter.length).toBeGreaterThan(400);
   });
 });

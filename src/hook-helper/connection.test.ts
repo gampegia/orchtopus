@@ -38,14 +38,24 @@ describe('endpointFrom', () => {
     expect(endpointFrom({ ORCHTOPUS_STATE: 'state', ORCHTOPUS_SESSION: SESSION })).toBeNull();
   });
 
-  it('no ORCHTOPUS_SESSION means not reachable', async () => {
+  it('a UNC, device or drive-relative ORCHTOPUS_STATE is not reachable', () => {
+    for (const root of [
+      '\\\\server\\share\\state',
+      '\\\\?\\C:\\state',
+      '\\\\.\\C:\\state',
+      '//server/share/state',
+      '\\state',
+    ]) {
+      expect(endpointFrom({ ORCHTOPUS_STATE: root, ORCHTOPUS_SESSION: SESSION }), root).toBeNull();
+    }
+  });
+
+  it('no ORCHTOPUS_SESSION means not reachable', () => {
     expect(endpointFrom({ ORCHTOPUS_STATE: rig.state })).toBeNull();
     expect(endpointFrom({ ORCHTOPUS_STATE: rig.state, ORCHTOPUS_SESSION: '' })).toBeNull();
     for (const unsafe of ['..', 'a\\..\\b', 'nul', 'abc.', 'x'.repeat(129)]) {
       expect(endpointFrom({ ORCHTOPUS_STATE: rig.state, ORCHTOPUS_SESSION: unsafe })).toBeNull();
     }
-    expect(rig.app.requests).toEqual([]);
-    await Promise.resolve();
   });
 });
 
@@ -99,15 +109,13 @@ describe('connect', () => {
     const io = rig.io(['state'], '');
     const connection = await connect(io, endpoint(), 1000);
     if (connection === null) throw new Error('not connected');
+    const original = rig.app.token;
     await sendHook(io, connection, 'POST', '/v1/hooks/events', '{}', 1000);
     const renewed = randomBytes(32).toString('hex');
     rig.app.writeToken(renewed);
     const response = await sendHook(io, connection, 'POST', '/v1/hooks/events', '{}', 1000);
     expect(response.status).toBe(202);
-    expect(rig.app.tokenRequests().map((r) => r.token)).toEqual([
-      rig.app.tokenRequests()[0]?.token,
-      renewed,
-    ]);
+    expect(rig.app.tokenRequests().map((r) => r.token)).toEqual([original, renewed]);
   });
 
   it('sends nothing when the token file is gone or not a token', async () => {

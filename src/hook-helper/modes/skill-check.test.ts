@@ -40,24 +40,35 @@ function answerLookup(app: FakeApp, outcome: 'allow' | 'deny', key = app.private
 }
 
 describe('skill-check', () => {
-  it('a normal command exits 0 and makes no app call', async () => {
-    const result = await skillCheck(fixtureText('PreSkillShellCommand.skill-bash-first'), {
+  const VARIANTS = ['', '.bom', '.crlf'];
+
+  it.each(VARIANTS)('a normal command exits 0 and makes no app call (fixture%s)', async (v) => {
+    const result = await skillCheck(fixtureText(`PreSkillShellCommand.skill-bash-first${v}`), {
       classify: () => Promise.resolve(passAll),
     });
     expect(result).toEqual({ exitCode: 0, stdout: '' });
     expect(rig.app.requests).toEqual([]);
   });
 
+  it.each(VARIANTS)('a held command with a verified release passes (fixture%s)', async (v) => {
+    answerLookup(rig.app, 'allow');
+    const result = await skillCheck(fixtureText(`PreSkillShellCommand.skill-bash-first${v}`));
+    expect(result).toEqual({ exitCode: 0, stdout: '' });
+  });
+
+  /** The full stderr the helper builds for a block. */
+  function blocked(why: string): string {
+    return `Orchtopus blocked this skill shell command: ${why} Do not retry it inside the skill: ${NEXT_STEP}.`;
+  }
+
   it.each([
-    ['a PR command', skillCall('gh pr merge 3')],
-    ['a command without text', skillCall(undefined)],
-    ['unreadable stdin', '{oops'],
-    ['empty stdin', ''],
-  ])('%s exits 2 with a stderr reason that names the next step', async (_name, stdin) => {
+    ['a PR command', skillCall('gh pr merge 3'), 'sessions do not create or merge pull requests.'],
+    ['a command without text', skillCall(undefined), 'it could not read the command.'],
+    ['unreadable stdin', '{oops', 'it could not read the command.'],
+    ['empty stdin', '', 'it could not read the command.'],
+  ])('%s exits 2 with a stderr reason that names the next step', async (_name, stdin, why) => {
     const result = await skillCheck(stdin, { classify: () => Promise.resolve(passAll) });
-    expect(result.exitCode).toBe(2);
-    expect(result.stdout).toBe('');
-    expect(result.stderr).toContain(NEXT_STEP);
+    expect(result).toEqual({ exitCode: 2, stdout: '', stderr: blocked(why) });
     expect(rig.app.requests).toEqual([]);
   });
 
@@ -68,9 +79,7 @@ describe('skill-check', () => {
           Promise.resolve({ kind: 'hard-block', ruleId: 'demo', reason: 'Push your branch.' }),
         ),
     });
-    expect(result.exitCode).toBe(2);
-    expect(result.stderr).toContain('Push your branch.');
-    expect(result.stderr).toContain(NEXT_STEP);
+    expect(result).toEqual({ exitCode: 2, stdout: '', stderr: blocked('Push your branch.') });
     expect(rig.app.requests).toEqual([]);
   });
 
@@ -106,7 +115,7 @@ describe('skill-check', () => {
     arrange(rig.app);
     const result = await skillCheck(skillCall('git push --force'));
     expect(result.exitCode).toBe(2);
-    expect(result.stderr).toContain(NEXT_STEP);
+    expect(result.stderr).toBe(blocked('it needs the user to allow it.'));
     expect(rig.app.requestsTo('/v1/cases')).toHaveLength(1);
   });
 
@@ -114,20 +123,29 @@ describe('skill-check', () => {
     rig.app.down = true;
     const result = await skillCheck(skillCall('git push --force'));
     expect(result.exitCode).toBe(2);
-    expect(result.stderr).toContain(NEXT_STEP);
+    expect(result.stderr).toBe(blocked('it needs the user to allow it.'));
     expect(rig.clock.elapsedMs()).toBe(0);
   });
 
-  it.each([60_000, 2_900])(
-    'the whole mode ends within 5 s on a slow app (%i ms per request)',
-    async (delay) => {
-      rig.app.delayMs = delay;
-      answerLookup(rig.app, 'allow');
-      const result = await skillCheck(skillCall('git push --force'));
-      expect(result.exitCode).toBe(2);
-      expect(rig.clock.elapsedMs()).toBeLessThanOrEqual(5_000);
-    },
-  );
+  it.each([
+    // The hello times out after 3 s: unreachable.
+    [60_000, 3_000],
+    // The hello takes 2.9 s; the lookup gets the 1.6 s left of the 4.5 s budget.
+    [2_900, 4_500],
+  ])('the whole mode ends within 5 s on a slow app (%i ms per request)', async (delay, elapsed) => {
+    rig.app.delayMs = delay;
+    answerLookup(rig.app, 'allow');
+    const helloTimeouts: number[] = [];
+    const result = await skillCheck(skillCall('git push --force'), {
+      get: (url, token, timeoutMs) => {
+        if (url.includes('/v1/hello')) helloTimeouts.push(timeoutMs);
+        return rig.app.get(url, token, timeoutMs);
+      },
+    });
+    expect(result.exitCode).toBe(2);
+    expect(helloTimeouts).toEqual([3_000]);
+    expect(rig.clock.elapsedMs()).toBe(elapsed);
+  });
 
   it('it never polls and opens no case', async () => {
     answerLookup(rig.app, 'deny');

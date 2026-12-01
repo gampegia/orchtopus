@@ -13,12 +13,22 @@ import { deadlineOf, openRequest } from './common';
 
 const NO_DECISION: HelperResult = { exitCode: 0, stdout: '' };
 
-/** A PermissionRequest answer whose behavior is the signed outcome. */
-function printable(body: AnswerBody): string | null {
+/**
+ * A PermissionRequest answer whose behavior is the signed outcome. Rules it adds go to the
+ * session only (never a settings file, spec 2.6), and only a question may change the input.
+ */
+function printable(body: AnswerBody, tool: string): string | null {
   if (body.outcome !== 'allow' && body.outcome !== 'deny') return null;
   const specific = child(body.hookOutput, 'hookSpecificOutput');
   if (child(specific, 'hookEventName') !== 'PermissionRequest') return null;
-  if (child(child(specific, 'decision'), 'behavior') !== body.outcome) return null;
+  const decision = child(specific, 'decision');
+  if (child(decision, 'behavior') !== body.outcome) return null;
+  const permissions = child(decision, 'updatedPermissions');
+  if (permissions !== undefined) {
+    if (!Array.isArray(permissions)) return null;
+    if (!permissions.every((p: unknown) => child(p, 'destination') === 'session')) return null;
+  }
+  if (child(decision, 'updatedInput') !== undefined && tool !== 'AskUserQuestion') return null;
   return JSON.stringify(body.hookOutput);
 }
 
@@ -48,7 +58,7 @@ async function ask(io: HelperIo, startedAt: Date): Promise<HelperResult> {
   });
   const result = await holdCase(io, endpoint, request, deadlineMs);
   if (result.kind !== 'answer') return NO_DECISION;
-  const stdout = printable(result.body);
+  const stdout = printable(result.body, call.tool);
   return stdout === null ? NO_DECISION : { exitCode: 0, stdout };
 }
 

@@ -5,7 +5,7 @@
 import { sessionFiles, type StatePaths } from '../main/data-folder';
 import type { Classify, ClassifyInput, Verdict } from '../shared/cases';
 import { isSafeId } from '../shared/state-layout';
-import { child, parseObject } from './input';
+import { child, parseObject, stringList } from './input';
 import type { HelperIo } from './io';
 
 /** The detector. A stub that passes everything until Task 20 replaces this body. */
@@ -24,12 +24,6 @@ export interface SessionContext {
   worktree: string | null;
   projectId: string | null;
   protectedBranches: string[] | null;
-}
-
-function stringList(value: unknown): string[] | null {
-  return Array.isArray(value) && value.every((item) => typeof item === 'string')
-    ? [...value]
-    : null;
 }
 
 function text(value: unknown): string | null {

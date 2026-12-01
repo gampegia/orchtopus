@@ -9,11 +9,13 @@ import { classifyCall, readSessionContext, withContext } from '../classify-port'
 import { endpointFrom } from '../connection';
 import { lookupCase } from '../hold';
 import { commandOf, readToolCall } from '../input';
-import type { HelperIo, HelperResult } from '../io';
-import { BLOCK_EXIT, spoolBlocked } from './check';
+import { BLOCK_EXIT, type HelperIo, type HelperResult } from '../io';
+import { spoolBlocked } from '../park-spool';
 import { deadlineOf, openRequest } from './common';
 
+/** The whole mode stays under 5 s of its 10 s hook timeout (plan Task 10). */
 export const SKILL_BUDGET_MS = 4_500;
+/** Each request of the mode: "HTTP timeout 3 s" (plan Task 10). */
 export const SKILL_REQUEST_TIMEOUT_MS = 3_000;
 
 const NEXT_STEP =
@@ -33,7 +35,7 @@ async function skillCheck(io: HelperIo, startedAt: Date): Promise<HelperResult> 
   if (call === null || command === null) return block('it could not read the command.');
   const match = await detectPrCommand(command);
   if (match !== null) {
-    spoolBlocked(io, call, match.kind);
+    spoolBlocked(io, call.payload, match.kind);
     return block('sessions do not create or merge pull requests.');
   }
   const inputHash = hashToolInput(call.tool, call.toolInput);
@@ -46,12 +48,12 @@ async function skillCheck(io: HelperIo, startedAt: Date): Promise<HelperResult> 
   );
   if (verdict.kind === 'pass') return { exitCode: 0, stdout: '' };
   if (verdict.kind === 'hard-block') {
-    spoolBlocked(io, call, 'hard-block');
+    spoolBlocked(io, call.payload, 'hard-block');
     return block(verdict.reason);
   }
   const why = 'it needs the user to allow it.';
   if (endpoint === null) {
-    spoolBlocked(io, call, 'danger');
+    spoolBlocked(io, call.payload, 'danger');
     return block(why);
   }
   const request = openRequest({
@@ -67,7 +69,7 @@ async function skillCheck(io: HelperIo, startedAt: Date): Promise<HelperResult> 
   });
   const found = await lookupCase(io, endpoint, request, SKILL_BUDGET_MS, SKILL_REQUEST_TIMEOUT_MS);
   if (found.kind === 'answer' && found.body.outcome === 'allow') return { exitCode: 0, stdout: '' };
-  spoolBlocked(io, call, 'danger');
+  spoolBlocked(io, call.payload, 'danger');
   return block(why);
 }
 

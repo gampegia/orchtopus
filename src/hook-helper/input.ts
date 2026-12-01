@@ -56,6 +56,13 @@ export function readToolCall(stdin: string): ToolCall | null {
   };
 }
 
+/** A copy of the value when it is an array of strings, else null. */
+export function stringList(value: unknown): string[] | null {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string')
+    ? [...value]
+    : null;
+}
+
 /** The command text of a shell call, or null when the input has none. */
 export function commandOf(toolInput: unknown): string | null {
   const command = child(toolInput, 'command');

@@ -14,7 +14,7 @@ import {
   httpPost,
   isProcessAlive,
   POST_TIMEOUT_MS,
-  PR_BLOCK_FAIL_EXIT,
+  BLOCK_EXIT,
   runHelper,
   runMain,
   type HelperIo,
@@ -381,7 +381,7 @@ describe('runHelper pr-block', () => {
   it('pr-block exits non-zero on unreadable stdin', async () => {
     for (const stdin of ['', '{not json', '[]', 'null', shellCall(42), shellCall(undefined)]) {
       const result = await run(['pr-block'], stdin);
-      expect(result.exitCode, stdin).toBe(PR_BLOCK_FAIL_EXIT);
+      expect(result.exitCode, stdin).toBe(BLOCK_EXIT);
       expect(result.stdout).toBe('');
     }
   });
@@ -406,7 +406,7 @@ describe('runMain', () => {
   it.each([
     ['state', fixtureText('Stop.final'), 0],
     ['statusline', '{}', 0],
-    ['pr-block', '{oops', PR_BLOCK_FAIL_EXIT],
+    ['pr-block', '{oops', BLOCK_EXIT],
     ['ask', fixtureText('PermissionRequest.bash-interactive'), 0],
     ['check', fixtureText('PreToolUse.bash'), 0],
     ['check', '{oops', 2],
@@ -420,25 +420,60 @@ describe('runMain', () => {
       rig.app.decide(() => ({ status: 'closed' }));
       const order: string[] = [];
       await runMain(rig.io([mode], stdin, { classify: () => Promise.resolve(passAll) }), {
-        stdout: (text, flushed) => {
-          order.push(`stdout:${String(text.length > 0)}`);
+        stdout: (_text, flushed) => {
+          order.push('stdout');
           setTimeout(() => {
-            order.push('flushed');
+            order.push('stdout flushed');
             flushed();
           }, 5);
         },
-        stderr: (text) => {
-          order.push(`stderr:${String(text.length > 0)}`);
+        stderr: (_text, flushed) => {
+          order.push('stderr');
+          // stderr flushes later than stdout: exit must still wait for it (S5).
+          setTimeout(() => {
+            order.push('stderr flushed');
+            flushed();
+          }, 15);
         },
         exit: (exitCode) => {
           order.push(`exit ${String(exitCode)}`);
         },
       });
       expect(order.at(-1)).toBe(`exit ${String(code)}`);
-      expect(order.at(-2)).toBe('flushed');
       expect(order.filter((o) => o.startsWith('exit'))).toHaveLength(1);
+      const exitAt = order.length - 1;
+      expect(order.indexOf('stdout flushed')).toBeLessThan(exitAt);
+      if (order.includes('stderr')) expect(order.indexOf('stderr flushed')).toBe(exitAt - 1);
+      else expect(order.at(-2)).toBe('stdout flushed');
     },
   );
+});
+
+describe('runHelper fallback', () => {
+  it('a blocking mode that fails inside the helper exits 2 with the fixed message', async () => {
+    let calls = 0;
+    // The first now() is the start time; the second, for the spooled envelope, throws.
+    const now = () => {
+      calls += 1;
+      if (calls > 1) throw new Error('clock failed');
+      return rig.clock.now();
+    };
+    const result = await run(
+      ['pr-block'],
+      JSON.stringify({ hook_event_name: 'PreToolUse', tool_input: { command: 'gh pr create' } }),
+      { now },
+    );
+    expect(result).toEqual({ exitCode: 2, stdout: '', stderr: 'Orchtopus hook check failed.' });
+  });
+
+  it('a non-blocking mode that fails exits 0 with no output', async () => {
+    const result = await run(['ask'], fixtureText('PermissionRequest.bash-interactive'), {
+      now: () => {
+        throw new Error('clock failed');
+      },
+    });
+    expect(result).toEqual({ exitCode: 0, stdout: '' });
+  });
 });
 
 describe('isProcessAlive', () => {

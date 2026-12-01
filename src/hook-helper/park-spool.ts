@@ -13,6 +13,9 @@ import {
 } from '../shared/park-record';
 import { redact } from '../shared/redact';
 import { stateJoin } from '../shared/state-layout';
+import { stateFrom } from './connection';
+import { buildEnvelope } from './envelope';
+import type { HelperIo } from './io';
 import { appendToSpool } from './spool-append';
 
 export interface ParkFacts {
@@ -70,4 +73,17 @@ export function spoolEnvelope(paths: StatePaths, envelope: HookEnvelope): boolea
   } catch {
     return false;
   }
+}
+
+/** Spools the call's envelope with `fields.blocked`; never the command text. */
+export function spoolBlocked(
+  io: HelperIo,
+  payload: Record<string, unknown>,
+  blocked: string,
+): void {
+  const paths = stateFrom(io.env);
+  const envelope = buildEnvelope('hook', payload, io.now());
+  if (paths === null || envelope === null) return;
+  envelope.fields['blocked'] = blocked;
+  spoolEnvelope(paths, envelope);
 }

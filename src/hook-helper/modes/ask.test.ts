@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OpenCaseRequest } from '../../shared/api-types';
 import { generateDecisionKeys } from '../../shared/decision-signing';
@@ -142,6 +143,8 @@ describe('ask', () => {
     expect(waits.slice(0, 28).every((w) => w === '20')).toBe(true);
     expect(waits.at(-1)).toBe('10');
     expect(openRequests()).toHaveLength(1);
+    const nonce = openRequests()[0]?.askerNonce;
+    expect(polls().every((p) => p.query['nonce'] === nonce)).toBe(true);
   });
 
   it('503 on open keeps waiting', async () => {
@@ -202,6 +205,55 @@ describe('ask', () => {
     expect(await ask()).toEqual({ exitCode: 0, stdout: '' });
     expect(openRequests()).toEqual([]);
     expect(rig.app.tokenRequests()).toEqual([]);
+  });
+
+  it('updatedPermissions with a destination other than session is not printed', async () => {
+    const decision = allowAlways.hookSpecificOutput.decision;
+    rig.app.answerWith('allow', {
+      hookSpecificOutput: {
+        hookEventName: 'PermissionRequest',
+        decision: {
+          ...decision,
+          updatedPermissions: [
+            ...decision.updatedPermissions,
+            { ...decision.updatedPermissions[0], destination: 'localSettings' },
+          ],
+        },
+      },
+    });
+    expect(await ask()).toEqual({ exitCode: 0, stdout: '' });
+    expect(polls()).toHaveLength(1);
+  });
+
+  it('updatedInput on a tool other than AskUserQuestion is not printed', async () => {
+    rig.app.answerWith('allow', {
+      hookSpecificOutput: {
+        hookEventName: 'PermissionRequest',
+        decision: { behavior: 'allow', updatedInput: { command: 'echo other' } },
+      },
+    });
+    expect(await ask()).toEqual({ exitCode: 0, stdout: '' });
+    expect(polls()).toHaveLength(1);
+  });
+
+  it('a 401 on the first open request exits 0 at once with no output', async () => {
+    rig.app.token = randomBytes(32).toString('hex');
+    expect(await ask()).toEqual({ exitCode: 0, stdout: '' });
+    expect(rig.clock.elapsedMs()).toBe(0);
+    expect(openRequests()).toHaveLength(1);
+  });
+
+  it.each([409, 403, 422])('a %i on the poll gives no output at once', async (status) => {
+    const result = await runHelper(
+      rig.io(['ask'], fixtureText('PermissionRequest.bash-interactive'), {
+        get: (url, token, timeoutMs) =>
+          url.includes('/answer')
+            ? Promise.resolve({ status, body: '{}' })
+            : rig.app.get(url, token, timeoutMs),
+      }),
+    );
+    expect(result).toEqual({ exitCode: 0, stdout: '' });
+    expect(rig.clock.elapsedMs()).toBe(0);
   });
 
   it('a hookOutput with another event name is not printed', async () => {

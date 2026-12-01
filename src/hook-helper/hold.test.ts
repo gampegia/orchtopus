@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { OpenCaseRequest } from '../shared/api-types';
 import { hashToolInput } from '../shared/hash';
@@ -41,11 +42,16 @@ function request(): OpenCaseRequest {
   };
 }
 
-function hold(get?: GetFn) {
+function hold(get?: GetFn, deadlineElapsedMs = 570_000) {
   const endpoint = endpointFrom(rig.env);
   if (endpoint === null) throw new Error('no endpoint');
   const io = rig.io(['check'], '', get === undefined ? {} : { get });
-  return holdCase(io, endpoint, request(), rig.clock.startMs + 570_000);
+  return holdCase(io, endpoint, request(), rig.clock.startMs + deadlineElapsedMs);
+}
+
+/** Paths of the app's requests in order, polls shortened to `poll`. */
+function sequence(): string[] {
+  return rig.app.requests.map((r) => (r.path.endsWith('/answer') ? 'poll' : r.path));
 }
 
 describe('holdCase', () => {
@@ -58,6 +64,34 @@ describe('holdCase', () => {
     expect(result).toEqual({ kind: 'deadline' });
     expect(timeouts.slice(0, 2)).toEqual([25_000, 25_000]);
     expect(timeouts.at(-1)).toBe(15_000);
+  });
+
+  it('says hello before the open request and before every poll', async () => {
+    rig.app.answerWith('allow', {}, 70_000);
+    await hold();
+    const seq = sequence();
+    expect(seq.slice(0, 2)).toEqual(['/v1/hello', '/v1/cases']);
+    const polls = seq.flatMap((path, i) => (path === 'poll' ? [i] : []));
+    expect(polls).toHaveLength(4);
+    for (const i of polls) expect(seq[i - 1]).toBe('/v1/hello');
+  });
+
+  it('the last poll never runs past the deadline plus 5 s, even after a slow hello', async () => {
+    const polls: { at: number; timeoutMs: number; waitMs: number }[] = [];
+    const result = await hold((url, token, timeoutMs) => {
+      if (url.includes('/v1/hello')) rig.clock.advance(1_500);
+      if (url.includes('/answer')) {
+        const wait = Number(new URL(url).searchParams.get('waitSeconds')) * 1000;
+        polls.push({ at: rig.clock.elapsedMs(), timeoutMs, waitMs: wait });
+      }
+      return rig.app.get(url, token, timeoutMs);
+    });
+    expect(result).toEqual({ kind: 'deadline' });
+    for (const poll of polls) {
+      expect(poll.waitMs).toBeLessThanOrEqual(570_000 - poll.at);
+      expect(poll.timeoutMs).toBeLessThanOrEqual(570_000 - poll.at + 5_000);
+    }
+    expect(polls.at(-1)?.timeoutMs).toBeLessThan(25_000);
   });
 
   it('a verified allow returns the answer body', async () => {
@@ -80,7 +114,10 @@ describe('holdCase', () => {
     expect(opens).toHaveLength(2);
     expect(opens[1]?.at).toBe(41_000);
     expect(opens[1]?.body).toEqual(opens[0]?.body);
-    expect(rig.app.requestsTo('/v1/hello').map((r) => r.at)).toEqual([0, 41_000]);
+    const hellos = rig.app.requestsTo('/v1/hello').map((r) => r.at);
+    expect(hellos.slice(0, 4)).toEqual([0, 0, 20_000, 40_000]);
+    // After the failed poll: one second of sleep, hello, the same open request, hello, poll.
+    expect(hellos.slice(4, 6)).toEqual([41_000, 41_000]);
   });
 
   it('the app going down mid-hold keeps polling until the deadline', async () => {
@@ -103,13 +140,47 @@ describe('holdCase', () => {
   });
 
   it('a pending answer that comes at once never makes the helper spin', async () => {
+    let polls = 0;
+    const result = await hold((url, token, timeoutMs) => {
+      if (!url.includes('/answer')) return rig.app.get(url, token, timeoutMs);
+      polls += 1;
+      return Promise.resolve({ status: 200, body: '{"status":"pending"}' });
+    }, 30_000);
+    expect(result).toEqual({ kind: 'deadline' });
+    expect(polls).toBe(30);
+    expect(rig.app.requestsTo('/v1/cases')).toHaveLength(1);
+  });
+
+  it('a 401 after the case is open is retried with the token file read again', async () => {
+    const renewed = randomBytes(32).toString('hex');
+    rig.app.answerWith('allow', {}, 100_000);
+    const result = await hold((url, token, timeoutMs) => {
+      const at = rig.clock.elapsedMs();
+      // The app takes a new token at 40 s; its file is written only at 45 s.
+      if (at >= 40_000 && rig.app.token !== renewed) rig.app.token = renewed;
+      if (at >= 45_000) rig.app.writeToken(renewed);
+      return rig.app.get(url, token, timeoutMs);
+    });
+    expect(result).toMatchObject({ kind: 'answer', body: { outcome: 'allow' } });
+    const refused = rig.app.requests.filter((r) => r.token !== null && r.token !== renewed);
+    expect(refused.some((r) => r.at >= 40_000)).toBe(true);
+    expect(rig.app.requestsTo('/v1/cases').filter((r) => r.token === renewed)).not.toEqual([]);
+  });
+
+  it('a 401 before any case is open means the app is not usable: unreachable at once', async () => {
+    rig.app.token = randomBytes(32).toString('hex');
+    expect(await hold()).toEqual({ kind: 'unreachable' });
+    expect(rig.clock.elapsedMs()).toBe(0);
+    expect(rig.app.requestsTo('/v1/cases')).toHaveLength(1);
+  });
+
+  it.each([409, 403, 422])('a %i on the poll ends the hold as refused', async (status) => {
     const result = await hold((url, token, timeoutMs) =>
       url.includes('/answer')
-        ? Promise.resolve({ status: 200, body: '{"status":"pending"}' })
+        ? Promise.resolve({ status, body: '{}' })
         : rig.app.get(url, token, timeoutMs),
     );
-    expect(result).toEqual({ kind: 'deadline' });
-    expect(rig.app.requestsTo('/v1/cases')).toHaveLength(1);
+    expect(result).toEqual({ kind: 'refused', status });
   });
 
   it('the app unreachable before any case is open returns unreachable at once', async () => {

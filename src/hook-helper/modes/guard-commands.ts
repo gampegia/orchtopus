@@ -19,7 +19,7 @@ import {
   withContext,
 } from '../classify-port';
 import { readDecisionKey, stateFrom } from '../connection';
-import { parseJson, textOrNull } from '../input';
+import { parseJson, stringList, textOrNull } from '../input';
 import type { HelperIo, HelperResult } from '../io';
 
 export type VerifyOutput = { ok: true; outcome?: string } | { ok: false; reason: string };
@@ -64,6 +64,8 @@ function verifyItem(key: string | null, item: unknown, now: Date): VerifyOutput 
   }
   const expect = expectOf(item['expect'], now);
   if (expect === null) return MALFORMED;
+  // An answer is bound to its case: without the case id the check would skip it.
+  if (kind === 'answer' && expect.caseId === undefined) return MALFORMED;
   if (kind === 'answer') {
     const result = verifyAnswer(key, item['signed'], expect);
     return result.ok ? { ok: true, outcome: result.body.outcome } : result;
@@ -89,12 +91,6 @@ function sessionArg(argv: readonly string[]): string | null {
   return at === -1 ? null : (argv[at + 1] ?? null);
 }
 
-function stringList(value: unknown): string[] | undefined {
-  return Array.isArray(value) && value.every((item) => typeof item === 'string')
-    ? [...value]
-    : undefined;
-}
-
 async function classify(io: HelperIo): Promise<Verdict> {
   const request = parseJson(io.stdin);
   if (!isRecord(request)) return UNREADABLE_VERDICT;
@@ -115,7 +111,7 @@ async function classify(io: HelperIo): Promise<Verdict> {
       {
         ...(worktree === null ? {} : { worktree }),
         ...(projectId === null ? {} : { projectId }),
-        ...(protectedBranches === undefined ? {} : { protectedBranches }),
+        ...(protectedBranches === null ? {} : { protectedBranches }),
       },
       context,
     ),

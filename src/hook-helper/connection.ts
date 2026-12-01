@@ -28,10 +28,15 @@ export interface Connection {
   pid: number;
 }
 
-/** The state folder from ORCHTOPUS_STATE only; it must be an absolute path. */
+/**
+ * The state folder from ORCHTOPUS_STATE only. It must be an absolute path on a local drive: a
+ * path that starts with a slash or backslash (a UNC share, a `\\?\` device path, a
+ * drive-relative path) is refused.
+ */
 export function stateFrom(env: HelperIo['env']): StatePaths | null {
   const root = env['ORCHTOPUS_STATE'];
   if (root === undefined || root === '' || !isAbsolute(root)) return null;
+  if (/^[\\/]/.test(root)) return null;
   return statePaths(root);
 }
 

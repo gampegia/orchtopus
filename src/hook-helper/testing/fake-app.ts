@@ -397,6 +397,19 @@ export class FakeApp {
       found = { id: `case-${String(this.caseCount)}`, request: req };
       this.cases.set(key, found);
     }
+    if (joined) {
+      // A rejoin of a case that already has a due answer gets it at once (check order step 2).
+      const due = this.decisions.find((d) => d.atMs <= this.clock.elapsedMs());
+      const made = due?.make(found);
+      if (made?.status === 'answered') {
+        const answered: OpenCaseResponse = {
+          status: 'answered',
+          caseId: found.id,
+          signed: made.signed,
+        };
+        return json(200, answered);
+      }
+    }
     const response: OpenCaseResponse = { status: 'open', caseId: found.id, state: 'open', joined };
     return json(200, response);
   }
@@ -409,6 +422,7 @@ export class FakeApp {
   private poll(caseId: string, query: Record<string, string>, timeoutMs: number): HttpResponse {
     const c = this.findCase(caseId);
     if (c === undefined) return json(404, { error: 'Unknown case' });
+    if (query['nonce'] !== c.request.askerNonce) return json(403, { error: 'Not your case' });
     const waitMs = Math.min(Number(query['waitSeconds'] ?? '0') * 1000, timeoutMs);
     const due = this.decisions.find((d) => d.atMs <= this.clock.elapsedMs() + waitMs);
     if (due !== undefined) {

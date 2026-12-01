@@ -22,14 +22,16 @@ import { loadClassify } from './classify-port';
 import { connect, endpointFrom, sendHook, stateFrom } from './connection';
 import { buildEnvelope, liveBody } from './envelope';
 import { child, parseObject } from './input';
-import type { HelperIo, HelperResult } from './io';
+import { BLOCK_EXIT, type HelperIo, type HelperResult } from './io';
 import { runAsk } from './modes/ask';
 import { runCheck } from './modes/check';
 import { runClassify, runVerify } from './modes/guard-commands';
 import { runSkillCheck } from './modes/skill-check';
-import { spoolEnvelope } from './park-spool';
+import { preToolUseDeny } from './modes/common';
+import { spoolBlocked, spoolEnvelope } from './park-spool';
 import { httpGet, httpPost } from './transport';
 
+export { BLOCK_EXIT } from './io';
 export type { HelperIo, HelperResult } from './io';
 export type { GetFn, HttpResponse, PostFn } from './transport';
 export { httpGet, httpPost } from './transport';
@@ -38,9 +40,6 @@ export { isProcessAlive } from './connection';
 /** State events are fire and forget: hello and post each get this long. */
 export const POST_TIMEOUT_MS = 500;
 export const HOOK_EVENTS_PATH = '/v1/hooks/events';
-
-/** Exit 2 blocks a PreToolUse call in Claude Code even without `onFailure: "block"`. */
-export const PR_BLOCK_FAIL_EXIT = 2;
 
 /** Modes that block the call when the helper itself fails. */
 const BLOCKING_MODES: ReadonlySet<string> = new Set(['pr-block', 'check', 'skill-check']);
@@ -73,16 +72,6 @@ async function deliver(io: HelperIo, body: string): Promise<boolean> {
   }
 }
 
-function prDenyOutput(): string {
-  return JSON.stringify({
-    hookSpecificOutput: {
-      hookEventName: 'PreToolUse',
-      permissionDecision: 'deny',
-      permissionDecisionReason: PR_BLOCK_REASON,
-    },
-  });
-}
-
 /**
  * The PR block for `mcp__` tools decides locally and never contacts the app. A command it
  * cannot read is blocked (non-zero exit, `onFailure: "block"`). A match is also spooled with
@@ -93,20 +82,15 @@ async function runPrBlock(io: HelperIo): Promise<HelperResult> {
   const command = child(input?.['tool_input'], 'command');
   if (input === null || typeof command !== 'string') {
     return {
-      exitCode: PR_BLOCK_FAIL_EXIT,
+      exitCode: BLOCK_EXIT,
       stdout: '',
       stderr: 'Orchtopus PR block could not read the shell command, so it blocked it.',
     };
   }
   const match = await detectPrCommand(command);
   if (match === null) return { exitCode: 0, stdout: '' };
-  const paths = stateFrom(io.env);
-  const envelope = buildEnvelope('hook', input, io.now());
-  if (paths !== null && envelope !== null) {
-    envelope.fields['blocked'] = match.kind;
-    spoolEnvelope(paths, envelope);
-  }
-  return { exitCode: 0, stdout: prDenyOutput() };
+  spoolBlocked(io, input, match.kind);
+  return preToolUseDeny(PR_BLOCK_REASON);
 }
 
 /** `state` and `statusline`: never fail the user's work; exit 0 whatever happens. */
@@ -133,10 +117,14 @@ async function runEvent(io: HelperIo, mode: 'hook' | 'statusline'): Promise<Help
   return { exitCode: 0, stdout };
 }
 
+/** Shown when a blocking mode fails inside the helper; the call is blocked. */
+export const HELPER_FAILED_MESSAGE = 'Orchtopus hook check failed.';
+
+/** Never rejects: the one catch for every mode. */
 export async function runHelper(io: HelperIo): Promise<HelperResult> {
-  const startedAt = io.now();
   const mode = io.argv[0] ?? '';
   try {
+    const startedAt = io.now();
     switch (mode) {
       case 'state':
         return await runEvent(io, 'hook');
@@ -159,7 +147,7 @@ export async function runHelper(io: HelperIo): Promise<HelperResult> {
     }
   } catch {
     return BLOCKING_MODES.has(mode)
-      ? { exitCode: PR_BLOCK_FAIL_EXIT, stdout: '', stderr: 'Orchtopus hook check failed.' }
+      ? { exitCode: BLOCK_EXIT, stdout: '', stderr: HELPER_FAILED_MESSAGE }
       : { exitCode: 0, stdout: '' };
   }
 }
@@ -167,23 +155,26 @@ export async function runHelper(io: HelperIo): Promise<HelperResult> {
 /** Where `runMain` sends its output; `main()` uses the real process. */
 export interface OutputSink {
   stdout(text: string, flushed: () => void): void;
-  stderr(text: string): void;
+  stderr(text: string, flushed: () => void): void;
   exit(code: number): void;
 }
 
-/** Runs one mode, writes its output and exits as soon as stdout is flushed (K8). */
+/**
+ * Runs one mode, writes its output and exits as soon as stderr and stdout are both flushed
+ * (K8: a parser runtime can keep the event loop open for a second).
+ */
 export async function runMain(io: HelperIo, sink: OutputSink): Promise<void> {
-  let result: HelperResult;
-  try {
-    result = await runHelper(io);
-  } catch {
-    const blocking = BLOCKING_MODES.has(io.argv[0] ?? '');
-    result = { exitCode: blocking ? PR_BLOCK_FAIL_EXIT : 0, stdout: '' };
-  }
-  if (result.stderr !== undefined) sink.stderr(result.stderr);
-  await new Promise<void>((resolve) => {
-    sink.stdout(result.stdout, resolve);
-  });
+  const result = await runHelper(io);
+  const stderr = result.stderr ?? '';
+  await Promise.all([
+    new Promise<void>((resolve) => {
+      if (stderr === '') resolve();
+      else sink.stderr(stderr, resolve);
+    }),
+    new Promise<void>((resolve) => {
+      sink.stdout(result.stdout, resolve);
+    }),
+  ]);
   sink.exit(result.exitCode);
 }
 
@@ -222,8 +213,10 @@ const processSink: OutputSink = {
       flushed();
     });
   },
-  stderr: (text) => {
-    process.stderr.write(text);
+  stderr: (text, flushed) => {
+    process.stderr.write(text, () => {
+      flushed();
+    });
   },
   exit: (code) => {
     process.exit(code);
@@ -231,10 +224,8 @@ const processSink: OutputSink = {
 };
 
 function main(): void {
-  const io = defaultIo();
-  runMain(io, processSink).catch(() => {
-    process.exit(BLOCKING_MODES.has(io.argv[0] ?? '') ? PR_BLOCK_FAIL_EXIT : 0);
-  });
+  // runHelper never rejects; its catch is the only one.
+  void runMain(defaultIo(), processSink);
 }
 
 // Run only as the bundled entry, never when a test imports this module.

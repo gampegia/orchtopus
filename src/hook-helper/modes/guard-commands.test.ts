@@ -94,6 +94,13 @@ describe('verify', () => {
     ).toEqual({ ok: false, reason });
   });
 
+  it('verify answer without expect.caseId is malformed', async () => {
+    expect(await verify({ kind: 'answer', signed: signedAnswer(), expect: BOUND })).toEqual({
+      ok: false,
+      reason: 'malformed',
+    });
+  });
+
   it('verify verdict: ok with the verdict kind', async () => {
     expect(await verify({ kind: 'verdict', signed: signedVerdict(), expect: BOUND })).toEqual({
       ok: true,

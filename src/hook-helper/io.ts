@@ -25,6 +25,9 @@ export interface HelperIo {
   write?: (text: string) => void;
 }
 
+/** Exit 2 blocks the call in Claude Code (PreToolUse, PreSkillShellCommand) whatever `onFailure` says. */
+export const BLOCK_EXIT = 2;
+
 export interface HelperResult {
   exitCode: number;
   stdout: string;

@@ -8,13 +8,13 @@ import { hashToolInput } from '../../shared/hash';
 import { PARK_REASON, type ParkRecordReason } from '../../shared/park-record';
 import { detectPrCommand, PR_BLOCK_REASON } from '../../shared/pr-block';
 import type { AnswerBody } from '../../shared/signed-types';
+import { capText } from '../../shared/wire-values';
 import { classifyCall, readSessionContext, withContext } from '../classify-port';
-import { endpointFrom, stateFrom, type Endpoint } from '../connection';
-import { buildEnvelope } from '../envelope';
+import { endpointFrom, type Endpoint } from '../connection';
 import { holdCase } from '../hold';
 import { child, commandOf, readToolCall, type ToolCall } from '../input';
-import type { HelperIo, HelperResult } from '../io';
-import { spoolEnvelope, writeParkRecord } from '../park-spool';
+import { BLOCK_EXIT, type HelperIo, type HelperResult } from '../io';
+import { spoolBlocked, writeParkRecord } from '../park-spool';
 import {
   deadlineOf,
   displayText,
@@ -25,29 +25,26 @@ import {
   preToolUseDeny,
 } from './common';
 
-/** Exit 2 blocks a PreToolUse call in Claude Code even without `onFailure: "block"`. */
-export const BLOCK_EXIT = 2;
-
 const UNREADABLE: HelperResult = {
   exitCode: BLOCK_EXIT,
   stdout: '',
   stderr: 'Orchtopus could not read this tool call, so it blocked it.',
 };
 
-/** Spools the call's envelope with `fields.blocked`; never the command text. */
-export function spoolBlocked(io: HelperIo, call: ToolCall, blocked: string): void {
-  const paths = stateFrom(io.env);
-  const envelope = buildEnvelope('hook', call.payload, io.now());
-  if (paths === null || envelope === null) return;
-  envelope.fields['blocked'] = blocked;
-  spoolEnvelope(paths, envelope);
-}
+/** The longest user note a deny carries; a longer one is cut and marked. */
+export const DENY_NOTE_MAX = 2_000;
 
-/** The user's note of a verified deny, else the park reason. */
+/**
+ * The helper builds the deny itself. From a verified signed deny it takes only the reason
+ * string (the user's note), when it is a non-empty string, capped; anything else is the park
+ * reason.
+ */
 function denyReason(body: AnswerBody): string {
   if (body.outcome !== 'deny') return PARK_REASON;
   const reason = child(child(body.hookOutput, 'hookSpecificOutput'), 'permissionDecisionReason');
-  return typeof reason === 'string' && reason.trim() !== '' ? reason : PARK_REASON;
+  return typeof reason === 'string' && reason.trim() !== ''
+    ? capText(reason, DENY_NOTE_MAX)
+    : PARK_REASON;
 }
 
 async function park(
@@ -83,7 +80,7 @@ async function check(io: HelperIo, startedAt: Date): Promise<HelperResult> {
     if (command === null) return PARK_DENY;
     const match = await detectPrCommand(command);
     if (match !== null) {
-      spoolBlocked(io, call, match.kind);
+      spoolBlocked(io, call.payload, match.kind);
       return preToolUseDeny(PR_BLOCK_REASON);
     }
   }
