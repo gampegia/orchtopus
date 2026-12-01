@@ -681,29 +681,27 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       if (pendingFor(sessionId)) throw new HttpError(409, STILL_STARTING_MESSAGE);
       // One read-only check before anything is stopped, so a refusal keeps the session
       // running and a stuck or half-made worktree reaches its repair in runRemove.
+      // Without a project row there is nothing to check: runRemove then never reaches the
+      // folder delete, it only drops the session.
       const project = listProjects(db).find((p) => p.id === row.projectId);
-      if (!project) {
-        throw new HttpError(
-          409,
-          'The project of this session was not found, so its worktree cannot be checked.',
-        );
-      }
-      const check = await git.checkRemovable(project.path, row.worktreePath, {
-        copyList: projectConfig(row.projectId).copyList,
-        started: row.claudeSessionId !== null,
-      });
-      switch (check.kind) {
-        case 'ok':
-        case 'resume-marked':
-        case 'never-started':
-          break;
-        case 'refused':
-          throw new HttpError(409, check.message);
-        case 'ignored':
-          throw new HttpError(
-            409,
-            'The worktree holds ignored files that removing it would delete.',
-          );
+      if (project) {
+        const check = await git.checkRemovable(project.path, row.worktreePath, {
+          copyList: projectConfig(row.projectId).copyList,
+          started: row.claudeSessionId !== null,
+        });
+        switch (check.kind) {
+          case 'ok':
+          case 'resume-marked':
+          case 'never-started':
+            break;
+          case 'refused':
+            throw new HttpError(409, check.message);
+          case 'ignored':
+            throw new HttpError(
+              409,
+              'The worktree holds ignored files that removing it would delete.',
+            );
+        }
       }
       const params: SessionParams & { confirm: true } = { sessionId, confirm };
       await runRemove(actions.begin('session.remove', params).id, row);

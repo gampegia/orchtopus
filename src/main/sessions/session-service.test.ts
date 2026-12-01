@@ -595,17 +595,14 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(existsSync(worktree())).toBe(true);
   });
 
-  it('remove refuses when the project row is missing', async () => {
+  it('a session whose project row is gone can be removed', async () => {
     const s = service();
     const view = await s.start(input());
     store.db.prepare('DELETE FROM projects WHERE id = ?').run(projectId);
-    expect(await rejection(s.remove(view.id, true))).toMatchObject({
-      status: 409,
-      message: 'The project of this session was not found, so its worktree cannot be checked.',
-    });
-    expect(fake.argv().some((argv) => argv[0] === 'stop')).toBe(false);
-    expect(existsSync(worktree())).toBe(true);
-    expect(getSession(store.db, view.id)).toBeDefined();
+    await s.remove(view.id, true);
+    expect(getSession(store.db, view.id)).toBeUndefined();
+    // Without a project nothing reaches the folder delete.
+    expect(existsSync(join(worktree(), 'README.md'))).toBe(true);
   });
 
   it('a retried remove finishes when only the empty worktree folder was left', async () => {

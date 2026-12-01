@@ -395,8 +395,8 @@ async function realInsideWorktrees(root: string, path: string): Promise<boolean>
  * leaves neither HEAD nor, usually, the `.git` file: on git for Windows, a busy working
  * directory or a locked file made `git worktree remove` exit 255 after it had deleted the
  * `.git` file (it sorts first) and the admin dir. The folder's identity is the proof instead.
- * A drive without identities (FAT, exFAT, some network drives: ino or birthtime 0) never
- * matches.
+ * Measured on NTFS only: a recreated folder gets a new ino and its birthtime is not
+ * tunnelled. Other file systems are unmeasured. An ino or birthtime of 0 never matches.
  */
 async function markerMatches(
   root: string,
