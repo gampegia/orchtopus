@@ -8,9 +8,13 @@ import { defaultAclTools, type AclTools } from './acl';
 
 export type { AclTools } from './acl';
 
-/** One ACE, the SID's inheritable (OI CI) full control, under a protected (P) DACL. */
+/**
+ * One ACE, the SID's inheritable (OI CI) full control, under a protected (P) DACL. A trailing
+ * SACL part (`S:...`, which `icacls /save` adds when it runs elevated) is ignored: it audits and
+ * grants nothing. Anything else around the DACL fails the check.
+ */
 export function isRestrictedSddl(sddl: string, sid: string): boolean {
-  const match = /^D:([A-Z]*)((?:\([^()]*\))+)$/.exec(sddl.trim());
+  const match = /^D:([A-Z]*)((?:\([^()]*\))+)(?:S:[A-Z]*(?:\([^()]*\))*)?$/.exec(sddl.trim());
   if (match === null) return false;
   const [, flags = '', aces = ''] = match;
   if (!flags.includes('P')) return false;

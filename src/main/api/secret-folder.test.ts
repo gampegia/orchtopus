@@ -51,6 +51,13 @@ describe('isRestrictedSddl', () => {
     expect(isRestrictedSddl(`D:P(A;OICI;FA;;;${SID})`, SID)).toBe(true);
   });
 
+  it('ignores a SACL part (an elevated icacls /save adds one); the DACL stays strict', () => {
+    expect(isRestrictedSddl(`${RESTRICTED}S:AI`, SID)).toBe(true);
+    expect(isRestrictedSddl(`${RESTRICTED}S:PAI(AU;SA;FA;;;WD)`, SID)).toBe(true);
+    expect(isRestrictedSddl(`D:PAI(A;OICI;FA;;;${SID})(A;OICI;FA;;;BA)S:AI`, SID)).toBe(false);
+    expect(isRestrictedSddl(`D:AI(A;OICI;FA;;;${SID})S:PAI`, SID)).toBe(false);
+  });
+
   it('refuses a second ACE', () => {
     expect(isRestrictedSddl(`D:PAI(A;OICI;FA;;;${SID})(A;OICI;FA;;;SY)`, SID)).toBe(false);
   });
@@ -109,7 +116,9 @@ describe('prepareSecretFolder', () => {
       await prepareSecretFolder(dir);
       const tools = defaultAclTools();
       const sid = await tools.currentSid();
-      expect(isRestrictedSddl(await tools.readSddl(dir), sid)).toBe(true);
+      const sddl = await tools.readSddl(dir);
+      // The SDDL and SID in the message let a CI log show why (a runner SID is not private).
+      expect(isRestrictedSddl(sddl, sid), `SDDL ${sddl} for SID ${sid}`).toBe(true);
       // A second start finds it correct.
       await expect(prepareSecretFolder(dir)).resolves.toEqual({ recreated: false });
     },
