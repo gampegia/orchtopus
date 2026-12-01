@@ -1,8 +1,9 @@
 // Project detection: is a folder the top level of a normal Git repository,
 // what is its default branch, which remotes does it have (credentials
 // stripped) and which provider hosts `origin`.
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { realpathLocal } from '../paths/links';
 import { GitMissingError, gitOut, runGit } from './git';
 import { refNameProblem } from './ref-names';
 import { stripCredentials } from './remote-url';
@@ -161,16 +162,22 @@ function isDirectory(path: string): boolean {
   }
 }
 
-function canonical(path: string): string {
+/** The resolved path, made canonical when that is safe: a network link or a missing path keeps it. */
+function canonical(path: string, realpath: (path: string) => string): string {
   let p = resolve(path);
   try {
-    p = realpathSync.native(p);
+    p = realpath(p);
   } catch {
-    // Keep the resolved path when it cannot be canonicalised.
+    // Keep the resolved path when it cannot be canonicalised, and for a link that leads to a
+    // network location (NetworkLinkError): realpath would contact the host.
   }
   return process.platform === 'win32' ? p.toLowerCase() : p;
 }
 
-export function samePath(a: string, b: string): boolean {
-  return canonical(a) === canonical(b);
+export function samePath(
+  a: string,
+  b: string,
+  realpath: (path: string) => string = realpathLocal,
+): boolean {
+  return canonical(a, realpath) === canonical(b, realpath);
 }

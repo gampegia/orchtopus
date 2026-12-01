@@ -1,0 +1,112 @@
+// Network-path link walk (spec 5.3). `realpath` opens its target, and opening a link that leads to a
+// UNC share already contacts the host. So before any realpath the path is walked from the drive
+// root down with `lstat` and `readlink`, and a link whose target is not a drive path is refused.
+import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import { win32 } from 'node:path';
+
+export interface LinkFs {
+  /** Null when the path does not exist (or cannot be read). */
+  lstat(path: string): { isSymbolicLink(): boolean } | null;
+  readlink(path: string): string;
+}
+
+/** A path that leads to a network location or a device over a link. */
+export class NetworkLinkError extends Error {
+  constructor(readonly link: string) {
+    super('The path leads to a network location over a link.');
+    this.name = 'NetworkLinkError';
+  }
+}
+
+const DRIVE_PATH = /^[A-Za-z]:[\\/]/;
+// `\\?\` (Win32 file namespace) and `\??\` (NT namespace; junction targets read back this way).
+const NT_PREFIX = /^(?:\\\\\?\\|\\\?\?\\)/;
+/** A link chain longer than this is refused, which also ends a cycle. */
+const MAX_HOPS = 40;
+
+const realFs: LinkFs = {
+  lstat(path) {
+    try {
+      return lstatSync(path, { throwIfNoEntry: false }) ?? null;
+    } catch {
+      return null;
+    }
+  },
+  readlink: (path) => readlinkSync(path),
+};
+
+/** True for `X:\...` and `X:/...`, also behind `\\?\` or `\??\`; false for UNC, device and relative paths. */
+export function isLocalDrivePath(path: string): boolean {
+  return DRIVE_PATH.test(path.replace(NT_PREFIX, ''));
+}
+
+/** True when the path itself is a symbolic link or a junction. */
+export function isLinkLike(path: string, fs: LinkFs = realFs): boolean {
+  return fs.lstat(path)?.isSymbolicLink() ?? false;
+}
+
+/** Where a link at `link` leads, or null when that is not a drive path. */
+function localTarget(link: string, raw: string): string | null {
+  const prefixed = NT_PREFIX.test(raw);
+  const text = raw.replace(NT_PREFIX, '');
+  // `\\?\UNC\host\share` and `\\?\Volume{...}` are not drive paths, whatever follows the prefix.
+  if (prefixed && !DRIVE_PATH.test(text)) return null;
+  const target = win32.resolve(win32.dirname(link), text);
+  return isLocalDrivePath(target) ? target : null;
+}
+
+/**
+ * The first link on the way to `path` whose target is not a drive path, or null. Links to drive
+ * paths are followed (a relative target is read against the link's folder), so a chain that
+ * ends on the drive passes. A missing path has nothing to resolve and passes. A path that is
+ * not a drive path itself is returned as it is.
+ */
+export function findNetworkLink(path: string, fs: LinkFs = realFs): string | null {
+  let current = win32.resolve(path.replace(NT_PREFIX, ''));
+  if (!isLocalDrivePath(current)) return current;
+  let hops = 0;
+  for (;;) {
+    const { root } = win32.parse(current);
+    const segments = current
+      .slice(root.length)
+      .split('\\')
+      .filter((s) => s !== '');
+    let prefix = root;
+    let next: string | null = null;
+    for (const [i, segment] of segments.entries()) {
+      prefix = win32.join(prefix, segment);
+      const stat = fs.lstat(prefix);
+      if (stat === null) return null;
+      if (!stat.isSymbolicLink()) continue;
+      hops += 1;
+      if (hops > MAX_HOPS) return prefix;
+      let target: string | null;
+      try {
+        target = localTarget(prefix, fs.readlink(prefix));
+      } catch {
+        // A link that cannot be read cannot be shown to stay on the drive.
+        return prefix;
+      }
+      if (target === null) return prefix;
+      next = win32.join(target, ...segments.slice(i + 1));
+      break;
+    }
+    if (next === null) return null;
+    current = next;
+  }
+}
+
+/** Seams for tests: the file system the walk reads and the realpath that runs after it. */
+export interface RealpathDeps {
+  fs?: LinkFs;
+  realpath?: (path: string) => string;
+}
+
+/** `realpath` for a local path: throws NetworkLinkError, without calling realpath, for a network link. */
+export function realpathLocal(path: string, deps: RealpathDeps = {}): string {
+  const link = findNetworkLink(path, deps.fs);
+  if (link !== null) throw new NetworkLinkError(link);
+  const real = (deps.realpath ?? realpathSync.native)(path);
+  if (!isLocalDrivePath(real)) throw new NetworkLinkError(real);
+  return real;
+}

@@ -1,8 +1,9 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTempRepo, git, type TempRepo } from '../test-helpers/temp-repo';
-import { inspectRepo } from './repo-info';
+import { NetworkLinkError } from '../paths/links';
+import { inspectRepo, samePath } from './repo-info';
 
 let repos: TempRepo[] = [];
 
@@ -123,5 +124,28 @@ describe('inspectRepo', () => {
     expect(info).toMatchObject({ ok: true, defaultBranch: 'main', currentBranch: 'main' });
     if (!info.ok) throw new Error('expected ok');
     expect(same(info.root, r.root)).toBe(true);
+  });
+});
+
+describe('samePath', () => {
+  it('compares resolved paths case-insensitively on Windows', () => {
+    if (process.platform !== 'win32') return;
+    expect(samePath('C:/work/acme-app', 'c:/WORK/acme-app/')).toBe(true);
+    expect(samePath('C:/work/acme-app', 'C:/work/acme-web')).toBe(false);
+  });
+
+  it('samePath keeps the resolved path and calls no realpath for a network link', () => {
+    const native = vi.spyOn(realpathSync, 'native');
+    try {
+      const refuse = vi.fn((path: string): string => {
+        throw new NetworkLinkError(path);
+      });
+      expect(samePath('C:/work/acme-app/link', 'C:/work/acme-app/link', refuse)).toBe(true);
+      expect(samePath('C:/work/acme-app/link', 'C:/work/acme-app/other', refuse)).toBe(false);
+      expect(refuse).toHaveBeenCalled();
+      expect(native).not.toHaveBeenCalled();
+    } finally {
+      native.mockRestore();
+    }
   });
 });

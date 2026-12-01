@@ -4,7 +4,7 @@
 // repository except `.git/info/exclude` and the metadata `git worktree add`
 // writes.
 import { createHash } from 'node:crypto';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import {
   appendFile,
@@ -23,6 +23,7 @@ import {
 } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { validateTaskName } from '../../shared/task-name';
+import { findNetworkLink, NetworkLinkError, realpathLocal } from '../paths/links';
 import { gitFailure, gitOut, isAuthFailure, runGit } from './git';
 import { refNameProblem } from './ref-names';
 import { redactUrls } from '../../shared/redact';
@@ -326,10 +327,15 @@ export async function copyIntoWorktree(
   const copied: string[] = [];
   const missing: string[] = [];
   const refused: string[] = [];
-  const realRoot = realpathSync.native(root);
+  const realRoot = realpathLocal(root);
   for (const entry of list) {
     const source = resolve(root, entry);
     if (!isSafeCopyEntry(entry) || !isInside(resolve(root), source)) {
+      refused.push(entry);
+      continue;
+    }
+    // Before stat: opening a link that leads to a network share would contact the host.
+    if (findNetworkLink(source) !== null) {
       refused.push(entry);
       continue;
     }
@@ -339,7 +345,15 @@ export async function copyIntoWorktree(
       missing.push(entry);
       continue;
     }
-    if (!isInside(realRoot, realpathSync.native(source))) {
+    let realSource: string;
+    try {
+      realSource = realpathLocal(source);
+    } catch (error) {
+      if (!(error instanceof NetworkLinkError)) throw error;
+      refused.push(entry);
+      continue;
+    }
+    if (!isInside(realRoot, realSource)) {
       refused.push(entry);
       continue;
     }
