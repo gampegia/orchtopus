@@ -6,7 +6,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
 import { terminalKeyFilter } from './terminal-focus';
-import { buildXtermTheme, xtermFont } from './xterm-theme';
+import { buildTerminalOptions } from './xterm-theme';
 
 /** The host element keeps its xterm, so e2e tests can read the buffer. */
 export type TerminalHost = HTMLDivElement & { orchtopusTerminal?: Terminal };
@@ -26,8 +26,7 @@ export interface MountOptions {
 
 export function mountXterm(host: TerminalHost, options: MountOptions = {}): MountedXterm {
   const term = new Terminal({
-    ...xtermFont(readToken),
-    theme: buildXtermTheme(readToken),
+    ...buildTerminalOptions(readToken),
     allowProposedApi: true,
     smoothScrollDuration: 0,
     cursorBlink: false,
@@ -62,7 +61,10 @@ export function mountXterm(host: TerminalHost, options: MountOptions = {}): Moun
 
   const media = window.matchMedia('(prefers-color-scheme: dark)');
   const retheme = (): void => {
-    term.options.theme = buildXtermTheme(readToken);
+    // The theme and the contrast ratio both follow the colour mode.
+    const { theme, minimumContrastRatio } = buildTerminalOptions(readToken);
+    term.options.theme = theme;
+    term.options.minimumContrastRatio = minimumContrastRatio ?? 1;
   };
   media.addEventListener('change', retheme);
 

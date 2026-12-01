@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CircleAlert, CircleCheck, Info, Lightbulb, type LucideIcon } from 'lucide-react';
 import type { SetupItem } from '../../shared/api-types';
+import { setupStatusWord } from '../../shared/setup-words';
 
 const STATUS_ICON: Record<SetupItem['status'], LucideIcon> = {
   ok: CircleCheck,
@@ -75,12 +76,21 @@ export function SetupChecklist({ items }: { items: readonly SetupItem[] }): Reac
         const Icon = STATUS_ICON[item.status];
         return (
           <li key={item.id} className="check-item" data-status={item.status}>
-            <Icon className="icon-small check-icon" strokeWidth={1.5} aria-hidden="true" />
+            <Icon
+              className="icon-small check-icon"
+              strokeWidth={1.5}
+              aria-hidden="true"
+              data-signal={item.status === 'ok' ? 'done' : undefined}
+            />
             <div className="check-body">
               <div className="check-head">
                 <span className="check-title">{item.title}</span>
-                <span className="check-word" data-status-word>
-                  {item.status}
+                <span
+                  className="check-word"
+                  data-status-word
+                  data-signal={item.status === 'ok' ? 'done' : undefined}
+                >
+                  {setupStatusWord(item.status)}
                 </span>
               </div>
               <p className="check-detail">{item.detail}</p>

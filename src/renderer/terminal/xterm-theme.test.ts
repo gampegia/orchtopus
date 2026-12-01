@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ITheme } from '@xterm/xterm';
 import lagoonJson from '../../../themes/lagoon/tokens.json';
 import { parseTheme, tokenValue } from '../../shared/tokens';
-import { buildXtermTheme, xtermFont } from './xterm-theme';
+import { buildTerminalOptions, buildXtermTheme, xtermFont } from './xterm-theme';
 
 /** All 16 ANSI foreground slots; each must be readable on the terminal surface. */
 const ANSI_SLOTS = [
@@ -130,5 +130,33 @@ describe('xtermFont', () => {
 
   it('falls back to a monospace font and line height 1 for unreadable tokens', () => {
     expect(xtermFont(() => '')).toEqual({ fontFamily: 'monospace', fontSize: 13, lineHeight: 1 });
+  });
+});
+
+describe('buildTerminalOptions', () => {
+  const lagoon = parseTheme(lagoonJson);
+  const readMode =
+    (mode: 'light' | 'dark') =>
+    (name: string): string => {
+      const token = name.slice(2).replace('-', '.');
+      return Object.hasOwn(lagoon[mode], token) ? tokenValue(lagoon, mode, token) : '';
+    };
+
+  it('raises the minimum contrast ratio to 4.5 on the light surface', () => {
+    expect(buildTerminalOptions(readMode('light')).minimumContrastRatio).toBe(4.5);
+  });
+
+  it('leaves the dark default alone', () => {
+    expect('minimumContrastRatio' in buildTerminalOptions(readMode('dark'))).toBe(false);
+  });
+
+  it('carries the theme and the font', () => {
+    const options = buildTerminalOptions(readMode('dark'));
+    expect(options.theme).toEqual(buildXtermTheme(readMode('dark')));
+    expect(options.fontSize).toBe(13);
+  });
+
+  it('leaves the default when the surface token cannot be read', () => {
+    expect('minimumContrastRatio' in buildTerminalOptions(() => '')).toBe(false);
   });
 });

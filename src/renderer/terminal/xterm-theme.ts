@@ -1,6 +1,6 @@
 // The xterm theme and font from the Lagoon tokens. Pure: the caller passes a reader for CSS
 // custom properties (getComputedStyle in the app), so a colour-mode change only needs a rebuild.
-import type { ITheme } from '@xterm/xterm';
+import type { ITerminalOptions, ITheme } from '@xterm/xterm';
 
 type ReadToken = (name: string) => string;
 
@@ -73,5 +73,34 @@ export function xtermFont(read: ReadToken): XtermFont {
     fontFamily: family === '' ? 'monospace' : family,
     fontSize,
     lineHeight: size !== null && leading !== null ? leading / size : 1,
+  };
+}
+
+/** WCAG AA for text; xterm lifts any colour that falls below it against its background. */
+const LIGHT_MIN_CONTRAST = 4.5;
+
+/** Relative luminance of a #rrggbb colour, or null when the text is not one. */
+function luminance(hex: string | undefined): number | null {
+  const match = /^#([0-9a-f]{6})$/i.exec(hex?.trim() ?? '');
+  if (match?.[1] === undefined) return null;
+  const [r, g, b] = [0, 2, 4].map((i) => {
+    const c = Number.parseInt(match[1]?.slice(i, i + 2) ?? '', 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (b ?? 0);
+}
+
+/**
+ * The xterm options built from the tokens: font, theme and, on a light surface, a minimum
+ * contrast ratio of 4.5 so program colours stay readable (spec 4.6). Dark keeps xterm's default.
+ */
+export function buildTerminalOptions(read: ReadToken): ITerminalOptions {
+  const theme = buildXtermTheme(read);
+  const surface = luminance(theme.background);
+  const light = surface !== null && surface > 0.5;
+  return {
+    ...xtermFont(read),
+    theme,
+    ...(light ? { minimumContrastRatio: LIGHT_MIN_CONTRAST } : {}),
   };
 }
