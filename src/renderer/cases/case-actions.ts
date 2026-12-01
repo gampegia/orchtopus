@@ -15,10 +15,18 @@ export interface CaseActions {
 }
 
 export const ALREADY_ANSWERED = 'Already answered in the terminal';
+export const STILL_SENDING = 'Still sending the last answer';
 
-function failure(error: unknown): ActionResult {
+/**
+ * `caseRoute`: a 409 on a decision or a redelivery means the terminal was first (spec 4.2). Any
+ * other route keeps the server's own message (a stop answers 409 for a session still starting).
+ */
+function failure(error: unknown, caseRoute: boolean): ActionResult {
   if (error instanceof ApiRequestError) {
-    return { ok: false, message: error.status === 409 ? ALREADY_ANSWERED : error.message };
+    return {
+      ok: false,
+      message: caseRoute && error.status === 409 ? ALREADY_ANSWERED : error.message,
+    };
   }
   return { ok: false, message: error instanceof Error ? error.message : 'The request failed' };
 }
@@ -34,20 +42,26 @@ export function createCaseActions(
   api: Pick<ApiClient, 'post'>,
   hooks: { openTerminal(sessionId: string): void },
 ): CaseActions {
-  // One request per route at a time: a second call while one is pending gets the same answer.
-  const pending = new Map<string, Promise<ActionResult>>();
+  // One request per route at a time. The same request again gets the pending answer; a
+  // different one is refused, so a "Deny" is never reported as sent while an "Allow" is in flight.
+  const pending = new Map<string, { body: string; request: Promise<ActionResult> }>();
 
-  const send = (path: string, body: unknown): Promise<ActionResult> => {
+  const send = (path: string, body: unknown, isCaseRoute: boolean): Promise<ActionResult> => {
+    const text = JSON.stringify(body);
     const running = pending.get(path);
-    if (running !== undefined) return running;
+    if (running !== undefined) {
+      return running.body === text
+        ? running.request
+        : Promise.resolve({ ok: false, message: STILL_SENDING });
+    }
     const request = api
       .post<unknown>(path, body)
       .then((): ActionResult => ({ ok: true }))
-      .catch((error: unknown) => failure(error))
+      .catch((error: unknown) => failure(error, isCaseRoute))
       .finally(() => {
         pending.delete(path);
       });
-    pending.set(path, request);
+    pending.set(path, { body: text, request });
     return request;
   };
 
@@ -56,14 +70,17 @@ export function createCaseActions(
 
   return {
     decide: (caseId, decision, holdMs) =>
-      send(caseRoute(caseId, 'decision'), {
-        decision: normalise(decision),
-        holdMs: holdMs ?? null,
-      }),
-    sendAgain: (caseId, holdMs) => send(caseRoute(caseId, 'redeliver'), { holdMs: holdMs ?? null }),
+      send(
+        caseRoute(caseId, 'decision'),
+        { decision: normalise(decision), holdMs: holdMs ?? null },
+        true,
+      ),
+    sendAgain: (caseId, holdMs) =>
+      send(caseRoute(caseId, 'redeliver'), { holdMs: holdMs ?? null }, true),
     openTerminal: (sessionId) => {
       hooks.openTerminal(sessionId);
     },
-    stopSession: (sessionId) => send(`/v1/sessions/${encodeURIComponent(sessionId)}/stop`, {}),
+    stopSession: (sessionId) =>
+      send(`/v1/sessions/${encodeURIComponent(sessionId)}/stop`, {}, false),
   };
 }

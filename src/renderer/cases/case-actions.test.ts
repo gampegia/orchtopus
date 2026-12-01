@@ -33,7 +33,7 @@ describe('createCaseActions', () => {
     api.reply('/v1/cases/c1/decision', {});
     await actions.decide('c1', { kind: 'allow' }, 1000);
     const body = api.calls[0]?.body as { holdMs: number };
-    expect(body.holdMs).toBeGreaterThanOrEqual(1000);
+    expect(body.holdMs).toBe(1000);
   });
 
   it('deny with an empty note sends note null', async () => {
@@ -92,6 +92,34 @@ describe('createCaseActions', () => {
     expect(api.calls).toHaveLength(1);
   });
 
+  it('refuses a different answer while one is pending, and sends nothing', async () => {
+    const { api, actions } = setup();
+    const first = actions.decide('c1', { kind: 'allow' });
+    const second = actions.decide('c1', { kind: 'deny', note: null, stop: false });
+    await expect(second).resolves.toEqual({ ok: false, message: 'Still sending the last answer' });
+    expect(api.calls).toHaveLength(1);
+    api.reply('/v1/cases/c1/decision', {});
+    await expect(first).resolves.toEqual({ ok: true });
+  });
+
+  it('a 409 on stop returns the server message, not the terminal text', async () => {
+    const { api, actions } = setup();
+    api.reply('/v1/sessions/s1/stop', new ApiRequestError(409, 'This session is still starting.'));
+    await expect(actions.stopSession('s1')).resolves.toEqual({
+      ok: false,
+      message: 'This session is still starting.',
+    });
+  });
+
+  it('a 409 on redeliver says it was answered in the terminal', async () => {
+    const { api, actions } = setup();
+    api.reply('/v1/cases/c1/redeliver', new ApiRequestError(409, 'conflict'));
+    await expect(actions.sendAgain('c1')).resolves.toEqual({
+      ok: false,
+      message: 'Already answered in the terminal',
+    });
+  });
+
   it('allows a new call once the first has settled', async () => {
     const { api, actions } = setup();
     api.reply('/v1/cases/c1/decision', {});
@@ -115,7 +143,7 @@ describe('createCaseActions', () => {
     const { api, actions } = setup();
     api.reply('/v1/cases/c1/redeliver', {});
     await actions.sendAgain('c1', 1000);
-    expect((api.calls[0]?.body as { holdMs: number }).holdMs).toBeGreaterThanOrEqual(1000);
+    expect((api.calls[0]?.body as { holdMs: number }).holdMs).toBe(1000);
   });
 
   it('stopSession posts to the M1 stop route', async () => {
