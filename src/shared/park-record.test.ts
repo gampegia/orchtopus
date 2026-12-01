@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { PARK_REASON, parseParkRecord, type ParkRecord } from './park-record';
+import {
+  capParkCommand,
+  PARK_COMMAND_MAX,
+  PARK_REASON,
+  parseParkRecord,
+  type ParkRecord,
+} from './park-record';
+import { TRUNCATED_MARKER } from './wire-values';
 
 function record(overrides: Partial<ParkRecord> = {}): ParkRecord {
   return {
@@ -51,6 +58,9 @@ describe('parseParkRecord', () => {
       { ruleIds: [1] },
       { toolUseId: 5 },
       { sessionId: '' },
+      { id: '..\\x' },
+      { id: 'a/b' },
+      { id: 'CON' },
     ];
     for (const change of wrong) {
       expect(parseParkRecord({ ...record(), ...change }), JSON.stringify(change)).toBeNull();
@@ -58,6 +68,17 @@ describe('parseParkRecord', () => {
     expect(parseParkRecord(null)).toBeNull();
     expect(parseParkRecord([])).toBeNull();
     expect(parseParkRecord('x')).toBeNull();
+  });
+
+  it('commandRedacted is capped at 4 KiB plus the truncation marker', () => {
+    const exact = 'x'.repeat(PARK_COMMAND_MAX);
+    expect(capParkCommand(exact)).toBe(exact);
+    expect(parseParkRecord(record({ commandRedacted: exact }))).not.toBeNull();
+    const capped = capParkCommand('y'.repeat(PARK_COMMAND_MAX + 1000));
+    expect(capped).toBe(`${'y'.repeat(PARK_COMMAND_MAX)}${TRUNCATED_MARKER}`);
+    expect(parseParkRecord(record({ commandRedacted: capped }))).not.toBeNull();
+    const tooLong = 'z'.repeat(PARK_COMMAND_MAX + TRUNCATED_MARKER.length + 1);
+    expect(parseParkRecord(record({ commandRedacted: tooLong }))).toBeNull();
   });
 
   it('PARK_REASON is the one shared text', () => {

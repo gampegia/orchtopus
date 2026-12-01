@@ -16,6 +16,19 @@ describe('isHiddenChar', () => {
     }
   });
 
+  it.each([
+    ['lone surrogates', [0xd800, 0xdbff, 0xdc00, 0xdfff]],
+    ['Hangul fillers', [0x115f, 0x1160, 0x3164, 0xffa0]],
+    ['variation selectors', [0xfe00, 0xfe0f, 0xe0100, 0xe01ef]],
+    ['the combining grapheme joiner', [0x034f]],
+    ['line and paragraph separators', [0x2028, 0x2029]],
+    ['non-ASCII spaces', [0x00a0, 0x1680, 0x2000, 0x200a, 0x202f, 0x205f, 0x3000]],
+  ])('is true for %s', (_group, codePoints) => {
+    for (const codePoint of codePoints) {
+      expect(isHiddenChar(codePoint), codePoint.toString(16)).toBe(true);
+    }
+  });
+
   it('false for tab, CR, LF, non-Latin letters and emoji', () => {
     const visible = ['\t', '\r', '\n', ' ', 'a', 'é', 'ß', 'Ж', 'ع', '日', '😀', '✓', '-'];
     for (const char of visible) {
@@ -35,6 +48,13 @@ describe('showHidden', () => {
       count: 3,
     });
     expect(showHidden('\u0007')).toEqual({ text: '⟨U+0007⟩', count: 1 });
+  });
+
+  it('text that is not well formed always counts as hidden', () => {
+    const text = `rm -rf x${String.fromCharCode(0xd800)}y`;
+    expect(text.isWellFormed()).toBe(false);
+    expect(showHidden(text)).toEqual({ text: 'rm -rf x⟨U+D800⟩y', count: 1 });
+    expect(showHidden('a\u00A0b\u2028c')).toEqual({ text: 'a⟨U+00A0⟩b⟨U+2028⟩c', count: 2 });
   });
 
   it('plain text returns count 0 and the same string', () => {

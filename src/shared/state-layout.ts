@@ -36,11 +36,17 @@ export const SESSION_FILE_LAYOUT = {
   modsAllowed: ['mods-allowed.json'],
 } as const satisfies Record<string, readonly string[]>;
 
-const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/** At most 128 characters; no trailing dot (Windows drops it, so `abc.` would be `abc`). */
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+/** Windows device names, in any case and with any extension (`nul.txt` is the device too). */
+const DEVICE_NAME = /^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(?:\..*)?$/i;
 
-/** Ids become file and folder names; only plain names, so a path never leaves its folder. */
+/**
+ * Ids become file and folder names; only plain names, so a path never leaves its folder and
+ * never names a Windows device. The guard runs `ORCHTOPUS_SESSION` through this check.
+ */
 export function isSafeId(id: string): boolean {
-  return SAFE_ID.test(id) && !id.includes('..');
+  return SAFE_ID.test(id) && !id.includes('..') && !id.endsWith('.') && !DEVICE_NAME.test(id);
 }
 
 function checkId(kind: string, id: string): string {

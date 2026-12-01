@@ -4,6 +4,7 @@
 // plus the redacted text (spec 3.5). Pure: the guard bundle inlines it.
 import { redact } from './redact';
 import { isSafeId } from './state-layout';
+import { capText, isIsoTime, isSha256Hex, isText, TRUNCATED_MARKER } from './wire-values';
 
 /** The one park reason for helper, guard and app (spec 3.5). */
 export const PARK_REASON =
@@ -21,6 +22,7 @@ export interface ParkRecord {
   tool: string;
   toolUseId: string | null;
   inputHash: string;
+  /** The redacted command, at most `PARK_COMMAND_MAX` characters plus the truncation marker. */
   commandRedacted: string;
   ruleIds: string[];
   source: ParkSource;
@@ -43,22 +45,20 @@ const FIELDS = [
 ];
 const SOURCES: readonly unknown[] = ['helper', 'guard'];
 const REASONS: readonly unknown[] = ['deadline', 'app-unreachable', 'classify-failed'];
-const SHA256 = /^[0-9a-f]{64}$/;
 
-function isText(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0;
-}
+/** 4 KiB of redacted command text (UTF-16 code units); a longer text is cut and marked. */
+export const PARK_COMMAND_MAX = 4096;
+const COMMAND_LIMIT = PARK_COMMAND_MAX + TRUNCATED_MARKER.length;
 
-function isIsoTime(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length > 40) return false;
-  const time = Date.parse(value);
-  return !Number.isNaN(time) && new Date(time).toISOString() === value;
+/** The redacted command as a park record holds it: cut to 4 KiB plus the marker. */
+export function capParkCommand(redacted: string): string {
+  return capText(redacted, COMMAND_LIMIT);
 }
 
 /**
  * The record, or null when a field is missing, unknown or wrong (the id names the record's
- * file, so it must be a safe id). A `commandRedacted` that the
- * redaction helper would still change holds secret text, so the record is refused too.
+ * file, so it must be a safe id). A `commandRedacted` over the cap, or one the redaction helper
+ * would still change (it holds secret text), is refused too.
  */
 export function parseParkRecord(value: unknown): ParkRecord | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
@@ -76,8 +76,12 @@ export function parseParkRecord(value: unknown): ParkRecord | null {
   )
     return null;
   if (!isText(tool) || !(toolUseId === null || isText(toolUseId))) return null;
-  if (typeof inputHash !== 'string' || !SHA256.test(inputHash)) return null;
-  if (typeof commandRedacted !== 'string' || redact(commandRedacted) !== commandRedacted) {
+  if (!isSha256Hex(inputHash)) return null;
+  if (
+    typeof commandRedacted !== 'string' ||
+    commandRedacted.length > COMMAND_LIMIT ||
+    redact(commandRedacted) !== commandRedacted
+  ) {
     return null;
   }
   if (!Array.isArray(ruleIds) || !ruleIds.every(isText)) return null;

@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { statePaths } from '../main/data-folder';
 import {
@@ -15,10 +13,29 @@ import {
 
 const ROOT = 'C:\\Users\\demo\\AppData\\Roaming\\Orchtopus';
 
+// That this file imports nothing is checked by tooling/pure-modules.test.ts.
 describe('state-layout', () => {
-  it('the file has no import', () => {
-    const source = readFileSync(join(__dirname, 'state-layout.ts'), 'utf8');
-    expect(source).not.toMatch(/^\s*import\b|\brequire\(|\bimport\(|\bfrom\s+['"]/m);
+  it('isSafeId refuses a trailing dot or space, Windows device names and long ids', () => {
+    for (const id of [
+      'abc.',
+      'abc ',
+      'CON',
+      'con',
+      'Nul',
+      'PRN.txt',
+      'aux.log',
+      'COM1',
+      'com9.json',
+      'LPT1',
+      'lpt9',
+      'COM0',
+      'a'.repeat(129),
+    ]) {
+      expect(isSafeId(id), id).toBe(false);
+    }
+    for (const id of ['CONSOLE', 'com10', 'nul-x', 'a'.repeat(128), 'v1.2']) {
+      expect(isSafeId(id), id).toBe(true);
+    }
   });
 
   it('statePaths(root) equals STATE_LAYOUT joined with backslashes', () => {

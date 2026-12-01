@@ -1,5 +1,6 @@
 // The one route table of the local API (spec 1.2, 1.6): every route declares who may call it and
-// whether it answers before the app is ready. A route missing here is a test failure.
+// whether it answers before the app is ready. That every served route is listed here is
+// checked by Task 4's route test, which wires the router to this table.
 // Pure: the guard bundle inlines it, so it imports nothing.
 
 /**

@@ -213,8 +213,15 @@ function detect(command: string, depth: number): PrCommandKind | null {
   return null;
 }
 
-/** Async so the M2 detector can sit behind it (Task 8) without changing its callers. */
+/**
+ * Async so the M2 detector can sit behind it (Task 8) without changing its callers. A failure
+ * inside the matcher is a rejection, never a sync throw.
+ */
 export function detectPrCommand(command: string): Promise<{ kind: PrCommandKind } | null> {
-  const kind = detect(command, 0);
-  return Promise.resolve(kind === null ? null : { kind });
+  try {
+    const kind = detect(command, 0);
+    return Promise.resolve(kind === null ? null : { kind });
+  } catch (error) {
+    return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+  }
 }

@@ -71,6 +71,18 @@ describe('ROUTES', () => {
     }
   });
 
+  it('exactly four routes take a hook token (pinned)', () => {
+    const hook = ROUTES.filter((route) => route.capability === 'hook').map(
+      (route) => `${route.method} ${route.path}`,
+    );
+    expect(hook.sort()).toEqual([
+      'GET /v1/cases/:id/answer',
+      'POST /v1/cases',
+      'POST /v1/danger/classify',
+      'POST /v1/hooks/events',
+    ]);
+  });
+
   it('only the hello route needs no token', () => {
     expect(ROUTES.filter((route) => route.capability === 'none').map((r) => r.path)).toEqual([
       '/v1/hello',

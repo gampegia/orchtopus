@@ -30,7 +30,9 @@ export interface LaunchedApp {
   cleanup: () => void;
 }
 
-const BLOCKED = new Set(['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL']);
+// ORCHTOPUS_STATE_DIR from the shell would point the app at a real state folder (state.db, the
+// Electron profile, api.json); e2e runs keep their state under the temp data folder.
+const BLOCKED = new Set(['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'ORCHTOPUS_STATE_DIR']);
 
 const FAKE_CLAUDE = resolve(__dirname, '..', 'tooling', 'fake-claude', 'cli.mjs');
 const CLOSE_TIMEOUT_MS = 15_000;

@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { detectPrCommand } from './pr-block';
 
 describe('detectPrCommand', () => {
+  it('a failure inside the matcher becomes a rejection, never a sync throw', async () => {
+    let pending: Promise<unknown> | undefined;
+    expect(() => {
+      pending = detectPrCommand(null as unknown as string);
+    }).not.toThrow();
+    await expect(pending).rejects.toThrow(TypeError);
+  });
+
   it('is async, so the detector can sit behind it later', async () => {
     const pending = detectPrCommand('gh pr create');
     expect(pending).toBeInstanceOf(Promise);
