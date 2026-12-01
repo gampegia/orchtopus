@@ -1,4 +1,4 @@
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 import { processTestFiles } from './tooling/vitest-process-files.mts';
 
 // Process-spawning tests run in their own project with a low worker cap so
@@ -22,7 +22,7 @@ export default defineConfig({
         test: {
           name: 'unit',
           include: ['src/**/*.test.ts', 'tooling/**/*.test.ts'],
-          exclude: processTestFiles,
+          exclude: [...configDefaults.exclude, ...processTestFiles],
           environment: 'node',
           ...timeouts,
         },
@@ -31,9 +31,13 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'process',
-          include: processTestFiles,
+          include: [...processTestFiles],
           environment: 'node',
           maxWorkers: processWorkers,
+          // Vitest throws when two projects with different maxWorkers share a group, which
+          // breaks any run that mixes both (bare `vitest run`, a directory, watch, IDE).
+          // Group 1 runs after the unit project (group 0), each with its own cap.
+          sequence: { groupOrder: 1 },
           ...timeouts,
         },
       },
