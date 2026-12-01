@@ -116,7 +116,13 @@ export function createToastService(deps: ToastServiceDeps): ToastService {
       toast.on('failed', (_event, error) => {
         outcome.failed = true;
         logOnce('failed', `A toast failed: ${describe(error)}`);
-        if (instances.get(options.id) === toast) instances.delete(options.id);
+        // A failure after show() returned: the toast never reached Windows, so nothing is there
+        // to close and nothing for the next start's hygiene to remove.
+        if (instances.get(options.id) === toast) {
+          instances.delete(options.id);
+          dropEntry(options.id);
+          persist();
+        }
       });
       toast.show();
       return outcome.failed ? null : toast;
@@ -183,15 +189,20 @@ export function createToastService(deps: ToastServiceDeps): ToastService {
         if (instance !== undefined) {
           instances.delete(caseId);
           dropEntry(caseId);
-          instance.close();
+          // Saved before the close, which may throw: the entry is gone either way.
           persist();
+          instance.close();
           return;
         }
         // Shown by an earlier run: only the record knows it.
-        void loaded.then(async () => {
-          const entry = record.get(caseId);
-          if (entry !== undefined) await flashClose(entry);
-        });
+        void loaded
+          .then(async () => {
+            const entry = record.get(caseId);
+            if (entry !== undefined) await flashClose(entry);
+          })
+          .catch((error: unknown) => {
+            logOnce('close', `A toast could not be closed: ${describe(error)}`);
+          });
       } catch (error: unknown) {
         logOnce('close', `A toast could not be closed: ${describe(error)}`);
       }

@@ -21,6 +21,8 @@ class FakeNotification {
   static supported = true;
   static throwOnConstruct = false;
   static failOnShow = false;
+  static failLater = false;
+  static throwOnClose = false;
   static instances: FakeNotification[] = [];
   static isSupported(): boolean {
     return FakeNotification.supported;
@@ -39,9 +41,12 @@ class FakeNotification {
   show(): void {
     this.shown += 1;
     if (FakeNotification.failOnShow) this.failed?.({}, 'XML error');
+    // Electron may report a failure after show() has returned.
+    if (FakeNotification.failLater) setTimeout(() => this.failed?.({}, 'late XML error'), 100);
   }
   close(): void {
     this.closed += 1;
+    if (FakeNotification.throwOnClose) throw new Error('close failed');
   }
 }
 
@@ -90,6 +95,8 @@ beforeEach(() => {
   FakeNotification.supported = true;
   FakeNotification.throwOnConstruct = false;
   FakeNotification.failOnShow = false;
+  FakeNotification.failLater = false;
+  FakeNotification.throwOnClose = false;
   FakeNotification.instances = [];
 });
 
@@ -259,6 +266,45 @@ describe('createToastService', () => {
       await flush();
       expect(logs).toHaveLength(1);
       expect(logs[0]).not.toContain('acme-app');
+    });
+
+    it('for a failed event that arrives after show() returned, and drops the record entry', async () => {
+      FakeNotification.failLater = true;
+      const { service, logs, state } = setup();
+      service.onCaseOpened(notifyCase());
+      await flush();
+      expect(state.entries).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(logs).toHaveLength(1);
+      expect(state.entries).toEqual([]);
+      // Nothing is left to close, and nothing is shown again for the case.
+      service.onCaseFinal('c-1');
+      await vi.advanceTimersByTimeAsync(600);
+      expect(FakeNotification.instances).toHaveLength(1);
+      expect(FakeNotification.instances[0]?.closed).toBe(0);
+    });
+
+    it('for a close that throws, and still drops and saves the record entry', async () => {
+      FakeNotification.throwOnClose = true;
+      const { service, logs, state } = setup();
+      service.onCaseOpened(notifyCase());
+      await flush();
+      expect(() => {
+        service.onCaseFinal('c-1');
+      }).not.toThrow();
+      await flush();
+      expect(logs).toHaveLength(1);
+      expect(state.entries).toEqual([]);
+    });
+
+    it('for a record that is final after a restart but cannot be flashed', async () => {
+      FakeNotification.throwOnConstruct = true;
+      const { service, logs } = setup({
+        entries: [{ caseId: 'c-old', kind: 'permission', groupId: groupIdFor('acme-app') }],
+      });
+      service.onCaseFinal('c-old');
+      await vi.advanceTimersByTimeAsync(600);
+      expect(logs).toHaveLength(1);
     });
 
     it('for a record file that cannot be saved', async () => {
