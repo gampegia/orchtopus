@@ -72,6 +72,29 @@ describe('AddProjectDialog defaults', () => {
     }
   });
 
+  it('words every hint as written', async () => {
+    await check();
+    const hintOf = (field: HTMLElement): string | undefined =>
+      document.getElementById((field.getAttribute('aria-describedby') ?? '').split(' ')[0] ?? '')
+        ?.textContent;
+    expect(hintOf(screen.getByLabelText('Folder'))).toBe(
+      'The top folder of the repository: paste the path or use Browse.',
+    );
+    expect(hintOf(screen.getByLabelText('Test'))).toBe('Runs the tests. Empty skips this check.');
+    expect(hintOf(screen.getByLabelText('Lint'))).toBe(
+      'Checks code style. Empty skips this check.',
+    );
+    expect(hintOf(screen.getByLabelText('Type check'))).toBe(
+      'Checks types. Empty skips this check.',
+    );
+    expect(hintOf(screen.getByLabelText('File to copy'))).toBe(
+      'Git-ignored files, such as .env, copied into each new worktree. Empty is fine.',
+    );
+    expect(hintOf(screen.getByLabelText('Branch prefix'))).toBe(
+      'New session branches start with this.',
+    );
+  });
+
   it('says what the copy list copies and that empty is fine', async () => {
     await check();
     const hint = document.getElementById(

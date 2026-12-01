@@ -43,8 +43,12 @@ describe('SetupChecklist', () => {
     expect(word?.textContent).toBe('Ready');
   });
 
-  it('gives no other status a done signal', () => {
-    render(<SetupChecklist items={[item('hint', 'trust'), item('problem', 'superpowers')]} />);
+  it('gives no other status (hint, problem, info) a done signal', () => {
+    render(
+      <SetupChecklist
+        items={[item('hint', 'trust'), item('problem', 'superpowers'), item('info', 'data-folder')]}
+      />,
+    );
     expect(document.querySelector('[data-signal="done"]')).toBeNull();
   });
 });
