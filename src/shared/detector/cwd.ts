@@ -145,9 +145,12 @@ function pwshMove(step: CwdStep, state: CwdState, home: string): Move {
     : { kind: 'set', target: to };
 }
 
+const driveOf = (path: string): string => win32.parse(path).root.toLowerCase();
+
 function cmdMove(step: CwdStep, state: CwdState, home: string): Move {
   if (/^[a-z]:$/i.test(step.program)) return { kind: 'set', target: unknownCwd('a drive change') };
   const rest = step.args.filter((a) => a.toLowerCase() !== '/d');
+  const driveSwitch = rest.length !== step.args.length;
   const wild = step.args.some((_a, i) => step.wild[i] != null);
   if (step.program === 'popd') return { kind: 'pop' };
   if (rest.length === 0) return { kind: 'none' };
@@ -155,7 +158,13 @@ function cmdMove(step: CwdStep, state: CwdState, home: string): Move {
   const target = wild
     ? unknownCwd('a cd to a computed folder')
     : resolveCwd(state.cwd, rest.join(' '), 'cmd', home);
-  return step.program === 'pushd' ? { kind: 'push', target } : { kind: 'set', target };
+  if (step.program === 'pushd') return { kind: 'push', target };
+  // `cd` without /d to another drive sets that drive's folder but stays on this drive.
+  if (!driveSwitch && target.kind === 'known') {
+    if (state.cwd.kind === 'unknown') return { kind: 'set', target: state.cwd };
+    if (driveOf(target.path) !== driveOf(state.cwd.path)) return { kind: 'none' };
+  }
+  return { kind: 'set', target };
 }
 
 function moveOf(step: CwdStep, state: CwdState, home: string): Move {

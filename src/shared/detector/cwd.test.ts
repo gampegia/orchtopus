@@ -104,6 +104,15 @@ describe('trackCwd', () => {
     expect(await cwdOf('git status', 'git')).toEqual(known(CWD));
   });
 
+  it('C3 and I2: cmd cd.. and cd\\ move, cd to another drive without /d does not', async () => {
+    expect(await cwdOf('cmd /c "cd.. && rd /s /q build"', 'rd')).toEqual(known('C:\\work'));
+    expect(await cwdOf('cmd /c "cd\\\\ && rd /s /q build"', 'rd')).toEqual(known('C:\\'));
+    expect(await cwdOf('cmd /c "cd D:\\other && rd /s /q build"', 'rd')).toEqual(known(CWD));
+    expect(await cwdOf('cmd /c "cd /d D:\\other && rd /s /q build"', 'rd')).toEqual(
+      known('D:\\other'),
+    );
+  });
+
   it('(cd x); y keeps the old cwd', async () => {
     expect(await cwdOf('(cd x); y', 'y')).toEqual(known(CWD));
     expect(await cwdOf('echo $(cd x); y', 'y')).toEqual(known(CWD));

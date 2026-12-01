@@ -32,9 +32,13 @@ describe('cmd reader', () => {
     ['cmd /d /q /c "rd /s /q build"', 'rd /s /q build'],
     ['cmd /crd /s x', 'rd /s x'],
     ['cmd.exe /c rmdir /S /Q dist', 'rmdir /S /Q dist'],
-    ['cmd /c rd/s/q build', 'rd /s/q build'],
+    ['cmd /c rd/s/q build', 'rd /s /q build'],
+    ['cmd /c "rd /s/q build"', 'rd /s /q build'],
+    ['cmd /c "rd,/s,/q,build"', 'rd /s /q build'],
+    ['cmd /c "rd;/s;/q;build"', 'rd /s /q build'],
+    ['cmd /c "rd.\\t3 /s /q"', 'rd .\\t3 /s /q'],
     ['cmd /c "^r^d /s x"', 'rd /s x'],
-    ['cmd /c "@RD.EXE /s x"', 'rd /s x'],
+    ['cmd /c "@RD.EXE /s x"', 'rd .EXE /s x'],
   ])('%s reads %s', async (text, expected) => {
     const result = await read(text);
     expect(result.unreadable).toEqual([]);
@@ -59,6 +63,38 @@ describe('cmd reader', () => {
     expect(summary(result)).toEqual(['rd /s /q a', 'del /q b', 'echo ok', 'echo no', 'more']);
     const more = cmdCalls(result)[4];
     expect(more?.fromPipe).toBe(cmdCalls(result)[3]);
+  });
+
+  it('I7: if a== b runs the command after b', async () => {
+    expect(summary(await read('cmd /c "if a== b rd /s /q build"'))).toEqual(['rd /s /q build']);
+    expect(summary(await read('cmd /c "if a ==b rd /s /q build"'))).toEqual(['rd /s /q build']);
+    expect(summary(await read('cmd /c "if a==b rd /s /q build"'))).toEqual(['rd /s /q build']);
+    expect(summary(await read('cmd /c "if a == b rd /s /q build"'))).toEqual(['rd /s /q build']);
+  });
+
+  it('I8: start skips a quoted title', async () => {
+    const titled = await read('cmd /c \'start "t" git push --force\'');
+    expect(titled.calls.find((c) => c.program === 'git')).toMatchObject({
+      args: ['push', '--force'],
+      wrappers: ['start'],
+    });
+    expect(summary(await read('cmd /c \'start "" rd /s x\'')).at(-1)).toBe('rd /s x');
+  });
+
+  it('I6: a for /f set that is a command is read, an unclear set is unknown-option', async () => {
+    const backq = await read('cmd /c \'for /f "usebackq" %i in (`rd /s /q x`) do echo %i\'');
+    expect(summary(backq)).toContain('rd /s /q x');
+    const quoted = await read('cmd /c "for /f %i in (\'rd /s /q a)b\') do echo %i"');
+    expect(summary(quoted)).toContain('rd /s /q a)b');
+    const ps = await read(
+      'cmd /c "for /f %i in (\'powershell -c \\"(Remove-Item -Recurse x)\\"\') do echo %i"',
+    );
+    expect(cmdCalls(ps).map((c) => c.program)).toContain('powershell');
+    expect(codes(await read('cmd /c "for /f %i in (\'rd x) do echo %i"'))).toEqual([
+      'unknown-option',
+    ]);
+    // A plain word list and a string set are data.
+    expect(codes(await read('cmd /c "for %d in (a b) do echo %d"'))).toEqual([]);
   });
 
   it('%X% is a computed word', async () => {

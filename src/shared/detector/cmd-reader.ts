@@ -9,6 +9,8 @@ import type { NormalCall } from './types';
 
 interface Segment {
   words: string[];
+  /** Parallel to `words`: the word had double quotes (a `start` title). */
+  quoted: boolean[];
   /** Why the segment may not run; null when it always runs in order. */
   conditional: string | null;
   /** The previous segment pipes into this one. */
@@ -23,12 +25,30 @@ interface Group {
   conditional: string | null;
 }
 
-/** Splits cmd.exe text into commands; carets escape, double quotes group. */
+/** The end of a `for` set that starts at `open`: the first `)` outside quotes; -1 if none. */
+function setEnd(text: string, open: number): number {
+  let quote: string | null = null;
+  for (let i = open + 1; i < text.length; i++) {
+    const ch = text[i] ?? '';
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+    } else if (ch === "'" || ch === '`' || ch === '"') quote = ch;
+    else if (ch === ')') return i;
+  }
+  return -1;
+}
+
+/**
+ * Splits cmd.exe text into commands. Carets escape, double quotes group; spaces, tabs, `,`,
+ * `;` and a single `=` separate words (cmd.exe's delimiters); `==` stays in its word.
+ */
 export function splitCmd(text: string): Segment[] {
   const segments: Segment[] = [];
   const groups: Group[] = [{ conditional: null }];
   let words: string[] = [];
+  let quotedWords: boolean[] = [];
   let word = '';
+  let wordQuoted = false;
   let quoted = false;
   let afterOr = false;
   let afterAnd = false;
@@ -38,8 +58,12 @@ export function splitCmd(text: string): Segment[] {
 
   const current = (): Group => groups[groups.length - 1] ?? { conditional: null };
   const endWord = (): void => {
-    if (word !== '') words.push(word);
+    if (word !== '' || wordQuoted) {
+      words.push(word);
+      quotedWords.push(wordQuoted);
+    }
     word = '';
+    wordQuoted = false;
   };
   const endSegment = (): void => {
     endWord();
@@ -47,9 +71,10 @@ export function splitCmd(text: string): Segment[] {
       const reason =
         current().conditional ??
         (afterOr ? 'a cd right of ||' : piped || pipeNext ? 'a cd inside a pipeline' : null);
-      segments.push({ words, conditional: reason, piped, afterAnd, chain });
+      segments.push({ words, quoted: quotedWords, conditional: reason, piped, afterAnd, chain });
     }
     words = [];
+    quotedWords = [];
     piped = false;
   };
 
@@ -61,6 +86,7 @@ export function splitCmd(text: string): Segment[] {
     }
     if (ch === '"') {
       quoted = !quoted;
+      wordQuoted = true;
       continue;
     }
     if (quoted) {
@@ -71,10 +97,11 @@ export function splitCmd(text: string): Segment[] {
       endWord();
       const head = (words[0] ?? '').toLowerCase().replace(/^@/, '');
       if (head === 'for' && (words[words.length - 1] ?? '').toLowerCase() === 'in') {
-        // The set of a for loop is a word list, not a command group.
-        const close = text.indexOf(')', i);
-        const end = close === -1 ? text.length : close;
+        // The set of a for loop is one word: a list, a string, a file or a command.
+        const close = setEnd(text, i);
+        const end = close === -1 ? text.length - 1 : close;
         words.push(text.slice(i, end + 1));
+        quotedWords.push(false);
         i = end;
         continue;
       }
@@ -107,7 +134,12 @@ export function splitCmd(text: string): Segment[] {
       pipeNext = false;
       continue;
     }
-    if (/\s/.test(ch)) {
+    if (ch === '=' && text[i + 1] === '=') {
+      word += '==';
+      i++;
+      continue;
+    }
+    if (/[\s,;=]/.test(ch)) {
       endWord();
       continue;
     }
@@ -119,29 +151,38 @@ export function splitCmd(text: string): Segment[] {
 
 const CMD_COMPARE = new Set(['==', 'equ', 'neq', 'lss', 'leq', 'gtr', 'geq']);
 
-/** Drops `if <condition>`, `else`, `for ... do` and `do`; null for an unknown condition. */
-function unwrapKeywords(seg: string[]): { words: string[]; keyword: string | null } | null {
-  let s = seg;
+/** Words of `if <condition>` after `if`, from index `i`; null for a condition not known. */
+function conditionLength(s: string[], i: number): number | null {
+  const w = (s[i] ?? '').toLowerCase();
+  const next = (s[i + 1] ?? '').toLowerCase();
+  if (['exist', 'defined', 'errorlevel', 'cmdextversion'].includes(w)) return 2;
+  if (w.endsWith('==') && w.length > 2) return 2; // `a== b`
+  if (w.includes('==') && w !== '==') return 1; // `a==b`
+  if (next.startsWith('==') && next !== '==') return 2; // `a ==b`
+  if (CMD_COMPARE.has(next)) return 3; // `a == b`, `a equ b`
+  return null;
+}
+
+/** Where the command starts after `if <condition>`, `else`, `for ... do`, `do`; null if unknown. */
+function commandStart(seg: string[]): { start: number; keyword: string | null } | null {
+  let i = 0;
   let keyword: string | null = null;
   for (;;) {
-    const head = (s[0] ?? '').toLowerCase().replace(/^@/, '');
+    const head = (seg[i] ?? '').toLowerCase().replace(/^@/, '');
     if (head === 'else' || head === 'do') {
-      s = s.slice(1);
+      i++;
     } else if (head === 'for') {
-      const i = s.findIndex((w) => w.toLowerCase() === 'do');
-      s = i === -1 ? [] : s.slice(i + 1);
+      const d = seg.findIndex((w, k) => k > i && w.toLowerCase() === 'do');
+      i = d === -1 ? seg.length : d + 1;
     } else if (head === 'if') {
-      let i = 1;
-      if ((s[i] ?? '').toLowerCase() === '/i') i++;
-      if ((s[i] ?? '').toLowerCase() === 'not') i++;
-      const w = (s[i] ?? '').toLowerCase();
-      if (['exist', 'defined', 'errorlevel', 'cmdextversion'].includes(w)) i += 2;
-      else if (w.includes('==')) i += 1;
-      else if (CMD_COMPARE.has((s[i + 1] ?? '').toLowerCase())) i += 3;
-      else return null;
-      s = s.slice(i);
+      let k = i + 1;
+      if ((seg[k] ?? '').toLowerCase() === '/i') k++;
+      if ((seg[k] ?? '').toLowerCase() === 'not') k++;
+      const length = conditionLength(seg, k);
+      if (length === null) return null;
+      i = k + length;
     } else {
-      return { words: s, keyword };
+      return { start: i, keyword };
     }
     keyword ??= head;
   }
@@ -149,11 +190,46 @@ function unwrapKeywords(seg: string[]): { words: string[]; keyword: string | nul
 
 const VARIABLE = /%[^%\s]+%?|![^!\s]+!/;
 
-/** A `for /f ... in ('command')` set runs that command. */
-function forCommand(words: string[]): string | null {
-  if ((words[0] ?? '').toLowerCase() !== 'for') return null;
-  const set = words.find((w) => /^\('.*'\)$/s.test(w));
-  return set === undefined ? null : set.slice(2, -2);
+type ForSet = { kind: 'command'; text: string } | { kind: 'data' } | { kind: 'unknown' };
+
+/** What the set of a `for` loop is: a command (`for /f` with `'...'`), data, or unclear. */
+function forSet(words: string[]): ForSet | null {
+  if ((words[0] ?? '').toLowerCase().replace(/^@/, '') !== 'for') return null;
+  const inAt = words.findIndex((w) => w.toLowerCase() === 'in');
+  const set = words[inAt + 1];
+  if (inAt === -1 || set === undefined || !set.startsWith('(')) return null;
+  const options = words.slice(1, inAt).map((w) => w.toLowerCase());
+  const isF = options.includes('/f');
+  const usebackq = options.some((w) => w.includes('usebackq'));
+  if (!set.endsWith(')')) return { kind: 'unknown' };
+  const inner = set.slice(1, -1).trim();
+  const first = inner[0] ?? '';
+  if (first === "'" || first === '`' || first === '"') {
+    if (inner.length < 2 || !inner.endsWith(first)) return { kind: 'unknown' };
+    const body = inner.slice(1, -1);
+    const runs = isF && ((first === "'" && !usebackq) || (first === '`' && usebackq));
+    return runs ? { kind: 'command', text: body } : { kind: 'data' };
+  }
+  return /['`"]/.test(inner) ? { kind: 'unknown' } : { kind: 'data' };
+}
+
+/** Internal commands whose name ends at `.`, `\`, `/`, `+` or `[` (`cd..`, `rd.\x`). */
+const INTERNAL_GLUED =
+  /^(@?(?:cd|chdir|rd|rmdir|del|erase|md|mkdir|copy|move|ren|rename|type|echo|pushd|popd))([.\\/+[].*)$/is;
+/** Switches written together (`/s/q`, `/a:h/s`). */
+const GLUED_SWITCHES = /^(\/[a-z0-9?](:[^/\s]*)?){2,}$/i;
+
+/** The program word and its arguments, split where cmd.exe splits them. */
+function wordsOf(seg: string[]): string[] {
+  const out = [...seg];
+  const first = out[0] ?? '';
+  // cmd.exe ends an internal command name at `.` or `\` and any program word at a slash.
+  const glued = INTERNAL_GLUED.exec(first) ?? /^([^/:\s]+)(\/.+)$/.exec(first);
+  if (glued !== null) out.splice(0, 1, glued[1] ?? '', glued[2] ?? '');
+  return [
+    out[0] ?? '',
+    ...out.slice(1).flatMap((a) => (GLUED_SWITCHES.test(a) ? a.split(/(?=\/)/) : [a])),
+  ];
 }
 
 export function readCmd(ctx: ReadContext, item: PendingText): void {
@@ -165,10 +241,18 @@ export function readCmd(ctx: ReadContext, item: PendingText): void {
       loseCwd(item.cwd, 'a cd right of &&');
       movedIn = null;
     }
-    const inner = forCommand(segment.words);
-    if (inner !== null) ctx.nested(inner, 'cmd', item.depth + 1, item.cwd, item.wrappers);
-    const unwrapped = unwrapKeywords(segment.words);
-    if (unwrapped === null) {
+    const set = forSet(segment.words);
+    if (set?.kind === 'command')
+      ctx.nested(set.text, 'cmd', item.depth + 1, item.cwd, item.wrappers);
+    if (set?.kind === 'unknown') {
+      ctx.report(
+        'unknown-option',
+        'a cmd.exe for set the check does not read',
+        segment.words.join(' '),
+      );
+    }
+    const at = commandStart(segment.words);
+    if (at === null) {
       ctx.report(
         'unknown-option',
         'a cmd.exe condition the check does not read',
@@ -177,11 +261,15 @@ export function readCmd(ctx: ReadContext, item: PendingText): void {
       prev = { literalText: null };
       continue;
     }
-    const seg = [...unwrapped.words];
-    if (seg.length === 0) continue;
-    // cmd.exe ends the program word at a slash (`rd/s/q build` is `rd /s/q build`).
-    const glued = /^([^/:\s]+)(\/.+)$/.exec(seg[0] ?? '');
-    if (glued !== null) seg.splice(0, 1, glued[1] ?? '', glued[2] ?? '');
+    let rest = segment.words.slice(at.start);
+    let restQuoted = segment.quoted.slice(at.start);
+    if (rest.length === 0) continue;
+    // `start "title" program`: the first quoted word is the window title.
+    if ((rest[0] ?? '').toLowerCase().replace(/^@/, '') === 'start' && restQuoted[1] === true) {
+      rest = [rest[0] ?? '', ...rest.slice(2)];
+      restQuoted = [false, ...restQuoted.slice(2)];
+    }
+    const seg = wordsOf(rest);
     const args = seg.slice(1);
     const raw: RawCall = {
       shell: 'cmd',
@@ -198,7 +286,7 @@ export function readCmd(ctx: ReadContext, item: PendingText): void {
       redirects: [],
       depth: item.depth,
     };
-    const keyword = unwrapped.keyword === null ? null : `a cd inside ${unwrapped.keyword}`;
+    const keyword = at.keyword === null ? null : `a cd inside ${at.keyword}`;
     const scope: Scope = {
       cwd: item.cwd,
       conditional: segment.conditional ?? keyword,
