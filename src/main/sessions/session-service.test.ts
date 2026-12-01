@@ -45,6 +45,8 @@ import { openStore, readEvents, type Store } from '../store/event-log';
 import { getSession, getSessionState, listActionsOfKind, listSessions } from '../store/projections';
 import { makeTempDir, type TempDir } from '../store/testing';
 import { createTempRepo, git, type TempRepo } from '../test-helpers/temp-repo';
+import { sha256Hex } from '../../shared/hash';
+import { splitStartParams } from './start-params';
 import { createStateTracker, type StateTracker } from './state-tracker';
 import {
   createSessionService,
@@ -343,6 +345,72 @@ describe('session service', { timeout: 60_000 }, () => {
       s.start(input({ task: 'report-export', branch: 'orch/upload-fix' })),
     );
     expect(branch).toMatchObject({ status: 422, field: 'branch' });
+  });
+
+  it('start logs promptSha256 and promptLength, never the text', async () => {
+    const prompt = 'acme-first-prompt-42';
+    const req = input({ prompt });
+    await service().start(req);
+    for (const event of readEvents(store.db)) {
+      expect(JSON.stringify(event.payload)).not.toContain(prompt);
+    }
+    const started = readEvents(store.db).find(
+      (e) =>
+        e.type === 'action.started' &&
+        (e.payload as { actionId?: string }).actionId === req.requestId,
+    );
+    expect((started?.payload as { params: unknown }).params).toMatchObject({
+      promptSha256: sha256Hex(prompt),
+      promptLength: prompt.length,
+    });
+    expect(actions.get(req.requestId)?.params).not.toHaveProperty('prompt');
+  });
+
+  it('the prompt reaches adapter.start from memory', async () => {
+    const prompts: (string | null)[] = [];
+    const spying: AgentAdapter = {
+      ...adapter,
+      start: (startInput) => {
+        prompts.push(startInput.prompt);
+        return adapter.start(startInput);
+      },
+    };
+    const view = await service({ adapter: spying }).start(input({ prompt: 'acme-first-prompt' }));
+    expect(prompts).toEqual(['acme-first-prompt']);
+    expect(getSessionState(store.db, view.id)?.notice).toBeNull();
+    expect(view.notice).toBeNull();
+  });
+
+  it('a start resumed after a crash before claude-bg starts without the prompt and sets the notice "The first prompt was not sent. Send it again in the terminal."', async () => {
+    const req = input({ prompt: 'acme-first-prompt' });
+    // The first run "crashed" right after its action was logged: the text was only in memory.
+    actions.begin('session.start', splitStartParams(req).stored, req.requestId);
+    const prompts: (string | null)[] = [];
+    const spying: AgentAdapter = {
+      ...adapter,
+      start: (startInput) => {
+        prompts.push(startInput.prompt);
+        return adapter.start(startInput);
+      },
+    };
+    await service({ adapter: spying }).resumePending();
+    expect(prompts).toEqual([null]);
+    expect(bgCalls().flat().join(' ')).not.toContain('acme-first-prompt');
+    const sessionId = listSessions(store.db)[0]?.id ?? '';
+    const notice = 'The first prompt was not sent. Send it again in the terminal.';
+    expect(getSessionState(store.db, sessionId)?.notice).toBe(notice);
+    expect(ctx.sessionView(sessionId)?.notice).toBe(notice);
+    expect(actions.get(req.requestId)?.status).toBe('done');
+  });
+
+  it('a start without a prompt stores promptLength 0', async () => {
+    const req = input({ prompt: null });
+    const view = await service().start(req);
+    expect(actions.get(req.requestId)?.params).toMatchObject({
+      promptSha256: null,
+      promptLength: 0,
+    });
+    expect(view.notice).toBeNull();
   });
 
   it('interrupted after claude-bg adopts the session found by cwd', async () => {
