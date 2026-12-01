@@ -578,8 +578,15 @@
 }
 
 /* ------------------------------------------------------------------ title bar Inbox button */
-.titlebar-inbox {
+.titlebar-inbox,
+.titlebar-settings {
   flex: none;
+}
+
+/* The Settings button is an icon alone: square, at the small control size. */
+.titlebar-settings {
+  width: var(--size-control-small);
+  padding: 0;
 }
 
 /* At 1100 px the project crumb shrinks first; the note and the Inbox button keep their size. */
@@ -775,4 +782,22 @@
   font-size: var(--type-small);
   line-height: var(--leading-small);
   text-overflow: ellipsis;
+}
+
+/* ------------------------------------------------------------------ settings dialog */
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.settings-heading {
+  font-size: var(--type-body);
+  line-height: var(--leading-body);
+  font-weight: var(--weight-medium);
+}
+
+.settings-row {
+  display: flex;
+  justify-content: flex-start;
 }
