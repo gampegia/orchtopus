@@ -10,7 +10,8 @@ import { CaseLamp } from './CaseWord';
 export function ThenStrip(props: {
   then: readonly CaseView[];
   more: number;
-  onSelect: (sessionId: string) => void;
+  /** Opens the case: its session is selected and the case shows as the card. */
+  onOpen: (caseId: string) => void;
 }): React.JSX.Element | null {
   const items = props.then.slice(0, THEN_LIMIT);
   if (items.length === 0 && props.more === 0) return null;
@@ -29,7 +30,7 @@ export function ThenStrip(props: {
                   data-signal={look.signal}
                   title={`${item.sessionTask}: ${look.label}`}
                   onClick={() => {
-                    props.onSelect(item.sessionId);
+                    props.onOpen(item.id);
                   }}
                 >
                   <CaseLamp kind={item.kind} />

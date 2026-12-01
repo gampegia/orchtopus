@@ -26,8 +26,14 @@ export interface AppStore {
   state: ClientState;
   selectedSessionId: string | null;
   view: MainView;
-  /** The case selected in the inbox; the stream never changes it. */
+  /**
+   * The case selected in the inbox, and the case a session screen shows when it waits (set by
+   * `openCase` and a Then-strip click). The stream never changes it.
+   */
   selectedCaseId: string | null;
+  /** The card each session screen shows now, so a new case never replaces it (spec 4.3). */
+  shownCases: Readonly<Record<string, string>>;
+  rememberShown: (sessionId: string, caseId: string) => void;
   dialog: DialogRequest | null;
   /** A failed project action, shown under that project. */
   projectError: { projectId: string; message: string } | null;
@@ -83,6 +89,14 @@ export const useAppStore = create<AppStore>()((set) => ({
   selectedSessionId: null,
   view: 'sessions',
   selectedCaseId: null,
+  shownCases: {},
+  rememberShown: (sessionId, caseId) => {
+    set((current) =>
+      current.shownCases[sessionId] === caseId
+        ? current
+        : { shownCases: { ...current.shownCases, [sessionId]: caseId } },
+    );
+  },
   dialog: null,
   projectError: null,
   select: (id) => {

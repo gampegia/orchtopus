@@ -46,18 +46,20 @@ export interface SessionSplit {
 }
 
 /**
- * What the session screen shows: the selected session's first case as the card, then the other
- * cases that need the user. A case of another session never takes the card (spec 4.3).
+ * What the session screen shows: the selected session's card, then the other cases that need
+ * the user. The card is the pinned case when it still waits and belongs to the session (the card
+ * stays until it is final, spec 4.3), else the session's first case. A case of another session
+ * never takes the card.
  */
 export function splitForSession(
   cases: readonly CaseView[],
   selectedSessionId: string | null,
+  pinnedCaseId: string | null = null,
 ): SessionSplit {
   const live = cases.filter(isLive);
-  const card =
-    selectedSessionId === null
-      ? null
-      : (orderCases(live.filter((item) => item.sessionId === selectedSessionId))[0] ?? null);
+  const mine =
+    selectedSessionId === null ? [] : live.filter((item) => item.sessionId === selectedSessionId);
+  const card = mine.find((item) => item.id === pinnedCaseId) ?? orderCases(mine)[0] ?? null;
   const others = orderCases(live.filter((item) => isNeedsYou(item) && item.id !== card?.id));
   return {
     card,

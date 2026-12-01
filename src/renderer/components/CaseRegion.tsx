@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { createCaseActions } from '../cases/case-actions';
 import { openSessionTerminal } from '../cases/open-terminal';
-import { splitForSession } from '../cases/order';
+import { isLive, splitForSession } from '../cases/order';
 import { apiClient, useAppStore } from '../state/store';
 import { useNow } from '../use-now';
 import { CaseCard } from './CaseCard';
@@ -16,9 +16,25 @@ const CLOCK_TICK_MS = 30_000;
  */
 export function CaseRegion({ sessionId }: { sessionId: string }): React.JSX.Element | null {
   const cases = useAppStore((store) => store.state.cases);
-  const select = useAppStore((store) => store.select);
-  const { card, then, more } = useMemo(() => splitForSession(cases, sessionId), [cases, sessionId]);
+  const openCase = useAppStore((store) => store.openCase);
+  const rememberShown = useAppStore((store) => store.rememberShown);
+  const selectedCaseId = useAppStore((store) => store.selectedCaseId);
+  const shownId = useAppStore((store) => store.shownCases[sessionId] ?? null);
+  // The card stays until it is final: a case opened by the user, else the card shown so far.
+  const pinned = useMemo(() => {
+    const opened = cases.some(
+      (item) => item.id === selectedCaseId && item.sessionId === sessionId && isLive(item),
+    );
+    return opened ? selectedCaseId : shownId;
+  }, [cases, selectedCaseId, shownId, sessionId]);
+  const { card, then, more } = useMemo(
+    () => splitForSession(cases, sessionId, pinned),
+    [cases, sessionId, pinned],
+  );
   const cardId = card?.id ?? null;
+  useEffect(() => {
+    if (cardId !== null) rememberShown(sessionId, cardId);
+  }, [cardId, sessionId, rememberShown]);
   const now = useNow(CLOCK_TICK_MS, cardId);
   const actions = useMemo(
     () => createCaseActions(apiClient(), { openTerminal: openSessionTerminal }),
@@ -41,7 +57,7 @@ export function CaseRegion({ sessionId }: { sessionId: string }): React.JSX.Elem
   return (
     <div className="case-region" ref={region}>
       {card === null ? null : <CaseCard view={card} now={now} actions={actions} />}
-      <ThenStrip then={then} more={more} onSelect={select} />
+      <ThenStrip then={then} more={more} onOpen={openCase} />
     </div>
   );
 }

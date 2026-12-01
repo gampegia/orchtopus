@@ -126,6 +126,28 @@ describe('splitForSession', () => {
     expect(split.more).toBe(1);
   });
 
+  describe('with a pinned case', () => {
+    const cases = [
+      make('shown', 'auto-block', { sessionId: mine, openedAt: at(1) }),
+      make('first', 'permission', { sessionId: mine, openedAt: at(2) }),
+      make('elsewhere', 'danger', { sessionId: other, openedAt: at(3) }),
+    ];
+
+    it('keeps the pinned live case of the session as the card and lists the others in the strip', () => {
+      const split = splitForSession(cases, mine, 'shown');
+      expect(split.card?.id).toBe('shown');
+      expect(ids(split.then)).toEqual(['elsewhere', 'first']);
+    });
+
+    it('ignores a pin that is final, of another session or unknown', () => {
+      const final = make('done', 'permission', { sessionId: mine, state: 'decided' });
+      expect(splitForSession([...cases, final], mine, 'done').card?.id).toBe('first');
+      expect(splitForSession(cases, mine, 'elsewhere').card?.id).toBe('first');
+      expect(splitForSession(cases, mine, 'nothing').card?.id).toBe('first');
+      expect(splitForSession(cases, mine, null).card?.id).toBe('first');
+    });
+  });
+
   it('gives no card when no session is selected', () => {
     expect(splitForSession([make('a', 'permission')], null).card).toBeNull();
   });
