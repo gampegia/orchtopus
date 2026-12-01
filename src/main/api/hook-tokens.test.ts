@@ -96,6 +96,29 @@ describe('createHookTokens', () => {
     const tokens = createHookTokens({ paths });
     await expect(tokens.issue('..')).rejects.toThrow(/invalid session id/);
     await expect(tokens.issue('../upload-fix')).rejects.toThrow(/invalid session id/);
-    await expect(tokens.load(['..'])).rejects.toThrow(/invalid session id/);
+  });
+
+  it('load and rewriteAll skip an unsafe id, report it and keep the other sessions', async () => {
+    const tokens = createHookTokens({ paths });
+    await expect(tokens.load(['upload-fix', '..', 'report-export'])).resolves.toEqual({
+      failed: ['..'],
+    });
+    for (const id of ['upload-fix', 'report-export']) {
+      expect(tokens.sessionFor(readFileSync(hookTokenFile(paths, id), 'utf8'))).toBe(id);
+    }
+    await expect(tokens.rewriteAll(['..', 'upload-fix'])).resolves.toEqual({ failed: ['..'] });
+    const rewritten = readFileSync(hookTokenFile(paths, 'upload-fix'), 'utf8');
+    expect(tokens.sessionFor(rewritten)).toBe('upload-fix');
+  });
+
+  it('load reports a token file it cannot read and still loads the sessions after it', async () => {
+    // A folder in place of the token file makes the read fail (as EPERM from a scanner would).
+    mkdirSync(hookTokenFile(paths, 'upload-fix'));
+    const tokens = createHookTokens({ paths });
+    await expect(tokens.load(['upload-fix', 'report-export'])).resolves.toEqual({
+      failed: ['upload-fix'],
+    });
+    const later = readFileSync(hookTokenFile(paths, 'report-export'), 'utf8');
+    expect(tokens.sessionFor(later)).toBe('report-export');
   });
 });

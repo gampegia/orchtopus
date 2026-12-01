@@ -831,11 +831,8 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
   };
 
   const rewriteSessionFiles = async (): Promise<void> => {
-    try {
-      await deps.hookTokens.load(listSessions(db).map((row) => row.id));
-    } catch (error) {
-      log(`Could not load the hook tokens: ${message(error)}`);
-    }
+    const { failed } = await deps.hookTokens.load(listSessions(db).map((row) => row.id));
+    if (failed.length > 0) log(`Could not load the hook tokens of: ${failed.join(', ')}`);
     for (const row of listSessions(db)) {
       try {
         await writeSessionFiles(

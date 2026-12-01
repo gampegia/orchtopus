@@ -7,15 +7,23 @@ import { HOOK_TOKEN_PATTERN } from '../../shared/capabilities';
 import { hookTokenFile, type DataPaths } from '../data-folder';
 import { writeFileAtomic } from '../fs-atomic';
 
+/** The session ids whose token could not be loaded or written. */
+export interface TokenBatchResult {
+  failed: string[];
+}
+
 export interface HookTokens {
   /** Makes a new token for the session, writes its file and returns it. */
   issue(sessionId: string): Promise<string>;
   /** Deletes the session's token file and forgets the token. */
   revoke(sessionId: string): Promise<void>;
-  /** After a restart: reads the existing token files and issues the missing (or damaged) ones. */
-  load(sessionIds: readonly string[]): Promise<void>;
-  /** Gives every session a new token (after the secret folder was recreated). */
-  rewriteAll(sessionIds: readonly string[]): Promise<void>;
+  /**
+   * After a restart: reads the existing token files and issues the missing (or damaged) ones.
+   * One session failing (unsafe id, unreadable file) never stops the others; it is reported.
+   */
+  load(sessionIds: readonly string[]): Promise<TokenBatchResult>;
+  /** Gives every session a new token (after the secret folder was recreated); as `load`. */
+  rewriteAll(sessionIds: readonly string[]): Promise<TokenBatchResult>;
   /** The session a presented token belongs to, or null. Compares against every token. */
   sessionFor(presented: string | null): string | null;
 }
@@ -28,6 +36,22 @@ async function readToken(file: string): Promise<string | null> {
     if ((error as { code?: unknown }).code === 'ENOENT') return null;
     throw error;
   }
+}
+
+/** Runs `fn` for each id; a failing id is collected and the rest go on. */
+async function eachSession(
+  sessionIds: readonly string[],
+  fn: (id: string) => Promise<unknown>,
+): Promise<TokenBatchResult> {
+  const failed: string[] = [];
+  for (const id of sessionIds) {
+    try {
+      await fn(id);
+    } catch {
+      failed.push(id);
+    }
+  }
+  return { failed };
 }
 
 export function createHookTokens(deps: { paths: DataPaths }): HookTokens {
@@ -54,19 +78,13 @@ export function createHookTokens(deps: { paths: DataPaths }): HookTokens {
       tokens.delete(sessionId);
       await rm(file, { force: true });
     },
-    load: async (sessionIds) => {
-      // Every id is checked before any file is read or written.
-      const files = sessionIds.map((id) => [id, hookTokenFile(paths, id)] as const);
-      for (const [id, file] of files) {
-        const stored = await readToken(file);
+    load: (sessionIds) =>
+      eachSession(sessionIds, async (id) => {
+        const stored = await readToken(hookTokenFile(paths, id));
         if (stored === null) await issue(id);
         else tokens.set(id, Buffer.from(stored, 'utf8'));
-      }
-    },
-    rewriteAll: async (sessionIds) => {
-      for (const id of sessionIds) hookTokenFile(paths, id);
-      for (const id of sessionIds) await issue(id);
-    },
+      }),
+    rewriteAll: (sessionIds) => eachSession(sessionIds, issue),
     sessionFor: (presented) => {
       if (presented === null || !HOOK_TOKEN_PATTERN.test(presented)) return null;
       const candidate = Buffer.from(presented, 'utf8');
