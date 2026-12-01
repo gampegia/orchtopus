@@ -71,6 +71,18 @@ describe('session routes', () => {
     expect(service.start).not.toHaveBeenCalled();
   });
 
+  it('POST /v1/sessions/:id/open passes resume: true to the service', async () => {
+    const { service, send } = await setup();
+    expect((await send('POST', '/v1/sessions/s1/open', { cols: 120, rows: 30 })).status).toBe(200);
+    expect(service.open).toHaveBeenLastCalledWith('s1', { cols: 120, rows: 30 });
+    const res = await send('POST', '/v1/sessions/s1/open', { cols: 120, rows: 30, resume: true });
+    expect(res.status).toBe(200);
+    expect(service.open).toHaveBeenLastCalledWith('s1', { cols: 120, rows: 30 }, { resume: true });
+    expect(
+      (await send('POST', '/v1/sessions/s1/open', { cols: 1, rows: 1, resume: 'yes' })).status,
+    ).toBe(422);
+  });
+
   it('open, stop, remove and reveal validate their bodies', async () => {
     const { service, send } = await setup();
     expect((await send('POST', '/v1/sessions/s1/open', { cols: 0, rows: 30 })).status).toBe(422);

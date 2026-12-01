@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FIRST_PROMPT_MAX } from '../../shared/new-session-form';
-import { folderPathSchema, startSessionSchema } from './schemas';
+import { folderPathSchema, openSessionSchema, startSessionSchema } from './schemas';
 
 describe('folderPathSchema', () => {
   it('accepts local drive paths', () => {
@@ -70,5 +70,14 @@ describe('startSessionSchema first prompt', () => {
   it('counts an emoji as two code units', () => {
     expect(ok('\u{1F600}'.repeat(8_000))).toBe(true);
     expect(ok('\u{1F600}'.repeat(8_000) + 'a')).toBe(false);
+  });
+});
+
+describe('openSessionSchema', () => {
+  it('openSessionSchema accepts resume: true and rejects resume: "yes"', () => {
+    const size = { cols: 120, rows: 30 };
+    expect(openSessionSchema.parse({ ...size, resume: true })).toEqual({ ...size, resume: true });
+    expect(openSessionSchema.parse(size)).toEqual(size);
+    expect(openSessionSchema.safeParse({ ...size, resume: 'yes' }).success).toBe(false);
   });
 });

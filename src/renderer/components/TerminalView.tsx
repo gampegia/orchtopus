@@ -1,7 +1,9 @@
 // The live terminal of one session: xterm.js on the session's attach PTY. Opening calls
-// POST /open once (it resumes a stopped or failed session), then the terminal stream carries
-// output, input and resize. Leaving the session closes only the stream; the PTY stays attached.
-// A terminal that ended is never reopened by itself (Review Focus 3): the user clicks Reattach.
+// POST /open once, then the terminal stream carries output, input and resize. Leaving the
+// session closes only the stream; the PTY stays attached. A terminal that ended is never
+// reopened by itself (Review Focus 3): the user clicks Reattach. A stopped or failed session is
+// never opened by selecting it either (that would start a process and spend usage): the user
+// clicks Resume, which sends `resume: true`.
 import { useEffect, useRef, useState } from 'react';
 import type { SessionView } from '../../shared/api-types';
 import { ApiRequestError } from '../api/client';
@@ -29,9 +31,14 @@ function currentSession(id: string): SessionView | undefined {
 export function TerminalView({ session }: { session: SessionView }): React.JSX.Element {
   const hostRef = useRef<TerminalHost>(null);
   const [attempt, setAttempt] = useState(0);
+  // Set by the Resume button for the next open only.
+  const resumeNext = useRef(false);
   const [phase, setPhase] = useState<Phase>(() =>
-    // A session opened in another window stays there until the user reattaches.
-    session.terminal.status === 'elsewhere' ? { kind: 'ended', error: null } : { kind: 'opening' },
+    // A session opened in another window stays there until the user reattaches; a stopped one
+    // until the user resumes it.
+    session.terminal.status === 'elsewhere' || resumable(session.state)
+      ? { kind: 'ended', error: null }
+      : { kind: 'opening' },
   );
   const sessionId = session.id;
 
@@ -40,6 +47,10 @@ export function TerminalView({ session }: { session: SessionView }): React.JSX.E
     if (host === null) return;
     const first = currentSession(sessionId);
     if (attempt === 0 && first?.terminal.status === 'elsewhere') return;
+    const resume = resumeNext.current;
+    resumeNext.current = false;
+    // Selecting a stopped or failed session shows the Resume button and starts nothing.
+    if (!resume && resumable(first?.state)) return;
 
     let disposed = false;
     const { term, dispose } = mountXterm(host, { onEscape: focusSelectedRow });
@@ -76,6 +87,7 @@ export function TerminalView({ session }: { session: SessionView }): React.JSX.E
         .post<{ terminalId: string }>(`/v1/sessions/${encodeURIComponent(sessionId)}/open`, {
           cols: term.cols,
           rows: term.rows,
+          ...(resume ? { resume: true } : {}),
         })
         .then(({ terminalId }) => {
           if (!disposed) connect(terminalId);
@@ -90,8 +102,8 @@ export function TerminalView({ session }: { session: SessionView }): React.JSX.E
     };
 
     const live = first?.terminal;
-    // A stopped or failed session always goes through open, which resumes it; a terminal id
-    // left from its old process is dead even when its exit has not arrived yet.
+    // A stopped or failed session always goes through open (with resume); a terminal id left
+    // from its old process is dead even when its exit has not arrived yet.
     const reuse = attempt === 0 && live?.status !== 'exited' && !resumable(first?.state);
     const liveId = reuse ? (live?.id ?? null) : null;
     if (liveId !== null) connect(liveId);
@@ -104,12 +116,17 @@ export function TerminalView({ session }: { session: SessionView }): React.JSX.E
     };
   }, [sessionId, attempt]);
 
-  const resuming = resumable(session.state);
+  const stopped = resumable(session.state);
+  const actionLabel = stopped ? 'Resume' : 'Reattach';
   let notice: { text: string; action: boolean } | null = null;
   if (phase.kind === 'opening') {
-    notice = { text: resuming ? 'Resuming the session' : 'Attaching', action: false };
+    notice = {
+      text: resumeNext.current || stopped ? 'Resuming the session' : 'Attaching',
+      action: false,
+    };
   } else if (phase.kind === 'ended') {
     if (phase.error !== null) notice = { text: phase.error, action: true };
+    else if (stopped) notice = { text: 'Session stopped', action: true };
     else if (session.terminal.status === 'elsewhere')
       notice = { text: 'Opened in another window', action: true };
     else notice = { text: 'Terminal closed', action: true };
@@ -126,11 +143,12 @@ export function TerminalView({ session }: { session: SessionView }): React.JSX.E
               type="button"
               className="btn small"
               onClick={() => {
+                resumeNext.current = stopped;
                 setPhase({ kind: 'opening' });
                 setAttempt((n) => n + 1);
               }}
             >
-              Reattach
+              {actionLabel}
             </button>
           )}
         </div>

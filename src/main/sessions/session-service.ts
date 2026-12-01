@@ -122,8 +122,15 @@ export interface SessionServiceDeps {
 export interface SessionService {
   /** Starts a session; idempotent by action id (default: the request id). */
   start(input: StartSessionInput, actionId?: string): Promise<SessionView>;
-  /** Resumes a stopped or failed session first, then opens (or returns) its attach terminal. */
-  open(sessionId: string, size: TerminalSize): Promise<{ terminalId: string }>;
+  /**
+   * Opens (or returns) the session's attach terminal. A stopped or failed session is resumed
+   * first only with `resume: true` (the Resume button); otherwise this answers 409.
+   */
+  open(
+    sessionId: string,
+    size: TerminalSize,
+    options?: { resume?: boolean },
+  ): Promise<{ terminalId: string }>;
   /** 'already-stopped' when the state already says stopped: no CLI call is made. */
   stop(sessionId: string): Promise<'stopped' | 'already-stopped'>;
   /**
@@ -187,6 +194,7 @@ function ignoredFilesError(list: worktrees.IgnoredList): HttpError {
 
 export const MAX_START_ATTEMPTS = 2;
 export const INTERRUPTED_TWICE = 'Start was interrupted twice';
+const STOPPED_MESSAGE = 'This session is stopped. Press Resume to start it again.';
 const NEVER_STARTED = 'This session never started; remove it and start again';
 const OTHER_KIND = 'This request id was already used for another action.';
 export const FIRST_PROMPT_NOT_SENT =
@@ -654,7 +662,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     }
   };
 
-  const open = (sessionId: string, size: TerminalSize) =>
+  const open = (sessionId: string, size: TerminalSize, options?: { resume?: boolean }) =>
     serialize(`session:${sessionId}`, async () => {
       findSession(sessionId);
       // Lock order: a `session:` chain may wait for an `action:` chain (here), never the
@@ -669,6 +677,8 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       refOf(row);
       const word = getSessionState(db, sessionId)?.word;
       if (word === 'stopped' || word === 'failed') {
+        // Looking at a session must not start a process or spend usage.
+        if (options?.resume !== true) throw new HttpError(409, STOPPED_MESSAGE);
         const params: SessionParams = { sessionId };
         const record = actions.begin('session.open', params);
         // The process is gone, so any attach PTY left from it is dead even if its exit has

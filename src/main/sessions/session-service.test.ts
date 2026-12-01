@@ -525,7 +525,7 @@ describe('session service', { timeout: 60_000 }, () => {
     await poll();
     expect(ctx.sessionView(view.id)?.state).toBe('stopped');
 
-    const { terminalId } = await s.open(view.id, SIZE);
+    const { terminalId } = await s.open(view.id, SIZE, { resume: true });
     expect(bgCalls().at(-1)).toEqual(['--bg', '--resume', row?.claudeSessionId]);
     expect(registry.get(terminalId)).toBeDefined();
     await poll();
@@ -570,7 +570,7 @@ describe('session service', { timeout: 60_000 }, () => {
     const record = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
     writeFileSync(file, JSON.stringify({ ...record, sessionId: cleared }));
 
-    await s.open(view.id, SIZE);
+    await s.open(view.id, SIZE, { resume: true });
     expect(bgCalls().at(-1)).toEqual(['--bg', '--resume', cleared]);
   });
 
@@ -591,7 +591,7 @@ describe('session service', { timeout: 60_000 }, () => {
     await poll();
     expect(ctx.sessionView(view.id)?.state).toBe('failed');
 
-    const { terminalId } = await s.open(view.id, SIZE);
+    const { terminalId } = await s.open(view.id, SIZE, { resume: true });
     expect(bgCalls().at(-1)).toEqual(['--bg', '--resume', row.claudeSessionId]);
     expect(registry.get(terminalId)).toBeDefined();
   });
@@ -605,7 +605,7 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(ctx.sessionView(view.id)?.state).toBe('stopped');
     // The PTY of a process that is gone may not have reported its exit yet.
     const closeSession = vi.spyOn(registry, 'closeSession');
-    const { terminalId } = await s.open(view.id, SIZE);
+    const { terminalId } = await s.open(view.id, SIZE, { resume: true });
     expect(closeSession).toHaveBeenCalledWith(view.id);
     expect(terminalId).not.toBe(first.terminalId);
     expect(registry.get(terminalId)).toBeDefined();
@@ -635,6 +635,70 @@ describe('session service', { timeout: 60_000 }, () => {
     const { terminalId } = await opened;
     expect(view.id).toBe(row.id);
     expect(registry.get(terminalId)).toBeDefined();
+  });
+
+  it('open on a stopped session without resume answers 409 and starts nothing', async () => {
+    const s = service();
+    const view = await s.start(input());
+    await s.stop(view.id);
+    await poll();
+    expect(ctx.sessionView(view.id)?.state).toBe('stopped');
+    const resumeSpy = vi.spyOn(adapter, 'resume');
+    const error = await rejection(s.open(view.id, SIZE));
+    expect(error.status).toBe(409);
+    expect(error.message).toBe('This session is stopped. Press Resume to start it again.');
+    expect(resumeSpy).not.toHaveBeenCalled();
+    expect(listActionsOfKind(store.db, 'session.open')).toHaveLength(0);
+    expect(bgCalls().filter((argv) => argv.includes('--resume'))).toHaveLength(0);
+  });
+
+  it('open on a failed session without resume answers 409 and starts nothing', async () => {
+    const s = service();
+    const view = await s.start(input());
+    const row = getSession(store.db, view.id);
+    const [entry] = filterByCwd(await adapter.list(), worktree());
+    if (entry?.pid == null || row?.shortId == null) throw new Error('no fake session');
+    process.kill(entry.pid);
+    await waitFor(async () => {
+      const e = filterByCwd(await adapter.list(), worktree())[0];
+      return e !== undefined && e.status === null;
+    });
+    const file = join(fake.root, 'cfg', 'fake', 'sessions', `${row.shortId}.json`);
+    const record = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    writeFileSync(file, JSON.stringify({ ...record, state: 'failed' }));
+    await poll();
+    expect(ctx.sessionView(view.id)?.state).toBe('failed');
+    const resumeSpy = vi.spyOn(adapter, 'resume');
+    const error = await rejection(s.open(view.id, SIZE, { resume: false }));
+    expect(error.status).toBe(409);
+    expect(error.message).toBe('This session is stopped. Press Resume to start it again.');
+    expect(resumeSpy).not.toHaveBeenCalled();
+    expect(listActionsOfKind(store.db, 'session.open')).toHaveLength(0);
+  });
+
+  it('open with resume: true resumes first, then attaches', async () => {
+    const s = service();
+    const view = await s.start(input());
+    await s.stop(view.id);
+    await poll();
+    const resumeSpy = vi.spyOn(adapter, 'resume');
+    const attachSpy = vi.spyOn(registry, 'openForSession');
+    const { terminalId } = await s.open(view.id, SIZE, { resume: true });
+    expect(resumeSpy).toHaveBeenCalledTimes(1);
+    expect(attachSpy).toHaveBeenCalledTimes(1);
+    expect(resumeSpy.mock.invocationCallOrder[0]).toBeLessThan(
+      attachSpy.mock.invocationCallOrder[0] ?? 0,
+    );
+    expect(registry.get(terminalId)).toBeDefined();
+  });
+
+  it('open on a running session works without resume', async () => {
+    const s = service();
+    const view = await s.start(input());
+    const resumeSpy = vi.spyOn(adapter, 'resume');
+    const { terminalId } = await s.open(view.id, SIZE);
+    expect(registry.get(terminalId)).toBeDefined();
+    expect(resumeSpy).not.toHaveBeenCalled();
   });
 
   it('a session that never started answers open with 409', async () => {
@@ -1165,7 +1229,7 @@ describe('session service', { timeout: 60_000 }, () => {
       );
       return Promise.resolve();
     });
-    await s.open(view.id, SIZE);
+    await s.open(view.id, SIZE, { resume: true });
     expect(begunAtClose).toBe(true);
   });
 
