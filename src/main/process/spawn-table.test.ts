@@ -125,16 +125,23 @@ describe('spawn table', () => {
 });
 
 describe('lint rule', () => {
-  const eslint = new ESLint({ cwd: root });
+  // Only the rule under test runs, on a plain parse: no-restricted-imports needs no type
+  // information, and a typed parse of three tsconfig projects made the first call flaky in CI.
+  const eslint = new ESLint({
+    cwd: root,
+    ruleFilter: ({ ruleId }) => ruleId === 'no-restricted-imports',
+    overrideConfig: { languageOptions: { parserOptions: { project: null } } },
+  });
   const exeOnPath = read('src/main/exe-on-path.ts');
   const lines = (text: string, importLine: string): string => `${importLine}\n${text}`;
 
   /** The no-restricted-imports messages ESLint reports for this text at this path. */
   async function restricted(text: string, filePath: string): Promise<string[]> {
     const [result] = await eslint.lintText(text, { filePath: join(root, filePath) });
-    return (result?.messages ?? [])
-      .filter((m) => m.ruleId === 'no-restricted-imports')
-      .map((m) => m.message);
+    const messages = result?.messages ?? [];
+    // A parse error has no ruleId and would otherwise read as "no report".
+    expect(messages.filter((m) => m.fatal === true).map((m) => m.message)).toEqual([]);
+    return messages.filter((m) => m.ruleId === 'no-restricted-imports').map((m) => m.message);
   }
 
   it('ESLint reports no-restricted-imports for node:child_process outside spawn.ts', async () => {
