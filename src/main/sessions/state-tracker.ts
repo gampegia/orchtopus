@@ -16,6 +16,7 @@ import {
   listSessions,
   type SessionRow,
   type SessionStateRow,
+  type SessionStateWithNotice,
 } from '../store/projections';
 import { deriveState, type ObservedTriple } from './state-rules';
 import { START_GRACE_MS } from './timings';
@@ -37,6 +38,11 @@ export interface StateTracker {
    * pending action for it); the rules then decide the word. Does nothing when not starting.
    */
   clearStarting: (sessionId: string) => void;
+  /**
+   * Sets the plain notice of the session header (null clears it); word and reason stay. The
+   * next `UserPromptSubmit` clears it in the projection.
+   */
+  setNotice: (sessionId: string, notice: string | null) => void;
   /** Applies the rules again without new input (time windows). */
   tick: () => void;
   /** False before the first good poll and after a failed one. */
@@ -322,6 +328,18 @@ export function createStateTracker(deps: StateTrackerDeps): StateTracker {
         starting: false,
       });
       run(sessionId, true);
+    },
+    setNotice: (sessionId, notice) => {
+      const state = getSessionState(db, sessionId);
+      if (!state || state.notice === notice) return;
+      // session.state always writes word and reason, so the current ones go along unchanged.
+      const payload: SessionStateWithNotice = {
+        word: state.word ?? 'running',
+        reason: state.reason,
+        notice,
+      };
+      append('session.state', sessionId, payload);
+      publishSession(sessionId);
     },
     tick: () => {
       run();

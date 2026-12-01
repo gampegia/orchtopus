@@ -105,7 +105,7 @@ describe('event log', () => {
   it('migrates a version 1 file and keeps its sessions', () => {
     const file = temp.file('state.db');
     const v1 = new Database(file);
-    v1.exec(MIGRATIONS[0] ?? '');
+    v1.exec(MIGRATIONS[0]?.sql ?? '');
     v1.pragma('user_version = 1');
     v1.prepare(
       `INSERT INTO sessions (id, project_id, task, branch, worktree_path, claude_session_id, created_at)

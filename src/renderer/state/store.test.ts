@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import type { ProjectView, SessionView } from '../../shared/api-types';
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { CaseView, ProjectView, SessionView } from '../../shared/api-types';
 import { initialClientState, type ClientState } from '../../shared/client-state';
-import { keepSelection, nextConnection } from './store';
+import { caseFixture } from '../test-helpers/case-fixtures';
+import { keepSelection, nextConnection, useAppStore } from './store';
 
 function session(id: string, projectId: string): SessionView {
   return { id, projectId } as SessionView;
@@ -58,5 +59,83 @@ describe('keepSelection', () => {
 
   it('selects nothing when there are no sessions', () => {
     expect(keepSelection(state(['acme-app'], []), 'upload-fix')).toBeNull();
+  });
+});
+
+describe('openCase', () => {
+  const sessions = [
+    { id: 'session-1', projectId: 'p' },
+    { id: 'session-2', projectId: 'p' },
+  ] as SessionView[];
+
+  function load(cases: CaseView[]): void {
+    useAppStore.setState({
+      view: 'inbox',
+      selectedSessionId: 'session-1',
+      selectedCaseId: null,
+      shownCases: {},
+      state: { ...initialClientState(), projects: [{ id: 'p' } as ProjectView], sessions, cases },
+    });
+  }
+
+  beforeEach(() => {
+    load([]);
+  });
+
+  it('selects the session of a case that waits and makes that case the card', () => {
+    load([
+      caseFixture('permission', { id: 'a', sessionId: 'session-1' }),
+      caseFixture('stalled', { id: 'b', sessionId: 'session-2' }),
+    ]);
+    useAppStore.getState().openCase('b');
+    const store = useAppStore.getState();
+    expect(store.view).toBe('sessions');
+    expect(store.selectedSessionId).toBe('session-2');
+    expect(store.selectedCaseId).toBe('b');
+    expect(store.shownCases['session-2']).toBe('b');
+  });
+
+  it('opens the inbox with a final case selected', () => {
+    load([caseFixture('permission', { id: 'a', sessionId: 'session-1', state: 'decided' })]);
+    useAppStore.getState().openCase('a');
+    const store = useAppStore.getState();
+    expect(store.view).toBe('inbox');
+    expect(store.selectedCaseId).toBe('a');
+  });
+
+  it('opens the inbox with the first row for a case it does not know', () => {
+    load([caseFixture('permission', { id: 'a', sessionId: 'session-1' })]);
+    useAppStore.getState().openCase('unknown');
+    const store = useAppStore.getState();
+    expect(store.view).toBe('inbox');
+    expect(store.selectedCaseId).toBe('a');
+  });
+
+  it('opens the inbox for a case whose session is gone', () => {
+    load([caseFixture('permission', { id: 'a', sessionId: 'session-9' })]);
+    useAppStore.getState().openCase('a');
+    expect(useAppStore.getState().view).toBe('inbox');
+  });
+});
+
+describe('showInbox', () => {
+  it('stores the first row once, and keeps a selection that is still known', () => {
+    useAppStore.setState({
+      view: 'sessions',
+      selectedCaseId: null,
+      state: {
+        ...initialClientState(),
+        cases: [
+          caseFixture('permission', { id: 'perm' }),
+          caseFixture('danger', { id: 'danger', openedAt: '2026-12-01T10:05:00.000Z' }),
+        ],
+      },
+    });
+    useAppStore.getState().showInbox();
+    expect(useAppStore.getState().selectedCaseId).toBe('danger');
+    useAppStore.getState().selectCase('perm');
+    useAppStore.getState().showSessions();
+    useAppStore.getState().showInbox();
+    expect(useAppStore.getState().selectedCaseId).toBe('perm');
   });
 });
