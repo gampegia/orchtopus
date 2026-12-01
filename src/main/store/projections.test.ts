@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { canTransition, type CaseKind, type CaseState } from '../../shared/cases';
 import type { CaseFacts, EventPayloads, EventType } from '../../shared/events';
 import { openStore, readEvents, type Store } from './event-log';
 import {
@@ -513,9 +514,11 @@ describe('projections', () => {
       { sessionId: 's0' },
     );
     expect(counter).toBe(31);
-    randomDecisionEvents(40, 0x5eed);
+    const tally = randomDecisionEvents(40, 0x5eed);
     expect(counter).toBe(71);
     expect(listCases(store.db).length).toBeGreaterThan(0);
+    expect(tally.legal).toBeGreaterThan(0);
+    expect(tally.ignored).toBeGreaterThan(0);
 
     const before = snapshot();
     rebuildProjections(store.db);
@@ -585,72 +588,108 @@ function prng(seed: number): () => number {
   };
 }
 
-/** Appends `count` random case, release and rule events over a few ids. */
-function randomDecisionEvents(count: number, seed: number): void {
+/**
+ * Appends `count` random case, release and rule events over a few ids. Returns how many state
+ * changes of an existing case were legal (applied) and illegal (ignored), checked against the
+ * transition table and the row after each event.
+ */
+function randomDecisionEvents(count: number, seed: number): { legal: number; ignored: number } {
   const random = prng(seed);
   const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)] as T;
   const caseIds = ['c1', 'c2', 'c3'];
   const releaseIds = ['r1', 'r2'];
   const ruleIds = ['rule-1', 'rule-2'];
   const kinds = ['danger', 'permission', 'question'] as const;
+  const targets: Partial<Record<number, CaseState>> = {
+    2: 'open',
+    3: 'decided',
+    5: 'closed-elsewhere',
+    6: 'parked',
+  };
+  const tally = { legal: 0, ignored: 0 };
   for (let i = 0; i < count; i += 1) {
     const caseId = pick(caseIds);
     const releaseId = pick(releaseIds);
-    switch (Math.floor(random() * 13)) {
-      case 0:
-        emit('case.opened', opened(caseId, { kind: pick(kinds), state: pick(['open', 'parked']) }));
-        break;
-      case 1:
-        emit('case.joined', {
-          caseId,
-          reason: pick(['asker', 'identical', 'retry-parked', 'retry-denied', 'turn-stop']),
-          via: 'helper',
-        });
-        break;
-      case 2:
-        emit('case.reopened', { caseId, via: 'guard' });
-        break;
-      case 3:
-        emit('case.decided', { caseId, decision: { kind: pick(['allow', 'deny']) }, holdMs: null });
-        break;
-      case 4:
-        emit('case.delivered', {
-          caseId,
-          via: 'pty',
-          promptSha256: 'p-hash',
-          releaseExpiresAt: '2026-11-27T10:00:00.000Z',
-        });
-        break;
-      case 5:
-        emit('case.closed', { caseId, signal: 'next-turn' });
-        break;
-      case 6:
-        emit('case.parked', { caseId, reason: 'deadline' });
-        break;
-      case 7:
-        emit('release.created', released(releaseId, { caseId }));
-        break;
-      case 8:
-        emit('release.used', { releaseId, usedBy: `tu-${String(i)}`, via: 'guard' });
-        break;
-      case 9:
-        emit('release.expired', { releaseId, reason: 'ttl' });
-        break;
-      case 10:
-        emit('rule.added', {
-          ruleId: pick(ruleIds),
-          projectId: 'p1',
-          ruleText: `Bash(npm run ${String(i)})`,
-          version: i,
-        });
-        break;
-      case 11:
-        emit('rule.removed', { ruleId: pick(ruleIds) });
-        break;
-      default:
-        emit('case.opened', opened(caseId));
-        break;
+    const choice = Math.floor(random() * 13);
+    const before = getCase(store.db, caseId);
+    const to = targets[choice];
+    emitRandom(choice, i, caseId, releaseId, pick, kinds, ruleIds);
+    if (to === undefined || before === undefined) continue;
+    const after = getCase(store.db, caseId);
+    if (canTransition(before.state, to, before.kind)) {
+      tally.legal += 1;
+      expect(after?.state).toBe(to);
+    } else {
+      tally.ignored += 1;
+      expect(after).toEqual(before);
     }
+  }
+  return tally;
+}
+
+function emitRandom(
+  choice: number,
+  i: number,
+  caseId: string,
+  releaseId: string,
+  pick: <T>(items: readonly T[]) => T,
+  kinds: readonly CaseKind[],
+  ruleIds: readonly string[],
+): void {
+  switch (choice) {
+    case 0:
+      emit('case.opened', opened(caseId, { kind: pick(kinds), state: pick(['open', 'parked']) }));
+      break;
+    case 1:
+      emit('case.joined', {
+        caseId,
+        reason: pick(['asker', 'identical', 'retry-parked', 'retry-denied', 'turn-stop']),
+        via: 'helper',
+      });
+      break;
+    case 2:
+      emit('case.reopened', { caseId, via: 'guard' });
+      break;
+    case 3:
+      emit('case.decided', { caseId, decision: { kind: pick(['allow', 'deny']) }, holdMs: null });
+      break;
+    case 4:
+      emit('case.delivered', {
+        caseId,
+        via: 'pty',
+        promptSha256: 'p-hash',
+        releaseExpiresAt: '2026-11-27T10:00:00.000Z',
+      });
+      break;
+    case 5:
+      emit('case.closed', { caseId, signal: 'next-turn' });
+      break;
+    case 6:
+      emit('case.parked', { caseId, reason: 'deadline' });
+      break;
+    case 7:
+      emit('release.created', released(releaseId, { caseId }));
+      break;
+    case 8:
+      emit('release.used', { releaseId, usedBy: `tu-${String(i)}`, via: 'guard' });
+      break;
+    case 9:
+      emit('release.expired', { releaseId, reason: 'ttl' });
+      break;
+    case 10:
+      emit('rule.added', {
+        ruleId: pick(ruleIds),
+        projectId: 'p1',
+        ruleText: `Bash(npm run ${String(i)})`,
+        version: i,
+      });
+      break;
+    case 11:
+      emit('rule.removed', { ruleId: pick(ruleIds) });
+      break;
+    default:
+      emit('case.opened', opened(caseId));
+      break;
   }
 }
 
@@ -829,5 +868,63 @@ describe('case, release and rule projections', () => {
     );
     expect(getSessionState(store.db, 's1')?.notice).toBeNull();
     expect(lastPromptAt(store.db, 's1')).toBe(promptAt);
+  });
+
+  it('lastPromptAt keeps the latest UserPromptSubmit, also after a rebuild', () => {
+    emit('session.created', created, { projectId: 'p1', sessionId: 's1' });
+    emit('hook.received', { hookEventName: 'UserPromptSubmit' }, { sessionId: 's1' });
+    const later = emit('hook.received', { hookEventName: 'UserPromptSubmit' }, { sessionId: 's1' });
+    // A spooled prompt imported late does not rewind it.
+    store.append({
+      id: 'late',
+      type: 'hook.received',
+      at: '2026-11-27T08:00:00.000Z',
+      sessionId: 's1',
+      payload: { hookEventName: 'UserPromptSubmit' },
+    });
+    expect(lastPromptAt(store.db, 's1')).toBe(later);
+    rebuildProjections(store.db);
+    expect(lastPromptAt(store.db, 's1')).toBe(later);
+    expect(lastPromptAt(store.db, 'unknown')).toBeNull();
+  });
+
+  it('case.joined with an unknown reason throws nothing and changes nothing', () => {
+    emit('case.opened', opened('c1'));
+    const before = getCase(store.db, 'c1');
+    const joined = { caseId: 'c1', reason: 'from-the-future', via: 'helper' };
+    expect(() =>
+      emit('case.joined', joined as unknown as EventPayloads['case.joined']),
+    ).not.toThrow();
+    expect(getCase(store.db, 'c1')).toEqual(before);
+  });
+
+  it('case.delivered on a case that is not decided changes nothing', () => {
+    emit('case.opened', opened('c1', { state: 'parked' }));
+    emit('release.created', released('r1'));
+    const before = getCase(store.db, 'c1');
+    emit('case.delivered', {
+      caseId: 'c1',
+      via: 'pty',
+      promptSha256: 'p-hash',
+      releaseExpiresAt: '2026-11-27T09:10:00.000Z',
+    });
+    expect(getCase(store.db, 'c1')).toEqual(before);
+    expect(getRelease(store.db, 'r1')?.expiresAt).toBeNull();
+  });
+
+  it('case.delivered sets expires_at on a created release only, never on a used one', () => {
+    emit('case.opened', opened('c1'));
+    emit('case.decided', { caseId: 'c1', decision: { kind: 'allow' }, holdMs: 1000 });
+    emit('release.created', released('r-used'));
+    emit('release.used', { releaseId: 'r-used', usedBy: 'tu-1', via: 'guard' });
+    emit('release.created', released('r-new'));
+    emit('case.delivered', {
+      caseId: 'c1',
+      via: 'pty',
+      promptSha256: 'p-hash',
+      releaseExpiresAt: '2026-11-27T09:10:00.000Z',
+    });
+    expect(getRelease(store.db, 'r-used')?.expiresAt).toBeNull();
+    expect(getRelease(store.db, 'r-new')?.expiresAt).toBe('2026-11-27T09:10:00.000Z');
   });
 });

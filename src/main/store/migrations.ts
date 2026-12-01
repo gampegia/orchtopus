@@ -143,6 +143,7 @@ CREATE TABLE rules (
 );
 
 ALTER TABLE session_state ADD COLUMN notice TEXT;
+ALTER TABLE session_state ADD COLUMN last_prompt_at TEXT;
 `;
 
 /**

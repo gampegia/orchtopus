@@ -349,6 +349,11 @@ function applySessionEvent(db: Db, event: StoredEvent): void {
       if (p.hookEventName === 'UserPromptSubmit') {
         // The user sent a turn, so a notice about a missing first prompt no longer holds.
         db.prepare('UPDATE session_state SET notice = NULL WHERE session_id = ?').run(sessionId);
+        // Only forward, so a spooled prompt imported late never rewinds it.
+        db.prepare(
+          `UPDATE session_state SET last_prompt_at = ?
+             WHERE session_id = ? AND (last_prompt_at IS NULL OR last_prompt_at <= ?)`,
+        ).run(event.at, sessionId, event.at);
       }
       if (p.hookEventName === 'SessionStart' && isNewProcessSource(p.data)) {
         // A new or resumed process: its context fill is unknown until its first status line.
@@ -547,13 +552,16 @@ function applyCaseEvent(db: Db, event: StoredEvent): void {
     }
     case 'case.joined': {
       const p = event.payload as EventPayloads['case.joined'];
-      const column = {
+      const columns: Record<string, string | null> = {
         asker: null,
         identical: 'identical_count = identical_count + 1',
         'retry-parked': 'retry_count = retry_count + 1',
         'retry-denied': 'retry_count = retry_count + 1',
         'turn-stop': 'counted = 1',
-      }[p.reason];
+      };
+      // An unknown reason (a damaged or newer log) changes nothing.
+      if (!Object.hasOwn(columns, p.reason)) return;
+      const column = columns[p.reason] ?? null;
       update(
         `UPDATE cases SET ${column === null ? '' : `${column}, `}updated_at = ? WHERE id = ?`,
         event.at,
@@ -1021,9 +1029,7 @@ export function listRules(db: Db, projectId: string): RuleRow[] {
 export function lastPromptAt(db: Db, sessionId: string): string | null {
   const row = db
     .prepare<[string], { at: string | null }>(
-      `SELECT MAX(at) AS at FROM events
-         WHERE session_id = ? AND type = 'hook.received'
-           AND json_extract(payload, '$.hookEventName') = 'UserPromptSubmit'`,
+      'SELECT last_prompt_at AS at FROM session_state WHERE session_id = ?',
     )
     .get(sessionId);
   return row?.at ?? null;
