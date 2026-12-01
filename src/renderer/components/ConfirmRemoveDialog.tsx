@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import {
   isIgnoredFilesError,
@@ -8,6 +8,13 @@ import {
 } from '../../shared/api-types';
 import { ApiRequestError } from '../api/client';
 import { apiClient } from '../state/store';
+
+/** The list's accessible name; with a cut list it says how many of how many are shown. */
+function listName(ignored: IgnoredFilesError): string {
+  if (ignored.more === 0) return 'Ignored files';
+  const shown = ignored.entries.length;
+  return `Ignored files, first ${String(shown)} of ${String(shown + ignored.more)}`;
+}
 
 /**
  * Confirms removing a session: the worktree folder goes, the branch stays. Esc cancels. When
@@ -26,6 +33,13 @@ export function ConfirmRemoveDialog({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ignored, setIgnored] = useState<IgnoredFilesError | null>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+
+  // The button was disabled during the request and now carries a new label: give it focus
+  // back, so a keyboard user is not left on the dialog itself.
+  useEffect(() => {
+    if (ignored !== null) confirmRef.current?.focus();
+  }, [ignored]);
 
   const change = (next: boolean): void => {
     if (pending) return;
@@ -79,11 +93,13 @@ export function ConfirmRemoveDialog({
             </p>
           </Dialog.Description>
           {ignored !== null && (
-            <div className="dialog-files">
+            // A status region, so a screen reader reads the note and the list when they appear.
+            <div className="dialog-files" role="status">
               <p className="dialog-text">
                 Git ignores these files, so no commit holds them. Removing the folder deletes them.
               </p>
-              <ul className="dialog-file-list mono" aria-label="Ignored files">
+              {/* Focusable, so the list scrolls by keyboard; the name carries the count. */}
+              <ul className="dialog-file-list mono" aria-label={listName(ignored)} tabIndex={0}>
                 {ignored.entries.map((entry) => (
                   <li key={entry}>{entry}</li>
                 ))}
@@ -102,7 +118,13 @@ export function ConfirmRemoveDialog({
             <Dialog.Close className="btn ghost" disabled={pending}>
               Cancel
             </Dialog.Close>
-            <button type="button" className="btn primary" disabled={pending} onClick={remove}>
+            <button
+              ref={confirmRef}
+              type="button"
+              className="btn primary"
+              disabled={pending}
+              onClick={remove}
+            >
               {ignored === null ? 'Remove' : 'Remove with these files'}
             </button>
           </div>
