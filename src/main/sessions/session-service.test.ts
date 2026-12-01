@@ -218,6 +218,20 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(hints.some((h) => h.includes('turn hooks off'))).toBe(false);
   });
 
+  it('a settings.local.json only in the main folder gives no hooks notice', async () => {
+    // Claude Code reads the settings of the session's worktree, not of the main folder.
+    mkdirSync(join(repo.root, '.claude'), { recursive: true });
+    writeFileSync(
+      join(repo.root, '.claude', 'settings.local.json'),
+      JSON.stringify({ disableAllHooks: true }),
+    );
+    const req = input();
+    await service().start(req);
+    expect(existsSync(join(worktree(), '.claude', 'settings.local.json'))).toBe(false);
+    const hints = (actions.get(req.requestId)?.result as { hints: string[] }).hints;
+    expect(hints.some((h) => h.includes('turn hooks off'))).toBe(false);
+  });
+
   it('start creates the worktree, files and a running session', async () => {
     const view = await service().start(input());
     expect(view.state).toBe('running');

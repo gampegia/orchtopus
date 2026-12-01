@@ -9,6 +9,7 @@ import {
   runSetupCheck,
   SETUP_ITEM_IDS,
   hooksDisabledNotice,
+  MAX_READ_BYTES,
   type SetupCheckInput,
   type SetupItem,
 } from './setup-check';
@@ -184,6 +185,12 @@ describe('runSetupCheck', () => {
       expect(i.detail).toContain('CLAUDE.md (200 lines)');
       expect(i.detail).toContain('.claude/CLAUDE.md (250 lines)');
       expect(i.detail).toContain(`${claudePaths.userClaudeMd} (300 lines)`);
+    });
+    it('a CLAUDE.md over 1 MiB is not read and named as unreadable in a hint', async () => {
+      repoFile('CLAUDE.md', 'x'.repeat(MAX_READ_BYTES + 1));
+      const i = await item('claude-md-length');
+      expect(i.status).toBe('hint');
+      expect(i.detail).toBe('CLAUDE.md could not be read.');
     });
   });
 
