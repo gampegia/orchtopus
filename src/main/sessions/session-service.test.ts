@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { STILL_STARTING_MESSAGE, type StreamMessage } from '../../shared/api-types';
+import type { HookEnvelope } from '../../shared/hook-envelope';
 import type { AgentAdapter } from '../adapter/agent-adapter';
 import { createBackgroundAdapter } from '../adapter/background-adapter';
 import { createTerminalRegistry, type TerminalRegistry } from '../adapter/terminals';
@@ -20,6 +21,7 @@ import {
 import { HttpError } from '../api/router';
 import { createAppContext, type AppContext } from '../app-context';
 import { hookInvocation } from '../base-setup/settings';
+import { envelopeToEvent } from '../hooks/envelope-event';
 import {
   BUILDING_BLOCKS_DIR,
   loadBuildingBlock,
@@ -355,6 +357,37 @@ describe('session service', { timeout: 60_000 }, () => {
     // A second open returns the live terminal; nothing is resumed again.
     expect((await s.open(view.id, SIZE)).terminalId).toBe(terminalId);
     expect(bgCalls().filter((argv) => argv.includes('--resume'))).toHaveLength(1);
+  });
+
+  it('open after a clear resumes with the new id', async () => {
+    const s = service();
+    const view = await s.start(input());
+    const cleared = 'c0ffee00-0000-4000-8000-00000000c1ea';
+    // What the hooks route does with the SessionStart envelope of /clear.
+    const envelope: HookEnvelope = {
+      v: 1,
+      id: 'env-clear-1',
+      at: new Date().toISOString(),
+      mode: 'hook',
+      hook: 'SessionStart',
+      sessionId: cleared,
+      cwd: worktree(),
+      fields: { source: 'clear' },
+    };
+    store.append(envelopeToEvent(store.db, envelope));
+    tracker.onEnvelope(envelope);
+    await s.stop(view.id);
+    await poll();
+    expect(ctx.sessionView(view.id)?.state).toBe('stopped');
+    // The fake knows only the first conversation; give it the one /clear started.
+    const shortId = getSession(store.db, view.id)?.shortId;
+    if (shortId == null) throw new Error('no short id');
+    const file = join(fake.root, 'cfg', 'fake', 'sessions', `${shortId}.json`);
+    const record = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    writeFileSync(file, JSON.stringify({ ...record, sessionId: cleared }));
+
+    await s.open(view.id, SIZE);
+    expect(bgCalls().at(-1)).toEqual(['--bg', '--resume', cleared]);
   });
 
   it('open resumes a failed session (reboot case) the same way', async () => {

@@ -104,7 +104,9 @@ class ImportRun {
           this.result.damaged++;
           continue;
         }
-        const { duplicate } = this.store.append(envelopeToEvent(this.store.db, envelope));
+        const { duplicate } = this.store.append(
+          envelopeToEvent(this.store.db, envelope, { spooled: true }),
+        );
         if (duplicate) this.result.duplicates++;
         else this.result.imported++;
       }

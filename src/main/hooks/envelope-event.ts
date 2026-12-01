@@ -64,8 +64,16 @@ function statuslinePayload(fields: Record<string, EnvelopeValue>): StatuslineRec
   return payload;
 }
 
-/** The event for an envelope; its id is the envelope id, so a second delivery is a duplicate. */
-export function envelopeToEvent(db: Db, envelope: HookEnvelope): NewEvent {
+/**
+ * The event for an envelope; its id is the envelope id, so a second delivery is a duplicate.
+ * `spooled` marks an envelope from the spool import: the projections never take a session id
+ * from it.
+ */
+export function envelopeToEvent(
+  db: Db,
+  envelope: HookEnvelope,
+  options: { spooled?: boolean } = {},
+): NewEvent {
   const session = matchSessionRow(db, envelope);
   const base = {
     id: envelope.id,
@@ -77,7 +85,11 @@ export function envelopeToEvent(db: Db, envelope: HookEnvelope): NewEvent {
   }
   const payload: HookReceivedPayload = {
     hookEventName: envelope.hook,
-    data: { claudeSessionId: envelope.sessionId, fields: envelope.fields },
+    data: {
+      claudeSessionId: envelope.sessionId,
+      fields: envelope.fields,
+      ...(options.spooled === true ? { spooled: true } : {}),
+    },
   };
   return { ...base, type: 'hook.received', payload };
 }

@@ -1,5 +1,7 @@
+import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openStore, readEvents, type Store } from './event-log';
+import { MIGRATIONS } from './migrations';
 import { makeTempDir, type TempDir } from './testing';
 
 let temp: TempDir;
@@ -100,7 +102,25 @@ describe('event log', () => {
     expect(() => s.db.prepare('DELETE FROM events').run()).toThrow('events are append-only');
   });
 
-  it('reopens an existing file at user_version 1', () => {
+  it('migrates a version 1 file and keeps its sessions', () => {
+    const file = temp.file('state.db');
+    const v1 = new Database(file);
+    v1.exec(MIGRATIONS[0] ?? '');
+    v1.pragma('user_version = 1');
+    v1.prepare(
+      `INSERT INTO sessions (id, project_id, task, branch, worktree_path, claude_session_id, created_at)
+       VALUES ('s1', 'p1', 'upload-fix', 'orch/upload-fix', 'C:\\repos\\acme-app', 'c-1', '2026-11-27T09:00:00.000Z')`,
+    ).run();
+    v1.close();
+
+    const s = open();
+    expect(s.db.pragma('user_version', { simple: true })).toBe(MIGRATIONS.length);
+    expect(
+      s.db.prepare('SELECT claude_session_id, claude_session_id_at FROM sessions').all(),
+    ).toEqual([{ claude_session_id: 'c-1', claude_session_id_at: null }]);
+  });
+
+  it('reopens an existing file at the latest user_version', () => {
     const s = open();
     s.append({
       id: 'e1',
@@ -113,7 +133,7 @@ describe('event log', () => {
     store = undefined;
 
     const reopened = open();
-    expect(reopened.db.pragma('user_version', { simple: true })).toBe(1);
+    expect(reopened.db.pragma('user_version', { simple: true })).toBe(MIGRATIONS.length);
     expect(reopened.db.pragma('journal_mode', { simple: true })).toBe('wal');
     expect(reopened.db.pragma('foreign_keys', { simple: true })).toBe(1);
     expect(reopened.has('e1')).toBe(true);

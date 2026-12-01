@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { HookEnvelope } from '../../shared/hook-envelope';
 import { resolveDataPaths, type DataPaths } from '../data-folder';
 import { openStore, readEvents, type Store } from '../store/event-log';
-import { getSessionState } from '../store/projections';
+import { getSession, getSessionState } from '../store/projections';
 import { makeTempDir, type TempDir } from '../store/testing';
 import { importSpool } from './import';
 
@@ -189,6 +189,19 @@ describe('importSpool', () => {
     expect(events[0]?.sessionId).toBe('upload-fix');
     expect(events[1]?.sessionId).toBeUndefined();
     expect(events[2]?.sessionId).toBeUndefined();
+  });
+
+  it('a spooled clear envelope does not change the id', async () => {
+    addSession();
+    const clear = envelope({
+      hook: 'SessionStart',
+      sessionId: 'c0ffee00-0000-4000-8000-000000000002',
+      fields: { source: 'clear' },
+    });
+    writeSpool([JSON.stringify(clear)]);
+    await importSpool(store, paths);
+    expect(received()[0]?.sessionId).toBe('upload-fix');
+    expect(getSession(store.db, 'upload-fix')?.claudeSessionId).toBe(CLAUDE_ID);
   });
 
   it('keeps damaged lines in damaged\\ and logs spool.damaged with the count', async () => {

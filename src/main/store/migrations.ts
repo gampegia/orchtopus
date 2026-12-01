@@ -75,7 +75,13 @@ CREATE TABLE actions (
 );
 `;
 
-export const MIGRATIONS: readonly string[] = [MIGRATION_1];
+// When claude_session_id last changed (the event time), so an older /clear envelope cannot
+// overwrite a newer id. NULL for rows from before this migration: the next change sets it.
+const MIGRATION_2 = `
+ALTER TABLE sessions ADD COLUMN claude_session_id_at TEXT;
+`;
+
+export const MIGRATIONS: readonly string[] = [MIGRATION_1, MIGRATION_2];
 
 /** Applies every migration above the file's user_version, each in its own transaction. */
 export function migrate(db: Db): void {
