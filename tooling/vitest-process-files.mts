@@ -13,6 +13,7 @@ export const processTestFiles: readonly string[] = [
   'src/main/claude/cli.test.ts',
   'src/main/git/git.test.ts',
   'src/main/git/repo-info.test.ts',
+  'src/main/git/worktrees-args.test.ts',
   'src/main/git/worktrees.test.ts',
   'src/main/hooks/launcher.test.ts',
   'src/main/process/spawn-table.test.ts',

@@ -236,6 +236,22 @@ describe('project service', () => {
     expect(readEvents(store.db)).toEqual([]);
   });
 
+  it('add refuses a repository whose default branch starts with a dash (422, field path)', async () => {
+    // Git refuses `checkout -b -x`, but a ref can be made by hand and HEAD pointed at it.
+    git(repo.root, ['update-ref', 'refs/heads/-x', 'HEAD']);
+    git(repo.root, ['symbolic-ref', 'HEAD', 'refs/heads/-x']);
+    const actions = createActionRunner(store, stepClock());
+    const err = await service({ actions })
+      .add(addInput(), 'req-0030')
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(HttpError);
+    expect(err).toMatchObject({ status: 422, field: 'path' });
+    expect((err as HttpError).message).toMatch(/dash/);
+    expect(readEvents(store.db)).toEqual([]);
+    expect(actions.get('req-0030')).toBeUndefined();
+    expect(actions.pending()).toEqual([]);
+  });
+
   it('add refuses a repository that is already a project', async () => {
     const svc = service();
     await svc.add(addInput(), 'req-0004');

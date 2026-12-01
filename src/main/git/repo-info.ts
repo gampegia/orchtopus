@@ -4,6 +4,7 @@
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { GitMissingError, gitOut, runGit } from './git';
+import { refNameProblem } from './ref-names';
 import { stripCredentials } from './remote-url';
 
 export interface RemoteInfo {
@@ -122,6 +123,8 @@ async function listRemotes(root: string): Promise<RemoteInfo[]> {
   const names = (await gitOut(['remote'], root)) ?? '';
   const remotes: RemoteInfo[] = [];
   for (const name of names.split(/\r?\n/).filter((n) => n !== '')) {
+    // A name that starts with a dash would be read by `get-url` as an option.
+    if (refNameProblem('remote', name) !== null) continue;
     const res = await runGit(['remote', 'get-url', name], { cwd: root });
     if (res.code === 0) remotes.push({ name, url: stripCredentials(res.stdout.trim()) });
   }

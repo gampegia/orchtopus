@@ -24,6 +24,7 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { validateTaskName } from '../../shared/task-name';
 import { gitFailure, gitOut, isAuthFailure, runGit } from './git';
+import { refNameProblem } from './ref-names';
 import { redactUrls } from '../../shared/redact';
 import { samePath } from './repo-info';
 
@@ -47,6 +48,8 @@ export async function checkNewWorktree(
 ): Promise<string | null> {
   const nameError = validateTaskName(task);
   if (nameError !== null) return nameError;
+  const refProblem = refNameProblem('branch', branch);
+  if (refProblem !== null) return refProblem;
   if (existsSync(worktreePath(root, task))) {
     return `A worktree named ${task} already exists. Pick another task name.`;
   }
@@ -115,8 +118,13 @@ export async function resolveBase(
   defaultBranch: string,
   useLocal: boolean,
 ): Promise<{ base: string; fetchFailed: boolean; message?: string }> {
+  // Both names reach git as plain arguments: refused before any git call, also for a local base.
+  const problem =
+    (remote === null ? null : refNameProblem('remote', remote)) ??
+    refNameProblem('branch', defaultBranch);
+  if (problem !== null) return { base: '', fetchFailed: true, message: problem };
   if (useLocal || remote === null) return { base: defaultBranch, fetchFailed: false };
-  const fetched = await runGit(['fetch', '--no-tags', remote, defaultBranch], {
+  const fetched = await runGit(['fetch', '--no-tags', '--', remote, defaultBranch], {
     cwd: root,
     timeoutMs: FETCH_TIMEOUT_MS,
   });

@@ -100,6 +100,17 @@ describe('inspectRepo', () => {
     });
   });
 
+  it('a remote whose name starts with a dash is left out of remotes', async () => {
+    const r = await repo();
+    git(r.root, ['remote', 'add', 'origin', 'https://github.com/acme/acme-app.git']);
+    // `git remote add` refuses the name; a config entry (or a session) can still make one.
+    git(r.root, ['config', 'remote.-x.url', 'https://github.com/acme/acme-web.git']);
+    expect(git(r.root, ['remote']).split(/\r?\n/)).toContain('-x');
+    const info = await inspectRepo(r.root);
+    if (!info.ok) throw new Error('expected ok');
+    expect(info.remotes.map((remote) => remote.name)).toEqual(['origin']);
+  });
+
   it('detects gitlab from the origin host', async () => {
     const r = await repo();
     git(r.root, ['remote', 'add', 'origin', 'git@gitlab.example.test:acme/acme-web.git']);
