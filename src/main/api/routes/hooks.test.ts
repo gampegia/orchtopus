@@ -124,6 +124,23 @@ describe('POST /v1/hooks/events', () => {
     expect((await post(envelope({ at: ahead(60_000) }))).status).toBe(202);
   });
 
+  it('logs a clear envelope whose session id is not a UUID, with its length only', async () => {
+    await api.stop();
+    const lines: string[] = [];
+    api = await startTestApi({
+      routes: createHookRoutes({ store, log: (line) => lines.push(line) }),
+    });
+    const fields = { source: 'clear' };
+    await post(envelope({ hook: 'SessionStart', sessionId: CLAUDE_ID, fields }));
+    expect(lines).toEqual([]);
+    const odd = envelope({ hook: 'SessionStart', sessionId: 'clr-7', fields });
+    expect((await post(odd)).status).toBe(202);
+    expect(lines).toEqual([
+      'A /clear envelope has a session id that is not a UUID (5 characters); the id is kept.',
+    ]);
+    expect(lines.join('')).not.toContain('clr-7');
+  });
+
   it('drops fields outside the kept list', async () => {
     const item = { ...envelope(), fields: { tool_name: 'Bash', prompt: 'secret prompt text' } };
     await post(item);

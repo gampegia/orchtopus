@@ -2,6 +2,7 @@
 // applyEvent must stay deterministic (only the event decides the result), so a rebuild
 // from the log gives exactly the rows that incremental apply produced.
 import type { ActionKind, EventPayloads, SessionType, StateWord } from '../../shared/events';
+import { isClaudeSessionId } from '../../shared/hook-envelope';
 import type { Db } from './db';
 import { readEvents, type StoredEvent } from './event-rows';
 
@@ -119,9 +120,6 @@ function isNewProcessSource(data: unknown): boolean {
   return source === 'startup' || source === 'resume';
 }
 
-/** The shape of a Claude Code session id (a UUID), as the installed CLI reports it. */
-const CLAUDE_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /**
  * The new Claude session id of a SessionStart from `/clear`; null for any other hook data, for
  * an id that is not a UUID (it would become the resume target) and for a spooled envelope (it
@@ -136,7 +134,7 @@ function clearedSessionId(data: unknown): string | null {
   };
   if (spooled === true || typeof fields !== 'object' || fields === null) return null;
   if ((fields as { source?: unknown }).source !== 'clear') return null;
-  return typeof claudeSessionId === 'string' && CLAUDE_SESSION_ID.test(claudeSessionId)
+  return typeof claudeSessionId === 'string' && isClaudeSessionId(claudeSessionId)
     ? claudeSessionId
     : null;
 }
@@ -184,7 +182,8 @@ function applySessionEvent(db: Db, event: StoredEvent): void {
     }
     case 'session.started': {
       const p = event.payload as EventPayloads['session.started'];
-      // A /clear belongs to a running process, so one sent before this start is stale.
+      // A /clear belongs to a running process, so one sent before this process was spawned is
+      // stale; one sent between the spawn and this event is not.
       db.prepare(
         `UPDATE sessions SET claude_session_id_at = @at,
            claude_session_id = COALESCE(@claudeId, claude_session_id),
@@ -192,7 +191,7 @@ function applySessionEvent(db: Db, event: StoredEvent): void {
          WHERE id = @id`,
       ).run({
         claudeId: p.claudeSessionId,
-        at: event.at,
+        at: p.processStartedAt ?? event.at,
         shortId: p.shortId,
         id: sessionId,
       });

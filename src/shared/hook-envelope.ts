@@ -58,6 +58,28 @@ export const MAX_CWD_LENGTH = 1024;
 export const MAX_FIELD_LENGTH = 256;
 
 const ID_PATTERN = /^[A-Za-z0-9-]+$/;
+/** The shape of a Claude Code session id (a UUID), as the installed CLI reports it. */
+const CLAUDE_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isClaudeSessionId(value: string): boolean {
+  return CLAUDE_SESSION_ID.test(value);
+}
+
+/** True for the SessionStart envelope of `/clear`. */
+export function isClearEnvelope(envelope: HookEnvelope): boolean {
+  return envelope.hook === 'SessionStart' && envelope.fields['source'] === 'clear';
+}
+
+/**
+ * How far an envelope time may be ahead of the app clock. The helper runs on the same machine;
+ * a time far ahead would shut out later envelopes in the time guards of the projections.
+ */
+export const MAX_ENVELOPE_AHEAD_MS = 5 * 60_000;
+
+export function isTooFarAhead(envelope: HookEnvelope, now: number): boolean {
+  return Date.parse(envelope.at) > now + MAX_ENVELOPE_AHEAD_MS;
+}
+
 /** A hook event name as an envelope carries it. */
 export const HOOK_PATTERN = /^[A-Za-z0-9_-]+$/;
 

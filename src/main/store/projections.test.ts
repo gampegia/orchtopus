@@ -360,10 +360,36 @@ describe('projections', () => {
     });
 
     it('a clear envelope with a malformed id changes nothing', () => {
-      for (const bad of ['--settings=x', 'a b', 'f'.repeat(128), `${NEW}x`]) {
-        emit('hook.received', sessionStart(bad, 'clear'), { sessionId: 's1' });
+      const bad = [
+        '--settings=x',
+        'a b',
+        'f'.repeat(128),
+        `${NEW}x`,
+        `x${NEW}`,
+        `${NEW}
+--x`,
+      ];
+      for (const id of bad) {
+        emit('hook.received', sessionStart(id, 'clear'), { sessionId: 's1' });
         expect(claudeId()).toBe(OLD);
       }
+    });
+
+    it('a clear sent between the spawn and the logged start still applies', () => {
+      // A resume spawned at 09:00:10 and logged at 09:00:12; its /clear at 09:00:11 lands after.
+      store.append({
+        id: 'resumed',
+        type: 'session.started',
+        at: '2026-11-27T09:00:12.000Z',
+        sessionId: 's1',
+        payload: {
+          claudeSessionId: OLD,
+          shortId: 'ab12',
+          processStartedAt: '2026-11-27T09:00:10.000Z',
+        },
+      });
+      appendAt('clear-early', '2026-11-27T09:00:11.000Z', sessionStart(NEW, 'clear'));
+      expect(claudeId()).toBe(NEW);
     });
 
     it('a clear envelope for a stopped or failed session changes nothing', () => {

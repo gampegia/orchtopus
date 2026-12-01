@@ -204,6 +204,15 @@ describe('importSpool', () => {
     expect(getSession(store.db, 'upload-fix')?.claudeSessionId).toBe(CLAUDE_ID);
   });
 
+  it('keeps a line more than 5 minutes ahead as damaged and imports the rest', async () => {
+    const future = envelope({ at: new Date(Date.now() + 6 * 60_000).toISOString() });
+    const good = envelope();
+    writeSpool([JSON.stringify(future), JSON.stringify(good)]);
+    const result = await importSpool(store, paths);
+    expect(result).toMatchObject({ imported: 1, damaged: 1 });
+    expect(received().map((e) => e.id)).toEqual([good.id]);
+  });
+
   it('keeps damaged lines in damaged\\ and logs spool.damaged with the count', async () => {
     const good = envelope();
     const lines = [
