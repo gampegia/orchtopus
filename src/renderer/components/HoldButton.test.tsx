@@ -76,10 +76,63 @@ describe('HoldButton', () => {
     expect(screen.getByText('Not available by hotkey or remote')).toBeTruthy();
   });
 
-  it('shows the done text after success', () => {
+  it('shows the done text instead of the label', () => {
     setup('Allowed once · sent to upload-fix');
     expect(screen.getByText('Allowed once · sent to upload-fix')).toBeTruthy();
     expect(screen.queryByText('Hold to allow once')).toBeNull();
+  });
+
+  it('a done button ignores a pointer hold', () => {
+    const { onComplete, button } = setup('Allowed once · sent to upload-fix');
+    fireEvent.pointerDown(button, { button: 0 });
+    advance(1000);
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it('a disabled button ignores a pointer hold', () => {
+    const onComplete = vi.fn(() => undefined);
+    render(
+      <HoldButton
+        label="Hold to allow once"
+        holdMs={1000}
+        doneText={null}
+        disabled
+        onComplete={onComplete}
+      />,
+    );
+    fireEvent.pointerDown(screen.getByRole('button'), { button: 0 });
+    advance(1000);
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it('the right mouse button does not start a hold', () => {
+    const { onComplete, button } = setup();
+    fireEvent.pointerDown(button, { button: 2 });
+    advance(1000);
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it('losing focus mid-hold snaps back', () => {
+    const { onComplete, button } = setup();
+    fireEvent.pointerDown(button, { button: 0 });
+    advance(500);
+    fireEvent.blur(button);
+    expect(button.getAttribute('data-hold')).toBe('releasing');
+    advance(2000);
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it('becoming disabled mid-hold cancels the hold', () => {
+    const onComplete = vi.fn(() => undefined);
+    const props = { label: 'Hold to allow once', holdMs: 1000, doneText: null, onComplete };
+    const { rerender } = render(<HoldButton {...props} />);
+    fireEvent.pointerDown(screen.getByRole('button'), { button: 0 });
+    advance(500);
+    rerender(<HoldButton {...props} disabled />);
+    advance(2000);
+    expect(onComplete).not.toHaveBeenCalled();
+    rerender(<HoldButton {...props} />);
+    expect(screen.getByRole('button').getAttribute('data-hold')).not.toBe('holding');
   });
 
   it('snaps back when the action fails, so the user can hold again', async () => {

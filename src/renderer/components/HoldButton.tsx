@@ -79,12 +79,24 @@ export function HoldButton(props: HoldButtonProps): React.JSX.Element {
     [controller],
   );
 
+  // The owner disabled the button mid-hold (another action started): drop the hold.
+  const [wasDisabled, setWasDisabled] = useState(disabled);
+  if (disabled !== wasDisabled) {
+    setWasDisabled(disabled);
+    if (disabled && phase === 'holding') setPhase('releasing');
+  }
+  useEffect(() => {
+    if (disabled) controller.up();
+  }, [disabled, controller]);
+
   const release = (): void => {
     controller.up();
     setPhase(controller.state());
   };
 
   const shown: HoldState = props.doneText === null ? phase : 'done';
+  // Chromium sends pointer events to a disabled button, so the handler checks as well.
+  const locked = disabled || shown === 'done';
   const seconds = holdMs / 1000;
 
   return (
@@ -93,10 +105,10 @@ export function HoldButton(props: HoldButtonProps): React.JSX.Element {
         type="button"
         className="btn hold"
         data-hold={shown}
-        disabled={disabled || shown === 'done'}
+        disabled={locked}
         aria-describedby={hintId}
         onPointerDown={(event) => {
-          if (event.button > 0 || disabled) return;
+          if (event.button > 0 || locked) return;
           controller.down();
           setPhase(controller.state());
         }}
