@@ -25,6 +25,7 @@ import { inspectRepo, samePath, type RepoInspection } from '../git/repo-info';
 import type { ActionRecord, ActionRunner } from '../store/actions';
 import type { Store } from '../store/event-log';
 import { listProjects, listSessions, type ProjectRow } from '../store/projections';
+import { checkDotClaudeFolder } from './dot-claude-check';
 import { detectCheckCommands, suggestCopyList } from './detect';
 import {
   PROJECT_SCHEMA_VERSION,
@@ -144,6 +145,8 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
     const problem = refNameProblem('branch', repo.defaultBranch);
     if (problem !== null)
       throw new HttpError(422, `The default branch cannot be used. ${problem}`, 'path');
+    const link = await checkDotClaudeFolder(repo.root, 'repository');
+    if (link !== null) throw new HttpError(422, link, 'path');
     return repo;
   };
 

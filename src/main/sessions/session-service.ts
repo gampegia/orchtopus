@@ -38,6 +38,7 @@ import { filterByCwd, type AgentEntry } from '../claude/agents';
 import { debugLogFile, sessionFiles, type DataPaths } from '../data-folder';
 import * as worktrees from '../git/worktrees';
 import { projectConfigSchema, type ProjectConfig } from '../projects/project-config';
+import { checkDotClaudeFolder } from '../projects/dot-claude-check';
 import type { LastStart } from '../projects/project-service';
 import { hooksDisabledBy, hooksDisabledNotice } from '../projects/setup-check';
 import { spawnFile } from '../process/spawn';
@@ -339,6 +340,9 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     const nameError = validateTaskName(input.task);
     if (nameError !== null) throw new HttpError(422, nameError, 'task');
     const plan = makePlan(input, randomUUID());
+    // Before anything is logged: the deny paths and the worktree placement assume a real folder.
+    const plainProblem = await checkDotClaudeFolder(plan.root, 'repository');
+    if (plainProblem !== null) throw new HttpError(409, plainProblem);
     const taken = `A session named ${input.task} already exists. Pick another task name.`;
     if (listSessions(db).some((s) => s.projectId === input.projectId && s.task === input.task)) {
       throw new HttpError(422, taken, 'task');
@@ -448,6 +452,12 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       const copy = await actions.step(actionId, 'copy', () =>
         git.copyIntoWorktree(p.root, p.worktree, config.copyList),
       );
+      // The copy list or a tracked link may have put a link where .claude belongs.
+      await actions.step(actionId, 'dot-claude', async () => {
+        const problem = await checkDotClaudeFolder(p.worktree, 'worktree');
+        if (problem !== null) throw new Error(problem);
+        return true;
+      });
       // Not a logged step: the token must never reach the log. A resumed start issues a new one,
       // which the helper reads from the file at its next call.
       await deps.hookTokens.issue(p.sessionId);
@@ -625,6 +635,8 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     const ref = refOf(row);
     tracker.onStartBegun(row.id);
     try {
+      const problem = await checkDotClaudeFolder(row.worktreePath, 'worktree');
+      if (problem !== null) throw new Error(problem);
       const resumed = await actions.step(actionId, 'resume', async () => {
         const spawnedAt = now();
         await adapter.resume(ref);

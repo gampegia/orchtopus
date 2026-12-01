@@ -1,6 +1,6 @@
 // The session service against the fake claude CLI, a temp repository with a remote and a temp
 // data folder. Polls are driven by hand (tracker.onPoll with the adapter's list).
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -699,6 +699,69 @@ describe('session service', { timeout: 60_000 }, () => {
     const { terminalId } = await s.open(view.id, SIZE);
     expect(registry.get(terminalId)).toBeDefined();
     expect(resumeSpy).not.toHaveBeenCalled();
+  });
+
+  /** A junction at `<folder>/.claude`; false when this machine does not allow links. */
+  function linkDotClaude(folder: string): boolean {
+    const target = join(temp.dir, 'elsewhere');
+    mkdirSync(target, { recursive: true });
+    try {
+      symlinkSync(target, join(folder, '.claude'), 'junction');
+      return true;
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code === 'EPERM') return false;
+      throw error;
+    }
+  }
+
+  it('start refuses a repository whose .claude is a link before anything is logged', async () => {
+    if (!linkDotClaude(repo.root)) return;
+    const req = input();
+    try {
+      const error = await rejection(service().start(req));
+      expect(error.status).toBe(409);
+      expect(error.message).toContain('.claude in the repository is a link');
+      expect(actions.get(req.requestId)).toBeUndefined();
+      expect(readEvents(store.db).some((e) => e.type === 'session.created')).toBe(false);
+    } finally {
+      rmSync(join(repo.root, '.claude'), { recursive: true, force: true });
+    }
+  });
+
+  it("start fails with the reason when the worktree's .claude is a link", async () => {
+    const made = { linked: true };
+    const view = await service({
+      git: {
+        createWorktree: async (args) => {
+          const created = await createWorktree(args);
+          made.linked = linkDotClaude(worktree());
+          return created;
+        },
+      },
+    }).start(input());
+    if (!made.linked) return;
+    expect(view.state).toBe('failed');
+    expect(view.stateReason).toContain('.claude in the worktree is a link');
+    expect(bgCalls()).toHaveLength(0);
+    rmSync(join(worktree(), '.claude'), { recursive: true, force: true });
+  });
+
+  it('open with resume refuses a worktree whose .claude is a link too', async () => {
+    const s = service();
+    const view = await s.start(input());
+    await s.stop(view.id);
+    await poll();
+    expect(ctx.sessionView(view.id)?.state).toBe('stopped');
+    if (!linkDotClaude(worktree())) return;
+    const resumeSpy = vi.spyOn(adapter, 'resume');
+    try {
+      const error = await rejection(s.open(view.id, SIZE, { resume: true }));
+      expect(error.status).toBe(409);
+      expect(error.message).toContain('.claude in the worktree is a link');
+      expect(resumeSpy).not.toHaveBeenCalled();
+    } finally {
+      rmSync(join(worktree(), '.claude'), { recursive: true, force: true });
+    }
   });
 
   it('a session that never started answers open with 409', async () => {

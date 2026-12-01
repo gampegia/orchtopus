@@ -1,4 +1,12 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -270,6 +278,34 @@ describe('project service', () => {
       expect(second.name).toBe('acme-app');
     } finally {
       await other.cleanup();
+    }
+  });
+
+  it('add refuses a repository whose .claude is a junction (422, field path)', async () => {
+    const elsewhere = mkdtempSync(join(tmpdir(), 'orchtopus-elsewhere-'));
+    try {
+      try {
+        symlinkSync(elsewhere, join(repo.root, '.claude'), 'junction');
+      } catch (error: unknown) {
+        if ((error as NodeJS.ErrnoException).code === 'EPERM') return;
+        throw error;
+      }
+      const error = await service()
+        .add(addInput(), 'req-0040')
+        .then(
+          () => null,
+          (e: unknown) => e,
+        );
+      expect(error).toBeInstanceOf(HttpError);
+      expect((error as HttpError).status).toBe(422);
+      expect((error as HttpError).field).toBe('path');
+      expect((error as HttpError).message).toContain(
+        '.claude in the repository is a link (symlink or junction)',
+      );
+      expect(listProjects(store.db)).toEqual([]);
+    } finally {
+      rmSync(join(repo.root, '.claude'), { recursive: true, force: true });
+      rmSync(elsewhere, { recursive: true, force: true });
     }
   });
 
