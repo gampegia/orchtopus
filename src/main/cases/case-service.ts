@@ -38,7 +38,7 @@ import {
 } from '../store/projections';
 import { HOLD_DEADLINE_S, HOLD_MS, HOOK_TIMEOUT_S, POLL_S } from '../timings';
 import { createAnswerWait } from './answer-wait';
-import { createCaseMemories, type Asker } from './case-memory';
+import { createCaseMemories, type Asker, type CaseMemory } from './case-memory';
 import {
   caseView,
   displayText,
@@ -584,7 +584,11 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     return v;
   }
 
-  /** The poll answer now; claims the release of a danger allow for the asker's call. */
+  /**
+   * The poll answer now; claims the release of a danger allow for the asker's call. A final
+   * answer is kept with the asker until its deadline, so a repeated poll after a lost response
+   * gets the same answer and claims nothing twice.
+   */
   function answerNow(
     caseId: string,
     q: { sessionId: string; nonce: string },
@@ -595,12 +599,24 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     const mem = memory.get(caseId);
     const asker = mem?.askers.get(q.nonce);
     if (!mem || !asker) return 'unknown';
+    if (asker.answer !== undefined) return asker.answer;
     if (row.state === 'open') return { status: 'pending' };
-    // The asker stops waiting with any other answer.
+    const answer = finalAnswer(caseId, row, mem, asker, q, effects);
     effects.after.push(() => {
-      memory.get(caseId)?.askers.delete(q.nonce);
+      asker.answer = answer;
     });
     effects.touched.push(caseId);
+    return answer;
+  }
+
+  function finalAnswer(
+    caseId: string,
+    row: CaseRow,
+    mem: CaseMemory,
+    asker: Asker,
+    q: { sessionId: string; nonce: string },
+    effects: OpenEffects,
+  ): AnswerPollResponse {
     if (row.state !== 'decided') return { status: 'closed' };
     const decision = mem.decision ?? decisionOfRow(row);
     if (decision === null) return { status: 'closed' };

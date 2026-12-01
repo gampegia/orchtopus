@@ -742,8 +742,29 @@ describe('decide and poll (5a part)', () => {
     expect(h.service.get(caseId)?.commandIsRedacted).toBe(false);
     await pollOf(caseId, req.askerNonce);
     expect(h.service.get(caseId)).toMatchObject({ commandIsRedacted: true });
-    // The asker is gone once answered.
-    expect(await pollOf(caseId, req.askerNonce)).toBe('unknown');
+  });
+
+  it('a repeated poll after a lost response gets the same answer and claims nothing twice (Z5)', async () => {
+    const req = h.danger({ via: 'guard' });
+    const caseId = await openCase(req);
+    await h.service.decide(caseId, { decision: { kind: 'allow' }, holdMs: HOLD_MS });
+    const first = await pollOf(caseId, req.askerNonce);
+    h.advance(5);
+    const again = await pollOf(caseId, req.askerNonce);
+    expect(first).toMatchObject({ status: 'answered', signed: { body: { outcome: 'allow' } } });
+    expect(again).toEqual(first);
+    expect(h.events('release.used')).toHaveLength(1);
+    // A closed answer is kept the same way.
+    const other = h.permission();
+    const otherCase = await openCase(other);
+    h.store.append({
+      id: randomUUID(),
+      type: 'case.closed',
+      at: h.now().toISOString(),
+      payload: { caseId: otherCase, signal: 'terminal-answer' },
+    });
+    expect(await pollOf(otherCase, other.askerNonce)).toEqual({ status: 'closed' });
+    expect(await pollOf(otherCase, other.askerNonce)).toEqual({ status: 'closed' });
   });
 
   it('a final case gets closedAt, also when closed elsewhere (S2)', async () => {

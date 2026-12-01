@@ -19,6 +19,28 @@ describe('case memory (C2, X5)', () => {
     expect(askers.at(-1)).toBe('n49');
   });
 
+  it('a closed-elsewhere case keeps its memory while an asker waits for the answer (Z2)', () => {
+    const memory = createCaseMemories();
+    memory.set('c1', {
+      text: 'npm publish',
+      input: undefined,
+      decision: null,
+      askers: new Map([['n1', asker()]]),
+    });
+    memory.prune('c1', 'closed-elsewhere');
+    expect(memory.get('c1')?.askers.has('n1')).toBe(true);
+    expect(memory.get('c1')?.text).toBe('npm publish');
+    // Answered: the text goes, the answered asker stays for a repeated poll (Z5).
+    const waiting = memory.get('c1')?.askers.get('n1');
+    if (waiting) waiting.answer = { status: 'closed' };
+    memory.prune('c1', 'closed-elsewhere');
+    expect(memory.get('c1')?.text).toBeNull();
+    expect(memory.get('c1')?.askers.get('n1')?.answer).toEqual({ status: 'closed' });
+    // Past its deadline the asker goes, and with it the entry.
+    memory.pruneAll(() => 'closed-elsewhere', new Date('2026-12-01T10:00:00.000Z'));
+    expect(memory.size()).toBe(0);
+  });
+
   it('a closed-elsewhere or unknown case drops everything', () => {
     const memory = createCaseMemories();
     memory.set('c1', { text: 'x', input: {}, decision: null, askers: new Map() });

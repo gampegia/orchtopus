@@ -2,6 +2,7 @@
 // it is still needed, the decision with its free text, and the askers waiting on it. Never
 // logged. Bounded: a final case drops everything but the decision once nobody waits, and a
 // case keeps at most MAX_ASKERS askers.
+import type { AnswerPollResponse } from '../../shared/api-types';
 import type { CaseState, Decision } from '../../shared/cases';
 import type { AskerVia } from '../../shared/events';
 
@@ -12,6 +13,8 @@ export interface Asker {
   via: AskerVia;
   toolUseId: string | null;
   deadlineAt: string;
+  /** The final answer this asker got; a repeated poll gets it again (lost response). */
+  answer?: AnswerPollResponse;
 }
 
 export interface CaseMemory {
@@ -32,9 +35,10 @@ export interface CaseMemories {
   /** Adds or refreshes an asker; the oldest goes beyond MAX_ASKERS. */
   addAsker(caseId: string, nonce: string, asker: Asker): void;
   /**
-   * Frees what a case no longer needs: everything once it is `closed-elsewhere` or unknown;
-   * text, input and askers once it is `decided` and nobody waits (the decision stays for the
-   * deny window).
+   * Frees what a case no longer needs. Unknown: everything. `decided` or `closed-elsewhere`
+   * once no asker waits for its answer: text and input (a decided case keeps its decision for
+   * the deny window); answered askers stay until their deadline, so a repeated poll gets the
+   * same answer. The entry goes once nothing is left.
    */
   prune(caseId: string, state: CaseState | undefined): void;
   /**
@@ -59,17 +63,18 @@ export function createCaseMemories(): CaseMemories {
   const prune = (caseId: string, state: CaseState | undefined): void => {
     const mem = memory.get(caseId);
     if (!mem) return;
-    if (state === undefined || state === 'closed-elsewhere') {
+    if (state === undefined) {
       memory.delete(caseId);
       return;
     }
-    if (state !== 'decided' || mem.askers.size > 0) return;
-    if (mem.decision === null) {
-      memory.delete(caseId);
-      return;
-    }
+    if (state !== 'decided' && state !== 'closed-elsewhere') return;
+    // An asker still waiting must get its final answer, not 'unknown'.
+    if ([...mem.askers.values()].some((a) => a.answer === undefined)) return;
     mem.text = null;
     mem.input = undefined;
+    // Only a decided case needs its decision again (the deny window).
+    if (state === 'closed-elsewhere') mem.decision = null;
+    if (mem.decision === null && mem.askers.size === 0) memory.delete(caseId);
   };
   return {
     get: (caseId) => memory.get(caseId),
