@@ -11,7 +11,6 @@ export const processTestFiles: readonly string[] = [
   'src/main/api/exclusive-bind.test.ts',
   'src/main/api/routes/projects.test.ts',
   'src/main/api/secret-folder.test.ts',
-  'src/main/api/token-file.test.ts',
   'src/main/claude/agents.test.ts',
   'src/main/claude/cli.test.ts',
   'src/main/git/git.test.ts',
