@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { SIGNATURE_TTL_S as SHARED_SIGNATURE_TTL_S } from '../shared/signed-types';
 import * as timings from './timings';
 
 const SOURCE_FILE = join(__dirname, 'timings.ts');
@@ -16,7 +17,8 @@ function unlabelledExports(file: string): string[] {
   const lines = readFileSync(file, 'utf8').split(/\r?\n/);
   const missing: string[] = [];
   lines.forEach((line, index) => {
-    const name = /^export\s+const\s+([A-Z0-9_]+)/.exec(line)?.[1];
+    const match = /^export\s+(?:const\s+([A-Z0-9_]+)|\{\s*([A-Z0-9_]+)\s*\})/.exec(line);
+    const name = match?.[1] ?? match?.[2];
     if (name === undefined) return;
     const above = (lines[index - 1] ?? '').trim();
     if (!/^(\/\*\*|\/\/)\s*[DO]\b/.test(above)) missing.push(name);
@@ -24,10 +26,21 @@ function unlabelledExports(file: string): string[] {
   return missing;
 }
 
-function hasImport(file: string): boolean {
-  return /^\s*import\b|\brequire\(|\bimport\(|^\s*export\s+.*\bfrom\s+['"]/m.test(
-    readFileSync(file, 'utf8'),
-  );
+/** The one module timings.ts may import from: pure, so the helper and the guard bundle it. */
+const ALLOWED_IMPORTS = ['../shared/signed-types'];
+
+/** Every module specifier the file names that is not allowed. */
+function importViolations(file: string): string[] {
+  const source = readFileSync(file, 'utf8');
+  const patterns = [
+    /\bfrom\s+['"]([^'"]+)['"]/g,
+    /^\s*import\s+['"]([^'"]+)['"]/gm,
+    /\bimport\(\s*['"]([^'"]+)['"]\s*\)/g,
+    /\brequire\(\s*['"]([^'"]+)['"]\s*\)/g,
+  ];
+  return patterns
+    .flatMap((pattern) => [...source.matchAll(pattern)].map((m) => m[1] ?? ''))
+    .filter((specifier) => !ALLOWED_IMPORTS.includes(specifier));
 }
 
 function plant(name: string, text: string): string {
@@ -70,17 +83,28 @@ describe('timings', () => {
     expect(unlabelledExports(plant('no-comment.ts', stripped))).toEqual(['POLL_S']);
   });
 
-  it('the file has no import', () => {
-    expect(hasImport(SOURCE_FILE)).toBe(false);
+  it('the file imports only the pure signed-types module', () => {
+    expect(importViolations(SOURCE_FILE)).toEqual([]);
   });
 
-  it('the import check fails on a copy with an import', () => {
+  it('the import check fails on a copy with another import', () => {
     const source = readFileSync(SOURCE_FILE, 'utf8');
-    expect(hasImport(plant('with-import.ts', `import { join } from 'node:path';\n${source}`))).toBe(
-      true,
-    );
-    expect(hasImport(plant('with-require.ts', `${source}\nconst fs = require('node:fs');\n`))).toBe(
-      true,
-    );
+    const withImport = plant('with-import.ts', `import { join } from 'node:path';\n${source}`);
+    expect(importViolations(withImport)).toEqual(['node:path']);
+    const withRequire = plant('with-require.ts', `${source}\nconst fs = require('node:fs');\n`);
+    expect(importViolations(withRequire)).toEqual(['node:fs']);
+  });
+
+  it('SIGNATURE_TTL_S is the shared constant, re-exported', () => {
+    expect(timings.SIGNATURE_TTL_S).toBe(SHARED_SIGNATURE_TTL_S);
+  });
+
+  it('the source comment check also reads a re-export line', () => {
+    const source = readFileSync(SOURCE_FILE, 'utf8');
+    const stripped = source.replace(/^(\/\*\*|\/\/).*\r?\n(?=export \{ SIGNATURE_TTL_S \})/m, '');
+    expect(stripped).not.toBe(source);
+    expect(unlabelledExports(plant('no-comment-reexport.ts', stripped))).toEqual([
+      'SIGNATURE_TTL_S',
+    ]);
   });
 });

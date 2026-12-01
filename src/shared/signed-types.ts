@@ -67,7 +67,13 @@ export const VERIFY_REASONS = [
 
 export type VerifyReason = (typeof VERIFY_REASONS)[number];
 
-/** Clock skew between app and asker that a signed expiry may add to the signature TTL. */
+/**
+ * O: a signed answer or verdict is void this long after signing (spec 1.3): one poll round trip
+ * plus clock drift. `src/main/timings.ts` re-exports it with the other M2 timings.
+ */
+export const SIGNATURE_TTL_S = 60;
+
+/** O: clock skew between app and asker that a signed expiry may add to the signature TTL. */
 export const MAX_CLOCK_SKEW_S = 5;
 
 /** What the asker expects a signed body to say. `caseId` is checked only when given. */

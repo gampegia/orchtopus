@@ -1,6 +1,7 @@
 // The M2 timings of holds, parks, releases, signatures, stalls and PTY delivery (spec 1.3, 1.4,
 // 1.5, 2.2, 4.4). The one module for them; src/main/sessions/timings.ts keeps the M1 state
-// detection timings. No imports, so the hook helper and the guard bundle it as it is.
+// detection timings. It imports only the pure signed-types module (the signature TTL lives
+// there, so no src/shared file imports src/main), so the hook helper and the guard bundle it.
 // Each constant has a source label: D = documented by Claude Code, O = our own choice.
 
 /** D: Claude Code's default command hook timeout, written explicitly (spec 2.2, EV-H3, EV-H4). */
@@ -18,8 +19,8 @@ export const HOLD_DEADLINE_S = HOOK_TIMEOUT_S - PARK_MARGIN_S;
 /** O: a release expires this long after creation or confirmed delivery (spec 1.4). */
 export const RELEASE_TTL_S = 300;
 
-/** O: a signed answer or verdict is void this long after signing (spec 1.3). */
-export const SIGNATURE_TTL_S = 60;
+/** O: a signed answer or verdict is void this long after signing (spec 1.3); see signed-types. */
+export { SIGNATURE_TTL_S } from '../shared/signed-types';
 
 /** O: busy without any hook event this long is "stalled" (spec 4.4, user pick 12). */
 export const STALL_AFTER_S = 600;

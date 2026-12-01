@@ -138,13 +138,7 @@ describe('pure modules', () => {
 });
 
 /** decision-signing.ts may import only these: node:crypto and pure modules. */
-const SIGNING_IMPORTS = [
-  'node:crypto',
-  './canonical-json',
-  './signed-types',
-  './wire-values',
-  '../main/timings',
-];
+const SIGNING_IMPORTS = ['node:crypto', './canonical-json', './signed-types', './wire-values'];
 
 function signingViolations(source: string): string[] {
   return specifiers(source).filter((specifier) => !SIGNING_IMPORTS.includes(specifier));
@@ -162,6 +156,28 @@ describe('decision-signing.ts', () => {
     expect(signingViolations(`import 'node:fs';\n${source}`)).toEqual(['node:fs']);
     expect(signingViolations(`import { sha256Hex } from "./hash";\n${source}`)).toEqual(['./hash']);
     expect(signingViolations(`${source}\nconst x = require("node:os");\n`)).toEqual(['node:os']);
+  });
+});
+
+/** Imports of a shared file (read from disk unless given) that point into src/main. */
+function mainImports(file: string, source = readFileSync(file, 'utf8')): string[] {
+  return specifiers(source).filter((specifier) => {
+    const local = target(file, specifier);
+    return local !== null && local.startsWith('src/main/');
+  });
+}
+
+describe('src/shared', () => {
+  it('no shared file imports src/main', () => {
+    const files = sourceFiles('src/shared').filter((file) => !file.endsWith('.test.ts'));
+    for (const file of files) expect(mainImports(file), repoPath(file)).toEqual([]);
+  });
+
+  it('the check catches a planted import of src/main', () => {
+    const shared = join(ROOT, 'src', 'shared', 'planted.ts');
+    expect(mainImports(shared, "import { POLL_S } from '../main/timings';\n")).toEqual([
+      '../main/timings',
+    ]);
   });
 });
 

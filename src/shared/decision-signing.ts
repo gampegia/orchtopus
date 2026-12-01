@@ -6,9 +6,8 @@
 // Under the threat model the signatures guard against mistakes and against Claude faking a
 // release, not against a hostile process of the same user.
 import { createPublicKey, generateKeyPairSync, sign, verify, type KeyObject } from 'node:crypto';
-import { SIGNATURE_TTL_S } from '../main/timings';
 import { canonicalJson } from './canonical-json';
-import { MAX_CLOCK_SKEW_S } from './signed-types';
+import { MAX_CLOCK_SKEW_S, SIGNATURE_TTL_S } from './signed-types';
 import { isIsoTime, isText } from './wire-values';
 import type {
   AnswerBody,
@@ -74,10 +73,14 @@ const DECISION_KEYS = new Set(['permissionDecision', 'behavior', 'decision']);
 
 /**
  * True when a hook output carries an allow anywhere Claude Code reads one
- * (`permissionDecision`, `decision.behavior`, a legacy `decision: "approve"`), at any depth.
+ * (`permissionDecision`, `decision.behavior`, a legacy `decision: "approve"`). An object nested
+ * deeper than the scan reads counts as carrying one, so the check fails closed.
  */
+const MAX_SCAN_DEPTH = 8;
+
 function carriesAllow(value: unknown, depth = 0): boolean {
-  if (depth > 8 || typeof value !== 'object' || value === null) return false;
+  if (typeof value !== 'object' || value === null) return false;
+  if (depth > MAX_SCAN_DEPTH) return true;
   for (const [key, inner] of Object.entries(value)) {
     if (DECISION_KEYS.has(key) && ALLOW_WORDS.includes(inner)) return true;
     if (carriesAllow(inner, depth + 1)) return true;

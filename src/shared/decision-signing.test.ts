@@ -1,6 +1,5 @@
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { SIGNATURE_TTL_S } from '../main/timings';
 import type { Verdict } from './cases';
 import { canonicalJson } from './canonical-json';
 import {
@@ -15,7 +14,7 @@ import {
   verifyVerdict,
   VERDICT_CONTEXT,
 } from './decision-signing';
-import { VERIFY_REASONS, type AnswerBody, type VerdictBody } from './signed-types';
+import { SIGNATURE_TTL_S, VERIFY_REASONS, type AnswerBody, type VerdictBody } from './signed-types';
 
 const keys = generateDecisionKeys();
 const otherKeys = generateDecisionKeys();
@@ -223,6 +222,22 @@ describe('verifyAnswer', () => {
     });
     expect(
       verifyAnswer(keys.publicKeyPem, signAnswer(keys.privateKey, deny), expectAnswer).ok,
+    ).toBe(true);
+  });
+
+  it('malformed for a deny whose hookOutput nests deeper than the allow scan reads', () => {
+    let deep: unknown = { reason: 'deny' };
+    for (let i = 0; i < 12; i++) deep = { inner: deep };
+    const body = answerBody({ outcome: 'deny', hookOutput: deep });
+    const signed = { body, sig: rawSign(keys.privateKey, ANSWER_CONTEXT, body) };
+    expect(verifyAnswer(keys.publicKeyPem, signed, expectAnswer)).toEqual({
+      ok: false,
+      reason: 'malformed',
+    });
+    expect(() => signAnswer(keys.privateKey, body)).toThrow(TypeError);
+    const allow = answerBody({ outcome: 'allow', hookOutput: deep });
+    expect(
+      verifyAnswer(keys.publicKeyPem, signAnswer(keys.privateKey, allow), expectAnswer).ok,
     ).toBe(true);
   });
 
