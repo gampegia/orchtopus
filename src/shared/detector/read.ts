@@ -140,7 +140,13 @@ export async function readCommand(input: {
     wrappers: [],
   });
   for (let item = reading.queue.shift(); item !== undefined; item = reading.queue.shift()) {
-    await reading.read(item);
+    try {
+      await reading.read(item);
+    } catch (error) {
+      // A parser or walker failure never escapes: the text is unreadable, earlier calls stay.
+      const message = error instanceof Error ? error.message : String(error);
+      reading.report('parse-error', `the reader failed: ${message}`, item.text);
+    }
   }
   return {
     calls: reading.calls,

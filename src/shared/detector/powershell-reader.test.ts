@@ -1,7 +1,8 @@
 import { Buffer } from 'node:buffer';
 import { describe, expect, it } from 'vitest';
 import { readCommand, type ReadResult } from './read';
-import { readerDeps } from './test-helpers/fixtures';
+import { createParserHost } from './parser-host';
+import { powershellWasmPath, readerDeps } from './test-helpers/fixtures';
 import type { NormalCall, ParserHost, PowerShellParser, ReaderDeps } from './types';
 
 const CWD = 'C:\\work\\acme-app';
@@ -152,6 +153,19 @@ describe('powershell reader', () => {
     expect(loads).toBe(0);
     await read('pwsh -c "x"', 'bash', d);
     expect(loads).toBe(1);
+  });
+
+  it('the parser host loads once and caches the parser; a failed load is retried', async () => {
+    const host = createParserHost({ powershellWasm: powershellWasmPath() });
+    const first = await host.loadPowerShell();
+    expect(await host.loadPowerShell()).toBe(first);
+
+    const broken = createParserHost({ powershellWasm: `${powershellWasmPath()}.missing` });
+    const a = broken.loadPowerShell();
+    await expect(a).rejects.toThrow();
+    const b = broken.loadPowerShell();
+    expect(b).not.toBe(a);
+    await expect(b).rejects.toThrow();
   });
 
   it('no-parser when the host cannot load', async () => {

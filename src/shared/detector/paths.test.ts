@@ -56,6 +56,25 @@ describe('describePath', () => {
     expect(facts.viaLink).toBe(false);
   });
 
+  it('I12: ~ is the home folder, never a folder named ~ in the worktree', () => {
+    const worktree = join(base, 'image-resize');
+    const home = join(base, 'home-demo');
+    mkdirSync(worktree);
+    mkdirSync(home);
+    const facts = describePath('~/build', worktree, worktree, home);
+    expect(facts.resolved).toBe(join(home, 'build'));
+    expect(facts.inside).toBe(false);
+    expect(describePath('~/build', worktree, worktree).inside).toBe(false);
+    expect(describePath('~demo/build', worktree, worktree, home).inside).toBe(false);
+    expect(describePath('~', worktree, worktree, home).resolved).toBe(home);
+  });
+
+  it('compares the worktree without case', () => {
+    const worktree = join(base, 'docs-site');
+    mkdirSync(worktree);
+    expect(describePath('src', worktree, worktree.toUpperCase()).inside).toBe(true);
+  });
+
   it('a target that does not exist is resolved on its longest existing parent', () => {
     const worktree = join(base, 'upload-fix');
     mkdirSync(join(worktree, 'src'), { recursive: true });

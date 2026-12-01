@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_READER_SETTINGS, readCommand, type ReadResult } from './read';
 import { readerDeps } from './test-helpers/fixtures';
-import type { ReaderDeps } from './types';
+import type { ParserHost, PowerShellParser, ReaderDeps } from './types';
 
 const CWD = 'C:\\work\\acme-app';
 
@@ -95,6 +95,20 @@ describe('readCommand', () => {
     const result = await read('eval "$X"; git status');
     expect(result.unreadable).toEqual([
       { code: 'computed-text', detail: 'runs text that is built at run time', text: 'eval "$X"' },
+    ]);
+  });
+
+  it('I10: a reader that throws gives parse-error and keeps the calls read so far', async () => {
+    const throwing = {
+      parse: () => {
+        throw new Error('boom');
+      },
+    } as unknown as PowerShellParser;
+    const parsers: ParserHost = { loadPowerShell: () => Promise.resolve(throwing) };
+    const result = await read('git status; pwsh -c "x"', 'bash', { parsers });
+    expect(result.calls.map((c) => c.program)).toEqual(['git', 'pwsh']);
+    expect(result.unreadable).toEqual([
+      { code: 'parse-error', detail: 'the reader failed: boom', text: 'x' },
     ]);
   });
 

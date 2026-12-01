@@ -60,7 +60,24 @@ export function isInside(child: string, parent: string): boolean {
   return c === p || c.startsWith(`${p}\\`);
 }
 
-export function describePath(word: string, cwd: string, worktree: string): PathFacts {
+/**
+ * Facts about the path a word names. `~` and `~/x` are the home folder; without `home`, or for
+ * `~user`, the place is unknown and the path counts as outside the worktree.
+ */
+export function describePath(
+  word: string,
+  cwd: string,
+  worktree: string,
+  home?: string,
+): PathFacts {
+  if (word.startsWith('~')) {
+    const own = word === '~' || /^~[\\/]/.test(word);
+    if (!own || home === undefined) {
+      const resolved = win32.resolve(cwd, toWindowsPath(word));
+      return { resolved, real: resolved, inside: false, viaLink: false };
+    }
+    return describePath(home + word.slice(1), cwd, worktree);
+  }
   const resolved = win32.resolve(cwd, toWindowsPath(word));
   const real = realPathOf(resolved);
   const realWorktree = realPathOf(worktree);
