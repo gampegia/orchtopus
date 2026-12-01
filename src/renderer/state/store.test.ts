@@ -92,6 +92,7 @@ describe('openCase', () => {
     expect(store.view).toBe('sessions');
     expect(store.selectedSessionId).toBe('session-2');
     expect(store.selectedCaseId).toBe('b');
+    expect(store.shownCases['session-2']).toBe('b');
   });
 
   it('opens the inbox with a final case selected', () => {

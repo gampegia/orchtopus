@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { CaseView } from '../../shared/api-types';
+import type { CaseView, SessionView } from '../../shared/api-types';
 import { initialClientState } from '../../shared/client-state';
 import { setApiClientForTests, useAppStore } from '../state/store';
 import { caseFixture } from '../test-helpers/case-fixtures';
@@ -25,7 +25,13 @@ afterEach(() => {
 
 function setCases(cases: CaseView[]): void {
   act(() => {
-    useAppStore.setState({ state: { ...initialClientState(), cases } });
+    useAppStore.setState({
+      state: {
+        ...initialClientState(),
+        sessions: [{ id: 'session-1' }, { id: 'session-2' }] as SessionView[],
+        cases,
+      },
+    });
   });
 }
 
@@ -103,6 +109,23 @@ describe('CaseRegion stickiness', () => {
     );
     expect(cardOf().getAttribute('aria-label')).toContain('Blocked by auto mode');
     expect(useAppStore.getState().selectedCaseId).toBe('block-1');
+  });
+
+  it('keeps the session card when the inbox picks another case automatically and Back is pressed', () => {
+    render(<CaseRegion sessionId="session-1" />);
+    const block = caseFixture('auto-block', { id: 'block-1', sessionId: 'session-1' });
+    setCases([block]);
+    setCases([block, mine('perm-1')]);
+    expect(cardOf().getAttribute('aria-label')).toContain('Blocked by auto mode');
+    // The inbox opens with its first row selected (the permission), then the user goes back.
+    act(() => {
+      useAppStore.getState().showInbox();
+    });
+    expect(useAppStore.getState().selectedCaseId).toBe('perm-1');
+    act(() => {
+      useAppStore.getState().showSessions();
+    });
+    expect(cardOf().getAttribute('aria-label')).toContain('Blocked by auto mode');
   });
 
   it('moves focus to the new card from a Then-strip button inside the region', () => {

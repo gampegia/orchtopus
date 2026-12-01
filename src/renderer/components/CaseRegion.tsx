@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { createCaseActions } from '../cases/case-actions';
 import { openSessionTerminal } from '../cases/open-terminal';
-import { isLive, splitForSession } from '../cases/order';
+import { splitForSession } from '../cases/order';
 import { apiClient, useAppStore } from '../state/store';
 import { useNow } from '../use-now';
 import { CaseCard } from './CaseCard';
@@ -18,18 +18,12 @@ export function CaseRegion({ sessionId }: { sessionId: string }): React.JSX.Elem
   const cases = useAppStore((store) => store.state.cases);
   const openCase = useAppStore((store) => store.openCase);
   const rememberShown = useAppStore((store) => store.rememberShown);
-  const selectedCaseId = useAppStore((store) => store.selectedCaseId);
+  // One source of truth: the card shown so far, which `openCase` also sets. It stays until it
+  // is final; then the session's first case takes over.
   const shownId = useAppStore((store) => store.shownCases[sessionId] ?? null);
-  // The card stays until it is final: a case opened by the user, else the card shown so far.
-  const pinned = useMemo(() => {
-    const opened = cases.some(
-      (item) => item.id === selectedCaseId && item.sessionId === sessionId && isLive(item),
-    );
-    return opened ? selectedCaseId : shownId;
-  }, [cases, selectedCaseId, shownId, sessionId]);
   const { card, then, more } = useMemo(
-    () => splitForSession(cases, sessionId, pinned),
-    [cases, sessionId, pinned],
+    () => splitForSession(cases, sessionId, shownId),
+    [cases, sessionId, shownId],
   );
   const cardId = card?.id ?? null;
   useEffect(() => {

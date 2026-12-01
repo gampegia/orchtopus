@@ -27,8 +27,8 @@ export interface AppStore {
   selectedSessionId: string | null;
   view: MainView;
   /**
-   * The case selected in the inbox, and the case a session screen shows when it waits (set by
-   * `openCase` and a Then-strip click). The stream never changes it.
+   * The row selected in the inbox. It is the inbox's own: the session card comes from
+   * `shownCases`. The stream never changes it.
    */
   selectedCaseId: string | null;
   /** The card each session screen shows now, so a new case never replaces it (spec 4.3). */
@@ -124,7 +124,13 @@ export const useAppStore = create<AppStore>()((set) => ({
       const sessionKnown =
         target !== undefined && current.state.sessions.some((s) => s.id === target.sessionId);
       if (target !== undefined && sessionKnown && isLive(target)) {
-        return { view: 'sessions', selectedSessionId: target.sessionId, selectedCaseId: caseId };
+        return {
+          view: 'sessions',
+          selectedSessionId: target.sessionId,
+          selectedCaseId: caseId,
+          // The one place that says which card a session shows (spec 4.3).
+          shownCases: { ...current.shownCases, [target.sessionId]: caseId },
+        };
       }
       return {
         view: 'inbox',

@@ -168,6 +168,8 @@ describe('QuitSheetHost', () => {
     expect(await screen.findByText(/^2 cases wait./)).toBeTruthy();
     setCount(true, 1);
     expect(await screen.findByText(/^1 case waits./)).toBeTruthy();
+    setCount(true, 0);
+    expect(await screen.findByText(/^No case waits. Sessions keep running./)).toBeTruthy();
     setCount(true, 3, false);
     expect(await screen.findByText(/^Orchtopus cannot tell yet/)).toBeTruthy();
   });
