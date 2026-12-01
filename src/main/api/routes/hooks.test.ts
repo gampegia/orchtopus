@@ -126,6 +126,16 @@ describe('POST /v1/hooks/events', () => {
     expect(seen).toEqual([item.id]);
   });
 
+  it('hands the token session to the listener, even when the envelope matches no session', async () => {
+    addSession();
+    const seen: (string | null)[] = [];
+    setEnvelopeListener((_e, _memory, sessionId) => {
+      seen.push(sessionId);
+    });
+    await post(envelope({ sessionId: null, cwd: null }));
+    expect(seen).toEqual(['upload-fix']);
+  });
+
   it('answers 202 when the listener throws', async () => {
     setEnvelopeListener(() => {
       throw new Error('listener failed');

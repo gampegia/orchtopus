@@ -24,7 +24,12 @@ const ROUTE = 'POST /v1/hooks/events';
  * Sees every new envelope. `memory` holds the memory-only fields read from the raw body (the
  * assistant message); they never reach the log or the spool.
  */
-export type EnvelopeListener = (envelope: HookEnvelope, memory: MemoryOnlyFields) => void;
+export type EnvelopeListener = (
+  envelope: HookEnvelope,
+  memory: MemoryOnlyFields,
+  /** The session of the hook token that posted it (spec 1.2); never re-match it yourself. */
+  sessionId: string,
+) => void;
 
 let listener: EnvelopeListener | null = null;
 
@@ -75,7 +80,7 @@ export function createHookRoutes(deps: {
       );
       if (!duplicate) {
         try {
-          listener?.(envelope, memoryOnlyFields(req.body));
+          listener?.(envelope, memoryOnlyFields(req.body), sessionId);
         } catch (error) {
           // The event is stored; a failing listener must not make the helper spool it again.
           deps.log?.(
