@@ -11,6 +11,8 @@ export interface CwdState {
   cwd: Cwd;
   /** The pushd / Push-Location stack, most recent last. */
   stack: Cwd[];
+  /** How many location moves were tracked in this state (to see whether a step moved). */
+  moves: number;
 }
 
 export interface CwdStep {
@@ -28,16 +30,22 @@ export interface CwdOptions {
 }
 
 export function newCwdState(path: string): CwdState {
-  return { cwd: { kind: 'known', path: win32.resolve(path) }, stack: [] };
+  return { cwd: { kind: 'known', path: win32.resolve(path) }, stack: [], moves: 0 };
 }
 
 /** A copy for a scope whose moves do not leak out (`$(...)`, `( ... )`, nested shells). */
 export function forkCwd(state: CwdState): CwdState {
-  return { cwd: state.cwd, stack: [...state.stack] };
+  return { cwd: state.cwd, stack: [...state.stack], moves: state.moves };
 }
 
 export function unknownCwd(reason: string): Cwd {
   return { kind: 'unknown', reason };
+}
+
+/** Everything after this point runs in an unknown cwd. */
+export function loseCwd(state: CwdState, reason: string): void {
+  state.cwd = unknownCwd(reason);
+  state.stack = [];
 }
 
 /** The cwd after moving from `base` to `target` as `shell` reads the word. */
@@ -201,6 +209,7 @@ export function trackCwd(state: CwdState, step: CwdStep, opts: CwdOptions): Cwd 
   const before = state.cwd;
   if (step.program === 'git') return gitCwd(step, before, opts.home);
   if (!isLocationCommand(step)) return before;
+  state.moves++;
   if (opts.conditional !== null) {
     state.cwd = unknownCwd(opts.conditional);
     state.stack = [];

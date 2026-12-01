@@ -3,9 +3,9 @@
 // Shells and evaluators (`bash -c`, `pwsh -Command`, `cmd /c`, `eval`, `iex`) queue their text
 // for the right reader. Text that is built at run time is reported, never guessed.
 import { Buffer } from 'node:buffer';
-import { resolveCwd, trackCwd, unknownCwd, type CwdState } from './cwd';
+import { gitCwd, resolveCwd, trackCwd, unknownCwd, type CwdState } from './cwd';
 import type { ReadContext } from './read';
-import { findInners, innerOf, WRAPPERS } from './wrappers';
+import { findInners, innerOf, WRAPPERS, type Inner } from './wrappers';
 import type { Cwd, NormalCall, ShellKind, Wild } from './types';
 
 // ---------- names ----------
@@ -108,7 +108,7 @@ export function emitCall(ctx: ReadContext, raw: RawCall, scope: Scope): NormalCa
     wrappers: [...scope.wrappers],
   };
   ctx.calls.push(call);
-  follow(ctx, call);
+  follow(ctx, call, scope);
   return call;
 }
 
@@ -123,7 +123,7 @@ function isComputed(call: NormalCall, from: number): boolean {
   return call.wild.slice(from).some((w) => w !== null);
 }
 
-function follow(ctx: ReadContext, call: NormalCall): void {
+function follow(ctx: ReadContext, call: NormalCall, scope: Scope): void {
   const p = call.program;
   if (p === 'git') checkGitAlias(ctx, call);
   if (SHELLS.has(p)) posixShell(ctx, call);
@@ -133,7 +133,7 @@ function follow(ctx: ReadContext, call: NormalCall): void {
   else if ((p === 'source' || p === '.') && call.args.some(isProcessSubst)) {
     ctx.report('computed-text', 'runs the output of another command', call.text);
   } else if (p === 'start-process') startProcess(ctx, call);
-  else unwrap(ctx, call);
+  else unwrap(ctx, call, scope);
 }
 
 /** `git -c alias.x='reset --hard' x`: an alias defined on the command line runs anything. */
@@ -151,7 +151,7 @@ function isProcessSubst(word: string): boolean {
 }
 
 function cwdState(call: NormalCall): CwdState {
-  return { cwd: call.cwd, stack: [] };
+  return { cwd: call.cwd, stack: [], moves: 0 };
 }
 
 function nested(
@@ -387,10 +387,36 @@ function innerCwd(ctx: ReadContext, call: NormalCall): Cwd {
   return resolveCwd(call.cwd, call.args[i + 1] ?? '', call.shell, ctx.deps.home);
 }
 
-function unwrap(ctx: ReadContext, call: NormalCall): void {
+/** Wrappers that run a shell builtin in this shell, so `command cd x` moves the cwd. */
+const IN_SHELL = new Set(['command', 'builtin']);
+
+/** The cwd of a wrapper's inner call; `command cd x` also moves the cwd of later calls. */
+function innerCallCwd(ctx: ReadContext, call: NormalCall, inner: NormalCall, scope: Scope): Cwd {
+  const step = { shell: inner.shell, program: inner.program, args: inner.args, wild: inner.wild };
+  const opts = { home: ctx.deps.home, conditional: scope.conditional };
+  if (IN_SHELL.has(call.program) && call.wrappers.every((w) => IN_SHELL.has(w))) {
+    return trackCwd(scope.cwd, step, opts);
+  }
+  const base = innerCwd(ctx, call);
+  return inner.program === 'git' ? gitCwd(step, base, ctx.deps.home) : base;
+}
+
+function unwrap(ctx: ReadContext, call: NormalCall, scope: Scope): void {
   const spec = WRAPPERS[call.program];
-  const inners =
-    call.program === 'find' ? findInners(call) : spec ? [innerOf(call.program, spec, call)] : [];
+  let inners: Inner[] = [];
+  if (call.program === 'find') inners = findInners(call);
+  else if (spec !== undefined) {
+    const read = innerOf(call.program, spec, call);
+    inners = [read.inner];
+    // A local wrapper with an option it does not know may run a different program.
+    if (spec.local === true && read.inner !== null && read.unknownOptions.length > 0) {
+      ctx.report(
+        'unknown-option',
+        `${call.program} options the check does not read: ${read.unknownOptions.join(' ')}`,
+        call.text,
+      );
+    }
+  }
   const depth = call.depth + 1;
   for (const inner of inners) {
     if (inner === null) continue;
@@ -421,12 +447,12 @@ function unwrap(ctx: ReadContext, call: NormalCall): void {
       args: call.args.slice(inner.index + 1, inner.end),
       wild: call.wild.slice(inner.index + 1, inner.end),
       globs: call.globs.slice(inner.index + 1, inner.end),
-      cwd: innerCwd(ctx, call),
       fromPipe: call.program === 'find' ? null : call.fromPipe,
       depth,
       wrappers,
     };
+    innerCall.cwd = innerCallCwd(ctx, call, innerCall, scope);
     ctx.calls.push(innerCall);
-    follow(ctx, innerCall);
+    follow(ctx, innerCall, scope);
   }
 }

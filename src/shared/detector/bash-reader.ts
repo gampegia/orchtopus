@@ -15,7 +15,7 @@ import type {
   Statement,
   Word,
 } from 'unbash';
-import { forkCwd, unknownCwd } from './cwd';
+import { forkCwd, loseCwd, unknownCwd } from './cwd';
 import { emitCall, programOf, type RawCall, type Scope } from './normalise';
 import type { PendingText, ReadContext } from './read';
 import type { NormalCall, Wild } from './types';
@@ -173,7 +173,7 @@ class BashWalker {
         // The body runs whenever it is called, from wherever the cwd is then.
         const inner: Scope = {
           ...scope,
-          cwd: { cwd: unknownCwd('inside a function'), stack: [] },
+          cwd: { cwd: unknownCwd('inside a function'), stack: [], moves: 0 },
           conditional: 'a cd inside a function',
         };
         const body = node.body;
@@ -202,14 +202,19 @@ class BashWalker {
 
   private andOr(node: AndOr, source: string, scope: Scope, depth: number) {
     let afterOr = false;
+    let movedAfterAnd = false;
     let last: NormalCall['fromPipe'] = null;
-    node.commands.forEach((command, i) => {
+    for (const [i, command] of node.commands.entries()) {
       if (i > 0 && node.operators[i - 1] === '||') afterOr = true;
       const inner: Scope = afterOr
         ? { ...scope, conditional: scope.conditional ?? 'a cd right of ||' }
         : scope;
+      const moves = scope.cwd.moves;
       last = this.node(command, source, inner, depth);
-    });
+      if (i > 0 && scope.cwd.moves !== moves) movedAfterAnd = true;
+    }
+    // A move right of `&&` holds for the rest of this list; after it, the move may not have run.
+    if (movedAfterAnd) loseCwd(scope.cwd, 'a cd right of &&');
     return last;
   }
 

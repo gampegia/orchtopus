@@ -3,6 +3,7 @@
 // a branch, loop, script block, function, pipeline, sub-expression or right of `||` makes the
 // cwd unknown for everything after it.
 import type { Node, Parser } from 'web-tree-sitter';
+import { loseCwd } from './cwd';
 import { emitCall, type RawCall, type Scope } from './normalise';
 import type { PendingText, ReadContext } from './read';
 import type { NormalCall, Wild } from './types';
@@ -62,6 +63,18 @@ function conditionalOf(cmd: Node): string | null {
   const list = pipeline.parent;
   if (list?.type !== 'statement_list' || list.parent?.type !== 'program') {
     return 'a cd inside a block';
+  }
+  return null;
+}
+
+/** The end of the pipeline when this command stands right of `&&`; null otherwise. */
+function andChainEnd(cmd: Node): number | null {
+  const chain = cmd.parent;
+  const pipeline = chain?.parent;
+  if (chain?.type !== 'pipeline_chain' || pipeline?.type !== 'pipeline') return null;
+  for (const child of pipeline.children) {
+    if (child.id === chain.id) return null;
+    if (child.type === 'pipeline_chain_tail' && child.text.includes('&&')) return pipeline.endIndex;
   }
   return null;
 }
@@ -177,7 +190,13 @@ export function readPowerShell(ctx: ReadContext, item: PendingText, parser: Tree
   if (tree.rootNode.hasError) ctx.report('parse-error', 'does not parse as PowerShell', item.text);
   const { maxDepth } = ctx.deps.settings;
   const emitted = new Map<number, NormalCall | null>();
+  // End of the `&&` chain a location move ran in; after it the move may not have run.
+  let movedUntil: number | null = null;
   for (const cmd of tree.rootNode.descendantsOfType('command')) {
+    if (movedUntil !== null && cmd.startIndex >= movedUntil) {
+      loseCwd(item.cwd, 'a cd right of &&');
+      movedUntil = null;
+    }
     const depth = item.depth + nesting(cmd);
     if (depth > maxDepth) {
       ctx.report('too-deep', `nested deeper than ${String(maxDepth)} levels`, cmd.text);
@@ -189,8 +208,12 @@ export function readPowerShell(ctx: ReadContext, item: PendingText, parser: Tree
       conditional: conditionalOf(cmd),
       wrappers: item.wrappers,
     };
+    const moves = item.cwd.moves;
     emitted.set(cmd.id, emitCall(ctx, raw, scope));
+    const chainEnd = andChainEnd(cmd);
+    if (item.cwd.moves !== moves && chainEnd !== null) movedUntil = chainEnd;
   }
+  if (movedUntil !== null) loseCwd(item.cwd, 'a cd right of &&');
   if (/\[scriptblock\]::create\s*\(/i.test(item.text)) {
     ctx.report('computed-text', 'builds a script block at run time', item.text);
   }

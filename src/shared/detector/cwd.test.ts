@@ -43,6 +43,23 @@ describe('trackCwd', () => {
     expect((await cwdOf(text, program)).kind).toBe('unknown');
   });
 
+  it('a cd right of && makes the cwd unknown after the end of its and-or list', async () => {
+    expect((await cwdOf('a && cd x; y', 'y')).kind).toBe('unknown');
+    expect((await cwdOf('a && cd x\ny', 'y')).kind).toBe('unknown');
+    expect(await cwdOf('a && cd x && y', 'y')).toEqual(known(`${CWD}\\x`));
+    expect(await cwdOf('cd x && y; z', 'z')).toEqual(known(`${CWD}\\x`));
+    expect((await cwdOf('a && Set-Location x; y', 'y', 'pwsh')).kind).toBe('unknown');
+    expect(await cwdOf('a && Set-Location x && y', 'y', 'pwsh')).toEqual(known(`${CWD}\\x`));
+    const cmd = 'cmd /c "a && cd x && y & z"';
+    expect(await cwdOf(cmd, 'y')).toEqual(known(`${CWD}\\x`));
+    expect((await cwdOf(cmd, 'z')).kind).toBe('unknown');
+  });
+
+  it('command cd x and builtin cd x move like cd x', async () => {
+    expect(await cwdOf('command cd sub && rm -rf x', 'rm')).toEqual(known(`${CWD}\\sub`));
+    expect(await cwdOf('builtin cd sub; rm -rf x', 'rm')).toEqual(known(`${CWD}\\sub`));
+  });
+
   it('(cd x); y keeps the old cwd', async () => {
     expect(await cwdOf('(cd x); y', 'y')).toEqual(known(CWD));
     expect(await cwdOf('echo $(cd x); y', 'y')).toEqual(known(CWD));

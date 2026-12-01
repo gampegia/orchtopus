@@ -2,6 +2,7 @@
 // on `&`, `&&`, `||`, `|`, newlines and parentheses, drops `if <condition>`, `else`,
 // `for ... do` and `do`, and hands each command to the normaliser. A condition it does not
 // know is reported, never guessed.
+import { loseCwd } from './cwd';
 import { emitCall, type RawCall, type Scope } from './normalise';
 import type { PendingText, ReadContext } from './read';
 import type { NormalCall } from './types';
@@ -12,6 +13,10 @@ interface Segment {
   conditional: string | null;
   /** The previous segment pipes into this one. */
   piped: boolean;
+  /** The segment stands right of `&&` in its chain. */
+  afterAnd: boolean;
+  /** The chain of `&&`/`||` the segment belongs to; a plain `&` or a new line starts the next. */
+  chain: number;
 }
 
 interface Group {
@@ -26,6 +31,8 @@ export function splitCmd(text: string): Segment[] {
   let word = '';
   let quoted = false;
   let afterOr = false;
+  let afterAnd = false;
+  let chain = 0;
   let piped = false;
   let pipeNext = false;
 
@@ -40,7 +47,7 @@ export function splitCmd(text: string): Segment[] {
       const reason =
         current().conditional ??
         (afterOr ? 'a cd right of ||' : piped || pipeNext ? 'a cd inside a pipeline' : null);
-      segments.push({ words, conditional: reason, piped });
+      segments.push({ words, conditional: reason, piped, afterAnd, chain });
     }
     words = [];
     piped = false;
@@ -90,7 +97,12 @@ export function splitCmd(text: string): Segment[] {
       if (double) i++;
       // After `||` every later command may not run, until a plain `&` or a new line.
       if (ch === '|' && double) afterOr = true;
-      else if (ch === '\n' || (ch === '&' && !double)) afterOr = false;
+      else if (ch === '&' && double) afterAnd = true;
+      else if (ch === '\n' || ch === '&') {
+        afterOr = false;
+        afterAnd = false;
+        chain++;
+      }
       piped = pipeNext;
       pipeNext = false;
       continue;
@@ -146,7 +158,13 @@ function forCommand(words: string[]): string | null {
 
 export function readCmd(ctx: ReadContext, item: PendingText): void {
   let prev: NormalCall['fromPipe'] = null;
+  // The chain a location move right of `&&` ran in; after it the move may not have run.
+  let movedIn: number | null = null;
   for (const segment of splitCmd(item.text)) {
+    if (movedIn !== null && segment.chain !== movedIn) {
+      loseCwd(item.cwd, 'a cd right of &&');
+      movedIn = null;
+    }
     const inner = forCommand(segment.words);
     if (inner !== null) ctx.nested(inner, 'cmd', item.depth + 1, item.cwd, item.wrappers);
     const unwrapped = unwrapKeywords(segment.words);
@@ -186,6 +204,9 @@ export function readCmd(ctx: ReadContext, item: PendingText): void {
       conditional: segment.conditional ?? keyword,
       wrappers: item.wrappers,
     };
+    const moves = item.cwd.moves;
     prev = emitCall(ctx, raw, scope) ?? { literalText: null };
+    if (segment.afterAnd && item.cwd.moves !== moves) movedIn = segment.chain;
   }
+  if (movedIn !== null) loseCwd(item.cwd, 'a cd right of &&');
 }

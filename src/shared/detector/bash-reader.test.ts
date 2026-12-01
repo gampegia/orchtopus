@@ -163,6 +163,26 @@ describe('bash reader', () => {
     expect(call(await read('npx rimraf dist'), 'rimraf').args).toEqual(['dist']);
   });
 
+  it('an option a local wrapper does not know is unknown-option, the inner call is still read', async () => {
+    const sudo = await read('sudo --bogus-flag rm -rf x');
+    expect(codes(sudo)).toEqual(['unknown-option']);
+    expect(call(sudo, 'rm').args).toEqual(['-rf', 'x']);
+    expect(codes(await read('timeout --bogus 5 rm -rf x'))).toEqual(['unknown-option']);
+    // Known options, clustered short options and glued values pass.
+    expect(codes(await read('sudo -nE -uwww rm -rf x'))).toEqual([]);
+    expect(codes(await read('xargs -0 -r -I{} rm {}'))).toEqual([]);
+    expect(codes(await read('nice -n5 env -i FOO=1 rm -rf x'))).toEqual([]);
+    // Nothing is run, so nothing is reported.
+    expect(codes(await read('pnpm -r --bogus publish'))).toEqual([]);
+  });
+
+  it('a container or remote wrapper keeps its best guess without unknown-option', async () => {
+    const docker = await read('docker run --some-new-flag img rm -rf /');
+    expect(codes(docker)).toEqual([]);
+    expect(programs(docker)).toContain('docker');
+    expect(codes(await read('ssh --bogus host "rm -rf x"'))).toEqual([]);
+  });
+
   it('puts redirects in redirects', async () => {
     const result = await read('git status > "out file.txt" 2>&1 >> $LOG');
     expect(call(result, 'git')).toMatchObject({
