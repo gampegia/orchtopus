@@ -113,6 +113,10 @@ export const openSessionSchema = z.object({
 /** DELETE /v1/sessions/:id */
 export const removeSessionSchema = z.object({
   confirm: z.literal(true, { error: 'Confirm the removal' }),
+  /** The digest of the ignored-files list the user confirmed (from the 409). */
+  deleteIgnored: z
+    .object({ digest: z.string().regex(/^[0-9a-f]{64}$/, 'Invalid digest') })
+    .optional(),
 });
 
 /** POST /v1/sessions/:id/reveal */

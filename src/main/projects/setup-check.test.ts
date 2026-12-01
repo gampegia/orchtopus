@@ -1,9 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { claudeConfigPaths, type ClaudeConfigPaths } from '../claude/claude-home';
-import { createTempRepo, git, isolatedGitEnv, type TempRepo } from '../test-helpers/temp-repo';
+import { createTempRepo, git, type TempRepo } from '../test-helpers/temp-repo';
 import {
   hooksDisabledBy,
   runSetupCheck,
@@ -13,7 +13,6 @@ import {
   type SetupCheckInput,
   type SetupItem,
 } from './setup-check';
-
 let repo: TempRepo;
 let claudeDir: string;
 let claudePaths: ClaudeConfigPaths;
@@ -22,13 +21,11 @@ let initial: string;
 
 // One repository for the file: git spawns are slow on Windows, so each test resets it instead.
 beforeAll(async () => {
-  for (const [key, value] of Object.entries(isolatedGitEnv())) vi.stubEnv(key, value);
   repo = await createTempRepo();
   initial = git(repo.root, ['rev-parse', 'HEAD']);
 });
 afterAll(async () => {
   await repo.cleanup();
-  vi.unstubAllEnvs();
 });
 beforeEach(() => {
   git(repo.root, ['reset', '--quiet', '--hard', initial]);

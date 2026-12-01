@@ -4,7 +4,9 @@
 //                                       409 { error, field: 'base' } when the fetch failed)
 //   POST   /v1/sessions/:id/open        { cols, rows } → 200 { terminalId }
 //   POST   /v1/sessions/:id/stop        {} → 204
-//   DELETE /v1/sessions/:id             { confirm: true } → 204 (409 for a dirty worktree)
+//   DELETE /v1/sessions/:id             { confirm: true, deleteIgnored?: { digest } } → 204
+//                                       (409 for a dirty worktree; 409 IgnoredFilesError when
+//                                       ignored files are not confirmed by their digest)
 //   POST   /v1/sessions/:id/reveal      { target: 'explorer' | 'vscode' } → 204
 import type { SessionService } from '../../sessions/session-service';
 import type { RouteTable } from '../router';
@@ -32,8 +34,8 @@ export function createSessionRoutes(deps: { service: SessionService }): RouteTab
       return { status: 204 };
     },
     'DELETE /v1/sessions/:id': async (req) => {
-      const { confirm } = parseBody(removeSessionSchema, req.body);
-      await service.remove(req.params['id'] ?? '', confirm);
+      const { confirm, deleteIgnored } = parseBody(removeSessionSchema, req.body);
+      await service.remove(req.params['id'] ?? '', confirm, deleteIgnored ?? null);
       return { status: 204 };
     },
     'POST /v1/sessions/:id/reveal': async (req) => {

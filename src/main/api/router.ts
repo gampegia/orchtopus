@@ -16,12 +16,20 @@ export type RouteHandler = (req: RouteRequest) => Promise<RouteResponse>;
 
 export type RouteTable = Record<string, RouteHandler>;
 
+/** More fields for an error body; typed so they can never replace `error` or `field`. */
+export type ErrorDetails = Readonly<Record<string, unknown>> & {
+  readonly error?: never;
+  readonly field?: never;
+};
+
 /** Thrown by a handler (or `parseBody`) to answer with a status and an `ApiError` body. */
 export class HttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
     readonly field?: string,
+    /** More fields for the `ApiError` body, for example the list of an `ignored-files` 409. */
+    readonly details?: ErrorDetails,
   ) {
     super(message);
     this.name = 'HttpError';

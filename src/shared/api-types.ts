@@ -101,6 +101,36 @@ export interface ApiError {
   field?: string;
 }
 
+/** Body of `DELETE /v1/sessions/:id`. `deleteIgnored` carries the digest of the confirmed list. */
+export interface RemoveSessionBody {
+  confirm: true;
+  deleteIgnored?: { digest: string };
+}
+
+/**
+ * The 409 of a remove whose worktree holds ignored files the user has not confirmed: the first
+ * 20 entries, the count of the rest, and the sha256 digest of the full sorted list.
+ */
+export interface IgnoredFilesError extends ApiError {
+  kind: 'ignored-files';
+  entries: string[];
+  more: number;
+  digest: string;
+}
+
+/** True for the body of an `ignored-files` 409. */
+export function isIgnoredFilesError(body: unknown): body is IgnoredFilesError {
+  if (typeof body !== 'object' || body === null) return false;
+  const b = body as Partial<Record<keyof IgnoredFilesError, unknown>>;
+  return (
+    b.kind === 'ignored-files' &&
+    Array.isArray(b.entries) &&
+    b.entries.every((entry) => typeof entry === 'string') &&
+    typeof b.more === 'number' &&
+    typeof b.digest === 'string'
+  );
+}
+
 /** The 409 message of open, stop and remove while the session's start is still running. */
 export const STILL_STARTING_MESSAGE = 'This session is still starting.';
 

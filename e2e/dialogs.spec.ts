@@ -1,6 +1,7 @@
 // The add-project dialog (refusals, setup checklist, trust step) and the new-session dialog
-// (derived branch, fetch failure, field errors, remembered start values) against the fake CLI.
-import { mkdirSync, renameSync } from 'node:fs';
+// (derived branch, fetch failure, field errors, remembered start values) and the remove dialog's
+// ignored-files list against the fake CLI.
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { SETUP_ITEM_IDS } from '../src/main/projects/setup-check';
@@ -37,10 +38,11 @@ function sessionDialog() {
   return page.getByRole('dialog', { name: /^New session in/ });
 }
 
-function row(task: string) {
-  return page.getByRole('navigation', { name: 'Sessions' }).getByRole('option', {
-    name: new RegExp(task),
-  });
+/** A session row; `includeHidden` looks past an open modal, which hides the list. */
+function row(task: string, includeHidden = false) {
+  return page
+    .getByRole('navigation', { name: 'Sessions', includeHidden })
+    .getByRole('option', { name: new RegExp(task), includeHidden });
 }
 
 /** The text in the trust step's xterm buffer. */
@@ -99,6 +101,13 @@ async function trustTerminalAlive(id: string): Promise<boolean> {
     },
     { id, streamProtocol: STREAM_PROTOCOL, tokenPrefix: TOKEN_PROTOCOL_PREFIX },
   );
+}
+
+/** Ignores `*.log` in every worktree of the demo repo (the shared info/exclude); once only. */
+function ignoreLogs(): void {
+  const exclude = join(repo.root, '.git', 'info', 'exclude');
+  const current = readFileSync(exclude, 'utf8');
+  if (!current.split(/\r?\n/).includes('*.log')) writeFileSync(exclude, `${current}*.log\n`);
 }
 
 async function openNewSession(): Promise<void> {
@@ -274,4 +283,63 @@ test('remembers model, effort and mode for the next start', async () => {
   await expect(dialog.getByRole('radio', { name: 'Manual' })).toBeChecked();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
+});
+
+test('remove lists ignored files and offers Remove with these files', async () => {
+  // An ignored file the user changed in the worktree: removing the folder would delete it.
+  const worktree = join(repo.root, '.claude', 'worktrees', 'upload-fix');
+  writeFileSync(join(worktree, '.env'), 'API_URL=http://localhost:8080\n');
+  await row('upload-fix').click();
+  await page.getByRole('button', { name: 'More for upload-fix' }).click();
+  await page.getByRole('menuitem', { name: 'Remove session' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Remove upload-fix?' });
+  await dialog.getByRole('button', { name: 'Remove', exact: true }).click();
+  const files = dialog.getByRole('list', { name: 'Ignored files', exact: true });
+  await expect(files.getByRole('listitem')).toHaveText(['.env'], { timeout: 15_000 });
+  await expect(dialog.getByRole('status')).toContainText(
+    'Git ignores these files, so no commit holds them. Removing the folder deletes them.',
+  );
+  await expect(files).toHaveAttribute('tabindex', '0');
+  const confirm = dialog.getByRole('button', { name: 'Remove with these files' });
+  await expect(confirm).toBeFocused();
+  await expect(row('upload-fix', true)).toBeVisible();
+
+  // A new ignored file after the user saw the list: the confirmed digest no longer matches.
+  ignoreLogs();
+  writeFileSync(join(worktree, 'Ä.log'), 'log\n');
+  await confirm.click();
+  await expect(dialog.getByRole('alert')).toHaveText(
+    'The list changed. Check it again before you remove.',
+    { timeout: 15_000 },
+  );
+  await expect(files.getByRole('listitem')).toHaveText(['.env', 'Ä.log']);
+  await expect(confirm).toBeFocused();
+  await confirm.click();
+  await expect(dialog).toHaveCount(0, { timeout: 15_000 });
+  await expect(row('upload-fix')).toHaveCount(0);
+  expect(existsSync(worktree)).toBe(false);
+});
+
+test('a long ignored list shows the first 20 and the count of the rest', async () => {
+  ignoreLogs();
+  const worktree = join(repo.root, '.claude', 'worktrees', 'i18n-de');
+  const long = `0-${'a-very-long-folder-free-file-name-'.repeat(5)}export.log`;
+  const names = ['0-Äpfel-Übersicht.log', long];
+  for (let i = 0; i < 23; i += 1) names.push(`run-${String(i).padStart(2, '0')}.log`);
+  for (const name of names) writeFileSync(join(worktree, name), 'log\n');
+  await row('i18n-de').click();
+  await page.getByRole('button', { name: 'More for i18n-de' }).click();
+  await page.getByRole('menuitem', { name: 'Remove session' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Remove i18n-de?' });
+  await dialog.getByRole('button', { name: 'Remove', exact: true }).click();
+  const files = dialog.getByRole('list', { name: 'Ignored files, first 20 of 25' });
+  await expect(files.getByRole('listitem')).toHaveCount(20, { timeout: 15_000 });
+  // Sorted by code unit: `a` before `Ä`.
+  await expect(files.getByRole('listitem').nth(0)).toHaveText(long);
+  await expect(files.getByRole('listitem').nth(1)).toHaveText('0-Äpfel-Übersicht.log');
+  await expect(dialog.getByText('and 5 more', { exact: true })).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('ignored-files-dialog.png') });
+  await dialog.getByRole('button', { name: 'Remove with these files' }).click();
+  await expect(dialog).toHaveCount(0, { timeout: 15_000 });
+  await expect(row('i18n-de')).toHaveCount(0);
 });

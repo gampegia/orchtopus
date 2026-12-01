@@ -522,6 +522,14 @@ export function getAction(db: Db, id: string): ActionRecord | undefined {
   return row ? toActionRecord(row) : undefined;
 }
 
+/** Every action of one kind, in any status, oldest first. */
+export function listActionsOfKind(db: Db, kind: string): ActionRecord[] {
+  return db
+    .prepare<[string], ActionDbRow>('SELECT * FROM actions WHERE kind = ? ORDER BY created_at, id')
+    .all(kind)
+    .map(toActionRecord);
+}
+
 export function listPendingActions(db: Db): ActionRecord[] {
   return db
     .prepare<[], ActionDbRow>(
