@@ -111,6 +111,36 @@ describe('POST /v1/hooks/events', () => {
     expect(readEvents(store.db)).toHaveLength(0);
   });
 
+  it('answers 422 for a time that is not in canonical ISO form', async () => {
+    expect((await post(envelope({ at: '2026-11-27T09:00:05Z' }))).status).toBe(422);
+    expect((await post(envelope({ at: '2026-11-27T10:00:05.000+01:00' }))).status).toBe(422);
+    expect(readEvents(store.db)).toHaveLength(0);
+  });
+
+  it('answers 422 for a time more than 5 minutes ahead and accepts one within', async () => {
+    const ahead = (ms: number): string => new Date(Date.now() + ms).toISOString();
+    expect((await post(envelope({ at: ahead(6 * 60_000) }))).status).toBe(422);
+    expect(readEvents(store.db)).toHaveLength(0);
+    expect((await post(envelope({ at: ahead(60_000) }))).status).toBe(202);
+  });
+
+  it('logs a clear envelope whose session id is not a UUID, with its length only', async () => {
+    await api.stop();
+    const lines: string[] = [];
+    api = await startTestApi({
+      routes: createHookRoutes({ store, log: (line) => lines.push(line) }),
+    });
+    const fields = { source: 'clear' };
+    await post(envelope({ hook: 'SessionStart', sessionId: CLAUDE_ID, fields }));
+    expect(lines).toEqual([]);
+    const odd = envelope({ hook: 'SessionStart', sessionId: 'clr-7', fields });
+    expect((await post(odd)).status).toBe(202);
+    expect(lines).toEqual([
+      'A /clear envelope has a session id that is not a UUID (5 characters); the id is kept.',
+    ]);
+    expect(lines.join('')).not.toContain('clr-7');
+  });
+
   it('drops fields outside the kept list', async () => {
     const item = { ...envelope(), fields: { tool_name: 'Bash', prompt: 'secret prompt text' } };
     await post(item);

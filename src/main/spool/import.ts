@@ -14,10 +14,10 @@ import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SpoolDamagedPayload } from '../../shared/events';
-import { parseEnvelope } from '../../shared/hook-envelope';
+import { isTooFarAhead, parseEnvelope } from '../../shared/hook-envelope';
 import type { DataPaths } from '../data-folder';
 import { envelopeToEvent } from '../hooks/envelope-event';
-import { renameWithRetry } from '../hooks/install';
+import { renameWithRetry } from '../fs-atomic';
 import type { Store } from '../store/event-log';
 
 export interface SpoolImportResult {
@@ -99,12 +99,15 @@ class ImportRun {
       for (const line of lines) {
         if (line.trim() === '') continue;
         const envelope = parseLine(line);
-        if (envelope === null) {
+        // A time far ahead would shut out later envelopes in the projections' time guards.
+        if (envelope === null || isTooFarAhead(envelope, Date.now())) {
           this.pendingDamaged.push(line);
           this.result.damaged++;
           continue;
         }
-        const { duplicate } = this.store.append(envelopeToEvent(this.store.db, envelope));
+        const { duplicate } = this.store.append(
+          envelopeToEvent(this.store.db, envelope, { spooled: true }),
+        );
         if (duplicate) this.result.duplicates++;
         else this.result.imported++;
       }

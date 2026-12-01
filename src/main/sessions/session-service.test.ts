@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { STILL_STARTING_MESSAGE, type StreamMessage } from '../../shared/api-types';
+import type { HookEnvelope } from '../../shared/hook-envelope';
 import type { AgentAdapter } from '../adapter/agent-adapter';
 import { createBackgroundAdapter } from '../adapter/background-adapter';
 import { createTerminalRegistry, type TerminalRegistry } from '../adapter/terminals';
@@ -18,6 +19,7 @@ import {
   type TrackedPtySpawn,
 } from '../adapter/testing';
 import { HttpError } from '../api/router';
+import { createHookRoutes, setEnvelopeListener } from '../api/routes/hooks';
 import { createAppContext, type AppContext } from '../app-context';
 import { hookInvocation } from '../base-setup/settings';
 import {
@@ -143,6 +145,7 @@ function deps(overrides: Partial<SessionServiceDeps> = {}): SessionServiceDeps {
     instruction: () => loadBuildingBlock(BLOCKS, WORKFLOW_INSTRUCTION),
     launcher: () => hookInvocation(paths),
     cliStatus: () => ({ found: true, version: '2.1.332', supported: true }),
+    claudePaths: claudeConfigPaths({ CLAUDE_CONFIG_DIR: join(fake.root, 'cfg') }, fake.root),
     publish: ctx.publish,
     sessionView: ctx.sessionView,
     shell: { openPath: () => Promise.resolve(''), openExternal: () => Promise.resolve() },
@@ -195,6 +198,40 @@ async function rejection(promise: Promise<unknown>): Promise<HttpError> {
 }
 
 describe('session service', { timeout: 60_000 }, () => {
+  it('a session start lists the notice in its hints while the setting is on', async () => {
+    const cfg = join(fake.root, 'cfg');
+    mkdirSync(cfg, { recursive: true });
+    writeFileSync(join(cfg, 'settings.json'), JSON.stringify({ disableAllHooks: true }));
+    const claudePaths = claudeConfigPaths({ CLAUDE_CONFIG_DIR: cfg }, fake.root);
+    const req = input();
+    await service({ claudePaths }).start(req);
+    const hints = (actions.get(req.requestId)?.result as { hints: string[] }).hints;
+    expect(hints).toContain(
+      `Your Claude Code settings turn hooks off (${claudePaths.userSettings}). Orchtopus sessions run hooks anyway, because the PR block and the session state need them.`,
+    );
+  });
+
+  it('a session start has no hooks notice without the setting', async () => {
+    const req = input();
+    await service().start(req);
+    const hints = (actions.get(req.requestId)?.result as { hints: string[] }).hints;
+    expect(hints.some((h) => h.includes('turn hooks off'))).toBe(false);
+  });
+
+  it('a settings.local.json only in the main folder gives no hooks notice', async () => {
+    // Claude Code reads the settings of the session's worktree, not of the main folder.
+    mkdirSync(join(repo.root, '.claude'), { recursive: true });
+    writeFileSync(
+      join(repo.root, '.claude', 'settings.local.json'),
+      JSON.stringify({ disableAllHooks: true }),
+    );
+    const req = input();
+    await service().start(req);
+    expect(existsSync(join(worktree(), '.claude', 'settings.local.json'))).toBe(false);
+    const hints = (actions.get(req.requestId)?.result as { hints: string[] }).hints;
+    expect(hints.some((h) => h.includes('turn hooks off'))).toBe(false);
+  });
+
   it('start creates the worktree, files and a running session', async () => {
     const view = await service().start(input());
     expect(view.state).toBe('running');
@@ -334,6 +371,43 @@ describe('session service', { timeout: 60_000 }, () => {
     // A second open returns the live terminal; nothing is resumed again.
     expect((await s.open(view.id, SIZE)).terminalId).toBe(terminalId);
     expect(bgCalls().filter((argv) => argv.includes('--resume'))).toHaveLength(1);
+  });
+
+  it('open after a clear resumes with the new id', async () => {
+    const s = service();
+    const view = await s.start(input());
+    const cleared = 'c0ffee00-0000-4000-8000-00000000c1ea';
+    // The SessionStart envelope of /clear, through the hooks route. One second after the start,
+    // so the time guard cannot tie with the session.started of the same millisecond.
+    const envelope: HookEnvelope = {
+      v: 1,
+      id: 'env-clear-1',
+      at: new Date(Date.now() + 1000).toISOString(),
+      mode: 'hook',
+      hook: 'SessionStart',
+      sessionId: cleared,
+      cwd: worktree(),
+      fields: { source: 'clear' },
+    };
+    setEnvelopeListener(tracker.onEnvelope);
+    try {
+      const route = createHookRoutes({ store })['POST /v1/hooks/events'];
+      expect((await route?.({ params: {}, body: envelope }))?.status).toBe(202);
+    } finally {
+      setEnvelopeListener(null);
+    }
+    await s.stop(view.id);
+    await poll();
+    expect(ctx.sessionView(view.id)?.state).toBe('stopped');
+    // The fake knows only the first conversation; give it the one /clear started.
+    const shortId = getSession(store.db, view.id)?.shortId;
+    if (shortId == null) throw new Error('no short id');
+    const file = join(fake.root, 'cfg', 'fake', 'sessions', `${shortId}.json`);
+    const record = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    writeFileSync(file, JSON.stringify({ ...record, sessionId: cleared }));
+
+    await s.open(view.id, SIZE);
+    expect(bgCalls().at(-1)).toEqual(['--bg', '--resume', cleared]);
   });
 
   it('open resumes a failed session (reboot case) the same way', async () => {

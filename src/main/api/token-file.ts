@@ -6,7 +6,8 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import { isBusy, renameWithRetry } from '../hooks/install';
+import { isBusy, renameWithRetry } from '../fs-atomic';
+import { systemRootDir } from '../system-root';
 import { TOKEN_PATTERN } from './auth';
 
 const run = promisify(execFile);
@@ -15,7 +16,7 @@ const run = promisify(execFile);
  * Windows (a different whoami) or a planted exe, and libuv also searches the cwd first.
  */
 function systemTool(name: string): string {
-  return join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', name);
+  return join(systemRootDir(), 'System32', name);
 }
 
 async function readToken(file: string): Promise<string | null> {

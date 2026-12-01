@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHookRoutes } from '../main/api/routes/hooks';
@@ -19,6 +20,12 @@ import {
   runHelper,
   type PostFn,
 } from './index';
+
+// Wraps request() so a test can see the options httpPost passes; the real call still runs.
+vi.mock('node:http', async (importOriginal) => {
+  const http = await importOriginal<typeof import('node:http')>();
+  return { ...http, request: vi.fn(http.request) };
+});
 
 const TOKEN = 'a'.repeat(64);
 const NOW = new Date('2026-11-27T09:00:00.000Z');
@@ -421,5 +428,15 @@ describe('httpPost', () => {
       store.close();
       dir.remove();
     }
+  });
+
+  it('never uses the global agent, so NODE_USE_ENV_PROXY cannot route the token to a proxy', async () => {
+    vi.mocked(request).mockClear();
+    // Port 9 on 127.0.0.1 refuses the connection; only the request options matter here.
+    await expect(
+      httpPost('http://127.0.0.1:9/v1/hooks/events', TOKEN, '{}', 500),
+    ).rejects.toThrow();
+    expect(vi.mocked(request)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(request).mock.calls[0]?.[1]).toMatchObject({ agent: false });
   });
 });

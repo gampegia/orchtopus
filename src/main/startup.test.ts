@@ -181,6 +181,7 @@ function crashingService(store: Store, hang: 'createWorktree' | 'copyIntoWorktre
     instruction: () => loadBuildingBlock(BLOCKS, WORKFLOW_INSTRUCTION),
     launcher: () => hookInvocation(paths),
     cliStatus: () => CLI_OK,
+    claudePaths: claudeConfigPaths({ CLAUDE_CONFIG_DIR: join(fake.root, 'cfg') }, fake.root),
     publish: () => undefined,
     sessionView: ctx.sessionView,
     shell: { openPath: () => Promise.resolve(''), openExternal: () => Promise.resolve() },

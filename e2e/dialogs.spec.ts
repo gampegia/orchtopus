@@ -147,7 +147,8 @@ test('shows every setup item with a word', async () => {
   await folder.fill(repo.root);
   await addDialog().getByRole('button', { name: 'Check' }).click();
   const items = addDialog().getByRole('list', { name: 'Setup check' }).getByRole('listitem');
-  await expect(items).toHaveCount(SETUP_ITEM_IDS.length);
+  // hooks-disabled only appears while a settings file sets disableAllHooks (not in the test setup).
+  await expect(items).toHaveCount(SETUP_ITEM_IDS.filter((id) => id !== 'hooks-disabled').length);
   for (const item of await items.all()) {
     await expect(item.locator('[data-status-word]')).toHaveText(/^(ok|hint|problem|info)$/);
   }

@@ -2,6 +2,7 @@
 // applyEvent must stay deterministic (only the event decides the result), so a rebuild
 // from the log gives exactly the rows that incremental apply produced.
 import type { ActionKind, EventPayloads, SessionType, StateWord } from '../../shared/events';
+import { isClaudeSessionId } from '../../shared/hook-envelope';
 import type { Db } from './db';
 import { readEvents, type StoredEvent } from './event-rows';
 
@@ -119,6 +120,25 @@ function isNewProcessSource(data: unknown): boolean {
   return source === 'startup' || source === 'resume';
 }
 
+/**
+ * The new Claude session id of a SessionStart from `/clear`; null for any other hook data, for
+ * an id that is not a UUID (it would become the resume target) and for a spooled envelope (it
+ * comes late and carries no token, so it never changes the id).
+ */
+function clearedSessionId(data: unknown): string | null {
+  if (typeof data !== 'object' || data === null) return null;
+  const { claudeSessionId, fields, spooled } = data as {
+    claudeSessionId?: unknown;
+    fields?: unknown;
+    spooled?: unknown;
+  };
+  if (spooled === true || typeof fields !== 'object' || fields === null) return null;
+  if ((fields as { source?: unknown }).source !== 'clear') return null;
+  return typeof claudeSessionId === 'string' && isClaudeSessionId(claudeSessionId)
+    ? claudeSessionId
+    : null;
+}
+
 function applySessionEvent(db: Db, event: StoredEvent): void {
   const sessionId = event.sessionId;
   if (sessionId === undefined) return;
@@ -162,10 +182,19 @@ function applySessionEvent(db: Db, event: StoredEvent): void {
     }
     case 'session.started': {
       const p = event.payload as EventPayloads['session.started'];
+      // A /clear belongs to a running process, so one sent before this process was spawned is
+      // stale; one sent between the spawn and this event is not.
       db.prepare(
-        `UPDATE sessions SET claude_session_id = COALESCE(?, claude_session_id),
-           short_id = COALESCE(?, short_id) WHERE id = ?`,
-      ).run(p.claudeSessionId, p.shortId, sessionId);
+        `UPDATE sessions SET claude_session_id_at = @at,
+           claude_session_id = COALESCE(@claudeId, claude_session_id),
+           short_id = COALESCE(@shortId, short_id)
+         WHERE id = @id`,
+      ).run({
+        claudeId: p.claudeSessionId,
+        at: p.processStartedAt ?? event.at,
+        shortId: p.shortId,
+        id: sessionId,
+      });
       // A new process: its context fill and limits are unknown until its first status line.
       db.prepare(
         `UPDATE session_state SET process_started_at = ?, starting = 0, start_failed = NULL,
@@ -176,10 +205,17 @@ function applySessionEvent(db: Db, event: StoredEvent): void {
     }
     case 'session.observed': {
       const p = event.payload as EventPayloads['session.observed'];
+      // The agents list only fills a missing id. It may still show the id from before a
+      // /clear, and the SessionStart envelope of the clear is the authority for the new one.
       db.prepare(
-        `UPDATE sessions SET claude_session_id = COALESCE(?, claude_session_id),
-           short_id = COALESCE(?, short_id) WHERE id = ?`,
-      ).run(p.claudeSessionId ?? null, p.shortId ?? null, sessionId);
+        `UPDATE sessions SET claude_session_id = COALESCE(claude_session_id, @claudeId),
+           short_id = COALESCE(@shortId, short_id)
+         WHERE id = @id`,
+      ).run({
+        claudeId: p.claudeSessionId ?? null,
+        shortId: p.shortId ?? null,
+        id: sessionId,
+      });
       db.prepare('UPDATE session_state SET observed = ? WHERE session_id = ?').run(
         json(p.observed),
         sessionId,
@@ -229,6 +265,19 @@ function applySessionEvent(db: Db, event: StoredEvent): void {
           `UPDATE session_state SET context_pct = NULL, rate_limits = NULL, context_at = ?
              WHERE session_id = ? AND (context_at IS NULL OR context_at <= ?)`,
         ).run(event.at, sessionId, event.at);
+      }
+      const cleared = p.hookEventName === 'SessionStart' ? clearedSessionId(p.data) : null;
+      if (cleared !== null) {
+        // /clear keeps the process but starts a new conversation with a new id; `open` resumes
+        // by that id. An envelope older than the last start or clear changes nothing, and a
+        // stopped or failed session has no process that could have run /clear.
+        db.prepare(
+          `UPDATE sessions SET claude_session_id = @claudeId, claude_session_id_at = @at
+             WHERE id = @id
+               AND (claude_session_id_at IS NULL OR claude_session_id_at < @at)
+               AND NOT EXISTS (SELECT 1 FROM session_state
+                 WHERE session_id = @id AND word IN ('stopped', 'failed'))`,
+        ).run({ claudeId: cleared, at: event.at, id: sessionId });
       }
       touch();
       return;

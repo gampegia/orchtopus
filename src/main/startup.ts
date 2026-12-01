@@ -167,6 +167,7 @@ export async function runStartup(deps: StartupDeps): Promise<RunningApp> {
     instruction: () => loadBuildingBlock(deps.buildingBlocksDir, WORKFLOW_INSTRUCTION),
     launcher: () => hookInvocation(paths),
     cliStatus: () => ctx.snapshot().status.cli,
+    claudePaths: deps.claudePaths,
     publish: ctx.publish,
     sessionView: ctx.sessionView,
     shell: deps.shell,
