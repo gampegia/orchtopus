@@ -424,3 +424,355 @@
 .btn.hold:disabled:not([data-hold='done']) .hold-sec {
   color: var(--text-muted);
 }
+
+/* ------------------------------------------------------------------ case region and Then strip */
+/* The one decision card above the session, and under it the Then strip (DESIGN.md section 5). */
+.case-region {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 50%;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-3) var(--space-3) var(--space-2);
+}
+
+.case-region-card {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.then-strip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-3);
+  height: var(--size-strip);
+  min-width: 0;
+  padding: 0 var(--space-2);
+  overflow: hidden;
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+  white-space: nowrap;
+}
+
+.then-label {
+  flex: none;
+  color: var(--text-muted);
+  font-weight: var(--weight-medium);
+}
+
+.then-items {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.then-entry {
+  display: flex;
+  min-width: 0;
+}
+
+/* The signal colour comes from data-signal on the button: lamp and word take it, the name stays neutral. */
+.then-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+  height: var(--size-control-tiny);
+  padding: 0 var(--space-2);
+  border: none;
+  border-radius: var(--radius-control);
+  background: transparent;
+  font-size: inherit;
+  line-height: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease-hover);
+}
+
+.then-item:hover {
+  background: var(--surface-hover);
+}
+
+.then-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.then-word {
+  flex: none;
+  font-weight: var(--weight-strong);
+}
+
+.then-more {
+  flex: none;
+  color: var(--text-muted);
+}
+
+/* ------------------------------------------------------------------ session notices */
+.mods-chip {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  padding: var(--space-0-5) var(--space-2);
+  overflow: hidden;
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-small);
+  background: var(--surface-inset);
+  color: var(--text-secondary);
+  font-size: var(--type-meta);
+  line-height: var(--leading-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-banner,
+.session-notice {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-2) var(--space-5);
+  border-bottom: var(--border-width) solid var(--border-subtle);
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+}
+
+.session-banner {
+  background: color-mix(
+    in oklab,
+    var(--signal-danger) var(--mix-decision-fill),
+    var(--surface-panel)
+  );
+  color: var(--text-primary);
+}
+
+.session-banner-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.session-notice {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.session-notice .icon-small {
+  color: var(--text-muted);
+}
+
+.session-notice span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ------------------------------------------------------------------ title bar Inbox button */
+.titlebar-inbox {
+  flex: none;
+}
+
+/* At 1100 px the project crumb shrinks first; the note and the Inbox button keep their size. */
+.titlebar-end {
+  flex: none;
+}
+
+.titlebar-crumb {
+  min-width: 0;
+}
+
+.inbox-badge {
+  min-width: var(--size-keycap);
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-small);
+  background: var(--surface-inset);
+  color: var(--text-primary);
+  font-size: var(--type-meta);
+  line-height: var(--leading-meta);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* ------------------------------------------------------------------ inbox */
+.inbox {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.inbox-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-3);
+  height: var(--size-header);
+  padding: 0 var(--space-5) 0 var(--space-3);
+  border-bottom: var(--border-width) solid var(--border-subtle);
+}
+
+.inbox-title {
+  font-size: var(--type-title);
+  line-height: var(--leading-title);
+  font-weight: var(--weight-medium);
+}
+
+.inbox-count {
+  margin-left: auto;
+  color: var(--text-secondary);
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+}
+
+.inbox-body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  min-height: 0;
+}
+
+.inbox-list,
+.inbox-pane {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.inbox-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-3);
+  border-right: var(--border-width) solid var(--border-subtle);
+}
+
+.inbox-pane {
+  padding: var(--space-3);
+}
+
+.inbox-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.inbox-heading {
+  height: var(--size-list-row);
+  padding: 0 var(--space-3);
+  color: var(--text-muted);
+  font-size: var(--type-meta);
+  line-height: var(--size-list-row);
+  font-weight: var(--weight-medium);
+}
+
+.inbox-empty {
+  padding: var(--space-3);
+  color: var(--text-secondary);
+}
+
+.inbox-rows,
+.inbox-notices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+}
+
+.inbox-notice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  background: color-mix(
+    in oklab,
+    var(--signal-danger) var(--mix-decision-fill),
+    var(--surface-panel)
+  );
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+}
+
+.inbox-notice-text {
+  overflow-wrap: anywhere;
+}
+
+.inbox-row {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-0-5);
+  height: var(--size-row);
+  min-width: 0;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+
+/* Only the pointer animates the row; keys move the selection without motion (DESIGN.md section 9). */
+.inbox-row:hover {
+  background: var(--surface-hover);
+  transition: background-color var(--motion-fast) var(--motion-ease-hover);
+}
+
+.inbox-row.selected {
+  background: var(--surface-selected);
+  box-shadow: var(--shadow-row);
+}
+
+.inbox-row-head,
+.inbox-row-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.inbox-when {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+  text-overflow: ellipsis;
+}
+
+.inbox-kind {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+  font-weight: var(--weight-medium);
+}
+
+.inbox-session {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: var(--weight-medium);
+}
+
+.inbox-project {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+  text-overflow: ellipsis;
+}

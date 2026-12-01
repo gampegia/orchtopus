@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import type { CaseView } from '../../shared/api-types';
 import { showHidden } from '../../shared/hidden-chars';
 import { HOLD_MS } from '../../main/timings';
+import { CARD_KEYMAP, cardOptionNumber, resolveKey } from '../keymap';
 import {
   allAnswered,
   buildAnswers,
@@ -146,15 +147,17 @@ function CaseCardBody(props: CaseCardProps): React.JSX.Element {
     if (readOnly || busy || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target instanceof Element ? event.target : null;
     if (within(target, EDITABLE)) return;
-    if (event.key === 'Escape') {
+    const action = resolveKey(CARD_KEYMAP, event);
+    const optionNumber = cardOptionNumber(action);
+    if (action === 'card.deny') {
       event.preventDefault();
       pressEscape();
-    } else if (event.key === 'Enter') {
+    } else if (action === 'card.primary') {
       if (within(target, INTERACTIVE)) return;
       event.preventDefault();
       pressEnter();
-    } else if (!denyOpen && model.keys.numbers && /^[1-9]$/.test(event.key)) {
-      const option = questions[active]?.options[Number(event.key) - 1];
+    } else if (optionNumber !== null && !denyOpen && model.keys.numbers) {
+      const option = questions[active]?.options[optionNumber - 1];
       if (option !== undefined) {
         event.preventDefault();
         pick(active, option.label);
