@@ -409,8 +409,16 @@ describe('session service', { timeout: 60_000 }, () => {
     rmSync(files.modsAllowed);
     mkdirSync(files.modsAllowed);
     await s.rewriteSessionFiles();
-    await expect(s.open(view.id, SIZE)).rejects.toThrow(/could not be rewritten/);
+    await expect(s.open(view.id, SIZE)).rejects.toThrow(
+      'The settings of this session could not be rewritten when Orchtopus started, so it cannot resume safely. Restart Orchtopus; if this happens again, start a new session.',
+    );
     expect(bgCalls().filter((argv) => argv.includes('--resume'))).toHaveLength(0);
+
+    // Task 20c: a later successful rewrite in the same app run clears the refusal.
+    rmSync(files.modsAllowed, { recursive: true });
+    await s.rewriteSessionFiles();
+    await s.open(view.id, SIZE);
+    expect(bgCalls().filter((argv) => argv.includes('--resume'))).toHaveLength(1);
   });
 
   it('open after a clear resumes with the new id', async () => {

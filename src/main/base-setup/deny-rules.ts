@@ -31,14 +31,19 @@ function normalise(path: string): string {
   return path.replaceAll('/', '\\').replace(/\\+$/, '');
 }
 
-/** Throws when a folder cannot be written into a permission rule exactly. */
-function checkRuleFolder(kind: string, path: string): void {
-  const text = normalise(path);
-  const reason = text.startsWith('\\\\')
+/**
+ * Throws when a folder cannot be written into a permission rule exactly. Only the part that
+ * lands in the rule is checked (below the home for the `~/` form), so a home folder whose name
+ * holds one of these characters does not refuse every session.
+ */
+function checkRuleFolder(kind: string, path: string, home: string): void {
+  const rule = permissionPath(path, home);
+  const body = rule.startsWith('~/') ? rule.slice(2) : rule.replace(/^\/+/, '');
+  const reason = normalise(path).startsWith('\\\\')
     ? 'it is a network (UNC) path'
-    : /[[\]{}*?]/.test(text)
-      ? 'it contains one of [ ] { } * ?'
-      : text.split('\\').some((segment) => segment.startsWith('!'))
+    : /[[\]{}*?()]/.test(body)
+      ? 'it contains one of [ ] { } * ? ( )'
+      : body.split('/').some((segment) => segment.startsWith('!'))
         ? 'a folder name starts with !'
         : null;
   if (reason !== null) {
@@ -64,9 +69,9 @@ export function permissionPath(path: string, home: string): string {
 
 export function denyRules(input: DenyRulesInput): string[] {
   const { paths } = input;
-  checkRuleFolder('state folder', paths.stateRoot);
-  checkRuleFolder('data folder', paths.root);
-  checkRuleFolder('Claude Code config folder', input.claudeConfigDir);
+  checkRuleFolder('state folder', paths.stateRoot, input.home);
+  checkRuleFolder('data folder', paths.root, input.home);
+  checkRuleFolder('Claude Code config folder', input.claudeConfigDir, input.home);
   const at = (path: string): string => permissionPath(path, input.home);
   const config = at(input.claudeConfigDir);
   const rules = [

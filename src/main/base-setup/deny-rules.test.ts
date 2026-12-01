@@ -48,8 +48,33 @@ describe('denyRules: refused folders', () => {
     ['a data folder with { }', { ORCHTOPUS_DATA_DIR: 'D:\\Orch{a,b}' }],
     ['a state folder with ?', { ORCHTOPUS_STATE_DIR: 'D:\\Orch?' }],
     ['a state folder with a leading !', { ORCHTOPUS_STATE_DIR: 'D:\\!Orchtopus' }],
+    ['a state folder with ( )', { ORCHTOPUS_STATE_DIR: 'D:\\Orch (x)' }],
+    ['a data folder with )', { ORCHTOPUS_DATA_DIR: 'D:\\Orch)' }],
   ])('%s is refused with a clear error', (_name, env) => {
     expect(() => rules(env)).toThrow(/cannot be written into a permission rule/);
+  });
+
+  describe('only the part that lands in the rule is checked', () => {
+    const odd = 'C:\\Users\\de{mo}!(x)';
+    const under = (rest: string): Record<string, string> => ({
+      ORCHTOPUS_DATA_DIR: `${odd}\\${rest}`,
+      ORCHTOPUS_STATE_DIR: `${odd}\\${rest}`,
+    });
+
+    it('a home with { } ! ( ) passes when the folders sit under it', () => {
+      expect(rules(under('AppData\\Roaming\\Orchtopus'), odd, `${odd}\\.claude`)).toContain(
+        'Edit(~/AppData/Roaming/Orchtopus/**)',
+      );
+    });
+
+    it.each(['Orch{1}', '!Orch', 'Orch (1)', 'Orch*'])(
+      'the same characters below the home still refuse (%s)',
+      (name) => {
+        expect(() => rules(under(name), odd, `${odd}\\.claude`)).toThrow(
+          /cannot be written into a permission rule/,
+        );
+      },
+    );
   });
 
   it.each(['\\\\server\\share\\claude', '//server/share/claude', 'D:\\cl*ude'])(
