@@ -9,6 +9,7 @@ function isPlainObject(value: object): boolean {
 
 /**
  * Throws for anything JSON cannot carry exactly: NaN, infinities, functions, symbols, bigints,
+ * sparse arrays,
  * `undefined` outside an object field, and objects that are not plain (Date, Map, class
  * instances). An object field whose value is `undefined` is left out, as in JSON.
  */
@@ -23,6 +24,9 @@ export function canonicalJson(value: unknown): string {
       return JSON.stringify(value);
     case 'object': {
       if (Array.isArray(value)) {
+        if (Object.keys(value).length !== value.length) {
+          throw new TypeError('canonicalJson: sparse array');
+        }
         return `[${value.map((item: unknown) => canonicalJson(item)).join(',')}]`;
       }
       if (!isPlainObject(value)) throw new TypeError('canonicalJson: not a plain object');

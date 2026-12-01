@@ -1,12 +1,15 @@
 // Signed decisions, verdicts and hellos (spec 1.3, 2.3, 5.1). Ed25519 through node:crypto; the
 // message is the context, a newline and the canonical JSON of the body, so a signature never
 // verifies under another context. Node-only: excluded from the web project. Imports only
-// node:crypto, canonical-json and signed-types (a test keeps it so).
+// node:crypto and pure modules (tooling/pure-modules.test.ts keeps it so).
 //
 // Under the threat model the signatures guard against mistakes and against Claude faking a
 // release, not against a hostile process of the same user.
 import { createPublicKey, generateKeyPairSync, sign, verify, type KeyObject } from 'node:crypto';
+import { SIGNATURE_TTL_S } from '../main/timings';
 import { canonicalJson } from './canonical-json';
+import { MAX_CLOCK_SKEW_S } from './signed-types';
+import { isIsoTime, isText } from './wire-values';
 import type {
   AnswerBody,
   HelloFields,
@@ -21,8 +24,11 @@ export const ANSWER_CONTEXT = 'orchtopus.answer.v1';
 export const HELLO_CONTEXT = 'orchtopus.hello.v1';
 export const VERDICT_CONTEXT = 'orchtopus.verdict.v1';
 
-/** An Ed25519 signature (64 bytes) in base64. */
-const SIGNATURE = /^[A-Za-z0-9+/]{86}==$/;
+/**
+ * An Ed25519 signature (64 bytes) in canonical base64: the last character before `==` carries
+ * two bits, so only A, Q, g and w are allowed and one signature has one text form.
+ */
+const SIGNATURE = /^[A-Za-z0-9+/]{85}[AQgw]==$/;
 const ANSWER_KEYS = [
   'v',
   'caseId',
@@ -59,19 +65,24 @@ function hasExactKeys(value: Fields, keys: readonly string[]): boolean {
   return own.length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 }
 
-function isText(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0;
-}
-
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === 'string');
 }
 
-/** Only the `toISOString()` form, so times compare the same everywhere. */
-function isIsoTime(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length > 40) return false;
-  const time = Date.parse(value);
-  return !Number.isNaN(time) && new Date(time).toISOString() === value;
+const ALLOW_WORDS: readonly unknown[] = ['allow', 'approve'];
+const DECISION_KEYS = new Set(['permissionDecision', 'behavior', 'decision']);
+
+/**
+ * True when a hook output carries an allow anywhere Claude Code reads one
+ * (`permissionDecision`, `decision.behavior`, a legacy `decision: "approve"`), at any depth.
+ */
+function carriesAllow(value: unknown, depth = 0): boolean {
+  if (depth > 8 || typeof value !== 'object' || value === null) return false;
+  for (const [key, inner] of Object.entries(value)) {
+    if (DECISION_KEYS.has(key) && ALLOW_WORDS.includes(inner)) return true;
+    if (carriesAllow(inner, depth + 1)) return true;
+  }
+  return false;
 }
 
 function hasCanonicalForm(value: unknown): boolean {
@@ -102,7 +113,9 @@ function isAnswerBody(value: unknown): value is AnswerBody {
     hasBoundFields(value) &&
     isText(value['caseId']) &&
     OUTCOMES.includes(value['outcome']) &&
-    hasCanonicalForm(value['hookOutput'])
+    hasCanonicalForm(value['hookOutput']) &&
+    // Only an allow outcome may print an allow.
+    (value['outcome'] === 'allow' || !carriesAllow(value['hookOutput']))
   );
 }
 
@@ -167,13 +180,23 @@ function signedParts(signed: unknown): { body: unknown; sig: unknown } | null {
 
 type Bound = Pick<AnswerBody, 'askerNonce' | 'sessionId' | 'inputHash' | 'cwd' | 'expiresAt'>;
 
-/** Field checks after the signature and the case id, in the order of VERIFY_REASONS. */
+/** A signed body lives at most this long after the asker's `now` (signature TTL plus skew). */
+const MAX_LIFETIME_MS = (SIGNATURE_TTL_S + MAX_CLOCK_SKEW_S) * 1000;
+
+/**
+ * Field checks after the signature and the case id: nonce, session, input hash, cwd, then time.
+ * Time fails closed: an invalid `now` is `expired`; an expiry further away than the signature
+ * lifetime plus the clock skew is `malformed` (the app never signs one).
+ */
 function mismatch(body: Bound, expect: Omit<VerifyExpect, 'caseId'>): VerifyResult<never> | null {
   if (body.askerNonce !== expect.askerNonce) return { ok: false, reason: 'nonce-mismatch' };
   if (body.sessionId !== expect.sessionId) return { ok: false, reason: 'session-mismatch' };
   if (body.inputHash !== expect.inputHash) return { ok: false, reason: 'input-mismatch' };
   if (body.cwd !== expect.cwd) return { ok: false, reason: 'cwd-mismatch' };
-  if (expect.now.getTime() >= Date.parse(body.expiresAt)) return { ok: false, reason: 'expired' };
+  const now = expect.now.getTime();
+  const expiresAt = Date.parse(body.expiresAt);
+  if (!(now < expiresAt)) return { ok: false, reason: 'expired' };
+  if (expiresAt - now > MAX_LIFETIME_MS) return { ok: false, reason: 'malformed' };
   return null;
 }
 

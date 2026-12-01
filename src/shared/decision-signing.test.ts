@@ -1,7 +1,6 @@
-import { sign, type KeyObject } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { SIGNATURE_TTL_S } from '../main/timings';
 import type { Verdict } from './cases';
 import { canonicalJson } from './canonical-json';
 import {
@@ -119,13 +118,19 @@ describe('verifyAnswer', () => {
   });
 
   it('bad-signature when hookOutput or outcome changes after signing', () => {
-    const signed = signAnswer(keys.privateKey, answerBody({ outcome: 'deny' }));
+    const denyOutput = {
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny' },
+    };
+    const signed = signAnswer(
+      keys.privateKey,
+      answerBody({ outcome: 'deny', hookOutput: denyOutput }),
+    );
     const outcome = { ...signed, body: { ...signed.body, outcome: 'allow' } };
     expect(verifyAnswer(keys.publicKeyPem, outcome, expectAnswer)).toEqual({
       ok: false,
       reason: 'bad-signature',
     });
-    const hookOutput = { ...signed, body: { ...signed.body, hookOutput: { decision: 'allow' } } };
+    const hookOutput = { ...signed, body: { ...signed.body, hookOutput: { reason: 'other' } } };
     expect(verifyAnswer(keys.publicKeyPem, hookOutput, expectAnswer)).toEqual({
       ok: false,
       reason: 'bad-signature',
@@ -142,10 +147,104 @@ describe('verifyAnswer', () => {
 
   it('bad-signature for a public key that is not Ed25519 or not a key at all', () => {
     const signed = signAnswer(keys.privateKey, answerBody());
-    expect(verifyAnswer('not a key', signed, expectAnswer)).toEqual({
+    const pems = [
+      'not a key',
+      generateKeyPairSync('ed448').publicKey.export({ type: 'spki', format: 'pem' }).toString(),
+      generateKeyPairSync('rsa', { modulusLength: 2048 })
+        .publicKey.export({ type: 'spki', format: 'pem' })
+        .toString(),
+    ];
+    for (const pem of pems) {
+      expect(verifyAnswer(pem, signed, expectAnswer)).toEqual({
+        ok: false,
+        reason: 'bad-signature',
+      });
+      expect(verifyHello(pem, signed.sig, { nonce: 'n', port: 1, pid: 1 })).toBe(false);
+    }
+  });
+
+  it('expired for an invalid now', () => {
+    const signed = signAnswer(keys.privateKey, answerBody());
+    const invalid = { ...expectAnswer, now: new Date(Number.NaN) };
+    expect(verifyAnswer(keys.publicKeyPem, signed, invalid)).toEqual({
       ok: false,
-      reason: 'bad-signature',
+      reason: 'expired',
     });
+    const verdict = signVerdict(keys.privateKey, verdictBody());
+    expect(
+      verifyVerdict(keys.publicKeyPem, verdict, { ...expectVerdict, now: invalid.now }),
+    ).toEqual({ ok: false, reason: 'expired' });
+  });
+
+  it('malformed when expiresAt is later than the signature lifetime plus 5 s after now', () => {
+    const limit = NOW.getTime() + (SIGNATURE_TTL_S + 5) * 1000;
+    const atLimit = signAnswer(
+      keys.privateKey,
+      answerBody({ expiresAt: new Date(limit).toISOString() }),
+    );
+    expect(verifyAnswer(keys.publicKeyPem, atLimit, expectAnswer).ok).toBe(true);
+    const later = new Date(limit + 1).toISOString();
+    const signed = signAnswer(keys.privateKey, answerBody({ expiresAt: later }));
+    expect(verifyAnswer(keys.publicKeyPem, signed, expectAnswer)).toEqual({
+      ok: false,
+      reason: 'malformed',
+    });
+    const verdict = signVerdict(keys.privateKey, verdictBody({ expiresAt: later }));
+    expect(verifyVerdict(keys.publicKeyPem, verdict, expectVerdict)).toEqual({
+      ok: false,
+      reason: 'malformed',
+    });
+  });
+
+  it('malformed for a deny, closed or park outcome whose hookOutput allows', () => {
+    const allows = [
+      { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow' } },
+      {
+        hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } },
+      },
+      { decision: 'approve' },
+    ];
+    for (const outcome of ['deny', 'closed', 'park'] as const) {
+      for (const hookOutput of allows) {
+        const body = answerBody({ outcome, hookOutput });
+        const signed = { body, sig: rawSign(keys.privateKey, ANSWER_CONTEXT, body) };
+        expect(verifyAnswer(keys.publicKeyPem, signed, expectAnswer)).toEqual({
+          ok: false,
+          reason: 'malformed',
+        });
+        expect(() => signAnswer(keys.privateKey, body)).toThrow(TypeError);
+      }
+    }
+    const deny = answerBody({
+      outcome: 'deny',
+      hookOutput: {
+        hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny' },
+      },
+    });
+    expect(
+      verifyAnswer(keys.publicKeyPem, signAnswer(keys.privateKey, deny), expectAnswer).ok,
+    ).toBe(true);
+  });
+
+  it('malformed for a signature whose last base64 character is not canonical', () => {
+    const signed = signAnswer(keys.privateKey, answerBody());
+    const last = signed.sig.charAt(85);
+    const index = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'.indexOf(last);
+    const twin = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'.charAt(
+      index + 1,
+    );
+    const changed = { ...signed, sig: `${signed.sig.slice(0, 85)}${twin}==` };
+    expect(Buffer.from(changed.sig, 'base64')).toEqual(Buffer.from(signed.sig, 'base64'));
+    expect(verifyAnswer(keys.publicKeyPem, changed, expectAnswer)).toEqual({
+      ok: false,
+      reason: 'malformed',
+    });
+  });
+
+  it('signAnswer and signVerdict throw on a malformed body', () => {
+    expect(() => signAnswer(keys.privateKey, answerBody({ expiresAt: 'x' }))).toThrow(TypeError);
+    const verdict = { ...verdictBody(), verdict: { kind: 'allow' } } as unknown as VerdictBody;
+    expect(() => signVerdict(keys.privateKey, verdict)).toThrow(TypeError);
   });
 
   it('malformed for a missing sig, v other than 1, an unknown body field or a non-ISO expiresAt', () => {
@@ -279,15 +378,4 @@ describe('contexts', () => {
   });
 });
 
-describe('module boundaries', () => {
-  it('the file imports only node:crypto, canonical-json and signed-types', () => {
-    const source = readFileSync(join(__dirname, 'decision-signing.ts'), 'utf8');
-    const specifiers = [...source.matchAll(/^\s*(?:import|export)\b[^'"]*?from\s+'([^']+)'/gm)].map(
-      (match) => match[1],
-    );
-    expect(new Set(specifiers)).toEqual(
-      new Set(['node:crypto', './canonical-json', './signed-types']),
-    );
-    expect(source).not.toMatch(/\brequire\(|\bimport\(/);
-  });
-});
+// The import boundary of decision-signing.ts is checked in tooling/pure-modules.test.ts.

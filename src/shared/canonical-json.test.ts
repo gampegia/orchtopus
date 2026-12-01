@@ -34,6 +34,14 @@ describe('canonicalJson', () => {
     expect(() => canonicalJson(new Date(0))).toThrow();
   });
 
+  it('throws on a sparse array', () => {
+    // eslint-disable-next-line no-sparse-arrays
+    expect(() => canonicalJson([, 1])).toThrow();
+    const holes: unknown[] = [];
+    holes.length = 2;
+    expect(() => canonicalJson({ a: holes })).toThrow();
+  });
+
   it('leaves out object fields whose value is undefined, as JSON does', () => {
     expect(canonicalJson({ a: 1, b: undefined })).toBe('{"a":1}');
   });

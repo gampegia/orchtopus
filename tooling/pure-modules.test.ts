@@ -20,6 +20,7 @@ const PURE_MODULES = [
   'src/shared/capabilities.ts',
   'src/shared/state-layout.ts',
   'src/shared/signed-types.ts',
+  'src/shared/wire-values.ts',
   'src/main/timings.ts',
 ];
 
@@ -131,6 +132,36 @@ describe('pure modules', () => {
     expect(purityViolations(pkg, [])).toEqual(['zod']);
     const lazy = plant('planted-lazy.ts', "const m = await import('node:fs');\n");
     expect(purityViolations(lazy, [])).toEqual(['node:fs']);
+    const local = plant('planted-local.ts', "import { sha256Hex } from './hash';\n");
+    expect(purityViolations(local, [])).toEqual(['./hash (not a pure module)']);
+  });
+});
+
+/** decision-signing.ts may import only these: node:crypto and pure modules. */
+const SIGNING_IMPORTS = [
+  'node:crypto',
+  './canonical-json',
+  './signed-types',
+  './wire-values',
+  '../main/timings',
+];
+
+function signingViolations(source: string): string[] {
+  return specifiers(source).filter((specifier) => !SIGNING_IMPORTS.includes(specifier));
+}
+
+describe('decision-signing.ts', () => {
+  it('imports only node:crypto and the pure modules it needs', () => {
+    const source = readFileSync(join(ROOT, 'src/shared/decision-signing.ts'), 'utf8');
+    expect(specifiers(source).length).toBeGreaterThan(0);
+    expect(signingViolations(source)).toEqual([]);
+  });
+
+  it('the check catches a side-effect import and a double-quoted import', () => {
+    const source = readFileSync(join(ROOT, 'src/shared/decision-signing.ts'), 'utf8');
+    expect(signingViolations(`import 'node:fs';\n${source}`)).toEqual(['node:fs']);
+    expect(signingViolations(`import { sha256Hex } from "./hash";\n${source}`)).toEqual(['./hash']);
+    expect(signingViolations(`${source}\nconst x = require("node:os");\n`)).toEqual(['node:os']);
   });
 });
 

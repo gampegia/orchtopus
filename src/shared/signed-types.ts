@@ -44,8 +44,15 @@ export interface SignedVerdict {
 }
 
 /**
- * Why a signed answer or verdict was not accepted. Checked in this order: shape, signature,
- * case, nonce, session, input hash, cwd, expiry; the first failure is the reason.
+ * Why a signed answer or verdict was not accepted. The list is not the check order. Checked in
+ * this order, the first failure is the reason:
+ * 1. `malformed`: the shape (exact keys, types, ISO times, canonical base64 signature; a deny,
+ *    closed or park answer whose hook output allows);
+ * 2. `bad-signature`;
+ * 3. `case-mismatch` (answers only, when the asker knows the case id), `nonce-mismatch`,
+ *    `session-mismatch`, `input-mismatch`, `cwd-mismatch`;
+ * 4. `expired` (also for an invalid `now`), then `malformed` again for an expiry further away
+ *    than the signature lifetime plus `MAX_CLOCK_SKEW_S`.
  */
 export const VERIFY_REASONS = [
   'malformed',
@@ -59,6 +66,9 @@ export const VERIFY_REASONS = [
 ] as const;
 
 export type VerifyReason = (typeof VERIFY_REASONS)[number];
+
+/** Clock skew between app and asker that a signed expiry may add to the signature TTL. */
+export const MAX_CLOCK_SKEW_S = 5;
 
 /** What the asker expects a signed body to say. `caseId` is checked only when given. */
 export interface VerifyExpect {
