@@ -20,6 +20,8 @@ import {
 } from '../adapter/testing';
 import { HttpError } from '../api/router';
 import { createHookRoutes, setEnvelopeListener } from '../api/routes/hooks';
+import { createHookTokens, type HookTokens } from '../api/hook-tokens';
+import { hookCaller, routeRequest } from '../api/testing';
 import { createAppContext, type AppContext } from '../app-context';
 import { hookInvocation } from '../base-setup/settings';
 import {
@@ -29,7 +31,13 @@ import {
 } from '../base-setup/building-blocks';
 import { claudeConfigPaths } from '../claude/claude-home';
 import { filterByCwd } from '../claude/agents';
-import { resolveDataPaths, sessionFiles, type DataPaths } from '../data-folder';
+import {
+  debugLogFile,
+  hookTokenFile,
+  resolveDataPaths,
+  sessionFiles,
+  type DataPaths,
+} from '../data-folder';
 import { runGit } from '../git/git';
 import {
   checkRemovable,
@@ -74,6 +82,7 @@ let projects: ProjectService;
 let adapter: AgentAdapter;
 let projectId: string;
 let published: StreamMessage[];
+let hookTokens: HookTokens;
 let counter = 0;
 let extraRepos: TempRepo[] = [];
 
@@ -93,6 +102,7 @@ beforeEach(async () => {
   temp = makeTempDir();
   paths = resolveDataPaths({ env: { ORCHTOPUS_DATA_DIR: temp.dir }, appData: temp.dir });
   store = openStore(paths.stateDb);
+  hookTokens = createHookTokens({ paths });
   repo = await createTempRepo({ withRemote: true });
   trust(repo.root);
   ctx = createAppContext({ paths, store });
@@ -156,6 +166,7 @@ function deps(overrides: Partial<SessionServiceDeps> = {}): SessionServiceDeps {
     sessionView: ctx.sessionView,
     shell: { openPath: () => Promise.resolve(''), openExternal: () => Promise.resolve() },
     whereCode: () => Promise.resolve(false),
+    hookTokens,
     ...overrides,
   };
 }
@@ -532,8 +543,9 @@ describe('session service', { timeout: 60_000 }, () => {
     };
     setEnvelopeListener(tracker.onEnvelope);
     try {
-      const route = createHookRoutes({ store })['POST /v1/hooks/events'];
-      expect((await route?.({ params: {}, body: envelope }))?.status).toBe(202);
+      const route = createHookRoutes({ store, audit: () => undefined })['POST /v1/hooks/events'];
+      const req = routeRequest({ body: envelope, caller: hookCaller(view.id) });
+      expect((await route?.(req))?.status).toBe(202);
     } finally {
       setEnvelopeListener(null);
     }
@@ -634,6 +646,70 @@ describe('session service', { timeout: 60_000 }, () => {
     const after = ctx.sessionView(view.id);
     expect(after?.state).toBe('failed');
     expect(after?.stateReason).toMatch(/Workspace not trusted/);
+  });
+
+  it('start issues a hook token before the files step', async () => {
+    const seen: { settingsExisted: boolean }[] = [];
+    const s = service({
+      hookTokens: {
+        ...hookTokens,
+        issue: (id) => {
+          seen.push({ settingsExisted: existsSync(sessionFiles(paths, id).settings) });
+          return hookTokens.issue(id);
+        },
+      },
+    });
+    const view = await s.start(input());
+    expect(seen).toEqual([{ settingsExisted: false }]);
+    const token = readFileSync(hookTokenFile(paths, view.id), 'utf8');
+    expect(hookTokens.sessionFor(token)).toBe(view.id);
+    // The token never reaches the event log.
+    expect(JSON.stringify(readEvents(store.db))).not.toContain(token);
+  });
+
+  it('remove deletes the token and the session debug log', async () => {
+    const s = service();
+    const view = await s.start(input());
+    const token = readFileSync(hookTokenFile(paths, view.id), 'utf8');
+    const debugLog = debugLogFile(paths, view.id);
+    mkdirSync(join(debugLog, '..'), { recursive: true });
+    writeFileSync(debugLog, 'debug output');
+    await s.remove(view.id, true);
+    expect(existsSync(hookTokenFile(paths, view.id))).toBe(false);
+    expect(existsSync(debugLog)).toBe(false);
+    expect(hookTokens.sessionFor(token)).toBeNull();
+  });
+
+  it('a crash right after session.removed leaves no hook token and no debug log', async () => {
+    const view = await service().start(input());
+    const debugLog = debugLogFile(paths, view.id);
+    mkdirSync(join(debugLog, '..'), { recursive: true });
+    writeFileSync(debugLog, 'debug output');
+    // The process dies as soon as session.removed is in the log.
+    const crashing = new Proxy(store, {
+      get(target, key, receiver) {
+        if (key !== 'append') return Reflect.get(target, key, receiver) as unknown;
+        return (event: Parameters<Store['append']>[0]) => {
+          const result = target.append(event);
+          if (event.type === 'session.removed') throw new Error('crash');
+          return result;
+        };
+      },
+    });
+    await expect(service({ store: crashing }).remove(view.id, true)).rejects.toThrow();
+    expect(getSession(store.db, view.id)).toBeUndefined();
+    expect(existsSync(hookTokenFile(paths, view.id))).toBe(false);
+    expect(existsSync(debugLog)).toBe(false);
+  });
+
+  it('rewriteSessionFiles issues missing tokens for live sessions', async () => {
+    const view = await service().start(input());
+    rmSync(hookTokenFile(paths, view.id));
+    // A restart: a fresh token set that knows nothing yet.
+    const restarted = createHookTokens({ paths });
+    await service({ hookTokens: restarted }).rewriteSessionFiles();
+    const token = readFileSync(hookTokenFile(paths, view.id), 'utf8');
+    expect(restarted.sessionFor(token)).toBe(view.id);
   });
 
   it('remove refuses a dirty worktree and keeps everything', async () => {
