@@ -1,0 +1,546 @@
+{
+  "cliVersion": "2.1.332",
+  "recordedAt": "2026-12-01",
+  "files": [
+    {
+      "file": "SessionStart.print.json",
+      "hook": "SessionStart",
+      "case": "print",
+      "origin": "recorded"
+    },
+    {
+      "file": "SessionStart.print.bom.json",
+      "hook": "SessionStart",
+      "case": "print",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "SessionStart.print.crlf.json",
+      "hook": "SessionStart",
+      "case": "print",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "SessionStart.interactive.json",
+      "hook": "SessionStart",
+      "case": "interactive",
+      "origin": "recorded"
+    },
+    {
+      "file": "SessionStart.interactive.bom.json",
+      "hook": "SessionStart",
+      "case": "interactive",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "SessionStart.interactive.crlf.json",
+      "hook": "SessionStart",
+      "case": "interactive",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "UserPromptSubmit.prompt.json",
+      "hook": "UserPromptSubmit",
+      "case": "prompt",
+      "origin": "recorded"
+    },
+    {
+      "file": "UserPromptSubmit.prompt.bom.json",
+      "hook": "UserPromptSubmit",
+      "case": "prompt",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "UserPromptSubmit.prompt.crlf.json",
+      "hook": "UserPromptSubmit",
+      "case": "prompt",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PreToolUse.bash.json",
+      "hook": "PreToolUse",
+      "case": "bash",
+      "origin": "recorded"
+    },
+    {
+      "file": "PreToolUse.bash.bom.json",
+      "hook": "PreToolUse",
+      "case": "bash",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PreToolUse.bash.crlf.json",
+      "hook": "PreToolUse",
+      "case": "bash",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PreToolUse.bash-timeout.json",
+      "hook": "PreToolUse",
+      "case": "bash-timeout",
+      "origin": "recorded"
+    },
+    {
+      "file": "PreToolUse.bash-timeout.bom.json",
+      "hook": "PreToolUse",
+      "case": "bash-timeout",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PreToolUse.bash-timeout.crlf.json",
+      "hook": "PreToolUse",
+      "case": "bash-timeout",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PreToolUse.bash-auto-mode.json",
+      "hook": "PreToolUse",
+      "case": "bash-auto-mode",
+      "origin": "recorded"
+    },
+    {
+      "file": "PreToolUse.bash-auto-mode.bom.json",
+      "hook": "PreToolUse",
+      "case": "bash-auto-mode",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PreToolUse.bash-auto-mode.crlf.json",
+      "hook": "PreToolUse",
+      "case": "bash-auto-mode",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PreToolUse.edit.json",
+      "hook": "PreToolUse",
+      "case": "edit",
+      "origin": "recorded"
+    },
+    {
+      "file": "PreToolUse.edit.bom.json",
+      "hook": "PreToolUse",
+      "case": "edit",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PreToolUse.edit.crlf.json",
+      "hook": "PreToolUse",
+      "case": "edit",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PreToolUse.ask-user-question.json",
+      "hook": "PreToolUse",
+      "case": "ask-user-question",
+      "origin": "recorded"
+    },
+    {
+      "file": "PreToolUse.ask-user-question.bom.json",
+      "hook": "PreToolUse",
+      "case": "ask-user-question",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PreToolUse.ask-user-question.crlf.json",
+      "hook": "PreToolUse",
+      "case": "ask-user-question",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PreToolUse.skill.json",
+      "hook": "PreToolUse",
+      "case": "skill",
+      "origin": "recorded"
+    },
+    {
+      "file": "PreToolUse.skill.bom.json",
+      "hook": "PreToolUse",
+      "case": "skill",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PreToolUse.skill.crlf.json",
+      "hook": "PreToolUse",
+      "case": "skill",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PermissionRequest.bash-interactive.json",
+      "hook": "PermissionRequest",
+      "case": "bash-interactive",
+      "origin": "recorded"
+    },
+    {
+      "file": "PermissionRequest.bash-interactive.bom.json",
+      "hook": "PermissionRequest",
+      "case": "bash-interactive",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PermissionRequest.bash-interactive.crlf.json",
+      "hook": "PermissionRequest",
+      "case": "bash-interactive",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PermissionRequest.bash-print.json",
+      "hook": "PermissionRequest",
+      "case": "bash-print",
+      "origin": "recorded"
+    },
+    {
+      "file": "PermissionRequest.bash-print.bom.json",
+      "hook": "PermissionRequest",
+      "case": "bash-print",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PermissionRequest.bash-print.crlf.json",
+      "hook": "PermissionRequest",
+      "case": "bash-print",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PermissionRequest.edit.json",
+      "hook": "PermissionRequest",
+      "case": "edit",
+      "origin": "recorded"
+    },
+    {
+      "file": "PermissionRequest.edit.bom.json",
+      "hook": "PermissionRequest",
+      "case": "edit",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PermissionRequest.edit.crlf.json",
+      "hook": "PermissionRequest",
+      "case": "edit",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PermissionRequest.ask-user-question.json",
+      "hook": "PermissionRequest",
+      "case": "ask-user-question",
+      "origin": "recorded"
+    },
+    {
+      "file": "PermissionRequest.ask-user-question.bom.json",
+      "hook": "PermissionRequest",
+      "case": "ask-user-question",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PermissionRequest.ask-user-question.crlf.json",
+      "hook": "PermissionRequest",
+      "case": "ask-user-question",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PermissionRequest.ask-rule-auto-mode.json",
+      "hook": "PermissionRequest",
+      "case": "ask-rule-auto-mode",
+      "origin": "recorded"
+    },
+    {
+      "file": "PermissionRequest.ask-rule-auto-mode.bom.json",
+      "hook": "PermissionRequest",
+      "case": "ask-rule-auto-mode",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PermissionRequest.ask-rule-auto-mode.crlf.json",
+      "hook": "PermissionRequest",
+      "case": "ask-rule-auto-mode",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PostToolUse.bash.json",
+      "hook": "PostToolUse",
+      "case": "bash",
+      "origin": "recorded"
+    },
+    {
+      "file": "PostToolUse.bash.bom.json",
+      "hook": "PostToolUse",
+      "case": "bash",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PostToolUse.bash.crlf.json",
+      "hook": "PostToolUse",
+      "case": "bash",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PostToolUse.bash-background.json",
+      "hook": "PostToolUse",
+      "case": "bash-background",
+      "origin": "recorded"
+    },
+    {
+      "file": "PostToolUse.bash-background.bom.json",
+      "hook": "PostToolUse",
+      "case": "bash-background",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PostToolUse.bash-background.crlf.json",
+      "hook": "PostToolUse",
+      "case": "bash-background",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PostToolUse.ask-user-question.json",
+      "hook": "PostToolUse",
+      "case": "ask-user-question",
+      "origin": "recorded"
+    },
+    {
+      "file": "PostToolUse.ask-user-question.bom.json",
+      "hook": "PostToolUse",
+      "case": "ask-user-question",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PostToolUse.ask-user-question.crlf.json",
+      "hook": "PostToolUse",
+      "case": "ask-user-question",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PostToolUseFailure.bash-exit-2.json",
+      "hook": "PostToolUseFailure",
+      "case": "bash-exit-2",
+      "origin": "recorded"
+    },
+    {
+      "file": "PostToolUseFailure.bash-exit-2.bom.json",
+      "hook": "PostToolUseFailure",
+      "case": "bash-exit-2",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PostToolUseFailure.bash-exit-2.crlf.json",
+      "hook": "PostToolUseFailure",
+      "case": "bash-exit-2",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PermissionDenied.classifier.json",
+      "hook": "PermissionDenied",
+      "case": "classifier",
+      "origin": "recorded"
+    },
+    {
+      "file": "PermissionDenied.classifier.bom.json",
+      "hook": "PermissionDenied",
+      "case": "classifier",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PermissionDenied.classifier.crlf.json",
+      "hook": "PermissionDenied",
+      "case": "classifier",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "Stop.final.json",
+      "hook": "Stop",
+      "case": "final",
+      "origin": "recorded"
+    },
+    {
+      "file": "Stop.final.bom.json",
+      "hook": "Stop",
+      "case": "final",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "Stop.final.crlf.json",
+      "hook": "Stop",
+      "case": "final",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "Stop.background-task-running.json",
+      "hook": "Stop",
+      "case": "background-task-running",
+      "origin": "recorded"
+    },
+    {
+      "file": "Stop.background-task-running.bom.json",
+      "hook": "Stop",
+      "case": "background-task-running",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "Stop.background-task-running.crlf.json",
+      "hook": "Stop",
+      "case": "background-task-running",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "Stop.interactive.json",
+      "hook": "Stop",
+      "case": "interactive",
+      "origin": "recorded"
+    },
+    {
+      "file": "Stop.interactive.bom.json",
+      "hook": "Stop",
+      "case": "interactive",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "Stop.interactive.crlf.json",
+      "hook": "Stop",
+      "case": "interactive",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "StopFailure.invalid-request.json",
+      "hook": "StopFailure",
+      "case": "invalid-request",
+      "origin": "recorded"
+    },
+    {
+      "file": "StopFailure.invalid-request.bom.json",
+      "hook": "StopFailure",
+      "case": "invalid-request",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "StopFailure.invalid-request.crlf.json",
+      "hook": "StopFailure",
+      "case": "invalid-request",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "Notification.permission-prompt.json",
+      "hook": "Notification",
+      "case": "permission-prompt",
+      "origin": "recorded"
+    },
+    {
+      "file": "Notification.permission-prompt.bom.json",
+      "hook": "Notification",
+      "case": "permission-prompt",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "Notification.permission-prompt.crlf.json",
+      "hook": "Notification",
+      "case": "permission-prompt",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "Notification.idle-prompt.json",
+      "hook": "Notification",
+      "case": "idle-prompt",
+      "origin": "recorded"
+    },
+    {
+      "file": "Notification.idle-prompt.bom.json",
+      "hook": "Notification",
+      "case": "idle-prompt",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "Notification.idle-prompt.crlf.json",
+      "hook": "Notification",
+      "case": "idle-prompt",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "MessageDisplay.assistant-text.json",
+      "hook": "MessageDisplay",
+      "case": "assistant-text",
+      "origin": "recorded"
+    },
+    {
+      "file": "MessageDisplay.assistant-text.bom.json",
+      "hook": "MessageDisplay",
+      "case": "assistant-text",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "MessageDisplay.assistant-text.crlf.json",
+      "hook": "MessageDisplay",
+      "case": "assistant-text",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "MessageDisplay.interactive.json",
+      "hook": "MessageDisplay",
+      "case": "interactive",
+      "origin": "recorded"
+    },
+    {
+      "file": "MessageDisplay.interactive.bom.json",
+      "hook": "MessageDisplay",
+      "case": "interactive",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "MessageDisplay.interactive.crlf.json",
+      "hook": "MessageDisplay",
+      "case": "interactive",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PreSkillShellCommand.skill-bash-first.json",
+      "hook": "PreSkillShellCommand",
+      "case": "skill-bash-first",
+      "origin": "recorded"
+    },
+    {
+      "file": "PreSkillShellCommand.skill-bash-first.bom.json",
+      "hook": "PreSkillShellCommand",
+      "case": "skill-bash-first",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PreSkillShellCommand.skill-bash-first.crlf.json",
+      "hook": "PreSkillShellCommand",
+      "case": "skill-bash-first",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PreSkillShellCommand.skill-bash-second.json",
+      "hook": "PreSkillShellCommand",
+      "case": "skill-bash-second",
+      "origin": "recorded"
+    },
+    {
+      "file": "PreSkillShellCommand.skill-bash-second.bom.json",
+      "hook": "PreSkillShellCommand",
+      "case": "skill-bash-second",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "PreSkillShellCommand.skill-bash-second.crlf.json",
+      "hook": "PreSkillShellCommand",
+      "case": "skill-bash-second",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "SessionEnd.print.json",
+      "hook": "SessionEnd",
+      "case": "print",
+      "origin": "recorded"
+    },
+    {
+      "file": "SessionEnd.print.bom.json",
+      "hook": "SessionEnd",
+      "case": "print",
+      "origin": "synthetic-variant"
+    },
+    {
+      "file": "SessionEnd.print.crlf.json",
+      "hook": "SessionEnd",
+      "case": "print",
+      "origin": "synthetic-variant"
+    }
+  ]
+}

@@ -5,3 +5,4 @@ themes/
 package-lock.json
 skills-lock.json
 src/renderer/generated/
+tooling/fake-claude/fixtures/
