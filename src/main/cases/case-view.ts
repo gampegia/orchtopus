@@ -11,10 +11,14 @@ import type { Db } from '../store/db';
 import { getSession, listProjects, type CaseRow, type SessionRow } from '../store/projections';
 import type { CaseMemories } from './case-memory';
 import { ruleOfSuggestion } from './hook-output';
-import type { Releases } from './releases';
+import { isReleaseExpired, type Releases } from './releases';
 
 const EDIT_TOOLS: readonly string[] = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
-const QUESTIONS_MAX = 10;
+/** Caps of the question facts in `case.opened` (O: room for a real question, not a document). */
+export const QUESTIONS_MAX = 10;
+export const OPTIONS_MAX = 20;
+export const QUESTION_TEXT_MAX = 1000;
+export const LABEL_MAX = 200;
 /** The card text of a danger case whose full command was lost to a restart (spec 3.5). */
 export const HIDDEN_AFTER_RESTART =
   'The full command is kept only in memory, so details are hidden after a restart.';
@@ -55,7 +59,12 @@ export function titleOf(kind: CaseKind, tool: string, questions: Question[] | nu
   return `${tool} needs permission`;
 }
 
-/** The questions of an `AskUserQuestion` input (K7 shape), redacted, or null. */
+/** Redacted, then cut to `max` code units with the truncation marker. */
+function cardText(text: string, max: number): string {
+  return capText(redact(text), max);
+}
+
+/** The questions of an `AskUserQuestion` input (K7 shape), redacted and capped, or null. */
 export function questionsOf(input: unknown): Question[] | null {
   const list = isRecord(input) ? input['questions'] : undefined;
   if (!Array.isArray(list) || list.length === 0) return null;
@@ -64,19 +73,22 @@ export function questionsOf(input: unknown): Question[] | null {
     if (!isRecord(q) || typeof q['question'] !== 'string' || !Array.isArray(q['options'])) {
       return null;
     }
-    const options = q['options'].flatMap((o) =>
+    const options = q['options'].slice(0, OPTIONS_MAX).flatMap((o) =>
       isRecord(o) && typeof o['label'] === 'string'
         ? [
             {
-              label: redact(o['label']),
-              description: redact(typeof o['description'] === 'string' ? o['description'] : ''),
+              label: cardText(o['label'], LABEL_MAX),
+              description: cardText(
+                typeof o['description'] === 'string' ? o['description'] : '',
+                QUESTION_TEXT_MAX,
+              ),
             },
           ]
         : [],
     );
     out.push({
-      question: redact(q['question']),
-      header: redact(typeof q['header'] === 'string' ? q['header'] : ''),
+      question: cardText(q['question'], QUESTION_TEXT_MAX),
+      header: cardText(typeof q['header'] === 'string' ? q['header'] : '', LABEL_MAX),
       options,
       multiSelect: q['multiSelect'] === true,
     });
@@ -109,10 +121,7 @@ export function caseView(ctx: ViewContext, row: CaseRow): CaseView {
   const fullText = mem?.text ?? null;
   const shown = fullText ?? row.text;
   const release = ctx.releases.latestOfCase(row.id);
-  const releaseExpired =
-    release?.state === 'created' &&
-    release.expiresAt !== null &&
-    Date.parse(release.expiresAt) <= ctx.clock().getTime();
+  const releaseExpired = release !== undefined && isReleaseExpired(release, ctx.clock());
   const deadlines = [...(mem?.askers.values() ?? [])].map((a) => a.deadlineAt).sort();
   let blastRadius: CaseView['blastRadius'] = null;
   if (row.kind === 'danger') {

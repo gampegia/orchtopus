@@ -1,15 +1,18 @@
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { caseKeyString } from '../../shared/cases';
+import { caseKeyString, type Verdict } from '../../shared/cases';
 import type { CaseOpenedPayload } from '../../shared/events';
 import { hashToolInput, sha256Hex } from '../../shared/hash';
-import { PARK_REASON, type ParkRecord } from '../../shared/park-record';
+import { PARK_COMMAND_MAX, PARK_REASON, type ParkRecord } from '../../shared/park-record';
+import { TRUNCATED_MARKER } from '../../shared/wire-values';
 import { HttpError } from '../api/router';
 import { hookCaller, UI_CALLER } from '../api/testing';
 import { getCase } from '../store/projections';
 import { HOLD_MS } from '../timings';
-import { preToolDeny } from './hook-output';
+import { CHECK_FAILED_AUDIT, CHECK_FAILED_MESSAGE, CLASSIFY_TIMEOUT_MS } from './case-service';
+import { permissionDeny, preToolDeny } from './hook-output';
 import {
   makeCaseHarness,
   nonce,
@@ -27,10 +30,18 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   h.close();
 });
 
 const caller = hookCaller(SESSION);
+const HOLD: Verdict = { kind: 'hold', ruleIds: ['force-push'] };
+
+/** Replaces the harness, for tests that need their own deps. */
+function harness(over: Parameters<typeof makeCaseHarness>[0]): void {
+  h.close();
+  h = makeCaseHarness(over);
+}
 
 async function refusal(run: () => Promise<unknown>): Promise<HttpError | null> {
   try {
@@ -58,6 +69,19 @@ function parkRecord(over: Partial<ParkRecord> = {}): ParkRecord {
     ...over,
   };
 }
+
+async function openCase(req = h.danger()): Promise<string> {
+  const opened = await h.service.open(req, hookCaller(req.sessionId));
+  if (opened.status !== 'open') throw new Error(`not open: ${opened.status}`);
+  return opened.caseId;
+}
+
+const pollOf = (caseId: string, askerNonce: string, waitSeconds = 0, abort?: AbortSignal) =>
+  h.service.poll(
+    caseId,
+    { sessionId: SESSION, nonce: askerNonce, waitSeconds },
+    abort ?? new AbortController().signal,
+  );
 
 describe('open', () => {
   it('opens one case per key and a second asker joins it', async () => {
@@ -102,6 +126,16 @@ describe('open', () => {
     expect(again).toMatchObject({ status: 'open', caseId: first.caseId, joined: true });
   });
 
+  it('classifies only danger opens (C7)', async () => {
+    const classify = vi.fn(() => Promise.resolve(HOLD));
+    harness({ classify });
+    await h.service.open(h.permission(), caller);
+    await h.service.open(h.permission({ kind: 'question' }), caller);
+    expect(classify).not.toHaveBeenCalled();
+    await h.service.open(h.danger(), caller);
+    expect(classify).toHaveBeenCalledTimes(1);
+  });
+
   it('importParked opens parked cases in one transaction; a second import adds nothing', () => {
     const records = [
       parkRecord(),
@@ -122,6 +156,10 @@ describe('open', () => {
       ruleIds: ['force-push'],
       projectName: 'acme-app',
       sessionTask: SESSION,
+      blastRadius: {
+        status: 'unavailable',
+        reason: 'The full command is kept only in memory, so details are hidden after a restart.',
+      },
     });
     const count = h.events().length;
     h.service.importParked(records);
@@ -136,10 +174,9 @@ describe('open', () => {
   it('keeps the full command in memory and only redacted text in the log', async () => {
     const secret = ['ghp', '_', 'a'.repeat(36)].join('');
     const req = h.danger({ command: `curl -H "Authorization: Bearer ${secret}" https://x.test` });
-    const opened = await h.service.open(req, caller);
-    if (opened.status !== 'open') throw new Error('not open');
+    const caseId = await openCase(req);
     expect(JSON.stringify(h.events())).not.toContain(secret);
-    expect(h.service.get(opened.caseId)).toMatchObject({
+    expect(h.service.get(caseId)).toMatchObject({
       command: req.commandFull,
       commandIsRedacted: false,
     });
@@ -154,6 +191,55 @@ describe('open', () => {
     expect(seen).toEqual(['open']);
     expect(h.published.filter((m) => m.kind === 'case')).toHaveLength(2);
   });
+
+  it('a failing publish does not fail the committed open (C10)', async () => {
+    harness({
+      publish: () => {
+        throw new Error('stream gone');
+      },
+    });
+    const answer = await h.service.open(h.danger(), caller);
+    expect(answer.status).toBe('open');
+    expect(h.events('case.opened')).toHaveLength(1);
+  });
+
+  it('a danger card shows no description: Claude writes it outside the hash (X7)', async () => {
+    const danger = await openCase(h.danger());
+    expect(h.service.get(danger)?.description).toBeNull();
+    const permission = await openCase(h.permission());
+    expect(h.service.get(permission)?.description).toBe('Push the branch');
+  });
+
+  it('caps the suggested rule like the command text (S2)', async () => {
+    const command = `echo ${'x'.repeat(PARK_COMMAND_MAX + 100)}`;
+    const caseId = await openCase(h.permission({ command }));
+    const rule = h.service.get(caseId)?.suggestedRule ?? '';
+    expect(rule.length).toBeLessThanOrEqual(PARK_COMMAND_MAX + TRUNCATED_MARKER.length);
+    expect(rule.endsWith(TRUNCATED_MARKER)).toBe(true);
+  });
+
+  it('suggests no rule in auto mode', async () => {
+    h.addSession('i18n-de', WORKTREE, 'auto');
+    const req = h.permission({ sessionId: 'i18n-de' });
+    const opened = await h.service.open(req, hookCaller('i18n-de'));
+    if (opened.status !== 'open') throw new Error('not open');
+    expect(h.service.get(opened.caseId)?.suggestedRule).toBeNull();
+  });
+
+  it('shows the blast summary while the full text is in memory (S2)', async () => {
+    harness({ blastSummary: () => 'at least 3 files outside the worktree' });
+    const caseId = await openCase();
+    expect(h.service.get(caseId)?.blastRadius).toEqual({
+      status: 'ready',
+      summary: 'at least 3 files outside the worktree',
+      atLeast: false,
+      reason: null,
+    });
+    harness({});
+    const pending = await openCase();
+    expect(h.service.get(pending)?.blastRadius).toMatchObject({ status: 'pending' });
+    expect(h.service.get(await openCase(h.permission()))?.blastRadius).toBeNull();
+  });
 });
 
 describe('hash check (spec 1.2)', () => {
@@ -165,7 +251,12 @@ describe('hash check (spec 1.2)', () => {
     const error = await refusal(() => h.service.open(req, caller));
     expect(error?.status).toBe(422);
     expect(h.events('audit.refused').map((e) => e.payload)).toEqual([
-      expect.objectContaining({ route: 'POST /v1/cases', presented: 'hook', sessionId: SESSION }),
+      {
+        route: 'POST /v1/cases',
+        presented: 'hook',
+        sessionId: SESSION,
+        reason: 'The input hash does not match the tool input',
+      },
     ]);
     expect(h.events('case.opened')).toHaveLength(0);
   });
@@ -174,7 +265,9 @@ describe('hash check (spec 1.2)', () => {
     const req = { ...h.danger({ command: 'git push --force' }), commandFull: 'npm test' };
     const error = await refusal(() => h.service.open(req, caller));
     expect(error?.status).toBe(422);
-    expect(h.events('audit.refused')).toHaveLength(1);
+    expect(h.audits.map((a) => a.reason)).toEqual([
+      'The command text does not match the tool input',
+    ]);
     expect(h.events('case.opened')).toHaveLength(0);
   });
 
@@ -182,7 +275,7 @@ describe('hash check (spec 1.2)', () => {
     const req = h.danger({ input: { description: 'no command' } });
     const error = await refusal(() => h.service.open(req, caller));
     expect(error?.status).toBe(422);
-    expect(h.events('audit.refused')).toHaveLength(1);
+    expect(h.audits.map((a) => a.reason)).toEqual(['The tool input has no command text to bind']);
     expect(h.events('case.opened')).toHaveLength(0);
   });
 
@@ -202,9 +295,8 @@ describe('hash check (spec 1.2)', () => {
     ) as { tool_input: Record<string, unknown> };
     const req = h.permission({ tool: 'Edit', input: fixture.tool_input });
     expect(req.inputHash).toBe(hashToolInput('Edit', fixture.tool_input));
-    const opened = await h.service.open(req, caller);
-    if (opened.status !== 'open') throw new Error('not open');
-    expect(h.service.get(opened.caseId)?.command).toBe('C:\\work\\acme-app\\report-export.js');
+    const caseId = await openCase(req);
+    expect(h.service.get(caseId)?.command).toBe('C:\\work\\acme-app\\report-export.js');
     // The same hash with another input is refused.
     const other = { ...req, input: { ...fixture.tool_input, new_string: "'xml'" } };
     expect((await refusal(() => h.service.open(other, caller)))?.status).toBe(422);
@@ -213,23 +305,50 @@ describe('hash check (spec 1.2)', () => {
   it('a hook token of another session is 403 with audit.refused and opens nothing', async () => {
     const error = await refusal(() => h.service.open(h.danger(), hookCaller(OTHER_SESSION)));
     expect(error?.status).toBe(403);
-    expect(h.events('audit.refused')).toHaveLength(1);
+    expect(h.audits.map((a) => a.reason)).toEqual([
+      'A hook token can open cases of its own session only',
+    ]);
     expect(h.events('case.opened')).toHaveLength(0);
     expect((await refusal(() => h.service.open(h.danger(), UI_CALLER)))?.status).toBe(403);
   });
 
-  it('a rejoin whose input differs from the stored hash is refused', async () => {
-    const req = h.danger();
-    await h.service.open(req, caller);
+  function changedInput(req: ReturnType<CaseHarness['danger']>) {
     const command = 'git push --force origin release';
-    const changed = {
+    return {
       ...req,
       input: { command, description: 'Push the branch' },
       inputHash: hashToolInput('Bash', { command, description: 'Push the branch' }),
       commandFull: command,
       askerNonce: nonce(),
     };
-    expect((await refusal(() => h.service.open(changed, caller)))?.status).toBe(422);
+  }
+
+  it('a rejoin whose input differs from the stored hash is refused', async () => {
+    const req = h.danger();
+    await h.service.open(req, caller);
+    expect((await refusal(() => h.service.open(changedInput(req), caller)))?.status).toBe(422);
+    expect(h.audits.map((a) => a.reason)).toEqual([
+      'The request does not match the stored tool input hash',
+    ]);
+  });
+
+  it('two concurrent opens of one key with different input: the second is refused (C1)', async () => {
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    harness({ classify: () => gate.then(() => HOLD) });
+    const first = h.danger();
+    const pending = [
+      h.service.open(first, caller),
+      refusal(() => h.service.open(changedInput(first), caller)),
+    ] as const;
+    release();
+    const [opened, refused] = await Promise.all(pending);
+    expect(opened.status).toBe('open');
+    expect(refused?.status).toBe(422);
+    expect(h.events('case.opened')).toHaveLength(1);
+    expect(h.events('case.joined')).toHaveLength(0);
     expect(h.events('audit.refused')).toHaveLength(1);
   });
 });
@@ -279,46 +398,84 @@ describe('check order (spec 2.2)', () => {
     expect(h.service.get(answer.caseId)?.retryCount).toBe(1);
   });
 
+  async function deniedCase(note: string | null): Promise<string> {
+    const caseId = await openCase();
+    await h.service.decide(caseId, { decision: { kind: 'deny', note, stop: false }, holdMs: null });
+    return caseId;
+  }
+
   it("after Deny the same call is denied with the note until the user's next own UserPromptSubmit, then opens a new case", async () => {
-    const req = h.danger();
-    const opened = await h.service.open(req, caller);
-    if (opened.status !== 'open') throw new Error('not open');
     const note = 'Use the dry run first.';
-    await h.service.decide(opened.caseId, {
-      decision: { kind: 'deny', note, stop: false },
-      holdMs: null,
-    });
+    const caseId = await deniedCase(note);
     h.advance(5);
     const retry = h.danger();
     const denied = await h.service.open(retry, caller);
     if (denied.status !== 'answered') throw new Error('not answered');
-    expect(denied.caseId).toBe(opened.caseId);
+    expect(denied.caseId).toBe(caseId);
     expect(denied.signed.body.outcome).toBe('deny');
     expect(denied.signed.body.hookOutput).toEqual(preToolDeny(note));
-    expect(h.service.get(opened.caseId)?.retryCount).toBe(1);
+    expect(h.service.get(caseId)?.retryCount).toBe(1);
     h.advance(5);
     h.promptSubmitted(SESSION, sha256Hex('Please carry on.'));
     h.advance(5);
     const later = await h.service.open(h.danger(), caller);
     expect(later).toMatchObject({ status: 'open', joined: false });
     if (later.status !== 'open') throw new Error('not open');
-    expect(later.caseId).not.toBe(opened.caseId);
+    expect(later.caseId).not.toBe(caseId);
   });
 
-  it('a prompt Orchtopus typed does not end that window', async () => {
-    const opened = await h.service.open(h.danger(), caller);
-    if (opened.status !== 'open') throw new Error('not open');
-    await h.service.decide(opened.caseId, {
+  it('a prompt at the same instant as the deny counts by log order (S6)', async () => {
+    // Before the decision, same timestamp: the window stays open.
+    const caseId = await openCase();
+    h.promptSubmitted(SESSION, sha256Hex('First turn.'));
+    await h.service.decide(caseId, {
       decision: { kind: 'deny', note: null, stop: false },
       holdMs: null,
     });
+    expect(await h.service.open(h.danger(), caller)).toMatchObject({
+      status: 'answered',
+      caseId,
+    });
+    // After the decision, same timestamp: the window ends.
+    h.promptSubmitted(SESSION, sha256Hex('Next turn.'));
+    expect(await h.service.open(h.danger(), caller)).toMatchObject({
+      status: 'open',
+      joined: false,
+    });
+  });
+
+  it('a prompt Orchtopus typed does not end that window', async () => {
+    const caseId = await deniedCase(null);
     h.advance(5);
     const typed = sha256Hex('I denied this command. Do not run it.');
     h.ownPrompts.add(typed);
     h.promptSubmitted(SESSION, typed);
     h.advance(5);
     const retry = await h.service.open(h.danger(), caller);
-    expect(retry).toMatchObject({ status: 'answered', caseId: opened.caseId });
+    expect(retry).toMatchObject({ status: 'answered', caseId });
+    if (retry.status !== 'answered') throw new Error('not answered');
+    // No note: the shared reason.
+    expect(retry.signed.body.hookOutput).toEqual(
+      preToolDeny('The user denied this call. Do not run it again or work around it.'),
+    );
+  });
+
+  it('a UserPromptSubmit without a prompt hash does not end the window (X6)', async () => {
+    const caseId = await deniedCase(null);
+    h.advance(5);
+    h.store.append({
+      id: randomUUID(),
+      type: 'hook.received',
+      at: h.now().toISOString(),
+      projectId: 'acme-app',
+      sessionId: SESSION,
+      payload: { hookEventName: 'UserPromptSubmit', data: { claudeSessionId: null, fields: {} } },
+    });
+    h.advance(5);
+    expect(await h.service.open(h.danger(), caller)).toMatchObject({
+      status: 'answered',
+      caseId,
+    });
   });
 
   it('a different cwd, hash or session opens a new case', async () => {
@@ -351,29 +508,141 @@ describe('check order (spec 2.2)', () => {
     });
   });
 
-  it('a hard-block verdict is denied with its reason and opens no case', async () => {
-    h.setVerdict({
-      kind: 'hard-block',
-      ruleId: 'push-protected-branch',
-      reason: 'Push your own branch instead.',
+  it('a request re-sent for a parked case after its deadline leaves it parked (S3)', async () => {
+    const record = parkRecord();
+    h.service.importParked([record]);
+    const resend = h.danger({
+      toolUseId: record.toolUseId,
+      deadlineAt: new Date(h.now().getTime() - 1000).toISOString(),
     });
-    const req = h.danger();
+    const answer = await h.service.open(resend, caller);
+    expect(answer).toMatchObject({
+      status: 'open',
+      caseId: `parked-${record.id}`,
+      state: 'parked',
+      joined: true,
+    });
+    expect(h.events('case.reopened')).toHaveLength(0);
+    expect(h.events('case.joined').map((e) => e.payload)).toEqual([
+      { caseId: `parked-${record.id}`, reason: 'asker', via: 'helper' },
+    ]);
+  });
+
+  it('a hard-block verdict opens a danger case decided deny before the answer, and a retry joins it (C3, S6)', async () => {
+    const reason = 'Push your own branch instead: `git push -u origin <branch>`.';
+    h.setVerdict({ kind: 'hard-block', ruleId: 'push-protected-branch', reason });
+    const loggedAtSign: string[][] = [];
+    const sign = h.keys.sign.bind(h.keys);
+    vi.spyOn(h.keys, 'sign').mockImplementation((body) => {
+      loggedAtSign.push(h.events().map((e) => e.type));
+      return sign(body);
+    });
+    const req = h.danger({ via: 'guard' });
     const answer = await h.service.open(req, caller);
     if (answer.status !== 'answered') throw new Error('not answered');
     expect(answer.signed.body.outcome).toBe('deny');
-    expect(answer.signed.body.hookOutput).toEqual(preToolDeny('Push your own branch instead.'));
+    expect(answer.signed.body.hookOutput).toEqual(preToolDeny(reason));
+    expect(h.verify(answer.signed, req, answer.caseId).ok).toBe(true);
+    expect(loggedAtSign[0]).toEqual(expect.arrayContaining(['case.opened', 'case.decided']));
+    expect(h.events('case.opened')[0]?.payload).toMatchObject({
+      caseId: answer.caseId,
+      origin: 'guard',
+      kind: 'danger',
+    });
+    expect(h.events('case.decided').map((e) => e.payload)).toEqual([
+      { caseId: answer.caseId, decision: { kind: 'deny', stop: false }, holdMs: null },
+    ]);
+    expect(h.service.get(answer.caseId)).toMatchObject({
+      state: 'decided',
+      ruleIds: ['push-protected-branch'],
+      description: reason,
+    });
+    // A retry of the same call joins it and gets the same deny.
+    const retry = h.danger();
+    const again = await h.service.open(retry, caller);
+    expect(again).toMatchObject({ status: 'answered', caseId: answer.caseId });
+    if (again.status !== 'answered') throw new Error('not answered');
+    expect(again.signed.body.hookOutput).toEqual(preToolDeny(reason));
+    expect(h.events('case.joined').map((e) => e.payload)).toEqual([
+      { caseId: answer.caseId, reason: 'identical', via: 'helper' },
+    ]);
+    expect(h.events('case.opened')).toHaveLength(1);
+  });
+
+  it('lookupOnly classifies too: a hard block is denied (X4)', async () => {
+    h.setVerdict({ kind: 'hard-block', ruleId: 'push-protected-branch', reason: 'Blocked.' });
+    const answer = await h.service.open(h.danger({ lookupOnly: true }), caller);
+    expect(answer).toMatchObject({ status: 'answered', signed: { body: { outcome: 'deny' } } });
+  });
+});
+
+describe('danger check failure (X4)', () => {
+  it('a classify error parks the new case, answers a signed park and audits it', async () => {
+    harness({ classify: () => Promise.reject(new Error('detector down')) });
+    const req = h.danger();
+    const answer = await h.service.open(req, caller);
+    if (answer.status !== 'answered') throw new Error('not answered');
+    expect(answer.signed.body.outcome).toBe('park');
+    expect(h.verify(answer.signed, req, answer.caseId).ok).toBe(true);
+    expect(getCase(h.store.db, answer.caseId)).toMatchObject({
+      state: 'parked',
+      parkReason: 'classify-failed',
+    });
+    expect(h.audits.map((a) => a.reason)).toEqual([CHECK_FAILED_AUDIT]);
+    expect(CHECK_FAILED_AUDIT).toBe('The danger check failed; the call is parked');
+  });
+
+  it('a classify that hangs past CLASSIFY_TIMEOUT_MS parks the same way', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    harness({ classify: () => new Promise<Verdict>(() => undefined) });
+    const pending = h.service.open(h.danger(), caller);
+    await vi.advanceTimersByTimeAsync(CLASSIFY_TIMEOUT_MS);
+    expect(await pending).toMatchObject({
+      status: 'answered',
+      signed: { body: { outcome: 'park' } },
+    });
+  });
+
+  it('lookupOnly with a failed check opens nothing and audits it', async () => {
+    harness({ classify: () => Promise.reject(new Error('detector down')) });
+    expect(await h.service.open(h.danger({ lookupOnly: true }), caller)).toEqual({
+      status: 'none',
+    });
     expect(h.events('case.opened')).toHaveLength(0);
+    expect(h.audits.map((a) => a.reason)).toEqual([CHECK_FAILED_AUDIT]);
+  });
+
+  it('an allow on such a case checks again: still failing or a hard block is 409, a hold allows', async () => {
+    let verdict: () => Promise<Verdict> = () => Promise.reject(new Error('detector down'));
+    harness({ classify: () => verdict() });
+    const answer = await h.service.open(h.danger(), caller);
+    const caseId = answer.status === 'answered' ? answer.caseId : '';
+    const allow = () => h.service.decide(caseId, { decision: { kind: 'allow' }, holdMs: HOLD_MS });
+    let error = await refusal(allow);
+    expect(error).toMatchObject({ status: 409, message: CHECK_FAILED_MESSAGE });
+    expect(CHECK_FAILED_MESSAGE).toBe(
+      'The danger check failed; this command cannot be allowed now.',
+    );
+    verdict = () => Promise.resolve({ kind: 'hard-block', ruleId: 'r', reason: 'No.' });
+    error = await refusal(allow);
+    expect(error?.status).toBe(409);
+    expect(h.events('case.decided')).toHaveLength(0);
+    verdict = () => Promise.resolve(HOLD);
+    expect((await allow()).state).toBe('decided');
+    expect(h.events('release.created')).toHaveLength(1);
   });
 });
 
 describe('decide and poll (5a part)', () => {
   it('a danger allow needs a hold of HOLD_MS', async () => {
-    const opened = await h.service.open(h.danger(), caller);
-    if (opened.status !== 'open') throw new Error('not open');
+    const caseId = await openCase();
     const error = await refusal(() =>
-      h.service.decide(opened.caseId, { decision: { kind: 'allow' }, holdMs: HOLD_MS - 1 }),
+      h.service.decide(caseId, { decision: { kind: 'allow' }, holdMs: HOLD_MS - 1 }),
     );
-    expect(error?.status).toBe(422);
+    expect(error).toMatchObject({
+      status: 422,
+      message: 'Hold the button to allow a dangerous command',
+    });
     expect(h.events('case.decided')).toHaveLength(0);
   });
 
@@ -384,26 +653,25 @@ describe('decide and poll (5a part)', () => {
     expect(error?.status).toBe(404);
   });
 
-  it("case.decided is in the log before the asker's poll returns the answer", async () => {
+  it("case.decided is in the log before the asker's poll returns the answer (S6)", async () => {
     const req = h.permission();
-    const opened = await h.service.open(req, caller);
-    if (opened.status !== 'open') throw new Error('not open');
-    let decidedAtAnswer = -1;
-    const poll = h.service
-      .poll(
-        opened.caseId,
-        { sessionId: SESSION, nonce: req.askerNonce, waitSeconds: 10 },
-        new AbortController().signal,
-      )
-      .then((answer) => {
-        decidedAtAnswer = h.events('case.decided').length;
-        return answer;
-      });
-    await h.service.decide(opened.caseId, { decision: { kind: 'allow' }, holdMs: null });
+    const caseId = await openCase(req);
+    const order: string[] = [];
+    const append = h.store.append.bind(h.store);
+    vi.spyOn(h.store, 'append').mockImplementation((event) => {
+      order.push(event.type);
+      return append(event);
+    });
+    const poll = pollOf(caseId, req.askerNonce, 10).then((answer) => {
+      order.push('poll returned');
+      return answer;
+    });
+    await h.service.decide(caseId, { decision: { kind: 'allow' }, holdMs: null });
     const answer = await poll;
-    expect(decidedAtAnswer).toBe(1);
+    expect(order.indexOf('case.decided')).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf('case.decided')).toBeLessThan(order.indexOf('poll returned'));
     if (answer === 'unknown' || answer.status !== 'answered') throw new Error('not answered');
-    expect(h.verify(answer.signed, req, opened.caseId).ok).toBe(true);
+    expect(h.verify(answer.signed, req, caseId).ok).toBe(true);
   });
 
   it('release.created is logged before the answer is signed', async () => {
@@ -414,73 +682,101 @@ describe('decide and poll (5a part)', () => {
       return sign(body);
     });
     const req = h.danger();
-    const opened = await h.service.open(req, caller);
-    if (opened.status !== 'open') throw new Error('not open');
-    const poll = h.service.poll(
-      opened.caseId,
-      { sessionId: SESSION, nonce: req.askerNonce, waitSeconds: 10 },
-      new AbortController().signal,
-    );
-    await h.service.decide(opened.caseId, { decision: { kind: 'allow' }, holdMs: HOLD_MS });
+    const caseId = await openCase(req);
+    const poll = pollOf(caseId, req.askerNonce, 10);
+    await h.service.decide(caseId, { decision: { kind: 'allow' }, holdMs: HOLD_MS });
     await poll;
     expect(signedWith.length).toBeGreaterThan(0);
     expect(signedWith.every((n) => n === 1)).toBe(true);
   });
 
-  it('poll answers pending after waitSeconds and stops when aborted', async () => {
+  it('poll answers pending after waitSeconds', async () => {
     const req = h.permission();
-    const opened = await h.service.open(req, caller);
-    if (opened.status !== 'open') throw new Error('not open');
-    const q = { sessionId: SESSION, nonce: req.askerNonce, waitSeconds: 0 };
-    expect(await h.service.poll(opened.caseId, q, new AbortController().signal)).toEqual({
-      status: 'pending',
-    });
+    const caseId = await openCase(req);
+    expect(await pollOf(caseId, req.askerNonce, 0)).toEqual({ status: 'pending' });
+  });
+
+  it('an aborted poll returns at once and never claims for the gone asker (C5, C11)', async () => {
+    const req = h.danger({ via: 'guard' });
+    const caseId = await openCase(req);
     const abort = new AbortController();
-    const waiting = h.service.poll(opened.caseId, { ...q, waitSeconds: 20 }, abort.signal);
+    const waiting = pollOf(caseId, req.askerNonce, 20, abort.signal);
     abort.abort();
+    // The decision lands before the aborted poll runs again.
+    const decided = h.service.decide(caseId, { decision: { kind: 'allow' }, holdMs: HOLD_MS });
     expect(await waiting).toEqual({ status: 'pending' });
+    await decided;
+    expect(h.events('release.used')).toHaveLength(0);
   });
 
   it('poll is unknown for another session, an unknown nonce or an unknown case', async () => {
     const req = h.permission();
-    const opened = await h.service.open(req, caller);
-    if (opened.status !== 'open') throw new Error('not open');
+    const caseId = await openCase(req);
     const signal = new AbortController().signal;
     const q = { sessionId: SESSION, nonce: req.askerNonce, waitSeconds: 0 };
-    expect(await h.service.poll(opened.caseId, { ...q, sessionId: OTHER_SESSION }, signal)).toBe(
+    expect(await h.service.poll(caseId, { ...q, sessionId: OTHER_SESSION }, signal)).toBe(
       'unknown',
     );
-    expect(await h.service.poll(opened.caseId, { ...q, nonce: nonce() }, signal)).toBe('unknown');
+    expect(await h.service.poll(caseId, { ...q, nonce: nonce() }, signal)).toBe('unknown');
     expect(await h.service.poll('nope', q, signal)).toBe('unknown');
   });
 
-  it('a decided deny answers the waiting asker with the note', async () => {
+  it('a decided deny answers the waiting asker with the note (C11)', async () => {
     const req = h.permission();
-    const opened = await h.service.open(req, caller);
-    if (opened.status !== 'open') throw new Error('not open');
-    await h.service.decide(opened.caseId, {
+    const caseId = await openCase(req);
+    await h.service.decide(caseId, {
       decision: { kind: 'deny', note: 'Not now.', stop: true },
       holdMs: null,
     });
-    const answer = await h.service.poll(
-      opened.caseId,
-      { sessionId: SESSION, nonce: req.askerNonce, waitSeconds: 0 },
-      new AbortController().signal,
-    );
+    const answer = await pollOf(caseId, req.askerNonce);
     if (answer === 'unknown' || answer.status !== 'answered') throw new Error('not answered');
     expect(answer.signed.body.outcome).toBe('deny');
+    expect(answer.signed.body.hookOutput).toEqual(permissionDeny('Not now.', true));
     expect(JSON.stringify(h.events('case.decided'))).not.toContain('Not now.');
   });
 
-  it('a final case gets closedAt', async () => {
-    const opened = await h.service.open(h.permission(), caller);
-    if (opened.status !== 'open') throw new Error('not open');
-    expect(h.service.get(opened.caseId)?.closedAt).toBeNull();
-    await h.service.decide(opened.caseId, { decision: { kind: 'allow' }, holdMs: null });
-    expect(h.service.get(opened.caseId)?.closedAt).toBe(h.now().toISOString());
+  it('an answered final case frees its full text (C2, X5)', async () => {
+    const req = h.permission();
+    const caseId = await openCase(req);
+    await h.service.decide(caseId, { decision: { kind: 'allow' }, holdMs: null });
+    expect(h.service.get(caseId)?.commandIsRedacted).toBe(false);
+    await pollOf(caseId, req.askerNonce);
+    expect(h.service.get(caseId)).toMatchObject({ commandIsRedacted: true });
+    // The asker is gone once answered.
+    expect(await pollOf(caseId, req.askerNonce)).toBe('unknown');
   });
 
-  it('methods of Tasks 5b and 5c are not implemented yet', () => {
+  it('a final case gets closedAt, also when closed elsewhere (S2)', async () => {
+    const caseId = await openCase(h.permission());
+    expect(h.service.get(caseId)?.closedAt).toBeNull();
+    await h.service.decide(caseId, { decision: { kind: 'allow' }, holdMs: null });
+    expect(h.service.get(caseId)?.closedAt).toBe(h.now().toISOString());
+    const other = await openCase(h.permission());
+    h.advance(3);
+    const closedAt = h.now().toISOString();
+    // Task 5b logs the close signal; the view reads it.
+    h.store.append({
+      id: randomUUID(),
+      type: 'case.closed',
+      at: closedAt,
+      payload: { caseId: other, signal: 'terminal-answer' },
+    });
+    expect(h.service.get(other)).toMatchObject({ state: 'closed-elsewhere', closedAt });
+  });
+
+  it('methods of Tasks 5b and 5c are not implemented yet (S4)', async () => {
+    await expect(h.service.sendAgain('x', null)).rejects.toThrow('not implemented: Task 5b');
+    await expect(
+      h.service.openDerived({
+        sessionId: SESSION,
+        kind: 'stalled',
+        derivedId: 'stall:x',
+        toolName: null,
+        input: null,
+        facts: {},
+        counted: true,
+      }),
+    ).rejects.toThrow('not implemented: Task 5c');
     expect(() => {
       h.service.sweep();
     }).toThrow('not implemented');

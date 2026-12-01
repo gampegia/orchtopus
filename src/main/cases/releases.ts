@@ -26,11 +26,19 @@ export interface ReleaseTarget {
 export interface Releases {
   /** Logs `release.created`; `expiresAt` null until a PTY delivery is confirmed (spec 1.5). */
   create(target: ReleaseTarget, expiresAt: string | null): ReleaseRow;
-  /** The release that covers this call now, if any (spec 2.2 step 2). */
+  /**
+   * The release that covers this call now, if any (spec 2.2 step 2). Only releases created in
+   * this app run count, whatever the startup wiring did (spec 1.4).
+   */
   find(q: ReleaseLookup): ReleaseRow | undefined;
+  /** As `find`, limited to the releases of one case (the poll answer of that case). */
+  findOfCase(caseId: string, q: ReleaseLookup): ReleaseRow | undefined;
   /** Binds a `created` release to the first `tool_use_id` that presents it (`release.used`). */
   claim(release: ReleaseRow, toolUseId: string, via: AskerVia): void;
-  /** Expires every `created` release (of one session, when given); returns their case ids. */
+  /**
+   * Expires the releases of one session (or all) and returns their case ids. The TTL ends
+   * unused releases only; a restart, a resume or a gone session ends used ones too.
+   */
   expireAll(filter: { sessionId?: string }, reason: ReleaseExpiredPayload['reason']): string[];
   /** The newest release of a case. */
   latestOfCase(caseId: string): ReleaseRow | undefined;
@@ -38,8 +46,19 @@ export interface Releases {
   expiryFrom(at: Date): string;
 }
 
+/** True when the release no longer allows anything: expired, or `created` past its expiry. */
+export function isReleaseExpired(release: ReleaseRow, now: Date): boolean {
+  if (release.state === 'expired') return true;
+  return (
+    release.state === 'created' &&
+    release.expiresAt !== null &&
+    Date.parse(release.expiresAt) <= now.getTime()
+  );
+}
+
 export function createReleases(deps: { store: Store; clock: () => Date }): Releases {
   const { store } = deps;
+  const startedAt = deps.clock().toISOString();
   const append = (
     type: 'release.created' | 'release.used' | 'release.expired',
     payload: unknown,
@@ -58,6 +77,16 @@ export function createReleases(deps: { store: Store; clock: () => Date }): Relea
       .prepare<string[], { id: string }>(sql)
       .all(...values)
       .map((r) => r.id);
+  const lookup = (q: ReleaseLookup, caseId?: string): ReleaseRow | undefined =>
+    findRelease(store.db, {
+      sessionId: q.sessionId,
+      inputHash: q.inputHash,
+      cwd: q.cwd,
+      toolUseId: q.toolUseId,
+      now: deps.clock().toISOString(),
+      createdFrom: startedAt,
+      ...(caseId === undefined ? {} : { caseId }),
+    });
 
   return {
     create: (target, expiresAt) => {
@@ -81,17 +110,19 @@ export function createReleases(deps: { store: Store; clock: () => Date }): Relea
       if (!row) throw new Error(`release ${releaseId} was not stored`);
       return row;
     },
-    find: (q) => findRelease(store.db, { ...q, now: deps.clock().toISOString() }),
+    find: (q) => lookup(q),
+    findOfCase: (caseId, q) => lookup(q, caseId),
     claim: (release, toolUseId, via) => {
       if (release.state !== 'created') return;
       append('release.used', { releaseId: release.id, usedBy: toolUseId, via }, release);
     },
     expireAll: (filter, reason) => {
+      const states = reason === 'ttl' ? `('created')` : `('created', 'used')`;
       const found =
         filter.sessionId === undefined
-          ? ids(`SELECT id FROM releases WHERE state = 'created' ORDER BY created_at, id`)
+          ? ids(`SELECT id FROM releases WHERE state IN ${states} ORDER BY created_at, id`)
           : ids(
-              `SELECT id FROM releases WHERE state = 'created' AND session_id = ?
+              `SELECT id FROM releases WHERE state IN ${states} AND session_id = ?
                  ORDER BY created_at, id`,
               filter.sessionId,
             );

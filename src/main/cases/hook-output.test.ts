@@ -98,6 +98,7 @@ describe('PermissionRequest outputs', () => {
         decision: { behavior: 'deny', message: DENIED_REASON },
       },
     });
+    expect(DENIED_REASON).toBe('The user denied this call. Do not run it again or work around it.');
     // No note: the shared reason.
     expect(
       answerOutput('permission', {}, { kind: 'deny', note: null, stop: false }).hookOutput,

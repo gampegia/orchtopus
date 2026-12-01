@@ -1,0 +1,68 @@
+import { describe, expect, it } from 'vitest';
+import type { CaseState } from '../../shared/cases';
+import { createCaseMemories, MAX_ASKERS, type Asker } from './case-memory';
+
+const asker = (deadlineAt = '2026-12-01T09:09:30.000Z'): Asker => ({
+  via: 'helper',
+  toolUseId: null,
+  deadlineAt,
+});
+
+describe('case memory (C2, X5)', () => {
+  it('keeps at most MAX_ASKERS askers per case and drops the oldest', () => {
+    const memory = createCaseMemories();
+    for (let i = 0; i < 50; i++) memory.addAsker('c1', `n${String(i)}`, asker());
+    const askers = [...(memory.get('c1')?.askers.keys() ?? [])];
+    expect(MAX_ASKERS).toBe(8);
+    expect(askers).toHaveLength(MAX_ASKERS);
+    expect(askers[0]).toBe('n42');
+    expect(askers.at(-1)).toBe('n49');
+  });
+
+  it('a closed-elsewhere or unknown case drops everything', () => {
+    const memory = createCaseMemories();
+    memory.set('c1', { text: 'x', input: {}, decision: null, askers: new Map() });
+    memory.set('c2', { text: 'x', input: {}, decision: null, askers: new Map() });
+    memory.prune('c1', 'closed-elsewhere');
+    memory.prune('c2', undefined);
+    expect(memory.size()).toBe(0);
+  });
+
+  it('a decided case keeps text while an asker waits, then only the decision', () => {
+    const memory = createCaseMemories();
+    const decision = { kind: 'deny' as const, note: 'Not now.', stop: false };
+    memory.set('c1', {
+      text: 'git push --force',
+      input: { command: 'git push --force' },
+      decision,
+      askers: new Map([['n1', asker()]]),
+    });
+    memory.prune('c1', 'decided');
+    expect(memory.get('c1')?.text).toBe('git push --force');
+    memory.get('c1')?.askers.delete('n1');
+    memory.prune('c1', 'decided');
+    expect(memory.get('c1')).toEqual({ text: null, input: undefined, decision, askers: new Map() });
+    // Open and parked cases keep everything.
+    memory.set('c2', { text: 'x', input: {}, decision: null, askers: new Map() });
+    memory.prune('c2', 'open');
+    memory.prune('c2', 'parked');
+    expect(memory.get('c2')?.text).toBe('x');
+  });
+
+  it('pruneAll drops askers past their deadline and stays bounded over many cases and re-sends', () => {
+    const memory = createCaseMemories();
+    const states = new Map<string, CaseState>();
+    const now = new Date('2026-12-01T10:00:00.000Z');
+    for (let i = 0; i < 500; i++) {
+      const caseId = `c${String(i)}`;
+      for (let j = 0; j < 30; j++) {
+        memory.addAsker(caseId, `n${String(j)}`, asker('2026-12-01T09:59:00.000Z'));
+      }
+      memory.of(caseId).text = 'git push --force';
+      // Half end elsewhere; the other half are decided without a decision kept (no deny window).
+      states.set(caseId, i % 2 === 0 ? 'closed-elsewhere' : 'decided');
+    }
+    memory.pruneAll((caseId) => states.get(caseId), now);
+    expect(memory.size()).toBe(0);
+  });
+});
