@@ -119,7 +119,12 @@ export const useAppStore = create<AppStore>()((set) => ({
     set({ selectedSessionId: id, pendingSessionId: null, view: 'sessions' });
   },
   selectPending: (id) => {
-    set({ selectedSessionId: id, pendingSessionId: id, view: 'sessions' });
+    set((current) => ({
+      selectedSessionId: id,
+      // Only an id the state does not know yet needs holding.
+      pendingSessionId: current.state.sessions.some((item) => item.id === id) ? null : id,
+      view: 'sessions',
+    }));
   },
   selectCase: (id) => {
     set({ selectedCaseId: id });

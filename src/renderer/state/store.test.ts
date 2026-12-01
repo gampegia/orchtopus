@@ -108,13 +108,14 @@ describe('selectPending', () => {
     expect(store.selectedSessionId).toBe('report-export');
   });
 
-  it('does not jump after a start when other messages follow the session', () => {
+  it('sets no pending id when the session is already in the state, so its removal falls back', () => {
+    useAppStore.getState().apply({ v: 1, kind: 'session', session: started });
     useAppStore.getState().selectPending('report-export');
-    const { apply } = useAppStore.getState();
-    apply({ v: 1, kind: 'session', session: started });
-    apply({ v: 1, kind: 'status', status: initialClientState().status, ready: true });
-    apply({ v: 1, kind: 'session', session: session('upload-fix', 'acme-app') });
-    expect(useAppStore.getState().selectedSessionId).toBe('report-export');
+    expect(useAppStore.getState().pendingSessionId).toBeNull();
+    useAppStore.getState().apply({ v: 1, kind: 'session-removed', sessionId: 'report-export' });
+    const store = useAppStore.getState();
+    expect(store.pendingSessionId).toBeNull();
+    expect(store.selectedSessionId).toBe('upload-fix');
   });
 
   it('a later select drops the pending id', () => {
