@@ -4,13 +4,14 @@ import type { HookEnvelope } from '../../shared/hook-envelope';
 import { envelopeToEvent } from '../hooks/envelope-event';
 import type { AgentEntry } from '../claude/agents';
 import { openStore, readEvents, type Store } from '../store/event-log';
-import { getSessionState } from '../store/projections';
+import { getSession, getSessionState } from '../store/projections';
 import { makeTempDir, type TempDir } from '../store/testing';
 import { createAgentsPoller } from './agents-poller';
 import { POLL_INTERVAL_MS, START_GRACE_MS } from './timings';
 import { createStateTracker, type StateTracker } from './state-tracker';
 
 const T0 = Date.UTC(2026, 10, 28, 9, 0, 0);
+const CLEARED = 'c0ffee00-0000-4000-8000-000000000789';
 const WORKTREE = 'C:\\repos\\acme-app\\.claude\\worktrees\\upload-fix';
 
 let temp: TempDir;
@@ -382,6 +383,18 @@ describe('state tracker', () => {
     tracker.onPoll({ ok: true, entries: [entry()] });
     expect(view).toHaveBeenCalledWith('s1');
   });
+  it('a SessionStart clear envelope with a new id updates the stored id', () => {
+    tracker.onPoll({ ok: true, entries: [entry()] });
+    clock += 1000;
+    // /clear starts a new conversation in the same process: a new session id, same worktree.
+    deliver({ ...envelope('SessionStart', { source: 'clear' }), sessionId: CLEARED });
+    expect(getSession(store.db, 's1')?.claudeSessionId).toBe(CLEARED);
+    // The next envelope matches by the new id, from any folder.
+    clock += 1000;
+    const later = { ...envelope('UserPromptSubmit'), sessionId: CLEARED, cwd: 'C:\\elsewhere' };
+    expect(envelopeToEvent(store.db, later).sessionId).toBe('s1');
+  });
+
   it('an envelope that matches no session changes and publishes nothing', () => {
     const before = readEvents(store.db).length;
     tracker.onEnvelope({

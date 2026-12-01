@@ -63,7 +63,30 @@ Requirements: Windows 10 or 11 (x64), Node.js 24, Git.
 
 Other scripts: `npm run smoke:native` (native modules load in Electron), `npm run audit`, `npm run package` (unsigned build in `release/win-unpacked/`). CI runs the same scripts on Windows for every pull request.
 
-Native modules (`node-pty`, `better-sqlite3`) ship prebuilt Node-API binaries for Windows x64, so no compiler is needed. If `npm ci` starts compiling them, install the Visual Studio C++ build tools with the Spectre-mitigated libraries.
+Native modules (`node-pty`, `better-sqlite3`) ship prebuilt Node-API binaries for Windows x64, so no compiler is needed.
+
+`package.json` sets `allowScripts` to `false` for `better-sqlite3`, `node-pty` and `electron-winstaller`. Their install scripts do not run: the prebuilt binaries load without them, and a script would try `node-gyp rebuild` on machines without build tools. `npm run smoke:native` fails if a prebuild stops loading.
+
+The repository declares the `unslop` plugin (design pass and checklist for UI screens) in `.claude/settings.json`. It is a third-party plugin by heydamir. It has skills only, pinned to a reviewed commit. Trusting the folder in Claude Code only registers the `heydamir` marketplace. It does not install the plugin.
+
+1. Install it once per clone: `claude plugin install unslop@heydamir --scope project`.
+2. Optional: to opt out, set `"unslop@heydamir": false` under the `enabledPlugins` key in `.claude/settings.local.json`.
+
+The pin needs Claude Code 2.1.324 or newer. A machine that already registered `heydamir` without a ref may keep its old registration. If so, remove it with `claude plugin marketplace remove heydamir`, reopen the repository and check with `/plugin`. A pin bump needs a security review of the upstream diff.
+
+### Pre-push privacy gate
+
+A Git `pre-push` hook scans the commits you push for secrets with [gitleaks](https://github.com/gitleaks/gitleaks). It also checks them against an optional private names list. A push stops when gitleaks is missing or finds something.
+
+1. Install gitleaks once: `winget install Gitleaks.Gitleaks`.
+2. Install the gate once per clone: `npm run hooks:install`. `npm ci` and `npm install` run it for you outside CI.
+3. Optional: put names that must never reach this public repository in `%APPDATA%\Orchtopus-dev\private-names.txt`, one per line, saved as UTF-8 (a UTF-16 file stops the push). Matching is case-insensitive, also for umlauts. It covers branch and tag names, commit messages, patches and annotated tag messages, not author lines. The gate never prints the names. The file stays on your machine.
+
+`hooks:install` copies the gate and its rules file (`gitleaks.toml`, the default gitleaks rules) to `<git dir>/orchtopus-hooks/` and sets this repository's `core.hooksPath` to that folder. Every worktree uses the same copy, also a branch that does not contain the script. A `.gitleaks.toml` in your working tree or a `GITLEAKS_CONFIG` variable does not replace these rules. Run `npm run hooks:install` again to pick up a changed script, and after you move or rename the clone: the stored path is absolute, and a moved clone is not gated until you do.
+
+The gate scans every commit the destination does not have yet, merge results included. A commit that sits on another remote only is still scanned.
+
+`hooks:install` shadows a global `core.hooksPath` (and any `.git/hooks` folder) for this repository only. Global hooks do not run here. A false positive goes into `.gitleaksignore`. Only your own `git push --no-verify` skips the gate. Agents never use it.
 
 ### Test data and the fake CLI
 

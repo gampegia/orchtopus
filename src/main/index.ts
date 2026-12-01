@@ -15,7 +15,7 @@ import { APP_ORIGIN, APP_SCHEME } from '../shared/app-origin';
 import { DEFAULT_API_PORT, type ApiServer } from './api/server';
 import { buildingBlocksDir } from './base-setup/building-blocks';
 import { claudeConfigPaths } from './claude/claude-home';
-import { resolveClaudeCommand, whereClaude, type ClaudeCommand } from './claude/cli';
+import { resolveClaudeCommand, type ClaudeCommand } from './claude/cli';
 import { APP_SCHEME_PRIVILEGES, createAppProtocolHandler } from './app-protocol';
 import { resolveDataPaths } from './data-folder';
 import { registerIpc } from './ipc';
@@ -128,13 +128,9 @@ function registerConnectionIpc(server: ApiServer): void {
 }
 
 /** The claude command, or null when none is found (session starts are then blocked). */
-async function findClaude(): Promise<ClaudeCommand | null> {
+function findClaude(): ClaudeCommand | null {
   try {
-    return await resolveClaudeCommand({
-      env: process.env,
-      packaged: app.isPackaged,
-      where: whereClaude,
-    });
+    return resolveClaudeCommand({ env: process.env, packaged: app.isPackaged });
   } catch (error: unknown) {
     warn(`Claude Code command: ${error instanceof Error ? error.message : String(error)}`);
     return null;
@@ -145,7 +141,7 @@ async function startServices(): Promise<void> {
   running = await runStartup({
     paths,
     hookSource: { exePath: process.execPath, helperBundle: join(__dirname, 'hook-helper.js') },
-    claude: await findClaude(),
+    claude: findClaude(),
     buildingBlocksDir: buildingBlocksDir(app.isPackaged, process.resourcesPath, app.getAppPath()),
     claudePaths: claudeConfigPaths(process.env, homedir()),
     env: process.env,

@@ -3,8 +3,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SessionView } from '../../../shared/api-types';
 import type { SessionService } from '../../sessions/session-service';
+import { HttpError } from '../router';
 import { startTestApi, type TestApi } from '../testing';
 import { createSessionRoutes } from './sessions';
+
+const DIGEST = 'a'.repeat(64);
 
 let api: TestApi | undefined;
 
@@ -77,8 +80,45 @@ describe('session routes', () => {
     expect(service.stop).toHaveBeenCalledWith('s1');
     expect((await send('DELETE', '/v1/sessions/s1', {})).status).toBe(422);
     expect((await send('DELETE', '/v1/sessions/s1', { confirm: true })).status).toBe(204);
-    expect(service.remove).toHaveBeenCalledWith('s1', true);
+    expect(service.remove).toHaveBeenCalledWith('s1', true, null);
     expect((await send('POST', '/v1/sessions/s1/reveal', { target: 'finder' })).status).toBe(422);
     expect((await send('POST', '/v1/sessions/s1/reveal', { target: 'vscode' })).status).toBe(204);
+  });
+
+  it('DELETE answers the ignored-files 409 with its list and digest', async () => {
+    const { service, send } = await setup();
+    const details = { kind: 'ignored-files', entries: ['.env'], more: 0, digest: DIGEST };
+    service.remove.mockRejectedValueOnce(
+      new HttpError(409, 'The worktree holds files Git ignores.', undefined, details),
+    );
+    const res = await send('DELETE', '/v1/sessions/s1', { confirm: true });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: 'The worktree holds files Git ignores.',
+      ...details,
+    });
+  });
+
+  it('error details cannot carry error or field (type check)', () => {
+    // @ts-expect-error details never replace the message.
+    expect(new HttpError(409, 'x', undefined, { error: 'y' }).message).toBe('x');
+    // @ts-expect-error details never replace the field.
+    expect(new HttpError(409, 'x', undefined, { field: 'y' }).field).toBeUndefined();
+  });
+
+  it('DELETE passes the confirmed digest and answers 204', async () => {
+    const { service, send } = await setup();
+    const res = await send('DELETE', '/v1/sessions/s1', {
+      confirm: true,
+      deleteIgnored: { digest: DIGEST },
+    });
+    expect(res.status).toBe(204);
+    expect(service.remove).toHaveBeenCalledWith('s1', true, { digest: DIGEST });
+    const bad = await send('DELETE', '/v1/sessions/s1', {
+      confirm: true,
+      deleteIgnored: { digest: 'x' },
+    });
+    expect(bad.status).toBe(422);
+    expect(await bad.json()).toMatchObject({ field: 'deleteIgnored.digest' });
   });
 });

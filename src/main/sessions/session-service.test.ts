@@ -1,11 +1,12 @@
 // The session service against the fake claude CLI, a temp repository with a remote and a temp
 // data folder. Polls are driven by hand (tracker.onPoll with the adapter's list).
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { STILL_STARTING_MESSAGE, type StreamMessage } from '../../shared/api-types';
+import type { HookEnvelope } from '../../shared/hook-envelope';
 import type { AgentAdapter } from '../adapter/agent-adapter';
 import { createBackgroundAdapter } from '../adapter/background-adapter';
 import { createTerminalRegistry, type TerminalRegistry } from '../adapter/terminals';
@@ -18,6 +19,7 @@ import {
   type TrackedPtySpawn,
 } from '../adapter/testing';
 import { HttpError } from '../api/router';
+import { createHookRoutes, setEnvelopeListener } from '../api/routes/hooks';
 import { createAppContext, type AppContext } from '../app-context';
 import { hookInvocation } from '../base-setup/settings';
 import {
@@ -28,13 +30,21 @@ import {
 import { claudeConfigPaths } from '../claude/claude-home';
 import { filterByCwd } from '../claude/agents';
 import { resolveDataPaths, sessionFiles, type DataPaths } from '../data-folder';
-import { createWorktree, removeWorktree } from '../git/worktrees';
+import { runGit } from '../git/git';
+import {
+  checkRemovable,
+  createWorktree,
+  IGNORED_FILES_MESSAGE,
+  ignoredDigest,
+  removeWorktree,
+  writeRemovalMarker,
+} from '../git/worktrees';
 import { createProjectService, type ProjectService } from '../projects/project-service';
 import { createActionRunner, type ActionRunner } from '../store/actions';
 import { openStore, readEvents, type Store } from '../store/event-log';
-import { getSession, getSessionState, listSessions } from '../store/projections';
+import { getSession, getSessionState, listActionsOfKind, listSessions } from '../store/projections';
 import { makeTempDir, type TempDir } from '../store/testing';
-import { createTempRepo, git, isolatedGitEnv, type TempRepo } from '../test-helpers/temp-repo';
+import { createTempRepo, git, type TempRepo } from '../test-helpers/temp-repo';
 import { createStateTracker, type StateTracker } from './state-tracker';
 import {
   createSessionService,
@@ -63,13 +73,7 @@ let adapter: AgentAdapter;
 let projectId: string;
 let published: StreamMessage[];
 let counter = 0;
-
-beforeAll(() => {
-  for (const [key, value] of Object.entries(isolatedGitEnv())) vi.stubEnv(key, value);
-});
-afterAll(() => {
-  vi.unstubAllEnvs();
-});
+let extraRepos: TempRepo[] = [];
 
 const clock = (): string => new Date().toISOString();
 
@@ -126,6 +130,8 @@ afterEach(async () => {
   await fake.cleanup();
   store.close();
   await repo.cleanup();
+  await Promise.all(extraRepos.map((r) => r.cleanup()));
+  extraRepos = [];
   temp.remove();
 });
 
@@ -143,6 +149,7 @@ function deps(overrides: Partial<SessionServiceDeps> = {}): SessionServiceDeps {
     instruction: () => loadBuildingBlock(BLOCKS, WORKFLOW_INSTRUCTION),
     launcher: () => hookInvocation(paths),
     cliStatus: () => ({ found: true, version: '2.1.332', supported: true }),
+    claudePaths: claudeConfigPaths({ CLAUDE_CONFIG_DIR: join(fake.root, 'cfg') }, fake.root),
     publish: ctx.publish,
     sessionView: ctx.sessionView,
     shell: { openPath: () => Promise.resolve(''), openExternal: () => Promise.resolve() },
@@ -184,6 +191,14 @@ function worktree(task = 'upload-fix'): string {
   return join(repo.root, '.claude', 'worktrees', task);
 }
 
+const EDITED_ENV = 'API_URL=http://localhost:8080\n';
+const ENV_DIGEST = ignoredDigest(['.env']);
+
+/** Edits the `.env` the start copied, so a remove finds one ignored file the user changed. */
+function editCopiedEnv(task = 'upload-fix'): void {
+  writeFileSync(join(worktree(task), '.env'), EDITED_ENV);
+}
+
 async function rejection(promise: Promise<unknown>): Promise<HttpError> {
   try {
     await promise;
@@ -195,6 +210,40 @@ async function rejection(promise: Promise<unknown>): Promise<HttpError> {
 }
 
 describe('session service', { timeout: 60_000 }, () => {
+  it('a session start lists the notice in its hints while the setting is on', async () => {
+    const cfg = join(fake.root, 'cfg');
+    mkdirSync(cfg, { recursive: true });
+    writeFileSync(join(cfg, 'settings.json'), JSON.stringify({ disableAllHooks: true }));
+    const claudePaths = claudeConfigPaths({ CLAUDE_CONFIG_DIR: cfg }, fake.root);
+    const req = input();
+    await service({ claudePaths }).start(req);
+    const hints = (actions.get(req.requestId)?.result as { hints: string[] }).hints;
+    expect(hints).toContain(
+      `Your Claude Code settings turn hooks off (${claudePaths.userSettings}). Orchtopus sessions run hooks anyway, because the PR block and the session state need them.`,
+    );
+  });
+
+  it('a session start has no hooks notice without the setting', async () => {
+    const req = input();
+    await service().start(req);
+    const hints = (actions.get(req.requestId)?.result as { hints: string[] }).hints;
+    expect(hints.some((h) => h.includes('turn hooks off'))).toBe(false);
+  });
+
+  it('a settings.local.json only in the main folder gives no hooks notice', async () => {
+    // Claude Code reads the settings of the session's worktree, not of the main folder.
+    mkdirSync(join(repo.root, '.claude'), { recursive: true });
+    writeFileSync(
+      join(repo.root, '.claude', 'settings.local.json'),
+      JSON.stringify({ disableAllHooks: true }),
+    );
+    const req = input();
+    await service().start(req);
+    expect(existsSync(join(worktree(), '.claude', 'settings.local.json'))).toBe(false);
+    const hints = (actions.get(req.requestId)?.result as { hints: string[] }).hints;
+    expect(hints.some((h) => h.includes('turn hooks off'))).toBe(false);
+  });
+
   it('start creates the worktree, files and a running session', async () => {
     const view = await service().start(input());
     expect(view.state).toBe('running');
@@ -336,6 +385,43 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(bgCalls().filter((argv) => argv.includes('--resume'))).toHaveLength(1);
   });
 
+  it('open after a clear resumes with the new id', async () => {
+    const s = service();
+    const view = await s.start(input());
+    const cleared = 'c0ffee00-0000-4000-8000-00000000c1ea';
+    // The SessionStart envelope of /clear, through the hooks route. One second after the start,
+    // so the time guard cannot tie with the session.started of the same millisecond.
+    const envelope: HookEnvelope = {
+      v: 1,
+      id: 'env-clear-1',
+      at: new Date(Date.now() + 1000).toISOString(),
+      mode: 'hook',
+      hook: 'SessionStart',
+      sessionId: cleared,
+      cwd: worktree(),
+      fields: { source: 'clear' },
+    };
+    setEnvelopeListener(tracker.onEnvelope);
+    try {
+      const route = createHookRoutes({ store })['POST /v1/hooks/events'];
+      expect((await route?.({ params: {}, body: envelope }))?.status).toBe(202);
+    } finally {
+      setEnvelopeListener(null);
+    }
+    await s.stop(view.id);
+    await poll();
+    expect(ctx.sessionView(view.id)?.state).toBe('stopped');
+    // The fake knows only the first conversation; give it the one /clear started.
+    const shortId = getSession(store.db, view.id)?.shortId;
+    if (shortId == null) throw new Error('no short id');
+    const file = join(fake.root, 'cfg', 'fake', 'sessions', `${shortId}.json`);
+    const record = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    writeFileSync(file, JSON.stringify({ ...record, sessionId: cleared }));
+
+    await s.open(view.id, SIZE);
+    expect(bgCalls().at(-1)).toEqual(['--bg', '--resume', cleared]);
+  });
+
   it('open resumes a failed session (reboot case) the same way', async () => {
     const s = service();
     const view = await s.start(input());
@@ -427,7 +513,9 @@ describe('session service', { timeout: 60_000 }, () => {
     writeFileSync(join(worktree(), 'draft.txt'), 'work in progress\n');
     const error = await rejection(s.remove(view.id, true));
     expect(error.status).toBe(409);
-    expect(error.message).toMatch(/uncommitted changes or untracked files/);
+    expect(error.message).toBe(
+      'The worktree has uncommitted changes or untracked files. Commit or remove them first.',
+    );
     expect(existsSync(join(worktree(), 'draft.txt'))).toBe(true);
     expect(getSession(store.db, view.id)).toBeDefined();
     expect(fake.argv().some((argv) => argv[0] === 'stop')).toBe(false);
@@ -438,9 +526,9 @@ describe('session service', { timeout: 60_000 }, () => {
     let terminalId = '';
     const s = service({
       git: {
-        removeWorktree: (root, path) => {
+        removeWorktree: (root, path, options) => {
           terminalAtRemove = registry.get(terminalId);
-          return removeWorktree(root, path);
+          return removeWorktree(root, path, options);
         },
       },
     });
@@ -455,6 +543,265 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(published.some((m) => m.kind === 'session-removed' && m.sessionId === view.id)).toBe(
       true,
     );
+  });
+
+  it('a refused remove leaves the session running', async () => {
+    const s = service();
+    const view = await s.start(input());
+    writeFileSync(join(worktree(), 'draft.txt'), 'work in progress\n');
+    const error = await rejection(s.remove(view.id, true));
+    expect(error).toMatchObject({
+      status: 409,
+      message:
+        'The worktree has uncommitted changes or untracked files. Commit or remove them first.',
+    });
+    expect(ctx.sessionView(view.id)?.state).toBe('running');
+    expect(fake.argv().some((argv) => argv[0] === 'stop')).toBe(false);
+    expect(actions.pending()).toHaveLength(0);
+  });
+
+  it('a stuck folder is removed through the service', async () => {
+    const other = await createTempRepo({ dirName: 'acme app Ä' });
+    extraRepos.push(other);
+    trust(other.root);
+    const project = await projects.add({
+      path: other.root,
+      checkCommands: { test: null, lint: null, typecheck: null },
+      copyList: [],
+      branchPrefix: 'orch/',
+    });
+    const path = join(other.root, '.claude', 'worktrees', 'upload-fix');
+    let calls = 0;
+    const s = service({
+      git: {
+        removeWorktree: async (root, folder) => {
+          calls += 1;
+          if (calls > 1) return removeWorktree(root, folder);
+          // Git unregistered the worktree and deleted its .git file, but Windows kept files.
+          await writeRemovalMarker(root, folder);
+          rmSync(join(root, '.git', 'worktrees', 'upload-fix'), { recursive: true, force: true });
+          rmSync(join(folder, '.git'));
+          return { refused: 'git worktree remove failed: in use' };
+        },
+      },
+    });
+    const view = await s.start(input({ projectId: project.id, base: 'local' }));
+    expect(existsSync(join(path, 'README.md'))).toBe(true);
+    expect((await rejection(s.remove(view.id, true))).status).toBe(409);
+    expect(existsSync(join(path, 'README.md'))).toBe(true);
+    expect(git(other.root, ['worktree', 'list', '--porcelain'])).not.toContain('upload-fix');
+    await s.remove(view.id, true);
+    expect(existsSync(path)).toBe(false);
+    expect(getSession(store.db, view.id)).toBeUndefined();
+  });
+
+  it('refuses with the list before stopping', async () => {
+    const s = service();
+    const view = await s.start(input());
+    editCopiedEnv();
+    expect(await rejection(s.remove(view.id, true))).toMatchObject({
+      status: 409,
+      // Neutral wording: other API clients have no dialog button to name.
+      message:
+        'The worktree holds files Git ignores, and removing it deletes them. Confirm the list to remove it with these files.',
+      details: { kind: 'ignored-files', entries: ['.env'], more: 0, digest: ENV_DIGEST },
+    });
+    expect(ctx.sessionView(view.id)?.state).toBe('running');
+    expect(fake.argv().some((argv) => argv[0] === 'stop')).toBe(false);
+    expect(actions.pending()).toHaveLength(0);
+    expect(readFileSync(join(worktree(), '.env'), 'utf8')).toBe(EDITED_ENV);
+  });
+
+  it('removes with a matching digest', async () => {
+    const s = service();
+    const view = await s.start(input());
+    editCopiedEnv();
+    await s.remove(view.id, true, { digest: ENV_DIGEST });
+    expect(existsSync(worktree())).toBe(false);
+    expect(getSession(store.db, view.id)).toBeUndefined();
+    const [record] = listActionsOfKind(store.db, 'session.remove');
+    expect(record?.params).toEqual({
+      sessionId: view.id,
+      confirm: true,
+      deleteIgnored: { digest: ENV_DIGEST },
+    });
+  });
+
+  it('answers a fresh 409 when the digest differs', async () => {
+    const s = service();
+    const view = await s.start(input());
+    editCopiedEnv();
+    const exclude = join(repo.root, '.git', 'info', 'exclude');
+    writeFileSync(exclude, `${readFileSync(exclude, 'utf8')}*.log\n`);
+    writeFileSync(join(worktree(), 'build.log'), 'log\n');
+    expect(await rejection(s.remove(view.id, true, { digest: ENV_DIGEST }))).toMatchObject({
+      status: 409,
+      details: {
+        kind: 'ignored-files',
+        entries: ['.env', 'build.log'],
+        more: 0,
+        digest: ignoredDigest(['.env', 'build.log']),
+      },
+    });
+    expect(existsSync(join(worktree(), 'build.log'))).toBe(true);
+    expect(ctx.sessionView(view.id)?.state).toBe('running');
+    expect(fake.argv().some((argv) => argv[0] === 'stop')).toBe(false);
+  });
+
+  it('a refusal after the stop carries the list', async () => {
+    // The list changes between the check and git: the check saw nothing, the remove sees .env.
+    const s = service({ git: { checkRemovable: () => Promise.resolve({ kind: 'ok' }) } });
+    const view = await s.start(input());
+    editCopiedEnv();
+    expect(await rejection(s.remove(view.id, true))).toMatchObject({
+      status: 409,
+      message: IGNORED_FILES_MESSAGE,
+      details: { kind: 'ignored-files', entries: ['.env'], more: 0, digest: ENV_DIGEST },
+    });
+    expect(fake.argv().some((argv) => argv[0] === 'stop')).toBe(true);
+    expect(readFileSync(join(worktree(), '.env'), 'utf8')).toBe(EDITED_ENV);
+    expect(getSession(store.db, view.id)).toBeDefined();
+  });
+
+  it('a resumed remove with a stale digest fails and keeps the files', async () => {
+    const s = service();
+    const view = await s.start(input());
+    editCopiedEnv();
+    const stale = actions.begin('session.remove', {
+      sessionId: view.id,
+      confirm: true,
+      deleteIgnored: { digest: ignoredDigest(['other.log']) },
+    });
+    await service().resumePending();
+    expect(actions.get(stale.id)?.status).toBe('failed');
+    expect(readFileSync(join(worktree(), '.env'), 'utf8')).toBe(EDITED_ENV);
+    expect(getSession(store.db, view.id)).toBeDefined();
+  });
+
+  it('a resumed remove keeps deleteIgnored', async () => {
+    const s = service();
+    const view = await s.start(input());
+    editCopiedEnv();
+    // A resumed remove without a confirmed list keeps the ignored files.
+    const plain = actions.begin('session.remove', { sessionId: view.id, confirm: true });
+    await service().resumePending();
+    expect(actions.get(plain.id)?.status).toBe('failed');
+    expect(readFileSync(join(worktree(), '.env'), 'utf8')).toBe(EDITED_ENV);
+    // A crash between actions.begin and removeWorktree after the user confirmed the list.
+    const confirmed = actions.begin('session.remove', {
+      sessionId: view.id,
+      confirm: true,
+      deleteIgnored: { digest: ENV_DIGEST },
+    });
+    await service().resumePending();
+    expect(actions.get(confirmed.id)?.status).toBe('done');
+    expect(existsSync(worktree())).toBe(false);
+    expect(getSession(store.db, view.id)).toBeUndefined();
+  });
+
+  it('a session whose project row is gone can be removed', async () => {
+    const s = service();
+    const view = await s.start(input());
+    store.db.prepare('DELETE FROM projects WHERE id = ?').run(projectId);
+    await s.remove(view.id, true);
+    expect(getSession(store.db, view.id)).toBeUndefined();
+    // Without a project nothing reaches the folder delete.
+    expect(existsSync(join(worktree(), 'README.md'))).toBe(true);
+  });
+
+  it('remove of a failed start with a locked entry ends removed', async () => {
+    const other = await createTempRepo({ dirName: 'acme app Ä' });
+    extraRepos.push(other);
+    trust(other.root);
+    const project = await projects.add({
+      path: other.root,
+      checkCommands: { test: null, lint: null, typecheck: null },
+      copyList: [],
+      branchPrefix: 'orch/',
+    });
+    const path = join(other.root, '.claude', 'worktrees', 'report-export');
+    const addTimeouts: (number | undefined)[] = [];
+    // The add runs, then is killed while initializing: our timeout fired before git unlocked.
+    const killedAdd: typeof runGit = async (args, opts) => {
+      const res = await runGit(args, opts);
+      if (args[1] !== 'add') return res;
+      addTimeouts.push(opts.timeoutMs);
+      const admin = join(other.root, '.git', 'worktrees', 'report-export');
+      writeFileSync(join(admin, 'locked'), 'initializing');
+      writeFileSync(join(admin, 'HEAD'), `${git(other.root, ['rev-parse', 'main'])}\n`);
+      rmSync(join(path, 'README.md'));
+      return { code: -1, stdout: '', stderr: 'git timed out after 120 s' };
+    };
+    let checked: unknown;
+    const s = service({
+      git: {
+        createWorktree: (i) => createWorktree(i, { runGit: killedAdd }),
+        checkRemovable: async (root, folder, i) => {
+          const result = await checkRemovable(root, folder, i);
+          checked = { started: i.started, kind: result.kind };
+          return result;
+        },
+      },
+    });
+    const view = await s.start(
+      input({ projectId: project.id, task: 'report-export', base: 'local' }),
+    );
+    expect(view.state).toBe('failed');
+    expect(addTimeouts).toEqual([120_000]);
+    expect(git(other.root, ['worktree', 'list', '--porcelain'])).toContain('locked initializing');
+    // A Claude session id seen by a poll is not a start: only `session.started` is.
+    store.append({
+      id: `session:${view.id}:observed:test`,
+      type: 'session.observed',
+      at: clock(),
+      projectId: project.id,
+      sessionId: view.id,
+      payload: { observed: null, claudeSessionId: 'claude-demo', shortId: 'demo' },
+    });
+    await s.remove(view.id, true);
+    expect(checked).toEqual({ started: false, kind: 'never-started' });
+    expect(existsSync(path)).toBe(false);
+    expect(git(other.root, ['worktree', 'list', '--porcelain'])).not.toContain('report-export');
+    expect(git(other.root, ['branch', '--list', 'orch/report-export'])).toContain(
+      'orch/report-export',
+    );
+    expect(getSession(store.db, view.id)).toBeUndefined();
+  });
+
+  it('a failed start whose worktree was made counts as started: a user lock is refused', async () => {
+    trust(join(repo.root, '..', 'elsewhere'));
+    const s = service();
+    const view = await s.start(input({ task: 'report-export' }));
+    expect(view.state).toBe('failed');
+    const path = worktree('report-export');
+    git(repo.root, ['worktree', 'lock', '--reason', 'keep', path]);
+    expect(await rejection(s.remove(view.id, true))).toMatchObject({
+      status: 409,
+      message: `The worktree is locked (keep). Unlock it with git worktree unlock "${path}", then try again.`,
+    });
+    expect(existsSync(join(path, 'README.md'))).toBe(true);
+    expect(getSession(store.db, view.id)).toBeDefined();
+  });
+
+  it('remove passes started for a session that started', async () => {
+    let checked: boolean | undefined;
+    let removedWith: boolean | undefined;
+    const s = service({
+      git: {
+        checkRemovable: (root, folder, i) => {
+          checked = i.started;
+          return checkRemovable(root, folder, i);
+        },
+        removeWorktree: (root, folder, options) => {
+          removedWith = options?.started;
+          return removeWorktree(root, folder, options);
+        },
+      },
+    });
+    const view = await s.start(input());
+    await s.remove(view.id, true);
+    expect(checked).toBe(true);
+    expect(removedWith).toBe(true);
   });
 
   it('a retried remove finishes when only the empty worktree folder was left', async () => {

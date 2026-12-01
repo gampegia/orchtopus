@@ -24,18 +24,6 @@ export function git(cwd: string, args: readonly string[]): string {
 }
 
 /**
- * Environment that hides the user's global and system Git config, so a
- * global excludes file or signing setting cannot change test results.
- * Pass each entry to `vi.stubEnv` in a `beforeAll`.
- */
-export function isolatedGitEnv(): Record<string, string> {
-  const dir = mkdtempSync(join(tmpdir(), 'orchtopus-gitcfg-'));
-  const file = join(dir, 'gitconfig');
-  writeFileSync(file, '[user]\n\tname = Demo\n\temail = demo@example.test\n');
-  return { GIT_CONFIG_GLOBAL: file, GIT_CONFIG_NOSYSTEM: '1' };
-}
-
-/**
  * rmSync with a longer window: on Windows a git child that has just exited can hold a
  * folder for a moment (EPERM or EBUSY), most often under parallel test load. Retries for
  * up to `ms`, then throws the last error.

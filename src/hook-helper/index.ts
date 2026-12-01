@@ -278,6 +278,8 @@ export const httpPost: PostFn = (url, token, body, timeoutMs) =>
           'content-length': String(Buffer.byteLength(body)),
         },
         timeout: timeoutMs,
+        // No global agent: with NODE_USE_ENV_PROXY it would send the token to HTTP_PROXY.
+        agent: false,
       },
       (res) => {
         res.resume();

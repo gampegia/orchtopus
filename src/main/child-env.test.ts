@@ -41,8 +41,104 @@ describe('cleanEnv', () => {
 
   it('matches the variable names case-insensitively, as Windows does', () => {
     expect(
-      cleanEnv({}, { ClaudeCode: '1', claude_code_x: '1', Git_Dir: 'C:\\x', Path: 'C:\\bin' }),
+      cleanEnv(
+        {},
+        {
+          ClaudeCode: '1',
+          claude_code_session_id: '1',
+          claude_agent_sdk_version: '1',
+          term_program: 'x',
+          claude_code_demo_token: 'x',
+          Git_Dir: 'C:\\x',
+          Path: 'C:\\bin',
+        },
+      ),
     ).toEqual({ Path: 'C:\\bin' });
+  });
+
+  it.each([
+    'CLAUDECODE',
+    'CLAUDE_PID',
+    'CLAUDE_EFFORT',
+    'CLAUDE_ENV_FILE',
+    'CLAUDE_PROJECT_DIR',
+    'CLAUDE_PLUGIN_ROOT',
+    'CLAUDE_PLUGIN_DATA',
+    'CLAUDE_CODE_ENTRYPOINT',
+    'CLAUDE_CODE_SSE_PORT',
+    'CLAUDE_CODE_SESSION_ID',
+    'CLAUDE_CODE_CHILD_SESSION',
+    'CLAUDE_CODE_BRIDGE_SESSION_ID',
+    'CLAUDE_CODE_REMOTE',
+    'CLAUDE_CODE_EXECPATH',
+    'CLAUDE_CODE_HOST_SESSION_ID',
+    'CLAUDE_CODE_MESSAGING_TOKEN',
+    'CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH',
+    'CLAUDE_AGENT_SDK_VERSION',
+    'CLAUDE_PREVIEW_CLASSIFIER_FLOOR',
+    'TERM_PROGRAM',
+    'TERM_PROGRAM_VERSION',
+    'ELECTRON_RUN_AS_NODE',
+    'ANTHROPIC_BASE_URL',
+    'GIT_DIR',
+    // Mode switches that skip hooks.
+    'CLAUDE_CODE_SIMPLE',
+    'CLAUDE_CODE_SAFE_MODE',
+    'CLAUDE_CODE_PERSONAL_HOOKS_OFF',
+    'CLAUDE_CODE_RESTRICTED',
+    'CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG',
+    // Parent identity and host.
+    'CLAUDE_CODE_ACCOUNT_UUID',
+    'CLAUDE_CODE_ORGANIZATION_UUID',
+    'CLAUDE_CODE_USER_EMAIL',
+    'CLAUDE_CODE_SESSION_ATTENDED',
+    'CLAUDE_CODE_DESKTOP_APP_VERSION',
+    'CLAUDE_CODE_CHILD_NOTES_DIR',
+    // Prefixes.
+    'CLAUDE_BG_DEMO',
+    'CLAUDE_BRIDGE_DEMO',
+    'CLAUDE_CODE_SESSION_DEMO',
+    'CLAUDE_CODE_SESSIONS_DEMO',
+    'CLAUDE_CODE_REMOTE_DEMO',
+    'CLAUDE_CODE_CCR_DEMO',
+    'CCR_DEMO',
+    // Suffixes.
+    'CLAUDE_DEMO_TOKEN',
+    'CLAUDE_DEMO_AUTH',
+    'CLAUDE_DEMO_CREDENTIAL',
+    'CLAUDE_DEMO_FILE_DESCRIPTOR',
+    'CLAUDE_DEMO_SOCKET',
+    'CLAUDE_DEMO_PORT',
+    'CLAUDE_DEMO_SESSION_ID',
+    // Fix round 2.
+    'CLAUDE_CODE_BRIDGE_OWNER_ACCOUNT_UUID',
+    'CLAUDE_CODE_BRIDGE_OWNER_ORG_UUID',
+    'AGENT_PROXY_AUTH_TOKEN',
+    'CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS',
+    'CLAUDE_CODE_RESUME_DEMO',
+    'CLAUDE_CODE_RELAUNCH_BYPASS_SWITCH',
+    'CLAUDE_CODE_USER_DELEGATED_DEMO',
+  ])('drops %s', (name) => {
+    expect(cleanEnv({}, { PATH: 'C:\\bin', [name]: 'x' })).toEqual({ PATH: 'C:\\bin' });
+  });
+
+  it.each([
+    'CLAUDE_CODE_GIT_BASH_PATH',
+    'CLAUDE_CODE_USE_BEDROCK',
+    'CLAUDE_CODE_MAX_OUTPUT_TOKENS',
+    'CLAUDE_CODE_DISABLE_TERMINAL_TITLE',
+    'PATH',
+    'ANTHROPIC_API_KEY',
+    'ANTHROPIC_AUTH_TOKEN',
+    'CLAUDE_CODE_OAUTH_TOKEN',
+    'CLAUDE_CODE_SKIP_BEDROCK_AUTH',
+    'CLAUDE_CODE_SKIP_VERTEX_AUTH',
+    // Lookalikes of a prefix or suffix.
+    'CLAUDE_CODE_HOSTILE',
+    'CLAUDE_DEMO_TOKENS',
+    'DEMO_TOKEN',
+  ])('keeps the user setting %s', (name) => {
+    expect(cleanEnv({}, { [name]: 'x' })).toEqual({ [name]: 'x' });
   });
 });
 

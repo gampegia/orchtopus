@@ -8,7 +8,7 @@ import type { DataPaths } from '../data-folder';
 import type { AppSnapshot, ApiError, StreamMessage } from '../../shared/api-types';
 import { checkHttpRequest, checkUpgrade, type AuthPolicy } from './auth';
 import { removePortFile, writePortFile } from './port-file';
-import { createRouter, HttpError, type RouteTable } from './router';
+import { createRouter, HttpError, type ErrorDetails, type RouteTable } from './router';
 import { createStreamHub, type TerminalStreamHandler } from './streams';
 import { ensureToken, renewToken } from './token-file';
 
@@ -83,8 +83,13 @@ function sendError(
   extra: Record<string, string> = {},
   message?: string,
   field?: string,
+  details: ErrorDetails = {},
 ): void {
-  const body: ApiError = { error: message ?? STATUS_TEXT[status] ?? 'Error' };
+  // `ErrorDetails` cannot hold `error` or `field`.
+  const body: ApiError & Record<string, unknown> = {
+    ...details,
+    error: message ?? STATUS_TEXT[status] ?? 'Error',
+  };
   if (field !== undefined) body.field = field;
   send(res, status, body, extra);
 }
@@ -283,7 +288,7 @@ export async function startApiServer(options: ApiServerOptions): Promise<ApiServ
       send(res, result.status, result.body, cors);
     } catch (error) {
       if (error instanceof HttpError) {
-        sendError(res, error.status, cors, error.message, error.field);
+        sendError(res, error.status, cors, error.message, error.field, error.details);
         return;
       }
       log(

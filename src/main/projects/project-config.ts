@@ -5,7 +5,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from 'zod';
 import { isSafeCopyEntry } from '../git/worktrees';
-import { renameWithRetry } from '../hooks/install';
+import { renameWithRetry } from '../fs-atomic';
 
 export const PROJECT_SCHEMA_VERSION = 1;
 

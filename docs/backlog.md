@@ -365,3 +365,47 @@ Added 2026-11-30. Status: ideas from the review rounds after M2 preparation, che
 - Per-turn UserPromptSubmit injection: costs tokens every turn; SessionStart covers it.
 - Job objects: background sessions must outlive the app, so a kill-on-close job would be wrong.
 - Own caps: no limits that are not needed (CLAUDE.md).
+
+## M1 fix wave leftovers
+
+Added 2026-12-01. Status: found in the reviews of the M1 fix wave (PRs 30, 31, 32 and lane A), each checked and left out with a reason. Suggested place: M5 (robustness) unless a line says otherwise. Each item names the file and what would fix it.
+
+**Git and worktrees**
+
+- `runGit` can still hang when a grandchild keeps stdio open after the timeout kill (taskkill failed, or git exited and a child holds the pipes). Fix: a short second timer after `child.kill()` that destroys the stdio streams and resolves `code: -1`. Tests missing for the `signalCode` clause and for a leftover timer after a synchronous callback.
+- A foreign locked worktree entry at our exact task path (`.claude/worktrees/<task>`) is repaired as ours. Task names make a clash unlikely; a guard would compare the lock reason or refuse a registered path on a fresh start.
+- `git worktree remove` runs with the default 30 s timeout. A large worktree killed mid-delete stays registered and half-deleted, and the next Remove refuses it with the "uncommitted changes" text. Fix: a longer timeout and a message for this state.
+- The folder-identity marker relies on `ino` and `birthtimeMs`, measured on NTFS only. Measure exFAT, FAT32, Dev Drive (ReFS) and network shares; ENOTEMPTY handling on those is also unmeasured.
+- Ignored files on remove: a file written between the listing and `git worktree remove` is deleted unlisted; the `resume-marked` and never-started repair paths delete without a list. A copy-list folder holding a relative symlink is always listed (`fs.cp` makes it absolute). Large copy-list folders (`node_modules`) are compared byte for byte twice per remove; a size-and-mtime pre-check would cut that.
+- Remove dialog: the `role="status"` region mounts with its content, so some screen readers skip the first announcement; use an always-mounted status with one summary sentence. Danger tint on the confirm button.
+- `sessionHasEvent` scans `events` without an index on `(session_id, type)`; add one if it is used beyond Remove.
+- `session-service.ts` `whereCode` still runs a bare `where`; use `findExeOnPath`.
+
+**Hooks and sessions**
+
+- A forged SessionStart `clear` envelope sent through the launcher's stdin can redirect a running session's resume target (cwd match). Fix: carry the Orchtopus session id in the hook command, or check the id against the CLI before `--resume`.
+- `/clear` is followed only when its envelope arrives live while the session is running. Check once against the real CLI whether `claude agents --json` lists the new id after `/clear`; if yes, `session.observed` may overwrite an id again. Same check: a spooled clear that is imported before the live POST makes the dedupe drop the live one.
+- A clear applied between spawn and the logged `session.started` is overwritten by the start event. Guard the id write in `session.started` with `claude_session_id_at IS NULL OR <= @at`. `processStartedAt` has no future bound.
+- Runtime check: no SessionStart within N seconds of a start → hooks are not running (also covers managed settings that disable hooks).
+- Spike: can a later PreToolUse hook change the input after the PR block allowed it (`updatedInput`)?
+- The 1 MiB read cap checks the size before reading; read at most cap + 1 bytes instead.
+- Data folder: warn when its ACL lets other users write; sweep leftover `*.tmp` files after a crash; fsync before rename.
+- Pin the Node version inside Electron against the launcher's env handling; a missing `chcp.com` leaves the OEM code page (fails closed for the PR block).
+
+**Launch and env**
+
+- Endpoint redirects (`CLAUDE_CODE_API_BASE_URL`, `CLAUDE_CODE_CUSTOM_OAUTH_URL`, `CLAUDE_CODE_GB_BASE_URL`, `CLAUDE_CODE_USE_*_OAUTH`) still pass to child sessions. Needs a decision for users behind a gateway.
+- The `CLAUDE_CODE_RESUME_` prefix also drops user tuning such as `CLAUDE_CODE_RESUME_THRESHOLD_MINUTES`.
+- Check once with a ~16,000-character first prompt against the real `claude --bg`: it may pass the prompt on to its worker on a longer command line.
+
+**Repo tooling**
+
+- Pre-push gate: `check_names` hard-codes `LC_ALL=C.UTF-8` while the probe reads `ORCHTOPUS_HOOK_LOCALE`; `prepare` on an older branch reinstalls that branch's gate (add `--if-missing` or a version check); installer test twin "target exists with different text and rename throws"; a directory at the target prints a stack trace.
+- CI's gitleaks action may have the merge-diff blind spot the local gate had; check.
+- Vitest projects: the process-file guard follows one import hop; two hops, dynamic `import()`, re-exports and bare `child_process` imports are not caught. A fail-closed setup file that makes `child_process` and `node-pty` throw in the unit project would catch all of them (check its interaction with `vi.mock` first).
+
+**From the plan's lead steps**
+
+- Put the hook launcher on a version-independent path, so an app update cannot leave session settings pointing at a moved exe (the launcher then fails closed with its "update: retry" message).
+- Not listed: the setup-check hint for `disableAllHooks: true`. Lane C built it (the `hooks-disabled` item and the start hint).
+- Two copies of temp-plus-rename are left after `writeFileAtomic` (C3 moved `api.json`, settings and install writes); move them too.

@@ -590,6 +590,36 @@
   color: var(--text-primary);
 }
 
+/* Ignored files a remove would delete: a short scrolling list of paths. */
+.dialog-files {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.dialog-file-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-height: calc(var(--size-row) * 6);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  overflow-y: auto;
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+  color: var(--text-primary);
+  list-style: none;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.dialog-file-more {
+  color: var(--text-muted);
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+}
+
 .dialog-error {
   color: var(--signal-danger);
   font-size: var(--type-small);

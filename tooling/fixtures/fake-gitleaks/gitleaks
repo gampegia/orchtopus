@@ -1,0 +1,19 @@
+#!/bin/sh
+# Test double for gitleaks. Appends one block per call to $FAKE_GITLEAKS_LOG:
+# a line "CALL", one line per argument, "ENV GITLEAKS_CONFIG=<value or unset>",
+# "ENV GITLEAKS_CONFIG_TOML=<value or unset>", a line "END".
+# Prints $FAKE_GITLEAKS_OUTPUT (if set) and exits with $FAKE_GITLEAKS_EXIT
+# (default 0). It never scans anything.
+{
+  echo "CALL"
+  for arg in "$@"; do
+    printf '%s\n' "$arg"
+  done
+  echo "ENV GITLEAKS_CONFIG=${GITLEAKS_CONFIG-unset}"
+  echo "ENV GITLEAKS_CONFIG_TOML=${GITLEAKS_CONFIG_TOML-unset}"
+  echo "END"
+} >>"${FAKE_GITLEAKS_LOG:-/dev/null}"
+if [ -n "${FAKE_GITLEAKS_OUTPUT:-}" ]; then
+  printf '%s\n' "$FAKE_GITLEAKS_OUTPUT"
+fi
+exit "${FAKE_GITLEAKS_EXIT:-0}"

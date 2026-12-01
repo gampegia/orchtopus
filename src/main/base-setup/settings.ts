@@ -5,15 +5,19 @@
 // Hooks run in exec form through cmd.exe, because Claude Code cannot spawn a .cmd without a
 // shell (check T6). cmd.exe is named by its full System32 path: a bare name would be looked up in
 // the session's working folder first, which is the user's repository.
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sessionFiles, type DataPaths } from '../data-folder';
 import type { RemoteInfo } from '../git/repo-info';
 import { stripCredentials } from '../git/remote-url';
-import { renameWithRetry } from '../hooks/install';
+import { writeFileAtomic } from '../fs-atomic';
+import { requireSystemRoot, systemRootDir } from '../system-root';
 import { renderTemplate, type BuildingBlock } from './building-blocks';
 
 export type HookMode = 'state' | 'statusline' | 'pr-block';
+
+/** Modes whose hook must not pass silently: the launcher fails closed for them. */
+export const BLOCKING_MODES: readonly HookMode[] = ['pr-block'];
 
 export interface HookInvocation {
   command: string;
@@ -43,6 +47,8 @@ export interface ClaudeSettings {
   worktree: { bgIsolation: 'none' };
   statusLine: { type: 'command'; command: string };
   hooks: Record<string, HookGroup[]>;
+  disableAllHooks: false;
+  env: Record<string, string>;
 }
 
 export interface SessionSettingsInput {
@@ -62,6 +68,22 @@ export interface SessionFilesInput extends SessionSettingsInput {
 /** Check T5: the home-relative form denies both the Read tool and `cat` through a shell. */
 export const DEFAULT_SSH_DENY = 'Read(~/.ssh/**)';
 
+/**
+ * Variables that switch hooks off (safe, bare or restricted mode). A settings `env` block in the
+ * user, project or local settings writes into the process environment, and `env` follows settings
+ * precedence, so the same names emptied here (--settings wins) cancel them. An empty value counts
+ * as unset. Another lane drops the same names from the inherited environment.
+ * CLAUDE_CODE_PERSONAL_HOOKS_OFF and CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG are not in the public
+ * env-vars docs; they come from the strings of the installed CLI 2.1.332 binary.
+ */
+export const HOOK_OFF_ENV = [
+  'CLAUDE_CODE_SIMPLE',
+  'CLAUDE_CODE_SAFE_MODE',
+  'CLAUDE_CODE_PERSONAL_HOOKS_OFF',
+  'CLAUDE_CODE_RESTRICTED',
+  'CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG',
+] as const;
+
 export const STATE_HOOK_EVENTS = [
   'SessionStart',
   'UserPromptSubmit',
@@ -76,13 +98,13 @@ const PR_BLOCK_TIMEOUT_S = 10;
 const PR_BLOCK_MATCHER = 'Bash|PowerShell';
 
 function systemExe(systemRoot: string, name: string): string {
-  return join(systemRoot, 'System32', name);
+  return join(requireSystemRoot(systemRoot), 'System32', name);
 }
 
 /** How every hook and the status line call the launcher at <data>\bin\ (check T6). */
 export function hookInvocation(
   paths: DataPaths,
-  systemRoot: string = process.env['SystemRoot'] ?? 'C:\\Windows',
+  systemRoot: string = systemRootDir(),
 ): HookInvocation {
   if (/["\r\n\0]/.test(paths.launcher)) {
     throw new Error('the launcher path cannot be written into a command line');
@@ -142,18 +164,20 @@ export function buildSessionSettings(input: SessionSettingsInput): ClaudeSetting
     worktree: { bgIsolation: 'none' },
     statusLine: { type: 'command', command: launcher.statusLine },
     hooks,
+    // Settings precedence is managed > command line (--settings) > local > project > user, and a
+    // scalar key takes the value of the highest scope (settings docs, checked 2026-11-30). So this
+    // overrides a disableAllHooks: true in the user's own settings. Without it the PR block and
+    // every state signal would be off. The cost: the user's own hooks run again inside Orchtopus
+    // sessions; the setup check and the start hints say so (hooks-disabled). Only managed
+    // settings can still turn hooks off.
+    disableAllHooks: false,
+    env: Object.fromEntries(HOOK_OFF_ENV.map((name) => [name, ''])),
   };
 }
 
 /** Temp file and rename, so a session that reads the file sees the old or the new one. */
 async function replaceText(file: string, text: string): Promise<void> {
-  const temp = `${file}.${String(process.pid)}.tmp`;
-  try {
-    await writeFile(temp, text, 'utf8');
-    await renameWithRetry(temp, file);
-  } finally {
-    await rm(temp, { force: true });
-  }
+  await writeFileAtomic(file, text);
 }
 
 export async function writeSessionFiles(

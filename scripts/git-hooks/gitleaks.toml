@@ -1,0 +1,5 @@
+# Rules for the pre-push gate. The gate passes this file with --config, so a
+# .gitleaks.toml in the working tree or a GITLEAKS_CONFIG variable cannot replace
+# the default rules. Add [[allowlists]] or custom rules here on purpose, not elsewhere.
+[extend]
+useDefault = true

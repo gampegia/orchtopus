@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { InspectResult, ProjectView, SetupCheckResponse } from '../../../shared/api-types';
 import { claudeConfigPaths } from '../../claude/claude-home';
 import { resolveDataPaths } from '../../data-folder';
@@ -9,7 +9,7 @@ import { createProjectService } from '../../projects/project-service';
 import { createActionRunner } from '../../store/actions';
 import { openStore, type Store } from '../../store/event-log';
 import { makeTempDir, stepClock, type TempDir } from '../../store/testing';
-import { createTempRepo, isolatedGitEnv, type TempRepo } from '../../test-helpers/temp-repo';
+import { createTempRepo, type TempRepo } from '../../test-helpers/temp-repo';
 import { startTestApi, type TestApi } from '../testing';
 import { createProjectRoutes } from './projects';
 
@@ -19,12 +19,6 @@ let store: Store;
 let repo: TempRepo;
 let claudeDir: string;
 
-beforeAll(() => {
-  for (const [key, value] of Object.entries(isolatedGitEnv())) vi.stubEnv(key, value);
-});
-afterAll(() => {
-  vi.unstubAllEnvs();
-});
 beforeEach(async () => {
   repo = await createTempRepo();
   claudeDir = mkdtempSync(join(tmpdir(), 'orchtopus-claude-home-'));

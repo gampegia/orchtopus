@@ -29,17 +29,21 @@ import {
   type HookInvocation,
   type SessionFilesInput,
 } from '../base-setup/settings';
+import type { ClaudeConfigPaths } from '../claude/claude-home';
 import { filterByCwd, type AgentEntry } from '../claude/agents';
 import { cleanEnv } from '../child-env';
 import { sessionFiles, type DataPaths } from '../data-folder';
 import * as worktrees from '../git/worktrees';
 import { projectConfigSchema, type ProjectConfig } from '../projects/project-config';
 import type { LastStart } from '../projects/project-service';
+import { hooksDisabledBy, hooksDisabledNotice } from '../projects/setup-check';
 import type { ActionRecord, ActionRunner } from '../store/actions';
 import type { Store } from '../store/event-log';
+import { sessionHasEvent } from '../store/event-rows';
 import {
   getSession,
   getSessionState,
+  listActionsOfKind,
   listProjects,
   listSessions,
   type SessionRow,
@@ -67,7 +71,7 @@ export interface GitOps {
   resolveBase: typeof worktrees.resolveBase;
   createWorktree: typeof worktrees.createWorktree;
   copyIntoWorktree: typeof worktrees.copyIntoWorktree;
-  worktreeIsClean: typeof worktrees.worktreeIsClean;
+  checkRemovable: typeof worktrees.checkRemovable;
   removeWorktree: typeof worktrees.removeWorktree;
 }
 
@@ -95,6 +99,8 @@ export interface SessionServiceDeps {
   /** The deny rule for the user's SSH key folder; defaults to the check T5 form. */
   denyHomeSsh?: string;
   cliStatus: () => AppStatus['cli'];
+  /** Where Claude Code keeps its user settings; read for the hooks-disabled start hint. */
+  claudePaths: ClaudeConfigPaths;
   publish: (message: StreamMessage) => void;
   sessionView: (sessionId: string) => SessionView | undefined;
   shell: ShellOps;
@@ -111,8 +117,15 @@ export interface SessionService {
   /** Resumes a stopped or failed session first, then opens (or returns) its attach terminal. */
   open(sessionId: string, size: TerminalSize): Promise<{ terminalId: string }>;
   stop(sessionId: string): Promise<void>;
-  /** Stops the session, closes its terminal and removes its clean worktree; the branch stays. */
-  remove(sessionId: string, confirm: true): Promise<void>;
+  /**
+   * Stops the session, closes its terminal and removes its clean worktree; the branch stays.
+   * Ignored files are deleted only when `deleteIgnored` names the digest of the list found now.
+   */
+  remove(
+    sessionId: string,
+    confirm: true,
+    deleteIgnored?: { digest: string } | null,
+  ): Promise<void>;
   reveal(sessionId: string, target: RevealTarget): Promise<void>;
   vscodeAvailable(): Promise<boolean>;
   /** Writes the settings and system prompt file of every stored session again (app start). */
@@ -144,6 +157,22 @@ interface SessionParams {
   sessionId: string;
 }
 
+/** The logged params of `session.remove`; records logged before A5 have no `deleteIgnored`. */
+interface RemoveParams extends SessionParams {
+  confirm: true;
+  deleteIgnored?: { digest: string } | null;
+}
+
+/** The 409 of a remove that would delete ignored files the user has not confirmed. */
+function ignoredFilesError(list: worktrees.IgnoredList): HttpError {
+  return new HttpError(409, worktrees.IGNORED_FILES_MESSAGE, undefined, {
+    kind: 'ignored-files',
+    entries: list.entries,
+    more: list.more,
+    digest: list.digest,
+  });
+}
+
 export const MAX_START_ATTEMPTS = 2;
 export const INTERRUPTED_TWICE = 'Start was interrupted twice';
 const NEVER_STARTED = 'This session never started; remove it and start again';
@@ -158,7 +187,7 @@ const defaultGit: GitOps = {
   resolveBase: worktrees.resolveBase,
   createWorktree: worktrees.createWorktree,
   copyIntoWorktree: worktrees.copyIntoWorktree,
-  worktreeIsClean: worktrees.worktreeIsClean,
+  checkRemovable: worktrees.checkRemovable,
   removeWorktree: worktrees.removeWorktree,
 };
 
@@ -452,6 +481,9 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
         log(`Could not remember the start values: ${message(error)}`);
       }
       const hints = copy.missing.map((entry) => `${entry} was not found in the main folder.`);
+      // Claude Code reads the project settings of the folder it runs in: the session's worktree.
+      const hooksOff = await hooksDisabledBy(deps.claudePaths, p.worktree);
+      if (hooksOff !== null) hints.push(hooksDisabledNotice(hooksOff));
       actions.finish(actionId, { sessionId: p.sessionId, hints });
       return view(p.sessionId);
     } catch (error) {
@@ -612,11 +644,29 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       await runStop(actions.begin('session.stop', params).id, row);
     });
 
+  /**
+   * True once a `session.started` event is logged, or once the start's `worktree` step
+   * finished (the add completed, so a lock on it now is the user's). A Claude session id
+   * alone (from a poll) is not a start. Only when this is false may a locked worktree be
+   * repaired as a killed add.
+   */
+  const hasStarted = (sessionId: string): boolean =>
+    sessionHasEvent(db, sessionId, 'session.started') ||
+    listActionsOfKind(db, 'session.start').some(
+      (record) =>
+        planOf(record)?.sessionId === sessionId &&
+        record.steps.some((step) => step.name === 'worktree'),
+    );
+
   /** removeWorktree, retried while Windows still holds the folder (a PTY that just ended). */
-  const removeFolder = async (root: string, path: string) => {
+  const removeFolder = async (
+    root: string,
+    path: string,
+    options: Pick<worktrees.RemoveWorktreeOptions, 'started' | 'copyList' | 'deleteIgnored'>,
+  ) => {
     for (let attempt = 1; ; attempt += 1) {
-      const result = await git.removeWorktree(root, path);
-      const busy = typeof result === 'object' && result.refused.startsWith('Windows could not');
+      const result = await git.removeWorktree(root, path, options);
+      const busy = result !== 'removed' && result.refused.startsWith('Windows could not');
       if (!busy || attempt >= BUSY_RETRY_TRIES) return result;
       await sleep(BUSY_RETRY_MS);
     }
@@ -638,10 +688,21 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       // The attached PTY runs in the worktree; end it before the folder goes.
       await terminals.closeSession(row.id);
       const project = listProjects(db).find((p) => p.id === row.projectId);
+      // Read from the log, so a resumed remove keeps the list the user confirmed.
+      const params = actions.get(actionId)?.params as RemoveParams | undefined;
       await actions.step(actionId, 'worktree', async () => {
         if (!project) return 'no-project';
-        const result = await removeFolder(project.path, row.worktreePath);
-        if (typeof result === 'object') throw new HttpError(409, result.refused);
+        // A resumed remove skips checkRemovable; removeWorktree checks the lock and the
+        // ignored files again.
+        const result = await removeFolder(project.path, row.worktreePath, {
+          started: hasStarted(row.id),
+          copyList: projectConfig(row.projectId).copyList,
+          deleteIgnored: params?.deleteIgnored ?? null,
+        });
+        if (typeof result === 'object') {
+          if (result.ignored !== undefined) throw ignoredFilesError(result.ignored);
+          throw new HttpError(409, result.refused);
+        }
         return result;
       });
       store.append({
@@ -668,24 +729,38 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
   };
 
   // `confirm: true` is checked by the route schema and logged with the action.
-  const remove = (sessionId: string, confirm: true) =>
+  const remove = (
+    sessionId: string,
+    confirm: true,
+    deleteIgnored: { digest: string } | null = null,
+  ) =>
     serialize(`session:${sessionId}`, async () => {
       const row = findSession(sessionId);
       if (pendingFor(sessionId)) throw new HttpError(409, STILL_STARTING_MESSAGE);
-      // Refuse before anything is stopped, so a dirty worktree keeps its running session.
-      // An empty folder is what a half-finished remove leaves; `git status` there would
-      // report the main folder instead.
-      if (
-        existsSync(row.worktreePath) &&
-        !(await worktrees.isEmptyFolder(row.worktreePath)) &&
-        !(await git.worktreeIsClean(row.worktreePath))
-      ) {
-        throw new HttpError(
-          409,
-          'The worktree has uncommitted changes or untracked files. Commit or remove them first.',
-        );
+      // One read-only check before anything is stopped, so a refusal keeps the session
+      // running and a stuck or half-made worktree reaches its repair in runRemove.
+      // Without a project row there is nothing to check: runRemove then never reaches the
+      // folder delete, it only drops the session.
+      const project = listProjects(db).find((p) => p.id === row.projectId);
+      if (project) {
+        const check = await git.checkRemovable(project.path, row.worktreePath, {
+          copyList: projectConfig(row.projectId).copyList,
+          started: hasStarted(row.id),
+        });
+        switch (check.kind) {
+          case 'ok':
+          case 'resume-marked':
+          case 'never-started':
+            break;
+          case 'refused':
+            throw new HttpError(409, check.message);
+          case 'ignored':
+            // A list the user confirmed goes on; any other list answers a fresh 409.
+            if (deleteIgnored?.digest !== check.digest) throw ignoredFilesError(check);
+            break;
+        }
       }
-      const params: SessionParams & { confirm: true } = { sessionId, confirm };
+      const params: RemoveParams = { sessionId, confirm, deleteIgnored };
       await runRemove(actions.begin('session.remove', params).id, row);
     });
 

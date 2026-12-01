@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { StreamMessage } from '../../shared/api-types';
 import { HttpError } from '../api/router';
 import { claudeConfigPaths } from '../claude/claude-home';
@@ -10,7 +10,7 @@ import { createActionRunner } from '../store/actions';
 import { openStore, readEvents, type Store } from '../store/event-log';
 import { listProjects } from '../store/projections';
 import { makeTempDir, stepClock, type TempDir } from '../store/testing';
-import { createTempRepo, git, isolatedGitEnv, type TempRepo } from '../test-helpers/temp-repo';
+import { createTempRepo, git, type TempRepo } from '../test-helpers/temp-repo';
 import { readProjectConfig } from './project-config';
 import {
   createProjectService,
@@ -26,12 +26,6 @@ let repo: TempRepo;
 let claudeDir: string;
 let published: StreamMessage[];
 
-beforeAll(() => {
-  for (const [key, value] of Object.entries(isolatedGitEnv())) vi.stubEnv(key, value);
-});
-afterAll(() => {
-  vi.unstubAllEnvs();
-});
 beforeEach(async () => {
   temp = makeTempDir();
   paths = resolveDataPaths({ env: { ORCHTOPUS_DATA_DIR: temp.dir }, appData: temp.dir });
