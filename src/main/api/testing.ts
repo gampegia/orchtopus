@@ -82,7 +82,7 @@ export async function startTestApi(
       preferredPort: options.preferredPort ?? 0,
       allowedOrigins: [TEST_ORIGIN],
       routes: {
-        ...createCoreRoutes({ appVersion: '0.0.0-test', snapshot, ready: () => ready }),
+        ...createCoreRoutes({ appVersion: '0.0.0-test', snapshot }),
         ...options.routes,
       },
       snapshot,

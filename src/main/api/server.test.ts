@@ -437,12 +437,13 @@ describe('startApiServer', () => {
   });
 
   it('GET /v1/state before ready has ready: false', async () => {
-    const test = await started({
-      ready: false,
-      snapshot: () => ({ ...emptySnapshot(), ready: true }),
-    });
-    const body = (await (await test.request('/v1/state')).json()) as { ready: boolean };
-    expect(body.ready).toBe(false);
+    // One flag, as in the app: the snapshot's ready is the server's ready gate.
+    let ready = false;
+    const test = await started({ ready: false, snapshot: () => ({ ...emptySnapshot(), ready }) });
+    const early = await test.request('/v1/state');
+    expect(early.status).toBe(200);
+    expect(((await early.json()) as { ready: boolean }).ready).toBe(false);
+    ready = true;
     test.setReady(true);
     const after = (await (await test.request('/v1/state')).json()) as { ready: boolean };
     expect(after.ready).toBe(true);
