@@ -58,6 +58,14 @@ describe('isRestrictedSddl', () => {
     expect(isRestrictedSddl(`D:AI(A;OICI;FA;;;${SID})S:PAI`, SID)).toBe(false);
   });
 
+  it('refuses a SACL with any ACE other than audit, a planted integrity label included', () => {
+    // A low label would let a low-integrity process of the same user write into the folder.
+    expect(isRestrictedSddl(`${RESTRICTED}S:(ML;OICI;NW;;;LW)`, SID)).toBe(false);
+    expect(isRestrictedSddl(`${RESTRICTED}S:AI(AU;SA;FA;;;WD)(ML;OICI;NW;;;LW)`, SID)).toBe(false);
+    expect(isRestrictedSddl(`${RESTRICTED}S:(A;OICI;FA;;;WD)`, SID)).toBe(false);
+    expect(isRestrictedSddl(`${RESTRICTED}S:AI(AU;SAFA;FA;;;WD)(AU;FA;FR;;;BA)`, SID)).toBe(true);
+  });
+
   it('refuses a second ACE', () => {
     expect(isRestrictedSddl(`D:PAI(A;OICI;FA;;;${SID})(A;OICI;FA;;;SY)`, SID)).toBe(false);
   });

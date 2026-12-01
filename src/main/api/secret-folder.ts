@@ -10,11 +10,13 @@ export type { AclTools } from './acl';
 
 /**
  * One ACE, the SID's inheritable (OI CI) full control, under a protected (P) DACL. A trailing
- * SACL part (`S:...`, which `icacls /save` adds when it runs elevated) is ignored: it audits and
- * grants nothing. Anything else around the DACL fails the check.
+ * SACL part (`S:...`, which `icacls /save` adds when it runs elevated) may hold audit ACEs (`AU`)
+ * only: they log and grant nothing. Any other SACL ACE fails the check, a mandatory integrity
+ * label (`ML`) above all, since a low label would let a low-integrity process write here.
+ * Anything else around the DACL fails the check too.
  */
 export function isRestrictedSddl(sddl: string, sid: string): boolean {
-  const match = /^D:([A-Z]*)((?:\([^()]*\))+)(?:S:[A-Z]*(?:\([^()]*\))*)?$/.exec(sddl.trim());
+  const match = /^D:([A-Z]*)((?:\([^()]*\))+)(?:S:[A-Z]*(?:\(AU;[^()]*\))*)?$/.exec(sddl.trim());
   if (match === null) return false;
   const [, flags = '', aces = ''] = match;
   if (!flags.includes('P')) return false;
