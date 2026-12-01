@@ -96,6 +96,11 @@ export function apiClient(): ApiClient {
   return client;
 }
 
+/** Tests only: replaces the API client (a fake), or clears it so the next use creates one. */
+export function setApiClientForTests(next: ApiClient | null): void {
+  client = next;
+}
+
 /** Subscribes the store to the event stream; returns a function that stops it. */
 export function connectStore(): () => void {
   const { apply, setConnection } = useAppStore.getState();
