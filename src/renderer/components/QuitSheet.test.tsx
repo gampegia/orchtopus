@@ -106,9 +106,11 @@ function fakePreload() {
 }
 
 function setCount(known: boolean, count: number, ready = true): void {
-  useAppStore.setState({
-    connection: 'connected',
-    state: { ...initialClientState(), ready, needsYou: { known, count } },
+  act(() => {
+    useAppStore.setState({
+      connection: 'connected',
+      state: { ...initialClientState(), ready, needsYou: { known, count } },
+    });
   });
 }
 
@@ -144,6 +146,30 @@ describe('QuitSheetHost', () => {
     request();
     expect(await screen.findByText(/^Orchtopus cannot tell yet/)).toBeTruthy();
     expect(preload.answerQuit).not.toHaveBeenCalled();
+  });
+
+  it('keeps one sheet and says it is on screen again when main asks a second time', async () => {
+    setCount(true, 2);
+    const { preload, request } = fakePreload();
+    render(<QuitSheetHost preload={preload} />);
+    request();
+    await screen.findByRole('dialog');
+    request();
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(preload.quitSheetShown).toHaveBeenCalledTimes(2);
+    expect(preload.answerQuit).not.toHaveBeenCalled();
+  });
+
+  it('reads the count live while the sheet is open', async () => {
+    setCount(true, 2);
+    const { preload, request } = fakePreload();
+    render(<QuitSheetHost preload={preload} />);
+    request();
+    expect(await screen.findByText(/^2 cases wait./)).toBeTruthy();
+    setCount(true, 1);
+    expect(await screen.findByText(/^1 case waits./)).toBeTruthy();
+    setCount(true, 3, false);
+    expect(await screen.findByText(/^Orchtopus cannot tell yet/)).toBeTruthy();
   });
 
   it('answers stay and closes the sheet', async () => {

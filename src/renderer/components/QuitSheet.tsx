@@ -2,6 +2,7 @@ import { Dialog } from '@base-ui/react/dialog';
 import { useEffect, useRef, useState } from 'react';
 import type { PreloadApi } from '../../shared/preload-api';
 import { needsYouDisplay } from '../cases/needs-you';
+import { useNeedsYou } from '../cases/use-needs-you';
 import { useAppStore } from '../state/store';
 
 const SECOND_SENTENCE =
@@ -10,7 +11,9 @@ const SECOND_SENTENCE =
 /** The sheet's text for a count; null means the app cannot tell yet. */
 function sheetText(count: number | null): string {
   if (count === null) return `Orchtopus cannot tell yet how many cases wait. ${SECOND_SENTENCE}`;
-  const first = count === 1 ? '1 case waits.' : `${String(count)} cases wait.`;
+  // The count can fall to 0 while the sheet is open.
+  const first =
+    count === 0 ? 'No case waits.' : count === 1 ? '1 case waits.' : `${String(count)} cases wait.`;
   return `${first} ${SECOND_SENTENCE}`;
 }
 
@@ -77,7 +80,9 @@ export type QuitPreload = Pick<PreloadApi, 'onQuitRequested' | 'answerQuit' | 'q
  * count, an unknown one included, shows the sheet and tells main it is on screen.
  */
 export function QuitSheetHost(props: { preload?: QuitPreload }): React.JSX.Element | null {
-  const [sheet, setSheet] = useState<{ count: number | null } | null>(null);
+  const [open, setOpen] = useState(false);
+  // Live: the text follows the count while the sheet is open.
+  const needsYou = useNeedsYou();
   const { preload } = props;
 
   useEffect(() => {
@@ -93,22 +98,23 @@ export function QuitSheetHost(props: { preload?: QuitPreload }): React.JSX.Eleme
         void api.answerQuit('quit');
         return;
       }
-      setSheet({ count: display.count });
+      // A repeated request (main asks again) keeps the one sheet.
+      setOpen(true);
       void api.quitSheetShown();
     });
   }, [preload]);
 
-  if (sheet === null) return null;
+  if (!open) return null;
   const api = preload ?? window.orchtopus;
   return (
     <QuitSheet
-      count={sheet.count}
+      count={needsYou.count}
       onStay={() => {
-        setSheet(null);
+        setOpen(false);
         void api.answerQuit('stay');
       }}
       onQuit={() => {
-        setSheet(null);
+        setOpen(false);
         void api.answerQuit('quit');
       }}
     />
