@@ -120,7 +120,7 @@ describe('event stream reconnect', () => {
     expect(sockets()).toBe(before + 1);
   });
 
-  it('close code 4401 reconnects, asks the preload again and sends the new token in the subprotocol', async () => {
+  it('a drop asks the preload again and sends the new token in the subprotocol (4401 is no special case)', async () => {
     const preload = preloadWith('token-old', 'token-new');
     await subscribed(preload);
     expect(FakeSocket.instances[0]?.protocols).toEqual([
@@ -149,7 +149,9 @@ describe('event stream reconnect', () => {
   it('stopping the subscription cancels the pending retry', async () => {
     const { stop } = await subscribed(preloadWith('token-a'));
     FakeSocket.instances[0]?.drop();
+    expect(vi.getTimerCount()).toBe(1);
     stop();
+    expect(vi.getTimerCount()).toBe(0);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(sockets()).toBe(1);
   });

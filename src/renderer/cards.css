@@ -434,7 +434,12 @@
   gap: var(--space-2);
   max-height: 50%;
   min-width: 0;
+  min-height: 0;
   padding: var(--space-3) var(--space-3) var(--space-2);
+}
+
+.case-region-card {
+  min-height: 0;
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
@@ -575,6 +580,15 @@
 /* ------------------------------------------------------------------ title bar Inbox button */
 .titlebar-inbox {
   flex: none;
+}
+
+/* At 1100 px the project crumb shrinks first; the note and the Inbox button keep their size. */
+.titlebar-end {
+  flex: none;
+}
+
+.titlebar-crumb {
+  min-width: 0;
 }
 
 .inbox-badge {

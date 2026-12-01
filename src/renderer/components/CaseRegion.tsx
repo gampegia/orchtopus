@@ -56,7 +56,12 @@ export function CaseRegion({ sessionId }: { sessionId: string }): React.JSX.Elem
   if (card === null && then.length === 0) return null;
   return (
     <div className="case-region" ref={region}>
-      {card === null ? null : <CaseCard view={card} now={now} actions={actions} />}
+      {/* Only the card scrolls inside the region's cap; the Then strip stays in view below it. */}
+      {card === null ? null : (
+        <div className="case-region-card">
+          <CaseCard view={card} now={now} actions={actions} />
+        </div>
+      )}
       <ThenStrip then={then} more={more} onOpen={openCase} />
     </div>
   );
