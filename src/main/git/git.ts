@@ -111,7 +111,13 @@ export type GitSpawn = (
   args: string[],
   options: ExecFileOptionsWithStringEncoding,
   done: (error: ExecFileException | null, stdout: string, stderr: string) => void,
-) => { pid?: number | undefined; kill(): boolean };
+) => {
+  pid?: number | undefined;
+  /** Set once the process exited (ChildProcess reads them live). */
+  exitCode?: number | null;
+  signalCode?: NodeJS.Signals | null;
+  kill(): boolean;
+};
 
 /** Seams of runGit for tests: the spawner, the tree kill and the platform. */
 export interface GitIo {
@@ -169,8 +175,10 @@ export function runGit(
   const killTree = io.killTree ?? killTreeWithTaskkill;
   return new Promise((resolve, reject) => {
     let timedOut = false;
-    // The exit callback always runs after this function returns, so `timer` (declared below)
-    // is set by then.
+    // A property, so the check after the spawn is not narrowed away (the callback sets it).
+    const state = { finished: false };
+    // Declared before the spawn, so a callback that runs at once finds it.
+    let timer: NodeJS.Timeout | undefined = undefined;
     // Not execFile's `timeout`: it ends only the direct child, and git runs the checkout of
     // `worktree add` in a child of its own, which would keep writing into the folder.
     const child = spawn(
@@ -184,6 +192,7 @@ export function runGit(
         encoding: 'utf8',
       },
       (error, stdout, stderr) => {
+        state.finished = true;
         clearTimeout(timer);
         if (error === null) {
           resolve({ code: 0, stdout, stderr });
@@ -209,15 +218,22 @@ export function runGit(
         reject(error instanceof Error ? error : new Error('git could not be started.'));
       },
     );
-    const timer = setTimeout(() => {
+    if (state.finished) return;
+    timer = setTimeout(() => {
       timedOut = true;
       const pid = child.pid;
-      if (platform !== 'win32' || pid === undefined) {
+      // A child that already exited may have handed its pid to another process: no taskkill.
+      const exited =
+        (child.exitCode !== undefined && child.exitCode !== null) ||
+        (child.signalCode !== undefined && child.signalCode !== null);
+      if (platform !== 'win32' || pid === undefined || exited) {
         child.kill();
         return;
       }
       // While the parent still runs, /T finds its children; once it is gone they are orphans.
-      void killTree(pid).finally(() => child.kill());
+      void killTree(pid)
+        .catch(() => undefined)
+        .finally(() => child.kill());
     }, timeoutMs);
   });
 }

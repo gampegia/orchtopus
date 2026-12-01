@@ -173,29 +173,110 @@ describe('runGit timeout', () => {
     const kill = vi.fn(() => true);
     const spawn: GitSpawn = (_file, _args, options, done) => {
       calls.push({ options: options as unknown as Record<string, unknown>, done });
-      return { pid: 4242, kill };
+      return { pid: 4242, exitCode: null, signalCode: null, kill };
     };
     return { calls, kill, spawn };
   }
 
-  it('on Windows kills the process tree while git is still running', async () => {
-    const git = fakeGit();
-    const order: string[] = [];
-    const killTree = vi.fn((pid: number) => {
-      order.push(`taskkill ${String(pid)}`);
-      // taskkill /F ends the parent with exit code 1.
-      git.calls[0]?.done(Object.assign(new Error('Command failed'), { code: 1 }), '', '');
-      return Promise.resolve();
+  /** A git whose kill records itself and ends the process, as `child.kill()` would. */
+  function killableGit(order: string[], child: { exitCode: number | null } = { exitCode: null }) {
+    let done: Parameters<GitSpawn>[3] | undefined;
+    const kill = vi.fn(() => {
+      order.push('kill');
+      done?.(Object.assign(new Error('Command failed'), { code: 1 }), '', '');
+      return true;
     });
+    const spawn: GitSpawn = (_file, _args, _options, callback) => {
+      done = callback;
+      return { pid: 4242, exitCode: child.exitCode, signalCode: null, kill };
+    };
+    return { kill, spawn };
+  }
+
+  it(
+    'on Windows kills the process tree while git is still running, then the child',
+    { timeout: 2_000 },
+    async () => {
+      const order: string[] = [];
+      const git = killableGit(order);
+      const killTree = vi.fn((pid: number) => {
+        order.push(`taskkill ${String(pid)}`);
+        return Promise.resolve();
+      });
+      const res = await runGit(
+        ['worktree', 'add'],
+        { cwd: tempDir(), timeoutMs: 20 },
+        { spawn: git.spawn, killTree, platform: 'win32' },
+      );
+      expect(order).toEqual(['taskkill 4242', 'kill']);
+      expect(res).toEqual({ code: -1, stdout: '', stderr: 'git timed out after 0 s' });
+    },
+  );
+
+  it('does not use the timeout of execFile, which ends only the parent', async () => {
+    const order: string[] = [];
+    const git = killableGit(order);
+    const calls: Record<string, unknown>[] = [];
+    const spawn: GitSpawn = (file, args, options, done) => {
+      calls.push(options as unknown as Record<string, unknown>);
+      return git.spawn(file, args, options, done);
+    };
+    await runGit(
+      ['status'],
+      { cwd: tempDir(), timeoutMs: 20 },
+      { spawn, killTree: () => Promise.resolve(), platform: 'win32' },
+    );
+    expect(calls[0]?.['timeout']).toBeUndefined();
+  });
+
+  it('skips taskkill when git already exited (its pid may be reused)', async () => {
+    const order: string[] = [];
+    const git = killableGit(order, { exitCode: 0 });
+    const killTree = vi.fn(() => Promise.resolve());
     const res = await runGit(
-      ['worktree', 'add'],
+      ['status'],
       { cwd: tempDir(), timeoutMs: 20 },
       { spawn: git.spawn, killTree, platform: 'win32' },
     );
-    expect(order).toEqual(['taskkill 4242']);
-    expect(res).toEqual({ code: -1, stdout: '', stderr: 'git timed out after 0 s' });
-    // execFile's own timeout would end only the parent, so it is not used.
-    expect(git.calls[0]?.options['timeout']).toBeUndefined();
+    expect(killTree).not.toHaveBeenCalled();
+    expect(order).toEqual(['kill']);
+    expect(res.code).toBe(-1);
+  });
+
+  it('a failing taskkill still kills the child and leaves no unhandled rejection', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const order: string[] = [];
+      const git = killableGit(order);
+      const res = await runGit(
+        ['status'],
+        { cwd: tempDir(), timeoutMs: 20 },
+        {
+          spawn: git.spawn,
+          killTree: () => Promise.reject(new Error('taskkill failed')),
+          platform: 'win32',
+        },
+      );
+      await new Promise((done) => setTimeout(done, 20));
+      expect(order).toEqual(['kill']);
+      expect(res.code).toBe(-1);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('a git that calls back at once does not trip over the timer', async () => {
+    const spawn: GitSpawn = (_file, _args, _options, done) => {
+      done(null, 'ok\n', '');
+      return { pid: 4242, exitCode: 0, signalCode: null, kill: () => true };
+    };
+    const res = await runGit(['status'], { cwd: tempDir(), timeoutMs: 20 }, { spawn });
+    expect(res).toEqual({ code: 0, stdout: 'ok\n', stderr: '' });
   });
 
   it('elsewhere kills the child', async () => {
