@@ -1,15 +1,42 @@
 import { defineConfig } from 'vitest/config';
+import { processTestFiles } from './tooling/vitest-process-files.mts';
+
+// Process-spawning tests run in their own project with a low worker cap so
+// git, node-pty and fake-claude children do not starve each other on Windows.
+const processWorkers = 2;
+
+// Many tests spawn git, node-pty or other child processes. On Windows under
+// parallel load these routinely exceed the 5 s default, so the limit is raised
+// once here instead of per test.
+const timeouts = { testTimeout: 30_000, hookTimeout: 30_000 };
 
 export default defineConfig({
   test: {
-    include: ['src/**/*.test.ts', 'tooling/**/*.test.ts'],
-    environment: 'node',
-    // Every test file runs with an isolated git config (GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM).
+    // Root globalSetup runs once per run and is not inherited by inline projects.
+    // It sets GIT_CONFIG_GLOBAL and GIT_CONFIG_NOSYSTEM in this process; workers of
+    // both projects inherit that environment, so every git child is isolated.
     globalSetup: ['src/main/test-helpers/git-isolation.global-setup.ts'],
-    // Many tests spawn git, node-pty or other child processes. On Windows
-    // under parallel load these routinely exceed the 5 s default, so the
-    // limit is raised once here instead of per test.
-    testTimeout: 30_000,
-    hookTimeout: 30_000,
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'unit',
+          include: ['src/**/*.test.ts', 'tooling/**/*.test.ts'],
+          exclude: processTestFiles,
+          environment: 'node',
+          ...timeouts,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'process',
+          include: processTestFiles,
+          environment: 'node',
+          maxWorkers: processWorkers,
+          ...timeouts,
+        },
+      },
+    ],
   },
 });
