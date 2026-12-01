@@ -12,6 +12,7 @@ import {
   shell,
 } from 'electron';
 import { APP_ORIGIN, APP_SCHEME } from '../shared/app-origin';
+import { IPC_QUIT_REQUESTED } from '../shared/preload-api';
 import { DEFAULT_API_PORT, type ApiServer } from './api/server';
 import { buildingBlocksDir } from './base-setup/building-blocks';
 import { claudeConfigPaths } from './claude/claude-home';
@@ -20,6 +21,7 @@ import { APP_SCHEME_PRIVILEGES, createAppProtocolHandler } from './app-protocol'
 import { resolveDataPaths } from './data-folder';
 import { registerIpc } from './ipc';
 import { loadRenderer, resolveRendererTarget } from './load-renderer';
+import { createQuitGate } from './quit-gate';
 import { denyAllPermissions, hardenWebContents } from './security';
 import { showMainWindow } from './show-window';
 import { runStartup, type RunningApp } from './startup';
@@ -66,6 +68,20 @@ app.on('web-contents-created', (_event, contents) => {
 let running: RunningApp | null = null;
 let mainWindow: BrowserWindow | null = null;
 
+// A window close goes through the gate: the renderer shows the quit sheet when cases wait.
+const quitGate = createQuitGate({
+  rendererAlive: () => {
+    const window = mainWindow;
+    return window !== null && !window.isDestroyed() && !window.webContents.isDestroyed();
+  },
+  askRenderer: () => {
+    mainWindow?.webContents.send(IPC_QUIT_REQUESTED);
+  },
+  quit: () => {
+    app.quit();
+  },
+});
+
 // A second start brings the running window to the front instead.
 app.on('second-instance', () => {
   const window = mainWindow;
@@ -96,6 +112,9 @@ function createMainWindow(): void {
     window.setTitleBarOverlay(titleBarOverlay(dark));
   };
   nativeTheme.on('updated', updateBackground);
+  window.on('close', (event) => {
+    quitGate.onClose(event);
+  });
   window.on('closed', () => {
     nativeTheme.off('updated', updateBackground);
     if (mainWindow === window) mainWindow = null;
@@ -119,6 +138,7 @@ function registerConnectionIpc(server: ApiServer): void {
       return result.canceled ? null : (result.filePaths[0] ?? null);
     },
     allowedOrigins,
+    quitGate,
     connection: () => ({
       baseUrl: `http://127.0.0.1:${String(server.port)}`,
       token: server.token(),
@@ -188,6 +208,8 @@ app.on('window-all-closed', () => {
 // supervisor), close the API (which deletes api.json) and the store before the process ends.
 let shutDown = false;
 app.on('before-quit', (event) => {
+  // Whoever asked to quit, the window closes without the sheet from here on.
+  quitGate.allowClose();
   if (shutDown) return;
   event.preventDefault();
   shutDown = true;
