@@ -39,6 +39,15 @@ export function InboxView(props: {
   const listRef = useRef<HTMLDivElement>(null);
   const paneRef = useRef<HTMLElement>(null);
   const followFocus = useRef(false);
+  const { onSelect } = props;
+  const firstId = rows[0]?.id ?? null;
+
+  // Nothing selected, or the selection is not in the list: pin the first row once, so a case
+  // that arrives later and ranks first never moves the selection or the card.
+  useEffect(() => {
+    if (firstId !== null && !rows.some((row) => row.id === props.selectedId)) onSelect(firstId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the pin follows the selection and the first row only
+  }, [props.selectedId, firstId]);
 
   // After an arrow key the focus goes with the selection (a click leaves it where it is).
   useEffect(() => {
@@ -70,7 +79,8 @@ export function InboxView(props: {
     props.onSelect(next.id);
   };
 
-  const needsCount = data.needsYou.length + data.notices.length;
+  // The number counts cases, as the Inbox badge does; notices are listed but not counted.
+  const needsCount = data.needsYou.length;
   const empty = rows.length === 0 && data.notices.length === 0;
 
   const list = (cases: CaseView[]): React.JSX.Element => (
@@ -94,7 +104,7 @@ export function InboxView(props: {
     <div className="inbox-body">
       <div className="inbox-list" ref={listRef} onKeyDown={onKeyDown}>
         {empty && <p className="inbox-empty">Nothing needs you</p>}
-        {needsCount > 0 && (
+        {(needsCount > 0 || data.notices.length > 0) && (
           <section className="inbox-section" aria-labelledby="inbox-needs-you">
             <h3 id="inbox-needs-you" className="inbox-heading">
               Needs you · {String(needsCount)}

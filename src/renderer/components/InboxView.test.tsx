@@ -106,7 +106,8 @@ describe('sections', () => {
   it('shows red notices first under Needs you, with a word', () => {
     renderInbox(cases, { notices: [NOTICE] });
     const needs = region(/Needs you/);
-    expect(screen.getByRole('heading', { name: 'Needs you · 4' })).toBeTruthy();
+    // The number counts cases, as the Inbox badge does; the notice is listed but not counted.
+    expect(screen.getByRole('heading', { name: 'Needs you · 3' })).toBeTruthy();
     const notice = within(needs).getAllByRole('listitem')[0];
     expect(notice?.textContent).toContain('Integrity changed');
     expect(notice?.textContent).toContain('A guard file changed and was restored');
@@ -147,7 +148,7 @@ describe('recent', () => {
 });
 
 /** The view with its own selection state, as the inbox screen holds it in the store. */
-function Controlled(props: { cases: readonly CaseView[]; first: string }) {
+function Controlled(props: { cases: readonly CaseView[]; first: string | null }) {
   const [selected, setSelected] = useState<string | null>(props.first);
   return (
     <InboxView
@@ -200,6 +201,27 @@ describe('selection', () => {
     renderInbox(needsYouCases, { selectedId: 'perm-1' });
     const card = screen.getByRole('article');
     expect(within(card).getByRole('button', { name: /Allow once/ })).toBeTruthy();
+  });
+
+  it('pins the first row once when nothing was selected, so a higher-ranked case never moves it', () => {
+    const first = live('perm-1', 'permission', 'report-export', 1);
+    const view = render(<Controlled cases={[]} first={null} />);
+    act(() => {
+      view.rerender(<Controlled cases={[first]} first={null} />);
+    });
+    expect(selectedRow().getAttribute('data-case-id')).toBe('perm-1');
+    const arrived = live('danger-2', 'danger', 'docs-site', 9);
+    act(() => {
+      view.rerender(<Controlled cases={[first, arrived]} first={null} />);
+    });
+    expect(screen.getAllByRole('option')[0]?.getAttribute('data-case-id')).toBe('danger-2');
+    expect(selectedRow().getAttribute('data-case-id')).toBe('perm-1');
+    expect(screen.getByRole('article').getAttribute('aria-label')).toContain('Permission');
+  });
+
+  it('pins the first row when the selected case is not in the list', () => {
+    render(<Controlled cases={needsYouCases} first="gone-case" />);
+    expect(selectedRow().getAttribute('data-case-id')).toBe('danger-1');
   });
 
   it('never moves the selected row when a new case arrives', () => {
