@@ -26,7 +26,13 @@ import { openStore, readEvents, type Store } from './store/event-log';
 import { getSession, getSessionState } from './store/projections';
 import { makeTempDir, type TempDir } from './store/testing';
 import { createTempRepo, type TempRepo } from './test-helpers/temp-repo';
-import { runStartup, STARTUP_STEPS, type RunningApp, type StartupDeps } from './startup';
+import {
+  runStartup,
+  StartupError,
+  STARTUP_STEPS,
+  type RunningApp,
+  type StartupDeps,
+} from './startup';
 
 const BLOCKS = fileURLToPath(new URL(`../../${BUILDING_BLOCKS_DIR}`, import.meta.url));
 const CLI_OK = { found: true, version: '2.1.332', supported: true };
@@ -357,5 +363,61 @@ describe('restart sequence', { timeout: 60_000 }, () => {
     expect(steps.slice(0, -1).every(([, ready]) => !ready)).toBe(true);
     expect(steps.at(-1)).toEqual(['ready', true]);
     expect(app.ctx.snapshot().ready).toBe(true);
+  });
+
+  it('a throw after step spool-again is reported as step claude-version', async () => {
+    const error = await runStartup(
+      startupDeps({
+        onStep: (step) => {
+          if (step === 'spool-again') throw new Error('boom');
+        },
+      }),
+    ).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(StartupError);
+    const failure = error as StartupError;
+    expect(failure.step).toBe('claude-version');
+    expect((failure.cause as Error).message).toBe('boom');
+  });
+
+  it('a failed startup closes the API and the store', async () => {
+    let closes = 0;
+    await expect(
+      runStartup(
+        startupDeps({
+          openStore: (file) => {
+            const opened = openStore(file);
+            const close = opened.close.bind(opened);
+            opened.close = () => {
+              closes += 1;
+              close();
+            };
+            return opened;
+          },
+          onStep: (step) => {
+            if (step === 'spool-again') throw new Error('boom');
+          },
+        }),
+      ),
+    ).rejects.toBeInstanceOf(StartupError);
+    expect(closes).toBe(1);
+    // api.json goes with the API.
+    expect(existsSync(paths.apiFile)).toBe(false);
+  });
+
+  it('a throw before the first step is reported as step store', async () => {
+    const error = await runStartup(
+      startupDeps({
+        openStore: () => {
+          throw new Error('locked');
+        },
+      }),
+    ).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect((error as StartupError).step).toBe('store');
   });
 });
