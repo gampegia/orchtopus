@@ -8,6 +8,7 @@ export const processTestFiles: readonly string[] = [
   'src/main/adapter/terminals.test.ts',
   'src/main/adapter/testing.test.ts',
   'src/main/api/acl.test.ts',
+  'src/main/api/exclusive-bind.test.ts',
   'src/main/api/routes/projects.test.ts',
   'src/main/api/secret-folder.test.ts',
   'src/main/api/token-file.test.ts',
