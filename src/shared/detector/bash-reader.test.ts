@@ -183,6 +183,26 @@ describe('bash reader', () => {
     expect(codes(await read('ssh --bogus host "rm -rf x"'))).toEqual([]);
   });
 
+  it.each([
+    ['X=$(rm -rf build)', 'rm'],
+    ['OUT=$(git reset --hard) true', 'git'],
+    ['A=1 B=$(git reset --hard) git status', 'git'],
+    ['export X=$(rm -rf build)', 'rm'],
+    ['local x=`rm -rf build`', 'rm'],
+    ['declare -a a=($(rm -rf build))', 'rm'],
+    ['arr=( $(rm -rf build) ); echo', 'rm'],
+    ['echo $(( $(rm -rf build) + 1 ))', 'rm'],
+  ])('C1: reads the substitution in %s', async (text, program) => {
+    const result = await read(text);
+    const found = result.calls.find((c) => c.program === program && c.depth === 1);
+    expect(found?.args[0]).toBe(program === 'rm' ? '-rf' : 'reset');
+  });
+
+  it('C1: a plain assignment runs nothing, a computed one is wild', async () => {
+    expect(programs(await read('X=plain true'))).toEqual(['true']);
+    expect(call(await read('export X=$(date)'), 'export').wild).toEqual(['pos']);
+  });
+
   it('puts redirects in redirects', async () => {
     const result = await read('git status > "out file.txt" 2>&1 >> $LOG');
     expect(call(result, 'git')).toMatchObject({

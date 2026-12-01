@@ -60,6 +60,20 @@ describe('trackCwd', () => {
     expect(await cwdOf('builtin cd sub; rm -rf x', 'rm')).toEqual(known(`${CWD}\\sub`));
   });
 
+  it('M3: command cd and builtin cd in a loop or function make the cwd unknown', async () => {
+    expect((await cwdOf('for d in a b; do command cd x; done; y', 'y')).kind).toBe('unknown');
+    expect((await cwdOf('for d in a b; do rm -rf x; builtin cd sub; done', 'rm')).kind).toBe(
+      'unknown',
+    );
+    expect((await cwdOf('f() { builtin cd x; }; y', 'y')).kind).toBe('unknown');
+  });
+
+  it('a loop or case without a cd keeps the cwd; a cd inside case makes it unknown', async () => {
+    expect(await cwdOf('for d in a b; do echo $d; done; y', 'y')).toEqual(known(CWD));
+    expect(await cwdOf('while false; do rm -rf x; done', 'rm')).toEqual(known(CWD));
+    expect((await cwdOf('case $v in a) cd x;; esac; y', 'y')).kind).toBe('unknown');
+  });
+
   it('(cd x); y keeps the old cwd', async () => {
     expect(await cwdOf('(cd x); y', 'y')).toEqual(known(CWD));
     expect(await cwdOf('echo $(cd x); y', 'y')).toEqual(known(CWD));

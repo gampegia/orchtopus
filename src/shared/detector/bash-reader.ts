@@ -2,7 +2,7 @@
 // command to the normaliser. Command and process substitutions are read as calls one level
 // deeper; their cwd moves do not leak out. Moves under `||`, `if`, `case`, a loop, a function
 // or a pipeline make the cwd unknown for everything after them.
-import { parse } from 'unbash';
+import { forEachChild, parse } from 'unbash';
 import type {
   AndOr,
   Assignment,
@@ -13,6 +13,7 @@ import type {
   Redirection,
   Script,
   Statement,
+  SyntaxNode,
   Word,
 } from 'unbash';
 import { forkCwd, loseCwd, unknownCwd } from './cwd';
@@ -37,10 +38,19 @@ function partsOf(node: unknown): AnyNode[] {
   return Array.isArray(parts) ? (parts as AnyNode[]) : [];
 }
 
+/** The child nodes of `node`, lazy ones included (assignment values, arithmetic, heredocs). */
+function childrenOf(node: unknown): SyntaxNode[] {
+  if (node === null || typeof node !== 'object') return [];
+  if (Array.isArray(node)) return node as SyntaxNode[];
+  const out: SyntaxNode[] = [];
+  forEachChild(node as SyntaxNode, (child) => out.push(child));
+  return out;
+}
+
 function isDynamic(node: unknown): boolean {
   if (node === null || typeof node !== 'object') return false;
   if (DYNAMIC_PARTS.has((node as AnyNode).type ?? '')) return true;
-  return partsOf(node).some(isDynamic);
+  return childrenOf(node).some(isDynamic);
 }
 
 /** Unquoted brace expansion or a glob at the top level of a word (quotes stop both). */
@@ -65,21 +75,26 @@ function wildOf(word: Word): Wild {
 }
 
 const LOCATION = new Set(['cd', 'pushd', 'popd']);
+const IN_SHELL = new Set(['command', 'builtin']);
 
-/** The subtree holds a cd, pushd or popd (substitutions included; subshells do not leak). */
-function containsLocation(node: unknown): boolean {
-  if (node === null || typeof node !== 'object') return false;
-  if (Array.isArray(node)) return node.some(containsLocation);
-  const n = node as AnyNode;
-  if (n.type === 'Subshell') return false;
-  if (n.type === 'Command') {
-    const name = (n as unknown as Command).name;
-    if (name !== undefined && LOCATION.has(programOf(wordValue(name), 'bash'))) return true;
-  }
-  for (const key of new Set([...Object.keys(n), 'parts', 'script'])) {
-    if (key !== 'pos' && key !== 'end' && containsLocation(n[key])) return true;
+/** The command moves the cwd: `cd`, `pushd`, `popd`, also behind `command` or `builtin`. */
+function movesCwd(cmd: Command): boolean {
+  const words = [cmd.name, ...cmd.suffix].filter((w): w is Word => w?.type === 'Word');
+  for (const word of words) {
+    const name = programOf(wordValue(word), 'bash');
+    if (LOCATION.has(name)) return true;
+    if (!IN_SHELL.has(name) && !name.startsWith('-')) return false;
   }
   return false;
+}
+
+/** The subtree holds a move of the cwd (substitutions included; subshells do not leak). */
+function containsLocation(node: unknown): boolean {
+  if (node === null || typeof node !== 'object') return false;
+  const n = node as AnyNode;
+  if (n.type === 'Subshell') return false;
+  if (n.type === 'Command' && movesCwd(n as unknown as Command)) return true;
+  return childrenOf(node).some(containsLocation);
 }
 
 class BashWalker {
@@ -299,10 +314,7 @@ class BashWalker {
       this.script(n as unknown as Script, source, { ...scope, cwd: forkCwd(scope.cwd) }, depth);
       return;
     }
-    for (const key of new Set([...Object.keys(n), 'parts', 'script'])) {
-      if (key === 'pos' || key === 'end') continue;
-      this.substitutions(n[key], source, scope, depth);
-    }
+    for (const child of childrenOf(n)) this.substitutions(child, source, scope, depth);
   }
 }
 
