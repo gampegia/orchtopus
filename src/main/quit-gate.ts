@@ -25,6 +25,16 @@ export interface QuitGate {
   sheetShown(): void;
   /** The app is quitting for another reason (`before-quit`): no sheet, every close goes through. */
   allowClose(): void;
+  /** The renderer was reloaded or died: the sheet is gone, so the next close asks again. */
+  reset(): void;
+}
+
+/** True while the window's page can answer: not destroyed and not crashed. */
+export function isRendererUsable(contents: {
+  isDestroyed(): boolean;
+  isCrashed(): boolean;
+}): boolean {
+  return !contents.isDestroyed() && !contents.isCrashed();
 }
 
 type Phase = 'idle' | 'asking' | 'quitting';
@@ -53,9 +63,10 @@ export function createQuitGate(deps: QuitGateDeps): QuitGate {
         return;
       }
       event.preventDefault();
-      // A second close while the sheet is open starts no second sheet.
-      if (phase === 'asking') return;
+      // A close while the sheet is open asks again and starts the clock again: a live renderer
+      // shows the same sheet and says so, a hung one does not, and then the app quits.
       phase = 'asking';
+      clearTimer();
       timer = setTimeout(() => {
         timer = null;
         if (phase === 'asking') quitNow();
@@ -73,6 +84,11 @@ export function createQuitGate(deps: QuitGateDeps): QuitGate {
     },
     sheetShown: () => {
       if (phase === 'asking') clearTimer();
+    },
+    reset: () => {
+      if (phase !== 'asking') return;
+      clearTimer();
+      phase = 'idle';
     },
     allowClose: () => {
       clearTimer();

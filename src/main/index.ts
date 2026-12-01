@@ -21,7 +21,7 @@ import { APP_SCHEME_PRIVILEGES, createAppProtocolHandler } from './app-protocol'
 import { resolveDataPaths } from './data-folder';
 import { registerIpc } from './ipc';
 import { loadRenderer, resolveRendererTarget } from './load-renderer';
-import { createQuitGate } from './quit-gate';
+import { createQuitGate, isRendererUsable } from './quit-gate';
 import { denyAllPermissions, hardenWebContents } from './security';
 import { showMainWindow } from './show-window';
 import { runStartup, type RunningApp } from './startup';
@@ -72,7 +72,7 @@ let mainWindow: BrowserWindow | null = null;
 const quitGate = createQuitGate({
   rendererAlive: () => {
     const window = mainWindow;
-    return window !== null && !window.isDestroyed() && !window.webContents.isDestroyed();
+    return window !== null && !window.isDestroyed() && isRendererUsable(window.webContents);
   },
   askRenderer: () => {
     mainWindow?.webContents.send(IPC_QUIT_REQUESTED);
@@ -114,6 +114,19 @@ function createMainWindow(): void {
   nativeTheme.on('updated', updateBackground);
   window.on('close', (event) => {
     quitGate.onClose(event);
+  });
+  // A reloaded or crashed page has lost its sheet; Windows logoff and shutdown never wait for it.
+  window.webContents.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument) quitGate.reset();
+  });
+  window.webContents.on('render-process-gone', () => {
+    quitGate.reset();
+  });
+  window.on('query-session-end', () => {
+    quitGate.allowClose();
+  });
+  window.on('session-end', () => {
+    quitGate.allowClose();
   });
   window.on('closed', () => {
     nativeTheme.off('updated', updateBackground);
