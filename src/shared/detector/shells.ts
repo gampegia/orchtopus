@@ -372,9 +372,13 @@ export function splitSwitches(word: string): string[] {
   return /^(\/[^/\s]+){2,}$/.test(word) ? word.split(/(?=\/)/) : [word];
 }
 
-/** An argument as it appears on cmd.exe's line: quoted when it holds a space or a special. */
+/**
+ * An argument as it appears on cmd.exe's line. Git Bash and PowerShell quote a native argument
+ * only when it is empty or holds whitespace, so `&&` or `a&rd` arrive unquoted and cmd.exe
+ * runs what follows them.
+ */
 function cmdQuote(arg: string): string {
-  return arg === '' || /[\s&|()<>^,;=]/.test(arg) ? `"${arg}"` : arg;
+  return arg === '' || /\s/.test(arg) ? `"${arg}"` : arg;
 }
 
 /** cmd.exe switches that do not take the command; `/c` and `/k` do. */
