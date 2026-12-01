@@ -1,0 +1,6 @@
+{
+  "name": "k2-probe",
+  "version": "0.1.0",
+  "description": "Orchtopus M2 plan check probe: reads files and runs processes on tool.call; passive without ORCH_K_RUN",
+  "author": { "name": "Orchtopus spike" }
+}
