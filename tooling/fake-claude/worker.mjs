@@ -96,12 +96,19 @@ function matches(event, matcher, value) {
   }
 }
 
+/** The string values of the settings file's `env`; Claude Code applies them to hooks (EV-I17). */
+function settingsEnv() {
+  const env = readSettings().env;
+  if (env === null || typeof env !== 'object' || Array.isArray(env)) return {};
+  return Object.fromEntries(Object.entries(env).filter(([, value]) => typeof value === 'string'));
+}
+
 /** Runs one command hook: exec form when `args` is given, else through a shell. */
 function runCommand(hook, input) {
   return new Promise((resolve) => {
     const opts = {
       cwd: record.cwd,
-      env: { ...process.env, CLAUDE_PROJECT_DIR: record.cwd },
+      env: { ...process.env, ...settingsEnv(), CLAUDE_PROJECT_DIR: record.cwd },
       windowsHide: true,
     };
     let child;
