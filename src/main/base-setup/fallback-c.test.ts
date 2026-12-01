@@ -29,6 +29,9 @@ const REASON_ONE =
 const RED_TEXT =
   'An organisation mod decides on commands ahead of Orchtopus. Holds may be skipped.';
 
+const LOGIN_UNKNOWN =
+  'Orchtopus could not read the login type; an organisation mod may run ahead of Orchtopus.';
+
 const NO_POLICY = { managedSettings: false, managedMcp: false, login: 'other' } as const;
 
 function plan(deciding: DecidingMod[], overrides: Partial<FallbackInput> = {}) {
@@ -39,12 +42,19 @@ const installed: DecidingMod = {
   id: 'acme-lint@acme-market',
   scope: 'user',
   patterns: ['tool.call'],
+  unknown: false,
 };
-const synced: DecidingMod = { id: 'acme-notes@synced', scope: 'synced', patterns: ['tool.check'] };
+const synced: DecidingMod = {
+  id: 'acme-notes@synced',
+  scope: 'synced',
+  patterns: ['tool.check'],
+  unknown: false,
+};
 const project: DecidingMod = {
   id: 'acme-review@acme-market',
   scope: 'project',
   patterns: ['tool.call'],
+  unknown: false,
 };
 
 describe('decidingPatterns', () => {
@@ -89,6 +99,16 @@ describe('decidingPatterns', () => {
     expect(decidingPatterns({ success: false, contents: [] })).toBeNull();
     expect(decidingPatterns({ success: true, contents: 'x' })).toBeNull();
   });
+
+  it('a hook without a string pattern makes the whole output unreadable', () => {
+    const value = {
+      success: true,
+      contents: [{ modules: [{ hooks: [{ isGate: true }, { pattern: 'fs.write' }] }] }],
+    };
+    expect(decidingPatterns(value)).toBeNull();
+    const numeric = { success: true, contents: [{ modules: [{ hooks: [{ pattern: 7 }] }] }] };
+    expect(decidingPatterns(numeric)).toBeNull();
+  });
 });
 
 describe('detectDecidingMods', () => {
@@ -112,9 +132,9 @@ describe('detectDecidingMods', () => {
     expect(seen).toHaveLength(4);
     expect(seen.some((p) => p.includes('acme-old'))).toBe(false);
     expect(mods).toEqual([
-      { id: 'acme-lint@acme-market', scope: 'user', patterns: ['tool.call'] },
-      { id: 'acme-watch@acme-market', scope: 'user', patterns: ['tool.call'] },
-      { id: 'acme-review@acme-market', scope: 'project', patterns: ['tool.call'] },
+      { id: 'acme-lint@acme-market', scope: 'user', patterns: ['tool.call'], unknown: false },
+      { id: 'acme-watch@acme-market', scope: 'user', patterns: ['tool.call'], unknown: false },
+      { id: 'acme-review@acme-market', scope: 'project', patterns: ['tool.call'], unknown: false },
     ]);
   });
 
@@ -128,7 +148,38 @@ describe('detectDecidingMods', () => {
         ),
       validate: () => Promise.reject(new Error('exit 1')),
     });
-    expect(mods).toEqual([{ id: 'acme-x@synced', scope: 'synced', patterns: [] }]);
+    expect(mods).toEqual([{ id: 'acme-x@synced', scope: 'synced', patterns: [], unknown: true }]);
+  });
+
+  const listOnly = (entries: unknown[]) => ({
+    listPlugins: () => Promise.resolve(JSON.stringify(entries)),
+    validate: () => Promise.resolve(JSON.stringify(validateWith('tool.call'))),
+  });
+
+  it('a mod with enabled missing or not a boolean is still checked', async () => {
+    const mods = await detectDecidingMods(
+      listOnly([
+        { id: 'acme-a@acme-market', scope: 'user', installPath: 'C:/work/a' },
+        { id: 'acme-b@acme-market', scope: 'user', enabled: 'yes', installPath: 'C:/work/b' },
+        { id: 'acme-c@acme-market', scope: 'user', enabled: false, installPath: 'C:/work/c' },
+      ]),
+    );
+    expect(mods.map((m) => m.id)).toEqual(['acme-a@acme-market', 'acme-b@acme-market']);
+  });
+
+  it('a path-less mod that is not a built-in is deciding with unknown patterns', async () => {
+    const mods = await detectDecidingMods(
+      listOnly([
+        { id: 'acme-p@acme-market', scope: 'user', enabled: true },
+        { id: 'cc-plugin-x@acme-market', scope: 'user', enabled: true },
+        { id: 'cc-plugin-privacy', scope: 'user', enabled: true },
+        { id: 'acme-core@builtin', scope: 'user', enabled: true },
+      ]),
+    );
+    expect(mods).toEqual([
+      { id: 'acme-p@acme-market', scope: 'user', patterns: [], unknown: true },
+      { id: 'cc-plugin-x@acme-market', scope: 'user', patterns: [], unknown: true },
+    ]);
   });
 
   it('an unreadable plugin list throws', async () => {
@@ -163,8 +214,18 @@ describe('planFallbackC', () => {
   });
 
   it('untested sources are disabled: project scope, @inline, @skills-dir', () => {
-    const inline: DecidingMod = { id: 'acme-dev@inline', scope: 'user', patterns: ['tool.run'] };
-    const skills: DecidingMod = { id: 'acme-s@skills-dir', scope: 'user', patterns: ['tool.run'] };
+    const inline: DecidingMod = {
+      id: 'acme-dev@inline',
+      scope: 'user',
+      patterns: ['tool.run'],
+      unknown: false,
+    };
+    const skills: DecidingMod = {
+      id: 'acme-s@skills-dir',
+      scope: 'user',
+      patterns: ['tool.run'],
+      unknown: false,
+    };
     expect(plan([project, inline, skills]).disabled).toEqual([project, inline, skills]);
   });
 
@@ -196,8 +257,32 @@ describe('planFallbackC', () => {
     });
   });
 
+  it('a user-scope marketplace mod with unknown patterns is disabled and named in the chip', () => {
+    const unreadable: DecidingMod = { ...installed, patterns: [], unknown: true };
+    const result = plan([unreadable]);
+    expect(result.disabled).toEqual([unreadable]);
+    expect(result.allowed).toEqual([]);
+    expect(result.notice?.chip).toBe('1 mod off');
+  });
+
   it('an unknown login is not whole-session', () => {
     expect(plan([installed], { login: 'unknown' }).wholeSession).toBe(false);
+  });
+
+  it('an unknown login carries an info notice', () => {
+    expect(plan([installed], { login: 'unknown' }).notice).toEqual({
+      chip: 'mods: login unknown',
+      text: LOGIN_UNKNOWN,
+      severity: 'info',
+    });
+  });
+
+  it('an unknown login with a mod off keeps the mods chip and adds the login sentence', () => {
+    expect(plan([synced], { login: 'unknown' }).notice).toEqual({
+      chip: '1 mod off',
+      text: `${REASON_ONE} ${LOGIN_UNKNOWN}`,
+      severity: 'info',
+    });
   });
 });
 

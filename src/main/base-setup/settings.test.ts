@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { format, resolveConfig } from 'prettier';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -55,6 +55,7 @@ function input(overrides: Partial<SessionSettingsInput> = {}): SessionSettingsIn
     sessionId: 'sess-1',
     claudeVersion: '2.1.332',
     home: 'C:\\Users\\demo',
+    claudeConfigDir: 'C:\\Users\\demo\\.claude',
     projectAllowRules: ['Bash(npm run lint)'],
     disabledPluginIds: [],
     worktree: 'C:\\work\\acme-app\\.claude\\worktrees\\upload-fix',
@@ -328,7 +329,7 @@ describe('writeSessionFiles', () => {
 
   it('writeSessionFiles writes the four files and overwrites them', async () => {
     const files = sessionFiles(paths, 'sess-1');
-    const first = await writeSessionFiles(paths, 'sess-1', {
+    const first = await writeSessionFiles(paths, {
       ...input(),
       instruction: block,
       branch: 'upload-fix',
@@ -349,7 +350,7 @@ describe('writeSessionFiles', () => {
       mods: [{ id: 'acme-lint@acme-market', patterns: ['tool.call'] }],
     });
 
-    await writeSessionFiles(paths, 'sess-1', {
+    await writeSessionFiles(paths, {
       ...input({
         projectName: 'acme-web',
         remotes: [],
@@ -371,7 +372,7 @@ describe('writeSessionFiles', () => {
 
   it('context.json holds home, dataDir, ruleSettings and the accepted project rules', async () => {
     const files = sessionFiles(paths, 'sess-1');
-    await writeSessionFiles(paths, 'sess-1', {
+    await writeSessionFiles(paths, {
       ...input(),
       instruction: block,
       branch: 'upload-fix',
@@ -393,7 +394,7 @@ describe('writeSessionFiles', () => {
 
   it('refuses an unsafe session id', async () => {
     await expect(
-      writeSessionFiles(paths, '../x', {
+      writeSessionFiles(paths, {
         ...input({ sessionId: '../x' }),
         instruction: block,
         branch: 'upload-fix',
@@ -402,15 +403,20 @@ describe('writeSessionFiles', () => {
     ).rejects.toThrow(/session id/);
   });
 
-  it('refuses a session id that differs from the input', async () => {
+  it('writes settings.json last: a failed earlier write leaves no new settings', async () => {
+    const files = sessionFiles(paths, 'sess-1');
+    // A folder where mods-allowed.json should go makes that write fail.
+    mkdirSync(files.modsAllowed, { recursive: true });
     await expect(
-      writeSessionFiles(paths, 'sess-2', {
+      writeSessionFiles(paths, {
         ...input(),
         instruction: block,
         branch: 'upload-fix',
         defaultBranch: 'main',
       }),
-    ).rejects.toThrow(/session id/);
+    ).rejects.toThrow();
+    expect(existsSync(files.settings)).toBe(false);
+    expect(existsSync(files.context)).toBe(true);
   });
 });
 

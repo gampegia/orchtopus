@@ -34,6 +34,8 @@ export interface DecidingMod {
   scope: string;
   /** Its deciding patterns; empty when `validate` could not be read. */
   patterns: string[];
+  /** True when the patterns are not known (validate failed, or no install path to validate). */
+  unknown: boolean;
 }
 
 export type LoginType = 'team-enterprise' | 'other' | 'unknown';
@@ -119,37 +121,56 @@ function parsePluginList(text: string): ListedMod[] {
     return {
       id: entry['id'],
       scope: typeof entry['scope'] === 'string' ? entry['scope'] : '',
-      enabled: entry['enabled'] === true,
+      // Only an explicit false is off; a missing or odd value is checked like an enabled mod.
+      enabled: entry['enabled'] !== false,
       installPath: typeof path === 'string' && path !== '' ? path : null,
     };
   });
 }
 
 export interface DetectInput {
-  /** Stdout of `claude plugin list --json`. */
+  /**
+   * Stdout of `claude plugin list --json`. Run it with cwd = the session's worktree, so the
+   * project-scope mods of that repository are listed too.
+   */
   listPlugins: () => Promise<string>;
   /** Stdout of `claude plugin validate <installPath> --json`. */
   validate: (installPath: string) => Promise<string>;
 }
 
 /**
- * The enabled mods that decide on tool calls. A mod without an install path (a built-in) is not
- * validated. A mod whose validate fails or cannot be read counts as deciding with unknown
- * patterns, so it is never silently trusted. An unreadable plugin list throws.
+ * Claude Code's own built-ins: an id ending in `@builtin`, or a bare `cc-plugin-*` id with no
+ * `@` (as in the T1 chain lines). `cc-plugin-x@acme-market` is a user mod.
+ */
+export function isBuiltInModId(id: string): boolean {
+  return id.endsWith('@builtin') || (id.startsWith('cc-plugin-') && !id.includes('@'));
+}
+
+/**
+ * The enabled mods that decide on tool calls. Only built-ins are skipped without a check. A mod
+ * whose validate fails or cannot be read, or one without an install path to validate, counts as
+ * deciding with unknown patterns, so it is never silently trusted. An unreadable list throws.
  */
 export async function detectDecidingMods(input: DetectInput): Promise<DecidingMod[]> {
   const listed = parsePluginList(await input.listPlugins());
   const deciding: DecidingMod[] = [];
   for (const mod of listed) {
-    if (!mod.enabled || mod.installPath === null) continue;
-    let patterns: string[] | null;
-    try {
-      patterns = decidingPatterns(parseJson(await input.validate(mod.installPath)));
-    } catch {
-      patterns = null;
+    if (!mod.enabled) continue;
+    let patterns: string[] | null = null;
+    if (mod.installPath === null) {
+      if (isBuiltInModId(mod.id)) continue;
+    } else {
+      try {
+        patterns = decidingPatterns(parseJson(await input.validate(mod.installPath)));
+      } catch {
+        patterns = null;
+      }
     }
-    if (patterns === null) deciding.push({ id: mod.id, scope: mod.scope, patterns: [] });
-    else if (patterns.length > 0) deciding.push({ id: mod.id, scope: mod.scope, patterns });
+    if (patterns === null) {
+      deciding.push({ id: mod.id, scope: mod.scope, patterns: [], unknown: true });
+    } else if (patterns.length > 0) {
+      deciding.push({ id: mod.id, scope: mod.scope, patterns, unknown: false });
+    }
   }
   return deciding;
 }
@@ -162,6 +183,8 @@ const NOT_A_MARKETPLACE = new Set(['inline', 'skills-dir', 'synced', 'builtin'])
  * Every other source (`@synced`, project scope and anything not tested) is not.
  */
 function loadsAfterGuard(mod: DecidingMod): boolean {
+  // Unknown patterns cannot be put on the guard's list, so such a mod is off wherever it is from.
+  if (mod.unknown) return false;
   const at = mod.id.lastIndexOf('@');
   if (at <= 0) return false;
   const marketplace = mod.id.slice(at + 1);
@@ -213,14 +236,25 @@ export function planFallbackC(input: FallbackInput): FallbackPlan {
   const allowed = input.deciding
     .filter(loadsAfterGuard)
     .map((mod) => ({ id: mod.id, patterns: [...mod.patterns] }));
+  return { disabled, wholeSession: false, allowed, notice: infoNotice(disabled, input.login) };
+}
+
+/** Spec 2.4 has no text for it; lead decision (fix round 1, S5). */
+export const LOGIN_UNKNOWN_NOTICE =
+  'Orchtopus could not read the login type; an organisation mod may run ahead of Orchtopus.';
+
+function infoNotice(disabled: readonly DecidingMod[], login: LoginType): FallbackPlan['notice'] {
+  const unknownLogin = login === 'unknown';
+  if (disabled.length === 0) {
+    return unknownLogin
+      ? { chip: 'mods: login unknown', text: LOGIN_UNKNOWN_NOTICE, severity: 'info' }
+      : null;
+  }
+  const text = offText(disabled);
   return {
-    disabled,
-    wholeSession: false,
-    allowed,
-    notice:
-      disabled.length === 0
-        ? null
-        : { chip: chip(disabled.length), text: offText(disabled), severity: 'info' },
+    chip: chip(disabled.length),
+    text: unknownLogin ? `${text} ${LOGIN_UNKNOWN_NOTICE}` : text,
+    severity: 'info',
   };
 }
 

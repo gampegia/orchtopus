@@ -75,6 +75,8 @@ export interface SessionSettingsInput {
   claudeVersion: string | null;
   /** The user's home folder: the deny rules use the home-relative form under it. */
   home: string;
+  /** Claude Code's user config folder (CLAUDE_CONFIG_DIR, default ~/.claude); deny rules cover it. */
+  claudeConfigDir: string;
   /** The project's "always allow" rules (spec 2.6). */
   projectAllowRules: readonly string[];
   /** Fallback C: plugin ids turned off for this session (spec 2.4). */
@@ -251,13 +253,19 @@ export function buildSessionSettings(
   input: SessionSettingsInput,
 ): ClaudeSettings {
   // A known version below the floor is refused here too. `null` (not read yet: the app rewrites
-  // the files before it reads the CLI version at start) is left to the start gate
-  // (gateClaudeVersion), which refuses it before any session starts or resumes.
+  // the files before it reads the CLI version at start) is left to the session service, which
+  // gates the version before every start (the `supported` check) and every resume
+  // (gateClaudeVersion), so no session runs on these files with an unknown version.
   if (input.claudeVersion !== null) assertSupportedClaudeVersion(input.claudeVersion);
   const settings: ClaudeSettings = {
     permissions: {
       allow: [...input.projectAllowRules],
-      deny: denyRules({ paths, home: input.home, denyHomeSsh: input.denyHomeSsh }),
+      deny: denyRules({
+        paths,
+        home: input.home,
+        claudeConfigDir: input.claudeConfigDir,
+        denyHomeSsh: input.denyHomeSsh,
+      }),
       // Bypass mode would skip every hold (EV-I16).
       disableBypassPermissionsMode: 'disable',
     },
@@ -298,22 +306,19 @@ function sessionContext(paths: DataPaths, input: SessionSettingsInput): SessionC
   };
 }
 
-/** Temp file and rename, so a session that reads the file sees the old or the new one. */
-async function replaceText(file: string, text: string): Promise<void> {
-  await writeFileAtomic(file, text);
-}
-
 const jsonText = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
 
+/**
+ * Writes the four files of `input.sessionId`, each with temp file and rename (writeFileAtomic),
+ * so a session that reads one sees the old or the new one. settings.json comes last: a failed
+ * write before it leaves the session on its old settings, never on new settings whose context
+ * or mods list is missing.
+ */
 export async function writeSessionFiles(
   paths: DataPaths,
-  sessionId: string,
   input: SessionFilesInput,
 ): Promise<{ settings: string; systemPrompt: string; context: string; modsAllowed: string }> {
-  const files = sessionFiles(paths, sessionId);
-  if (input.sessionId !== sessionId) {
-    throw new Error(`the session id ${JSON.stringify(input.sessionId)} does not match the files`);
-  }
+  const files = sessionFiles(paths, input.sessionId);
   const settings = buildSessionSettings(paths, input);
   const prompt = renderTemplate(input.instruction.body, {
     branch: input.branch,
@@ -321,10 +326,10 @@ export async function writeSessionFiles(
   });
   const modsAllowed: ModsAllowedFile = { v: 1, mods: input.allowedMods.map((m) => ({ ...m })) };
   await mkdir(files.dir, { recursive: true });
-  await replaceText(files.settings, jsonText(settings));
-  await replaceText(files.systemPrompt, prompt);
-  await replaceText(files.context, jsonText(sessionContext(paths, input)));
-  await replaceText(files.modsAllowed, jsonText(modsAllowed));
+  await writeFileAtomic(files.systemPrompt, prompt);
+  await writeFileAtomic(files.context, jsonText(sessionContext(paths, input)));
+  await writeFileAtomic(files.modsAllowed, jsonText(modsAllowed));
+  await writeFileAtomic(files.settings, jsonText(settings));
   return {
     settings: files.settings,
     systemPrompt: files.systemPrompt,

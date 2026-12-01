@@ -29,17 +29,24 @@ export class ClaudeVersionError extends Error {
   }
 }
 
-/** The one-line refusal for a version below the floor, or for an unknown version. */
+/** A plain release version, `x.y.z`; anything else (pre-release, garbage) is unreadable. */
+const PLAIN_VERSION = /^\d+\.\d+\.\d+$/;
+
+/** The one-line refusal for a version below the floor, or for an unreadable version. */
 export function claudeVersionRefusal(version: string | null): string {
-  if (version === null) {
+  if (version === null || !PLAIN_VERSION.test(version)) {
     return `The Claude Code version could not be read; Orchtopus sessions need ${MIN_CLAUDE_VERSION} or newer. Update it with: ${CLAUDE_UPDATE_COMMAND}`;
   }
   return `Claude Code ${version} is older than ${MIN_CLAUDE_VERSION}, the minimum for Orchtopus sessions. Update it with: ${CLAUDE_UPDATE_COMMAND}`;
 }
 
-/** Throws `ClaudeVersionError` unless `version` is the floor or newer. */
-export function assertSupportedClaudeVersion(version: string | null): void {
-  if (version === null || compareVersions(version, MIN_CLAUDE_VERSION) < 0) {
+/** Throws `ClaudeVersionError` unless `version` is a plain `x.y.z` at the floor or newer. */
+export function assertSupportedClaudeVersion(version: string | null): asserts version is string {
+  if (
+    version === null ||
+    !PLAIN_VERSION.test(version) ||
+    compareVersions(version, MIN_CLAUDE_VERSION) < 0
+  ) {
     throw new ClaudeVersionError(claudeVersionRefusal(version));
   }
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
   assertSupportedClaudeVersion,
   ClaudeVersionError,
@@ -45,6 +45,24 @@ describe('assertSupportedClaudeVersion', () => {
     }).toThrow(ClaudeVersionError);
     expect(() => {
       assertSupportedClaudeVersion(null);
-    }).toThrow(/claude update/);
+    }).toThrow(UNREADABLE);
+  });
+
+  it.each(['2.1.100-beta', '2.1.400-beta', 'garbage', '2.1', '2.1.400.1', ' 2.1.400', ''])(
+    'a version that is not plain x.y.z (%j) is refused as unreadable',
+    (version) => {
+      expect(() => {
+        assertSupportedClaudeVersion(version);
+      }).toThrow(new ClaudeVersionError(UNREADABLE));
+    },
+  );
+
+  it('narrows the version to a string', () => {
+    const version: string | null = '2.1.332';
+    assertSupportedClaudeVersion(version);
+    expectTypeOf(version).toEqualTypeOf<string>();
   });
 });
+
+const UNREADABLE =
+  'The Claude Code version could not be read; Orchtopus sessions need 2.1.332 or newer. Update it with: claude update';

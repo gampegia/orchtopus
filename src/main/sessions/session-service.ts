@@ -12,6 +12,8 @@ import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 // Task 20c: the home folder for the session files.
 import { homedir } from 'node:os';
+// Task 20c: the Claude Code config folder from its settings path.
+import { dirname } from 'node:path';
 import {
   STILL_STARTING_MESSAGE,
   type AppStatus,
@@ -38,6 +40,8 @@ import { sessionFiles, type DataPaths } from '../data-folder';
 import * as worktrees from '../git/worktrees';
 // Task 20c: resolve git the way the git runner does.
 import { findGitOnPath } from '../git/git';
+// Task 20c: the version floor before every resume.
+import { gateClaudeVersion } from '../base-setup/version-gate';
 import { projectConfigSchema, type ProjectConfig } from '../projects/project-config';
 import type { LastStart } from '../projects/project-service';
 import { hooksDisabledBy, hooksDisabledNotice } from '../projects/setup-check';
@@ -138,8 +142,8 @@ export interface SessionService {
   resumePending(): Promise<void>;
 }
 
-/** What the `validate` step decides once; a resumed start reads it from the log. */
-// Task 20c: the absolute git the app runs (git.ts lookup); never '' or a bare name.
+// Task 20c: the absolute git the app runs (git.ts lookup). On Windows never '' or a bare name;
+// other platforms keep git.ts's bare 'git' (Orchtopus targets Windows).
 function requireGitExe(): string {
   if (process.platform !== 'win32') return 'git';
   const git = findGitOnPath(process.env['PATH'] ?? '');
@@ -147,6 +151,11 @@ function requireGitExe(): string {
   return git;
 }
 
+// Task 20c: the resume gate's reason when this app run could not rewrite the session files.
+const REWRITE_FAILED_MESSAGE =
+  'The settings of this session could not be rewritten when Orchtopus started, so it cannot resume safely. Restart Orchtopus; if this happens again, start a new session.';
+
+/** What the `validate` step decides once; a resumed start reads it from the log. */
 interface StartPlan {
   sessionId: string;
   projectId: string;
@@ -367,6 +376,9 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     });
   };
 
+  // Task 20c: sessions whose files this app run could not rewrite; the resume gate refuses them.
+  const rewriteFailed = new Set<string>();
+
   const filesInput = (
     config: ProjectConfig,
     branch: string,
@@ -385,6 +397,8 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     worktree: session.worktree,
     projectId: session.projectId,
     home: homedir(),
+    // Task 20c: the folder of Claude Code's user settings (CLAUDE_CONFIG_DIR aware).
+    claudeConfigDir: dirname(deps.claudePaths.userSettings),
     claudeVersion: deps.cliStatus().version,
     dataDir: paths.root,
     // Task 20c: fail-closed defaults until the owning tasks pass real values.
@@ -445,7 +459,6 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       const files = await actions.step(actionId, 'files', () =>
         writeSessionFiles(
           paths,
-          p.sessionId,
           // Task 20c: pass the session ids.
           filesInput(config, p.branch, {
             sessionId: p.sessionId,
@@ -596,6 +609,9 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     const ref = refOf(row);
     tracker.onStartBegun(row.id);
     try {
+      // Task 20c: the resume gate (fix round 1, F6): the version floor, and current files.
+      await gateClaudeVersion(() => Promise.resolve(deps.cliStatus().version));
+      if (rewriteFailed.has(row.id)) throw new Error(REWRITE_FAILED_MESSAGE);
       const resumed = await actions.step(actionId, 'resume', async () => {
         const spawnedAt = now();
         await adapter.resume(ref);
@@ -831,7 +847,6 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       try {
         await writeSessionFiles(
           paths,
-          row.id,
           // Task 20c: pass the session ids.
           filesInput(projectConfig(row.projectId), row.branch, {
             sessionId: row.id,
@@ -839,7 +854,11 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
             projectId: row.projectId,
           }),
         );
+        // Task 20c: rewritten now, so a resume may use the files.
+        rewriteFailed.delete(row.id);
       } catch (error) {
+        // Task 20c: old files stay behind; the resume gate refuses this session.
+        rewriteFailed.add(row.id);
         log(`Could not rewrite the session files of ${row.id}: ${message(error)}`);
       }
     }

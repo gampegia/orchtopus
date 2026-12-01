@@ -9,6 +9,5 @@ export async function gateClaudeVersion(
 ): Promise<string> {
   const version = await readVersion();
   assertSupportedClaudeVersion(version);
-  // assertSupportedClaudeVersion refuses null, so the version is a string here.
-  return version as string;
+  return version;
 }

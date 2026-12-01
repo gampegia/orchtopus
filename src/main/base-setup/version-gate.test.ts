@@ -71,7 +71,6 @@ describe('the floor is defined once', () => {
     writeFileSync(join(temp.dir, 'main', 'templated.ts'), 'const t = `needs 2.1.332 or newer`;\n');
     writeFileSync(join(temp.dir, 'main', 'cited.ts'), '// observed on CLI 2.1.332\n');
     writeFileSync(join(temp.dir, 'main', 'planted.test.ts'), "const v = '2.1.332';\n");
-    expect(floorLiteralFiles(temp.dir)).not.toEqual(['shared/claude-version.ts']);
     expect(floorLiteralFiles(temp.dir)).toEqual([
       'main/planted.ts',
       'main/templated.ts',
