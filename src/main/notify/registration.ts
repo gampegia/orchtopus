@@ -9,12 +9,13 @@
 import { execFile } from 'node:child_process';
 import { readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { requireSystemRoot, systemRootDir } from '../system-root';
 import { notificationIdentity } from './identity';
 
 export interface ToolResult {
-  /** The exit code; a tool that was killed or timed out reports a non-zero code. */
+  /** The exit code of a program that ran. A program that did not start or was killed rejects. */
   code: number;
-  /** stdout and stderr together, for the reason shown to the user. */
+  /** stdout and stderr together. Never shown to the user: it is in the OEM code page. */
   output: string;
 }
 
@@ -23,8 +24,8 @@ export interface RegistrationDeps {
   packaged: boolean;
   /** `%APPDATA%\Microsoft\Windows\Start Menu\Programs`, where Electron puts the shortcut. */
   startMenuDir: string;
-  /** `%SystemRoot%`, checked (see `systemRootDir`). */
-  systemRoot: string;
+  /** `%SystemRoot%`; default `systemRootDir()`. Always checked, so reg.exe never comes from a relative or network path. */
+  systemRoot?: string;
   /** Closes the toasts of this run: they would be orphaned by the removal. */
   closeToasts(): void;
   /** Stops new toasts until the next start (`ToastService.markReset`). */
@@ -43,11 +44,14 @@ export type ResetResult = { ok: true } | { ok: false; reason: string };
 
 const TOOL_TIMEOUT_MS = 15_000;
 const REASON_LIMIT = 200;
-const CLSID_FORMAT = /^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$/;
 
-/** Runs a program without a shell and without a window. Never rejects for a non-zero exit. */
+/**
+ * Runs a program without a shell and without a window. A non-zero exit resolves; a program that
+ * cannot start or is killed on the timeout rejects, so the caller never mistakes "never ran" for
+ * a result.
+ */
 export function defaultRunTool(file: string, args: string[]): Promise<ToolResult> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     execFile(
       file,
       args,
@@ -59,7 +63,12 @@ export function defaultRunTool(file: string, args: string[]): Promise<ToolResult
           return;
         }
         const code = (error as { code?: unknown }).code;
-        resolve({ code: typeof code === 'number' ? code : 1, output: output || error.message });
+        // A string code (ENOENT) or none (killed) means the program did not finish on its own.
+        if (typeof code !== 'number') {
+          reject(error);
+          return;
+        }
+        resolve({ code, output });
       },
     );
   });
@@ -99,12 +108,12 @@ async function removeShortcuts(deps: RegistrationDeps, aumid: string): Promise<v
 }
 
 /** Removes the HKCU class key of our toast activator; a missing key is fine. */
-async function removeClassKey(deps: RegistrationDeps, clsid: string): Promise<ResetResult> {
-  // Only our own constant ever reaches reg.exe.
-  if (!CLSID_FORMAT.test(clsid))
-    return { ok: false, reason: 'The notification identity is invalid.' };
+async function removeClassKey(
+  deps: RegistrationDeps,
+  clsid: string,
+  reg: string,
+): Promise<ResetResult> {
   const runTool = deps.runTool ?? defaultRunTool;
-  const reg = join(deps.systemRoot, 'System32', 'reg.exe');
   const key = `HKCU\\Software\\Classes\\CLSID\\${clsid}`;
   const removed = await runTool(reg, ['delete', key, '/f']);
   if (removed.code === 0) return { ok: true };
@@ -113,7 +122,8 @@ async function removeClassKey(deps: RegistrationDeps, clsid: string): Promise<Re
   if (found.code !== 0) return { ok: true };
   return {
     ok: false,
-    reason: `Windows would not remove the registry entry: ${removed.output.slice(0, REASON_LIMIT) || `exit code ${String(removed.code)}`}`,
+    // The tool's own text is in the OEM code page and may name paths: leave it out.
+    reason: `Windows would not remove the registry entry (exit code ${String(removed.code)}).`,
   };
 }
 
@@ -121,6 +131,8 @@ async function removeClassKey(deps: RegistrationDeps, clsid: string): Promise<Re
 export async function resetRegistration(deps: RegistrationDeps): Promise<ResetResult> {
   const identity = notificationIdentity(deps.packaged);
   try {
+    // Checked first: a bad system folder stops the reset before anything is removed.
+    const reg = join(requireSystemRoot(deps.systemRoot ?? systemRootDir()), 'System32', 'reg.exe');
     // Stop new toasts and close ours first: afterwards Windows has nothing to deliver to.
     deps.markReset();
     deps.closeToasts();
@@ -129,7 +141,7 @@ export async function resetRegistration(deps: RegistrationDeps): Promise<ResetRe
     } catch (error: unknown) {
       return { ok: false, reason: `Could not remove the Start Menu shortcut: ${reasonOf(error)}` };
     }
-    return await removeClassKey(deps, identity.clsid);
+    return await removeClassKey(deps, identity.clsid, reg);
   } catch (error: unknown) {
     return { ok: false, reason: `Could not reset the registration: ${reasonOf(error)}` };
   }

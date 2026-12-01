@@ -1,9 +1,11 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DEV_AUMID, DEV_CLSID, PROD_AUMID, PROD_CLSID } from './identity';
 import {
+  defaultRunTool,
   resetRegistration,
   type RegistrationDeps,
   type ResetResult,
@@ -35,6 +37,7 @@ function setup(options: {
   shortcuts?: Record<string, string>;
   run?: (args: string[]) => ToolResult;
   startMenuDir?: string;
+  systemRoot?: string;
 }): Setup {
   const events: string[] = [];
   const tools: Setup['tools'] = [];
@@ -43,9 +46,13 @@ function setup(options: {
   const deps: RegistrationDeps = {
     packaged: options.packaged ?? true,
     startMenuDir: options.startMenuDir ?? startMenu,
-    systemRoot: 'C:\\Windows',
+    systemRoot: options.systemRoot ?? 'C:\\Windows',
     closeToasts: () => events.push('close'),
     markReset: () => events.push('reset'),
+    removeFile: async (path) => {
+      events.push('remove');
+      await rm(path);
+    },
     readShortcut: (path) => {
       const name = path.slice(startMenu.length + 1);
       const aumid = shortcuts[name];
@@ -73,9 +80,7 @@ describe('resetRegistration', () => {
   it('closes our toasts before it removes anything', async () => {
     const { deps, events } = setup({ shortcuts: { 'Orchtopus.lnk': PROD_AUMID } });
     await expect(resetRegistration(deps)).resolves.toEqual({ ok: true });
-    expect(events[0]).toBe('reset');
-    expect(events[1]).toBe('close');
-    expect(events.indexOf('close')).toBeLessThan(events.indexOf('tool'));
+    expect(events).toEqual(['reset', 'close', 'remove', 'tool']);
   });
 
   it('deletes only shortcuts whose AppUserModelID is ours', async () => {
@@ -86,9 +91,10 @@ describe('resetRegistration', () => {
         'Dev.lnk': DEV_AUMID,
         'Broken.lnk': 'throw',
         'NoId.lnk': '',
+        // Our AUMID, but not a shortcut by name: the .lnk filter must keep it.
+        'notes.txt': PROD_AUMID,
       },
     });
-    writeFileSync(join(startMenu, 'notes.txt'), PROD_AUMID);
     await resetRegistration(deps);
     expect(existsSync(join(startMenu, 'Orchtopus.lnk'))).toBe(false);
     for (const kept of ['Other.lnk', 'Dev.lnk', 'Broken.lnk', 'NoId.lnk', 'notes.txt']) {
@@ -134,7 +140,8 @@ describe('resetRegistration', () => {
     const result = await resetRegistration(deps);
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.reason).toContain('Access is denied');
+      expect(result.reason).toContain('exit code 5');
+      expect(result.reason).not.toContain('Access is denied');
       expect(result.reason).not.toContain(PROD_CLSID);
     }
   });
@@ -164,5 +171,34 @@ describe('resetRegistration', () => {
     expect(tools).toHaveLength(1);
     expect(tools[0]?.args).toEqual(['delete', keyOf(DEV_CLSID), '/f']);
     expect(JSON.stringify(tools)).not.toContain(PROD_CLSID);
+  });
+});
+
+describe('systemRoot', () => {
+  it('refuses an unchecked %SystemRoot% and runs no tool', async () => {
+    for (const systemRoot of ['Windows', '\\\\server\\share', '']) {
+      const { deps, tools } = setup({ systemRoot });
+      const result = await resetRegistration(deps);
+      expect(result.ok, systemRoot).toBe(false);
+      expect(tools, systemRoot).toEqual([]);
+    }
+  });
+
+  it('defaults to the checked system folder', async () => {
+    const { deps, tools } = setup({});
+    delete deps.systemRoot;
+    await expect(resetRegistration(deps)).resolves.toEqual({ ok: true });
+    expect(tools[0]?.file.toLowerCase()).toMatch(/^[a-z]:\\.*\\system32\\reg\.exe$/);
+  });
+});
+
+describe('defaultRunTool', () => {
+  it('rejects when the program cannot start, so a reset that never ran is not reported as ok', async () => {
+    await expect(defaultRunTool(join(root, 'no-such-tool.exe'), [])).rejects.toThrow();
+  });
+
+  it('resolves with the exit code of a program that ran and failed', async () => {
+    const result = await defaultRunTool(process.execPath, ['-e', 'process.exit(3)']);
+    expect(result.code).toBe(3);
   });
 });
