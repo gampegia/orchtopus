@@ -279,7 +279,14 @@ export async function startApiServer(options: ApiServerOptions): Promise<ApiServ
     const auth = authorize(spec, bearerToken(req.headers), tokens);
     if (auth.kind === 'reject') {
       req.resume();
-      if (auth.audit !== null) audit(auth.audit);
+      if (auth.audit !== null) {
+        try {
+          audit(auth.audit);
+        } catch (error) {
+          // A failing audit write must not turn the refusal into a 500.
+          log(`Audit write failed: ${error instanceof Error ? error.message : 'error'}`);
+        }
+      }
       // An allowed page must be able to read the 401, so it can fetch the new token and retry.
       sendError(res, auth.status, cors);
       return;
