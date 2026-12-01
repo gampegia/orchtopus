@@ -7,7 +7,7 @@ Windows desktop app (Electron, TypeScript) that runs and supervises several Clau
 - Specs: `docs/specs/`. Plans: `docs/plans/`. Design direction: `DESIGN.md` (created after the design exploration).
 - Progress: `docs/progress.md`. A new session starts there.
 - Precedence: newer user decisions in chat go into this file the same day. This file outranks memory.
-- Enforcement tags after a hard rule: `[ruleset]` GitHub ruleset `protect-main`, `[CI]` a CI check, `[hook]` a Claude Code hook, `[text]` this text only.
+- Enforcement tags after a hard rule: `[ruleset]` GitHub ruleset `protect-main`, `[CI]` a CI check, `[hook]` a Claude Code hook or the repository's git pre-push gate, `[text]` this text only.
 
 ## Language
 - Talk to the user in German. Messages follow the text style in the concept (E32): result or next action first, short sentences, numbered steps, no filler.
@@ -17,7 +17,7 @@ Windows desktop app (Electron, TypeScript) that runs and supervises several Clau
 ## Workflow
 - superpowers for every milestone: brainstorming → spec → writing-plans → subagent-driven-development (TDD, worktrees, two-stage review) → review by the agents → finish as a PR.
 - The user approves spec and plan. Never push to `main` directly; every change goes through a PR. [ruleset]
-- The lead merges a PR itself after a review by a suitable review agent has no open blocking findings (user decision, 2026-11-27). The privacy review still runs before every push. [text] until the pre-push gate lands. This is about this repository; the product rule that Orchtopus never merges the user's project PRs is unchanged.
+- The lead merges a PR itself after a review by a suitable review agent has no open blocking findings (user decision, 2026-11-27). The privacy review still runs before every push; the pre-push gate (`npm run hooks:install`) blocks pushes with secrets or names from the private-names list. [hook] This is about this repository; the product rule that Orchtopus never merges the user's project PRs is unchanged.
 - Conventional Commits. Small commits. [text]
 - Before the user approves a spec or plan, a fresh `code-reviewer` reads it with red-team lenses: what breaks, what is missing, what is untestable. [text]
 - Findings a PR leaves unfixed are listed with a reason in the PR body. [text]
@@ -94,7 +94,9 @@ Node.js 24, npm. Run from the repository root.
 | All local checks: lint, type check, unit tests, build | `npm run check` |
 | Lint (ESLint and Prettier check) / fix formatting | `npm run lint` / `npm run format` |
 | Type check | `npm run typecheck` |
-| Unit tests (Vitest) | `npm test` |
+| All Vitest tests: the `unit` project, then the `process` project (tests that spawn processes, 2 workers) | `npm test` |
+| Only the unit project / only the process project | `npm run test:unit` / `npm run test:process` |
+| Install the pre-push gate (also runs on `npm ci` outside CI; needs gitleaks) | `npm run hooks:install` |
 | End-to-end test of the built app (Playwright) | `npm run e2e` |
 | Native modules load in Electron (node-pty, better-sqlite3) | `npm run smoke:native` |
 | Dependency audit | `npm run audit` |

@@ -2,7 +2,7 @@
 
 The current plan's task status outranks this file.
 
-Last update: 2026-11-30 (M1 fix wave spec and plan approved; next is its implementation in a fresh lead session; the M2 brainstorming runs in parallel; lead: Opus 5.5 high)
+Last update: 2026-12-01 (M1 fix wave merged: PRs 30 to 33; next is the M2 brainstorming; lead: Opus 5.5 high)
 
 ## Goal
 
@@ -12,6 +12,7 @@ Orchtopus: a Windows desktop app (Electron, TypeScript) that runs and supervises
 
 - M0 tooling and M1 walking skeleton are merged. Their history is in [`progress-archive.md`](progress-archive.md): what was built, versions, the M1 spike and the Claude Code internals findings.
 - M2 preparation is merged (below). The M2 brainstorming has not started.
+- The M1 fix wave is merged (below): every item of its spec is fixed with a test or moved to `docs/backlog.md` ("M1 fix wave leftovers") with a reason.
 
 ## Milestone history
 
@@ -30,19 +31,18 @@ Agents: docs check and research Opus (high); fact checks, evidence fold-in and s
 Next: a fresh lead session runs the M2 brainstorming from the handoff file, then the spec (HTML review page) and the plan with parallel lanes. M2 tests from the spikes: order with an installed marketplace mod (needs one user-scope install, ask first), `--plugin-dir` reload on file change, `--bg` with the bypass lock.
 
 
+### M1 fix wave (2026-11-30 to 2026-12-01, merged: PRs 30 to 33)
+Spec `docs/specs/2026-11-30-m1-fix-wave-design.md`, plan `docs/plans/2026-11-30-m1-fix-wave.md`. Four lanes in parallel, each its own worktree and PR. superpowers 7.0.2 (subagent-driven development).
+- Lane B launch and env (PR 30): `claude.exe` found in-process (`findExeOnPath`); `cleanEnv` drops a named list instead of all `CLAUDE_CODE_*`; first prompt capped at 16,000 UTF-16 units, command line at 32,000.
+- Lane D repo tooling (PR 31): native install scripts denied; pin tests for agent files, evidence ids and the commands table; pre-push gate (gitleaks on exactly the pushed commits, optional private-names list).
+- Lane C hooks and sessions (PR 32): launcher fails closed; `disableAllHooks: false` and hook-off env overrides in `--settings`; atomic writes; the stored session id follows `/clear`.
+- Lane A git and worktrees (PR 33): git call posture and exit-code names; safe remove with a removal marker; repair of a killed `worktree add`; ask before deleting ignored files; Vitest `unit` and `process` projects.
+Agents: implementer Opus (medium; A2 high) for A1 to A5, B1, B2, C1, C4 and the lane A integration; implementer Sonnet (medium; D3 high) for A6, B3, C2, C3, D1, D2, D3. spec-reviewer, ui-reviewer and privacy-reviewer Sonnet; code-reviewer and security-reviewer Opus (high), Sonnet for scoped re-reviews of small fix rounds and for C3 and D2. Lead: Opus 5.5 high.
+
 ## Next
 
-1. **M1 fix wave: implementation** (spec and plan approved by the user on 2026-11-30). A fresh lead session runs it.
-   - Spec: `docs/specs/2026-11-30-m1-fix-wave-design.md`. Plan: `docs/plans/2026-11-30-m1-fix-wave.md` (lanes, model per task, reviews, lead steps). They cover the 16 items that stood here plus F17 (CI flake), F18 (npm install scripts) and F19 (gitleaks gate).
-   - Lanes A git and worktrees, B launch and env, C hooks and api.json, D repo tooling. All four start at once from `main`, each in its own worktree and PR. The plan's shared-files table says who rebases.
-   - Constraints: superpowers subagent-driven development with the named agents; Sonnet for the tasks the plan marks Sonnet (pass `model: "sonnet"`); 2 fix rounds, then the lead decides; privacy-reviewer before every push; the lead merges after reviews with no blocking findings and green `windows-latest` CI.
-   - Decided, do not reopen: the launcher fails closed in `pr-block` mode, with a message naming the exe path and the way out (update: retry; otherwise reinstall or start without Orchtopus). `disableAllHooks: false` in `--settings`, shown through a `hooks-disabled` setup-check item and a start hint. `allowScripts` denies the three native install scripts. The pre-push gate is installed into the shared git dir with an absolute `core.hooksPath`. Never `git worktree prune` or `git worktree remove --force`.
-   - Ruled out: retries around the CI flake; a relative `.githooks` hooks path (fails open on branches without it); approving the install scripts (`node-gyp rebuild` on machines without build tools); `git worktree remove --force` for the half-made entry.
-   - Live checks inside tasks: A2 reproduces the flake under load (60-minute time box); C4 checks once whether `/clear` changes `session_id` (one trust entry in `~/.claude.json`, a little plan usage; reported in the PR).
-   - Red-team review of spec and plan: 3 blocking, 12 should-fix, 11 nits, all folded in (notes outside the repo).
-   - Usage: Pro plan. Check the 5-hour window before each lane start; above 85 %, wait for the reset.
-2. **Fresh lead session runs the M2 brainstorming** from `docs/specs/2026-11-30-m2-prep-decisions.md` (approach A and picks 1 to 12 are decided; read "Additional inputs from the 2026-11-30 review" first). Then the spec (HTML review page) and the plan with parallel lanes.
-3. **Three open spike tests for M2:**
+1. **Fresh lead session runs the M2 brainstorming** from `docs/specs/2026-11-30-m2-prep-decisions.md` (approach A and picks 1 to 12 are decided; read "Additional inputs from the 2026-11-30 review" first). Then the spec (HTML review page) and the plan with parallel lanes.
+2. **Three open spike tests for M2:**
    - Order with an installed marketplace mod (needs one user-scope install, ask the user first).
    - `--plugin-dir` reload on file change.
    - `--bg` with the bypass lock.
@@ -145,6 +145,17 @@ From the fix-wave Defer list and the 47 non-blocking findings of the final revie
 - A red check that launches a broken package shows an Electron error dialog on the desktop.
 - Known gap: CI does not run `npm run package`.
 - In three handover themes the decision card chrome is hard-coded amber, also for the danger and PR cards. Do not copy that.
+
+## Gotchas from the M1 fix wave
+
+- The CI flake (F17) did not reproduce locally (20 runs under load, about 820 parallel `worktree add` calls). Hypothesis: git or a child of `worktree add` failed to start under CI load (`0xC0000142`), or its `reset --hard` child died. `gitFailure` now names the exit code, so the next failure shows the cause.
+- Claude Code 2.1.332 starts a new `session_id` on `/clear` (observed once: the `startup` and `clear` SessionStart inputs differ). Orchtopus follows it only from a live envelope while the session runs; whether `claude agents --json` shows the new id is unchecked.
+- zod 4 `.max()` on strings counts code points, not `string.length`; use `.refine` on `.length` where UTF-16 units matter.
+- `npm run check` does not run the e2e. Run `npm run build && npm run e2e` before pushing a change that touches the UI or the setup checklist.
+- `npm ci` outside CI installs the pre-push gate into the shared git dir (`core.hooksPath`) for every worktree; pushes then need gitleaks on PATH (`winget install Gitleaks.Gitleaks`).
+- Subagents cannot create files in a worktree that is not their own session's. Dispatch each task with `isolation: "worktree"`, reset to the lane tip, `npm ci`; push lanes by commit id.
+- The old test helper leaked about 1,380 `orchtopus-gitcfg-*` folders in `%TEMP%` (A1 replaced it). They are safe to delete by hand.
+- Vitest: `npm test` runs the `unit` project, then the `process` project. A new test that spawns a process must be added to `tooling/vitest-process-files.mts`; the pin test fails otherwise.
 
 ## Gotchas from M1
 
