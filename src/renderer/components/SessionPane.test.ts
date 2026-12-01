@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ReactElement } from 'react';
 import type { SessionView } from '../../shared/api-types';
+import { CaseRegion } from './CaseRegion';
 import { SessionHeader } from './SessionHeader';
 import { SessionPane } from './SessionPane';
 import { TerminalView } from './TerminalView';
@@ -15,13 +16,17 @@ function children(element: ReactElement): ReactElement[] {
 }
 
 describe('SessionPane', () => {
-  // Local state (error text, stopping flag, remove dialog, terminal) must not carry over
-  // to another session, so React has to remount both parts when the selection changes.
-  it('keys the header and the terminal by session id', () => {
+  // Local state (error text, stopping flag, remove dialog, card, terminal) must not carry over
+  // to another session, so React has to remount all three parts when the selection changes.
+  it('keys the header, the case region and the terminal by session id', () => {
     const pane = SessionPane({ session: session('upload-fix-1', 'upload-fix') });
     const parts = children(pane);
-    expect(parts.map((part) => part.type)).toEqual([SessionHeader, TerminalView]);
-    expect(parts.map((part) => part.key)).toEqual(['upload-fix-1:header', 'upload-fix-1:terminal']);
+    expect(parts.map((part) => part.type)).toEqual([SessionHeader, CaseRegion, TerminalView]);
+    expect(parts.map((part) => part.key)).toEqual([
+      'upload-fix-1:header',
+      'upload-fix-1:cases',
+      'upload-fix-1:terminal',
+    ]);
   });
 
   it('gives another session other keys', () => {

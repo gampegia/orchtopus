@@ -5,6 +5,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
+import { DEFAULT_KEYMAP, resolveKey } from '../keymap';
 import { isTerminalEscapeKey } from './terminal-focus';
 import { buildXtermTheme, xtermFont } from './xterm-theme';
 
@@ -20,7 +21,7 @@ const readToken = (name: string): string =>
   getComputedStyle(document.documentElement).getPropertyValue(name);
 
 export interface MountOptions {
-  /** Called on F6, which xterm then does not send: the way out, since Tab goes to the PTY. */
+  /** Called on F6, which xterm then does not send: the way out, since Tab goes to the PTY. App keys never reach the PTY either. */
   onEscape?: () => void;
 }
 
@@ -39,14 +40,16 @@ export function mountXterm(host: TerminalHost, options: MountOptions = {}): Moun
   term.loadAddon(new Unicode11Addon());
   term.unicode.activeVersion = '11';
   const { onEscape } = options;
-  if (onEscape !== undefined) {
-    term.attachCustomKeyEventHandler((event) => {
-      if (!isTerminalEscapeKey(event)) return true;
+  term.attachCustomKeyEventHandler((event) => {
+    if (event.type !== 'keydown') return true;
+    if (onEscape !== undefined && isTerminalEscapeKey(event)) {
       event.preventDefault();
       onEscape();
       return false;
-    });
-  }
+    }
+    // An app key (the inbox) is not for the PTY: xterm skips it and the window handler gets it.
+    return resolveKey(DEFAULT_KEYMAP, event) === null;
+  });
   term.open(host);
   host.orchtopusTerminal = term;
   try {

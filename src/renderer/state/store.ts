@@ -1,7 +1,7 @@
 // UI state of the renderer: the app state from the event stream, the connection, the selected
 // session and which dialog is asked for. The event stream is the only writer of `state`.
 import { create } from 'zustand';
-import type { SessionView, StreamMessage } from '../../shared/api-types';
+import type { CaseView, SessionView, StreamMessage } from '../../shared/api-types';
 import {
   applyStreamMessage,
   initialClientState,
@@ -9,6 +9,8 @@ import {
 } from '../../shared/client-state';
 import type { ConnectionState } from '../../shared/state-words';
 import { createApiClient, type ApiClient, type ConnectionStatus } from '../api/client';
+import { buildInbox, inboxRows } from '../cases/inbox';
+import { isLive } from '../cases/order';
 
 /** A dialog the shell asks for; the dialogs themselves render from this (Task 15). */
 export type DialogRequest =
@@ -16,14 +18,29 @@ export type DialogRequest =
   | { kind: 'new-session'; projectId: string }
   | { kind: 'setup-check'; projectId: string };
 
+/** The main column: the selected session, or the inbox (a detail view with a way back). */
+export type MainView = 'sessions' | 'inbox';
+
 export interface AppStore {
   connection: ConnectionState;
   state: ClientState;
   selectedSessionId: string | null;
+  view: MainView;
+  /** The case selected in the inbox; the stream never changes it. */
+  selectedCaseId: string | null;
   dialog: DialogRequest | null;
   /** A failed project action, shown under that project. */
   projectError: { projectId: string; message: string } | null;
+  /** Selects a session and shows it. */
   select: (id: string | null) => void;
+  selectCase: (id: string | null) => void;
+  showInbox: () => void;
+  showSessions: () => void;
+  /**
+   * Opens a case from a notification or the Then strip: a case that waits shows as the card of
+   * its session; anything else (a final case, a session that is gone) shows in the inbox.
+   */
+  openCase: (caseId: string) => void;
   openDialog: (request: DialogRequest) => void;
   closeDialog: () => void;
   setProjectError: (error: { projectId: string; message: string } | null) => void;
@@ -36,6 +53,11 @@ export function sessionsInListOrder(state: ClientState): SessionView[] {
   return state.projects.flatMap((project) =>
     state.sessions.filter((session) => session.projectId === project.id),
   );
+}
+
+/** The inbox row selected when none is: the first row, or null for an empty inbox. */
+function firstCaseId(state: ClientState): string | null {
+  return inboxRows(buildInbox(state.cases, state.notices, null))[0]?.id ?? null;
 }
 
 /** The selection after a state change: kept while the session exists, else the first row. */
@@ -59,10 +81,42 @@ export const useAppStore = create<AppStore>()((set) => ({
   connection: 'connecting',
   state: initialClientState(),
   selectedSessionId: null,
+  view: 'sessions',
+  selectedCaseId: null,
   dialog: null,
   projectError: null,
   select: (id) => {
-    set({ selectedSessionId: id });
+    set({ selectedSessionId: id, view: 'sessions' });
+  },
+  selectCase: (id) => {
+    set({ selectedCaseId: id });
+  },
+  showInbox: () => {
+    set((current) => {
+      const known = current.state.cases.some((item) => item.id === current.selectedCaseId);
+      return {
+        view: 'inbox',
+        // Pick a row once, on open: later cases never move it.
+        selectedCaseId: known ? current.selectedCaseId : firstCaseId(current.state),
+      };
+    });
+  },
+  showSessions: () => {
+    set({ view: 'sessions' });
+  },
+  openCase: (caseId) => {
+    set((current) => {
+      const target: CaseView | undefined = current.state.cases.find((item) => item.id === caseId);
+      const sessionKnown =
+        target !== undefined && current.state.sessions.some((s) => s.id === target.sessionId);
+      if (target !== undefined && sessionKnown && isLive(target)) {
+        return { view: 'sessions', selectedSessionId: target.sessionId, selectedCaseId: caseId };
+      }
+      return {
+        view: 'inbox',
+        selectedCaseId: target === undefined ? firstCaseId(current.state) : caseId,
+      };
+    });
   },
   openDialog: (request) => {
     set({ dialog: request });

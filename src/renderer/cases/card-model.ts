@@ -69,6 +69,24 @@ const KIND_SIGNAL: Record<CaseKind, StateSignal> = {
   stalled: 'danger',
 };
 
+/** The word, signal and lamp style of a kind: the card head, the Then strip and the inbox rows. */
+export interface KindLook {
+  label: string;
+  signal: StateSignal;
+  /** A ring lamp (auto-paused) instead of a filled one. */
+  ring: boolean;
+  alertIcon: boolean;
+}
+
+export function kindLook(kind: CaseKind): KindLook {
+  return {
+    label: KIND_LABEL[kind],
+    signal: KIND_SIGNAL[kind],
+    ring: kind === 'auto-paused',
+    alertIcon: kind === 'danger',
+  };
+}
+
 function chipsOf(view: CaseView): CardChip[] {
   const chips: CardChip[] = [];
   if (view.identicalCount >= 2) {
@@ -318,10 +336,7 @@ function finalState(view: CaseView): StateModel {
 export function cardModel(view: CaseView, now: number): CardModel {
   const isFinal = view.state === 'decided' || view.state === 'closed-elsewhere';
   return {
-    label: KIND_LABEL[view.kind],
-    signal: KIND_SIGNAL[view.kind],
-    ring: view.kind === 'auto-paused',
-    alertIcon: view.kind === 'danger',
+    ...kindLook(view.kind),
     ...(isFinal ? finalState(view) : openState(view, now)),
     chips: chipsOf(view),
     blast: blastOf(view),
