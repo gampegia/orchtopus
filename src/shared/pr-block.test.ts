@@ -179,6 +179,18 @@ describe('detectPrCommand', () => {
     expect(matchesPrTool('mcp__github__create_pull_request_review')).toBe(false);
   });
 
+  it('M8: matches the _with_ variants, not list_, get_ or note tools', () => {
+    expect(matchesPrTool('mcp__github__create_pull_request_with_copilot')).toBe(true);
+    expect(matchesPrTool('mcp__github__merge_pull_request_with_checks')).toBe(true);
+    expect(matchesPrTool('mcp__gitlab__create_merge_request_with_template')).toBe(true);
+    expect(matchesPrTool('mcp__gitlab__merge_merge_request_with_pipeline')).toBe(true);
+    expect(matchesPrTool('mcp__github__get_pull_request')).toBe(false);
+    expect(matchesPrTool('mcp__gitlab__list_merge_requests')).toBe(false);
+    expect(matchesPrTool('mcp__gitlab__get_merge_request')).toBe(false);
+    expect(matchesPrTool('mcp__gitlab__create_merge_request_note')).toBe(false);
+    expect(matchesPrTool('mcp__gitlab__create_merge_request_thread')).toBe(false);
+  });
+
   it('gh api passes (M3)', async () => {
     expect(await detectPrCommand('gh api repos/acme/acme-app/pulls -f title=x')).toBeNull();
   });

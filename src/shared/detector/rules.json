@@ -1199,7 +1199,11 @@
     "mcp__*__create_pull_request",
     "mcp__*__merge_pull_request",
     "mcp__*__create_merge_request",
-    "mcp__*__merge_merge_request"
+    "mcp__*__merge_merge_request",
+    "mcp__*__create_pull_request_with_*",
+    "mcp__*__merge_pull_request_with_*",
+    "mcp__*__create_merge_request_with_*",
+    "mcp__*__merge_merge_request_with_*"
   ],
   "reasons": {
     "protectedBranch": "Push your own branch instead: `git push -u origin <branch>`.",

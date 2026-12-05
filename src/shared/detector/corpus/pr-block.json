@@ -655,5 +655,25 @@
       "rules": ["unreadable-command"]
     },
     "source": "spec"
+  },
+  {
+    "id": "pr-068",
+    "tool": "mcp__github__create_pull_request_with_copilot",
+    "cmd": "",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "review",
+    "note": "M8: a _with_ variant opens a PR"
+  },
+  {
+    "id": "pr-069",
+    "tool": "mcp__gitlab__create_merge_request_note",
+    "cmd": "",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review"
   }
 ]

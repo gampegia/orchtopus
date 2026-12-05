@@ -110,6 +110,11 @@ describe('rules.json', () => {
       'mcp__*__merge_pull_request',
       'mcp__*__create_merge_request',
       'mcp__*__merge_merge_request',
+      // Code review M8: variants such as create_pull_request_with_copilot.
+      'mcp__*__create_pull_request_with_*',
+      'mcp__*__merge_pull_request_with_*',
+      'mcp__*__create_merge_request_with_*',
+      'mcp__*__merge_merge_request_with_*',
     ]);
   });
 
