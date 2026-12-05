@@ -78,6 +78,7 @@ function fakeAgents(): FakeAgent[] {
   const out = execFileSync(process.execPath, [FAKE_CLAUDE, 'agents', '--json', '--all'], {
     env: fakeEnv(),
     encoding: 'utf8',
+    windowsHide: true,
   });
   return JSON.parse(out) as FakeAgent[];
 }
@@ -318,6 +319,7 @@ test('a takeover shows Opened in another window and Reattach', async () => {
   const other = spawn(process.execPath, [FAKE_CLAUDE, 'attach', agent.id], {
     env: fakeEnv(),
     stdio: 'pipe',
+    windowsHide: true,
   });
   extraAttaches.push(other);
   await expect(page.getByText('Opened in another window', { exact: true })).toBeVisible({

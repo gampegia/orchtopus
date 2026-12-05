@@ -85,7 +85,7 @@ const preToolUse = JSON.stringify({
 
 /** Pid of a process that has exited. */
 function exitedPid(): number {
-  const child = spawnSync(process.execPath, ['-e', '0']);
+  const child = spawnSync(process.execPath, ['-e', '0'], { windowsHide: true });
   return child.pid;
 }
 

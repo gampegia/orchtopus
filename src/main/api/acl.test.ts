@@ -12,7 +12,7 @@ const icaclsExe = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', '
 
 /** The ACEs icacls lists for a file. */
 function acesOf(file: string): string[] {
-  const output = execFileSync(icaclsExe, [file], { encoding: 'utf8' });
+  const output = execFileSync(icaclsExe, [file], { encoding: 'utf8', windowsHide: true });
   // icacls prints "<path> <ace>" and then one indented ACE per line; the summary line
   // after a blank line has no "(".
   return output
@@ -24,7 +24,7 @@ function acesOf(file: string): string[] {
 
 /** Adds an explicit (not inherited) ACE that lets Everyone read the file. */
 function grantEveryoneRead(file: string): void {
-  execFileSync(icaclsExe, [file, '/grant', '*S-1-1-0:R'], { encoding: 'utf8' });
+  execFileSync(icaclsExe, [file, '/grant', '*S-1-1-0:R'], { encoding: 'utf8', windowsHide: true });
 }
 
 /**
@@ -34,7 +34,10 @@ function grantEveryoneRead(file: string): void {
  */
 function folderWithoutInheritableAces(dir: string, sid: string): void {
   mkdirSync(dir);
-  execFileSync(icaclsExe, [dir, '/inheritance:r', '/grant:r', `*${sid}:F`], { encoding: 'utf8' });
+  execFileSync(icaclsExe, [dir, '/inheritance:r', '/grant:r', `*${sid}:F`], {
+    encoding: 'utf8',
+    windowsHide: true,
+  });
 }
 
 beforeEach(() => {

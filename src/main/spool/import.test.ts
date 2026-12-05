@@ -341,7 +341,7 @@ for (let i = 0; i < 200; i++) {
           const child = spawn(
             process.execPath,
             ['--no-warnings', appender, paths.spoolFile, `w${String(n)}`],
-            { stdio: 'ignore' },
+            { stdio: 'ignore', windowsHide: true },
           );
           child.on('error', reject);
           child.on('exit', (code) => {

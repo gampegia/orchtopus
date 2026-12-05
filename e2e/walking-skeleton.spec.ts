@@ -104,6 +104,7 @@ function fakeAgents(): FakeAgent[] {
   const out = execFileSync(process.execPath, [FAKE_CLAUDE, 'agents', '--json', '--all'], {
     env: fakeEnv(),
     encoding: 'utf8',
+    windowsHide: true,
   });
   return JSON.parse(out) as FakeAgent[];
 }
@@ -126,6 +127,7 @@ function isAlive(pid: number): boolean {
 function releaseTurn(name: string): void {
   execFileSync(process.execPath, [FAKE_CLAUDE, '--fake-release', name, 'finish'], {
     env: fakeEnv(),
+    windowsHide: true,
   });
 }
 
