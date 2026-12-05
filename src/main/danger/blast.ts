@@ -12,9 +12,9 @@ import type { GitRunner } from '../git/runner';
 import {
   branchDeleteLines,
   discardLine,
-  forcePushLines,
   gitWords,
   migrateLine,
+  pushLines,
   resetHardLine,
   uncommittedOnDisk,
   type GitWords,
@@ -302,6 +302,7 @@ async function findingLines(ctx: BlastCtx, finding: Finding): Promise<BlastLine[
     'git-discard-changes',
     'git-branch-delete',
     'git-force-push',
+    'git-push-delete',
     'database-migrate',
   ];
   if (!computed.includes(id)) return [];
@@ -332,7 +333,7 @@ async function findingLines(ctx: BlastCtx, finding: Finding): Promise<BlastLine[
     case 'git-branch-delete':
       return branchDeleteLines(ctx, g);
     default:
-      return forcePushLines(ctx, g);
+      return pushLines(ctx, g, id === 'git-push-delete' ? 'git-push-delete' : 'git-force-push');
   }
 }
 

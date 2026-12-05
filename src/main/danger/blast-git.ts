@@ -363,12 +363,15 @@ async function fetchTime(ctx: BlastCtx, cwd: string): Promise<Date | null> {
   }
 }
 
-export async function forcePushLines(ctx: BlastCtx, g: GitWords): Promise<BlastLine[]> {
-  const id = 'git-force-push';
-  const unread = (why: string): BlastLine[] => [
-    line(id, `Orchtopus could not tell what the push would remove (${why}).`, why),
-  ];
-  if (g.rest.some((w) => PUSH_ALL.includes(w))) return unread('the push names no single branch');
+/** The remote and the (src, dst) branch pairs a push names, or why they cannot be read. */
+async function pushTargets(
+  ctx: BlastCtx,
+  g: GitWords,
+  deletes: boolean,
+): Promise<{ remote: string; pairs: { src: string; dst: string }[] } | string> {
+  if (g.rest.some((w) => PUSH_ALL.includes(w))) return 'the push names no single branch';
+  if (deletes && g.rest.includes('--prune')) return 'a prune removes branches the server picks';
+  const deleteFlag = g.rest.some((w) => w === '-d' || w === '--delete');
   const positional: string[] = [];
   for (let i = 0; i < g.rest.length; i++) {
     const word = g.rest[i] ?? '';
@@ -376,38 +379,63 @@ export async function forcePushLines(ctx: BlastCtx, g: GitWords): Promise<BlastL
       if (PUSH_VALUE_OPTIONS.includes(word)) i++;
       continue;
     }
-    if (g.wild[i] === true) return unread('a word is built while the command runs');
+    if (g.wild[i] === true) return 'a word is built while the command runs';
     positional.push(word);
   }
   const [first, ...refspecs] = positional;
-  let remote = first;
   const pairs: { src: string; dst: string }[] = [];
-  if (remote === undefined || refspecs.length === 0) {
+  if (first === undefined || refspecs.length === 0) {
+    if (deletes) return 'the push names no branch to delete';
     const head = await gitCall(
       ctx,
       g.cwd,
       ['symbolic-ref', '-q', '--short', 'HEAD'],
       'symbolic-ref',
     );
-    if (!head.ok) return unread('the current branch is not known');
+    if (!head.ok) return 'the current branch is not known';
     const branch = head.stdout.trim();
     const upstreamRemote = await configGet(ctx, g.cwd, `branch.${branch}.remote`);
     const merge = await configGet(ctx, g.cwd, `branch.${branch}.merge`);
-    remote ??= upstreamRemote ?? undefined;
-    if (remote === undefined) return unread('the push has no remote');
+    const remote = first ?? upstreamRemote ?? undefined;
+    if (remote === undefined) return 'the push has no remote';
     const dst = remote === upstreamRemote && merge !== null ? merge : branch;
-    pairs.push({ src: branch, dst });
-  } else {
-    for (const spec of refspecs) {
-      const plain = spec.replace(/^\+/, '');
-      const [src = '', dst = src] = plain.includes(':') ? plain.split(':', 2) : [plain, plain];
-      if (src === '') continue; // a delete: git-push-delete
-      if (dst.includes('*')) return unread('a glob refspec');
-      // A word git would read as an option is never passed on.
-      if (src.startsWith('-') || dst.startsWith('-')) return unread('a refspec starts with -');
-      pairs.push({ src, dst });
-    }
+    return { remote, pairs: [{ src: branch, dst }] };
   }
+  for (const spec of refspecs) {
+    const plain = spec.replace(/^\+/, '');
+    let src: string;
+    let dst: string;
+    if (deleteFlag) [src, dst] = ['', plain];
+    else if (plain.includes(':')) [src = '', dst = ''] = plain.split(':', 2);
+    else [src, dst] = [plain, plain];
+    // A force push skips deletes and a delete push skips updates: each rule has its own line.
+    if ((src === '') !== deletes) continue;
+    if (dst.includes('*')) return 'a glob refspec';
+    // A word git would read as an option is never passed on.
+    if (src.startsWith('-') || dst.startsWith('-')) return 'a refspec starts with -';
+    pairs.push({ src, dst });
+  }
+  return { remote: first, pairs };
+}
+
+/**
+ * Force push and push delete (research section 7, one row): what the server branch holds that
+ * would be lost, from this copy's last fetch. Never fetches; without a fetched copy it says so.
+ */
+export async function pushLines(
+  ctx: BlastCtx,
+  g: GitWords,
+  rule: 'git-force-push' | 'git-push-delete',
+): Promise<BlastLine[]> {
+  const deletes = rule === 'git-push-delete';
+  const what = deletes ? 'the delete' : 'the push';
+  const targets = await pushTargets(ctx, g, deletes);
+  if (typeof targets === 'string') {
+    return [
+      line(rule, `Orchtopus could not tell what ${what} would remove (${targets}).`, targets),
+    ];
+  }
+  const { remote, pairs } = targets;
   const out: BlastLine[] = [];
   for (const { src, dst } of pairs) {
     const branch = dst.replace(/^refs\/heads\//, '');
@@ -423,8 +451,8 @@ export async function forcePushLines(ctx: BlastCtx, g: GitWords): Promise<BlastL
     if (fetched === null) {
       out.push(
         line(
-          id,
-          `Orchtopus has no copy of ${shown} from a fetch, so it cannot tell what the push would remove.`,
+          rule,
+          `Orchtopus has no copy of ${shown} from a fetch, so it cannot tell what ${what} would remove.`,
           exists.ok || !/budget|longer/.test(exists.why)
             ? 'no copy of the branch from a fetch'
             : exists.why,
@@ -432,29 +460,34 @@ export async function forcePushLines(ctx: BlastCtx, g: GitWords): Promise<BlastL
       );
       continue;
     }
-    const lost = await gitCall(
-      ctx,
-      g.cwd,
-      ['rev-list', '--count', `${src}..${ref}`, '--'],
-      'rev-list',
-    );
-    const n = count(lost);
+    const asOf = `as of the last fetch (${utcStamp(fetched)})`;
+    const args = deletes
+      ? ['rev-list', '--count', ref, '--not', '--branches', '--']
+      : ['rev-list', '--count', `${src}..${ref}`, '--'];
+    const res = await gitCall(ctx, g.cwd, args, 'rev-list');
+    const n = count(res);
     if (n === null) {
       out.push(
         line(
-          id,
-          `Orchtopus could not count what the push would remove from ${shown} (${whyOf(lost)}).`,
-          whyOf(lost),
+          rule,
+          `Orchtopus could not count what ${what} would remove from ${shown} (${whyOf(res)}).`,
+          whyOf(res),
         ),
       );
-      continue;
+    } else if (deletes) {
+      const tail =
+        n === 0
+          ? 'every commit on it is also on a local branch'
+          : `${formatCount(n)} of its commits ${n === 1 ? 'is' : 'are'} on no local branch`;
+      out.push(line(rule, `Deletes ${shown} on the server; ${tail}, ${asOf}.`));
+    } else {
+      out.push(
+        line(
+          rule,
+          `Removes ${n === 0 ? 'no commits' : countOf(n, 'commit')} from ${shown} on the server, ${asOf}.`,
+        ),
+      );
     }
-    out.push(
-      line(
-        id,
-        `Removes ${n === 0 ? 'no commits' : countOf(n, 'commit')} from ${shown} on the server, as of the last fetch (${utcStamp(fetched)}).`,
-      ),
-    );
   }
   return out;
 }

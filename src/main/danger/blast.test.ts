@@ -284,6 +284,32 @@ describe('git rules', () => {
     git(repo.root, ['switch', '--quiet', 'main']);
   });
 
+  it('git-push-delete counts server commits no local branch has, as of the last fetch', async () => {
+    // After the force-push test: origin/i18n-de holds "server side", which no local branch has.
+    for (const command of ['git push origin --delete i18n-de', 'git push origin :i18n-de']) {
+      const res = await blastOf(command);
+      expect(res.analysis.verdict, command).toEqual({ kind: 'hold', ruleIds: ['git-push-delete'] });
+      const line = lineOf(res, 'git-push-delete');
+      expect(line.text, command).toMatch(
+        /^Deletes origin\/i18n-de on the server; 1 of its commits is on no local branch, as of the last fetch \(\d{4}-\d\d-\d\d \d\d:\d\d UTC\)\.$/,
+      );
+      expect(line.unknown).toBeNull();
+    }
+    const gone = await blastOf('git push origin --delete report-export');
+    const line = lineOf(gone, 'git-push-delete');
+    expect(line.text).toBe(
+      'Orchtopus has no copy of origin/report-export from a fetch, so it cannot tell what the delete would remove.',
+    );
+    expect(line.unknown).not.toBeNull();
+  });
+
+  it('git -C into a folder outside the worktree adds the label outside-worktree', async () => {
+    const inside = await blastOf('git reset --hard');
+    expect(inside.labels).not.toContain('outside-worktree');
+    const outside = await blastOf('git -C ../acme-web reset --hard');
+    expect(outside.labels).toContain('outside-worktree');
+  });
+
   it('database-migrate counts migration files this branch adds', async () => {
     git(repo.root, ['switch', '--quiet', '-c', 'upload-fix']);
     mkdirSync(join(repo.root, 'prisma', 'migrations', '001_init'), { recursive: true });
@@ -312,7 +338,6 @@ describe('rules without a blast radius', () => {
       ['unreadable-command', 'eval "$CMD"', /^Orchtopus cannot read this command/],
     ];
     for (const [ruleId, command, text] of cases) {
-      const before = exec.calls.length;
       const analysis = await analysisOf(command);
       const afterAnalysis = exec.calls.length;
       const res = await computeBlast(
@@ -320,9 +345,37 @@ describe('rules without a blast radius', () => {
         { git: runner, now: () => Date.now() },
       );
       expect(exec.calls.length, ruleId).toBe(afterAnalysis);
-      expect(before).toBeLessThanOrEqual(afterAnalysis);
       expect(lineOf(res, ruleId).text).toMatch(text);
       expect(lineOf(res, ruleId).unknown).toBeNull();
+      // What the card gets: the one line as the summary, no labels, nothing missing, no 0.
+      expect(res.summary, ruleId).toBe(lineOf(res, ruleId).text);
+      expect(res.lines, ruleId).toHaveLength(1);
+      expect(res.labels, ruleId).toEqual([]);
+      expect(res.whyMissing, ruleId).toBeNull();
+      expect(res.summary, ruleId).not.toMatch(/\b0\b/);
+    }
+  });
+
+  it('rules outside research section 7 get no line: summary null, no labels, nothing missing', async () => {
+    const cases: [string, string][] = [
+      ['git-history-rewrite', 'git filter-branch --tree-filter true HEAD'],
+      ['disk-wipe', 'wipefs -a /dev/sdb'],
+      ['system-power', 'shutdown /s /t 0'],
+      ['self-config', 'echo {} > .claude/settings.json'],
+      ['secret-read', 'cat .env'],
+    ];
+    for (const [ruleId, command] of cases) {
+      const before = exec.calls.length;
+      const res = await blastOf(command);
+      expect(res.analysis.verdict, command).toEqual({ kind: 'hold', ruleIds: [ruleId] });
+      expect(res.summary, ruleId).toBeNull();
+      expect(res.lines, ruleId).toEqual([]);
+      expect(res.labels, ruleId).toEqual([]);
+      expect(res.whyMissing, ruleId).toBeNull();
+      expect(res.hiddenNote, ruleId).toBeNull();
+      // No git call beyond the detector's own.
+      const blastCalls = exec.calls.slice(before).filter((c) => c.label.startsWith('blast:'));
+      expect(blastCalls, ruleId).toEqual([]);
     }
   });
 });
