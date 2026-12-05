@@ -29,27 +29,39 @@ export function toWindowsPath(word: string): string {
   return word.replace(/\//g, '\\');
 }
 
+/** Real paths already resolved in one analysis, by resolved path in lower case. */
+export type RealPathCache = Map<string, string>;
+
 /** The real path of `path`, found on its longest existing parent; never throws. */
-export function realPathOf(path: string): string {
+export function realPathOf(path: string, cache?: RealPathCache): string {
+  const start = win32.resolve(path);
+  const key = start.toLowerCase();
+  const hit = cache?.get(key);
+  if (hit !== undefined) return hit;
   const rest: string[] = [];
-  let current = win32.resolve(path);
+  let current = start;
+  let real = start;
   for (;;) {
     try {
-      return win32.join(realpathSync.native(current), ...rest.reverse());
+      real = win32.join(realpathSync.native(current), ...rest.reverse());
+      break;
     } catch {
       const parent = win32.dirname(current);
-      if (parent === current) return win32.resolve(path);
+      if (parent === current) break;
       rest.push(win32.basename(current));
       current = parent;
     }
   }
+  cache?.set(key, real);
+  return real;
 }
 
-function isLink(path: string): boolean {
+/** Whether the path is a link; null when it does not exist (nothing below it can be one). */
+function linkState(path: string): boolean | null {
   try {
     return lstatSync(path).isSymbolicLink();
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -69,6 +81,7 @@ export function describePath(
   cwd: string,
   worktree: string,
   home?: string,
+  cache?: RealPathCache,
 ): PathFacts {
   if (word.startsWith('~')) {
     const own = word === '~' || /^~[\\/]/.test(word);
@@ -76,13 +89,14 @@ export function describePath(
       const resolved = win32.resolve(cwd, toWindowsPath(word));
       return { resolved, real: resolved, inside: false, viaLink: false };
     }
-    return describePath(home + word.slice(1), cwd, worktree);
+    return describePath(home + word.slice(1), cwd, worktree, undefined, cache);
   }
   const resolved = win32.resolve(cwd, toWindowsPath(word));
-  const real = realPathOf(resolved);
-  const realWorktree = realPathOf(worktree);
+  const real = realPathOf(resolved, cache);
+  const realWorktree = realPathOf(worktree, cache);
 
   // Walk the resolved path from the root; a link counts once its parent is in the worktree.
+  // The walk stops at the first part that does not exist: nothing below it can be a link.
   let viaLink = false;
   const root = win32.parse(resolved).root;
   const parts = resolved
@@ -92,7 +106,9 @@ export function describePath(
   let current = root;
   for (const part of parts) {
     const next = win32.join(current, part);
-    if (isInside(realPathOf(current), realWorktree) && isLink(next)) {
+    const link = linkState(next);
+    if (link === null) break;
+    if (link && isInside(realPathOf(current, cache), realWorktree)) {
       viaLink = true;
       break;
     }
