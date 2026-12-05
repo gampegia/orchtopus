@@ -18,6 +18,18 @@ afterEach(() => {
 });
 
 describe('installGuard', () => {
+  it('refuses a bundle without the launcher or the helper', async () => {
+    fx = guardFixture();
+    for (const key of ['bin\\orchtopus-hook.cmd', 'bin\\hook-helper.js']) {
+      const without = Object.fromEntries(
+        Object.entries(BIN_FILES).filter(([name]) => name !== key),
+      );
+      await expect(
+        installGuard(fx.paths, BLOCKS_DIR, fx.buildDir, KEY_PEM, without),
+      ).rejects.toThrow(key);
+    }
+  });
+
   it('writes every file and returns the manifest from the bundle', async () => {
     fx = guardFixture();
     const manifest = await installGuard(fx.paths, BLOCKS_DIR, fx.buildDir, KEY_PEM, BIN_FILES);
@@ -44,11 +56,11 @@ describe('installGuard', () => {
 
   it('writes through the given atomic writer, and only files whose bytes differ', async () => {
     fx = guardFixture();
-    const bundle = await readGuardBundle(fx.paths, BLOCKS_DIR, fx.buildDir, KEY_PEM);
+    const bundle = await readGuardBundle(fx.paths, BLOCKS_DIR, fx.buildDir, KEY_PEM, BIN_FILES);
     const write = vi.fn<WriteFile>(() => Promise.resolve());
     await writeBundle(fx.paths, bundle, undefined, write);
     expect(write).toHaveBeenCalledTimes(bundle.files.size);
-    await installGuard(fx.paths, BLOCKS_DIR, fx.buildDir, KEY_PEM);
+    await installGuard(fx.paths, BLOCKS_DIR, fx.buildDir, KEY_PEM, BIN_FILES);
     const again = vi.fn<WriteFile>(() => Promise.resolve());
     expect(await writeBundle(fx.paths, bundle, undefined, again)).toEqual([]);
     expect(again).not.toHaveBeenCalled();

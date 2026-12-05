@@ -116,6 +116,46 @@ describe('watchIntegrity', () => {
       [...bundle.files.keys()].filter((key) => key.startsWith('mods\\')).sort(),
     );
     expect(fake.armed.filter((dir) => dir === fx.paths.guardDir)).toHaveLength(2);
+    expect(fake.armed.filter((dir) => dir === fx.paths.modsDir)).toHaveLength(2);
+    expect(fake.armed.filter((dir) => dir === fx.paths.binDir)).toHaveLength(2);
+  });
+});
+
+describe('watchIntegrity after close', () => {
+  it('a close during a check stops the reports and arms no watcher', async () => {
+    const bundle = await installed();
+    const fake = fakeWatch();
+    const events: unknown[] = [];
+    const emit = ((_type: string, payload: unknown) => {
+      events.push(payload);
+      watching?.close();
+    }) as EventSink;
+    watching = watchIntegrity({ watch: fake.watch, paths: fx.paths, bundle, emit, debounceMs: 10 });
+    writeFileSync(absPath(fx.paths, REGISTER), 'changed by acme-app');
+    writeFileSync(absPath(fx.paths, 'bin\\hook-helper.js'), 'changed by acme-app');
+    const armed = fake.armed.length;
+    fake.fire(fx.paths.guardDir);
+    await watching.idle();
+    expect(events).toHaveLength(1);
+    expect(fake.armed).toHaveLength(armed);
+  });
+
+  it('a check that throws leaves no unhandled rejection and the next check runs', async () => {
+    const bundle = await installed();
+    const fake = fakeWatch();
+    let calls = 0;
+    const emit = (() => {
+      calls += 1;
+      if (calls === 1) throw new Error('sink failed');
+    }) as EventSink;
+    watching = watchIntegrity({ watch: fake.watch, paths: fx.paths, bundle, emit, debounceMs: 10 });
+    writeFileSync(absPath(fx.paths, REGISTER), 'changed by acme-app');
+    fake.fire(fx.paths.guardDir);
+    await watching.idle();
+    writeFileSync(absPath(fx.paths, REGISTER), 'changed again by acme-app');
+    fake.fire(fx.paths.guardDir);
+    await watching.idle();
+    expect(calls).toBe(2);
   });
 });
 

@@ -36,6 +36,8 @@ export const nodeWatch: WatchFn = (dir, onChange) => {
   return watcher;
 };
 
+const FOLDERS = (paths: GuardPaths): string[] => [paths.guardDir, paths.modsDir, paths.binDir];
+
 export function watchIntegrity(deps: WatchDeps): IntegrityWatch {
   const { paths, bundle, emit } = deps;
   const manifest = manifestOf(bundle);
@@ -44,8 +46,11 @@ export function watchIntegrity(deps: WatchDeps): IntegrityWatch {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let running: Promise<void> = Promise.resolve();
   const watchers = new Map<string, Watcher | null>();
+  // Read through a function: close() may run while a check awaits.
+  const isClosed = (): boolean => closed;
 
   function arm(dir: string): void {
+    if (closed) return;
     watchers.get(dir)?.close();
     try {
       watchers.set(dir, deps.watch(dir, schedule));
@@ -59,7 +64,7 @@ export function watchIntegrity(deps: WatchDeps): IntegrityWatch {
     if (timer !== null) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
-      running = running.then(check, check);
+      running = running.then(check).catch(() => undefined);
     }, debounceMs);
   }
 
@@ -74,7 +79,7 @@ export function watchIntegrity(deps: WatchDeps): IntegrityWatch {
       const actual = (await hashOnDisk(absPath(paths, key))) ?? '';
       changed.push({ key, expected: '', actual });
     }
-    if (changed.length === 0) return;
+    if (changed.length === 0 || isClosed()) return;
     let reverted = true;
     try {
       await restoreFromBundle(
@@ -86,6 +91,7 @@ export function watchIntegrity(deps: WatchDeps): IntegrityWatch {
       reverted = false;
     }
     for (const c of changed) {
+      if (isClosed()) return;
       const now = c.expected === '' ? null : await hashOnDisk(absPath(paths, c.key));
       emit('integrity.changed', {
         kind: 'file-changed',
@@ -95,11 +101,11 @@ export function watchIntegrity(deps: WatchDeps): IntegrityWatch {
         reverted: reverted && (c.expected === '' || now === c.expected),
       });
     }
-    // The guard folder may have been deleted and created again: watch the new one.
-    arm(paths.guardDir);
+    // A folder may have been deleted and created again: watch the new ones.
+    for (const dir of FOLDERS(paths)) arm(dir);
   }
 
-  for (const dir of [paths.guardDir, paths.modsDir, paths.binDir]) arm(dir);
+  for (const dir of FOLDERS(paths)) arm(dir);
 
   return {
     close: () => {

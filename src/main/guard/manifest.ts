@@ -13,7 +13,7 @@ export const GUARD_VERSION = '1.0.0';
 /** The state-folder paths the guard install, check and watch use. */
 export type GuardPaths = Pick<
   StatePaths,
-  'stateRoot' | 'binDir' | 'decisionKeyFile' | 'modsDir' | 'guardDir'
+  'stateRoot' | 'binDir' | 'launcher' | 'helper' | 'decisionKeyFile' | 'modsDir' | 'guardDir'
 >;
 
 export interface GuardManifest {
@@ -29,7 +29,10 @@ export interface GuardBundle {
   files: ReadonlyMap<string, Buffer>;
 }
 
-/** Bytes of bin files the app installs itself (launcher, helper, wasm), by relative path. */
+/**
+ * Bytes of the bin files the app installs itself (launcher, helper, wasm), by relative path.
+ * The launcher and the helper are required: the guard runs them for every check (spec 2.3).
+ */
 export type BinFiles = Readonly<Record<string, Buffer>>;
 
 export function sha256(data: Buffer | string): string {
@@ -61,8 +64,13 @@ export async function readGuardBundle(
   blocksDir: string,
   guardBuildDir: string,
   publicKeyPem: string,
-  binFiles: BinFiles = {},
+  binFiles: BinFiles,
 ): Promise<GuardBundle> {
+  for (const file of [paths.launcher, paths.helper]) {
+    if (binFiles[relKey(paths, file)] === undefined) {
+      throw new Error(`The guard bundle needs ${relKey(paths, file)}`);
+    }
+  }
   const files = new Map<string, Buffer>();
   const versionDir = join(blocksDir, 'guard-mod', GUARD_VERSION);
   for (const segments of BLOCK_FILES) {

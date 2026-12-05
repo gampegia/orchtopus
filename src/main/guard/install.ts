@@ -50,7 +50,7 @@ export async function installGuard(
   blocksDir: string,
   guardBuildDir: string,
   publicKeyPem: string,
-  binFiles: BinFiles = {},
+  binFiles: BinFiles,
 ): Promise<GuardManifest> {
   const bundle = await readGuardBundle(paths, blocksDir, guardBuildDir, publicKeyPem, binFiles);
   await writeBundle(paths, bundle);

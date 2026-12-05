@@ -103,8 +103,8 @@ describe('prepareGuardForStart', () => {
 
   it('emits nothing when the guard is intact', async () => {
     fx = guardFixture();
-    await installGuard(fx.paths, BLOCKS_DIR, fx.buildDir, KEY_PEM);
-    const bundle = await readGuardBundle(fx.paths, BLOCKS_DIR, fx.buildDir, KEY_PEM);
+    await installGuard(fx.paths, BLOCKS_DIR, fx.buildDir, KEY_PEM, BIN_FILES);
+    const bundle = await readGuardBundle(fx.paths, BLOCKS_DIR, fx.buildDir, KEY_PEM, BIN_FILES);
     const { emit, events } = sink();
     await prepareGuardForStart(fx.paths, bundle, emit);
     expect(events).toEqual([]);
@@ -112,7 +112,7 @@ describe('prepareGuardForStart', () => {
 
   it('throws GuardIntegrityError when a restore fails', async () => {
     fx = guardFixture();
-    const bundle = await readGuardBundle(fx.paths, BLOCKS_DIR, fx.buildDir, KEY_PEM);
+    const bundle = await readGuardBundle(fx.paths, BLOCKS_DIR, fx.buildDir, KEY_PEM, BIN_FILES);
     const { emit, events } = sink();
     const write = (): Promise<void> => Promise.reject(new Error('EPERM'));
     await expect(prepareGuardForStart(fx.paths, bundle, emit, { write })).rejects.toBeInstanceOf(
