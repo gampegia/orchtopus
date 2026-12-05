@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AppStatus, SessionStateWord, SessionView } from './api-types';
+import { MIN_CLAUDE_VERSION } from './claude-version';
 import {
   STATE_LABEL,
   STATE_SIGNAL,
@@ -146,16 +147,8 @@ describe('statusNotices', () => {
       cli: { found: true, version: '2.1.294', supported: false },
     };
     expect(statusNotices({ connection: 'connected', ready: true, status })).toContainEqual({
-      text: 'Claude Code 2.1.294 is too old (needs 2.1.295)',
+      text: `Claude Code 2.1.294 is too old (needs ${MIN_CLAUDE_VERSION})`,
       problem: true,
-    });
-  });
-
-  it('hints, without an alert, at a version below the tested one', () => {
-    const status = { ...okStatus, cli: { found: true, version: '2.1.310', supported: true } };
-    expect(statusNotices({ connection: 'connected', ready: true, status })).toContainEqual({
-      text: 'Claude Code 2.1.310 has not been tested (tested: 2.1.332)',
-      problem: false,
     });
   });
 

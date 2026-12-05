@@ -2,6 +2,7 @@
 // They run in the `process` Vitest project with a low worker cap; everything else
 // runs in the `unit` project. tooling/vitest-projects.test.ts keeps this list honest.
 export const processTestFiles: readonly string[] = [
+  'src/hook-helper/connection.test.ts',
   'src/hook-helper/index.test.ts',
   'src/main/adapter/attach-terminal.test.ts',
   'src/main/adapter/background-adapter.test.ts',
