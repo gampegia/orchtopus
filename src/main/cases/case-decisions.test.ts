@@ -707,6 +707,26 @@ describe('fix round 1: delivery edges', () => {
     expect(h.service.get(caseId)?.deliveryState).toBe('delivered');
   });
 
+  it('a queued turn whose release ran out is dropped and offers Send again (X14, R5)', async () => {
+    const caseId = await openCase();
+    await h.service.decide(caseId, ALLOW);
+    // The asker leaves; the session stays busy past the release's 300 s.
+    h.service.signal({ origin: 'hook', sessionId: SESSION, kind: 'next-turn' });
+    expect(h.service.get(caseId)?.deliveryState).toBe('waiting');
+    h.advance(RELEASE_TTL_S);
+    h.service.sweep();
+    expect(h.service.get(caseId)).toMatchObject({
+      deliveryState: 'not-delivered-restart',
+      release: { state: 'expired' },
+    });
+    h.observe(SESSION, IDLE);
+    h.service.sweep();
+    expect(h.writes).toEqual([]);
+    await h.service.sendAgain(caseId, HOLD_MS);
+    h.service.sweep();
+    expect(h.writes).toHaveLength(1);
+  });
+
   it('an allow on an open danger case whose asker is past its deadline goes through the PTY (X7)', async () => {
     h.observe(SESSION, IDLE);
     const caseId = await openCase();

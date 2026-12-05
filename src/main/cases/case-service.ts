@@ -1085,6 +1085,10 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
         const decision = memory.get(row.id)?.decision ?? decisionOfRow(row);
         if (decision !== null) {
           effects.after.push(() => {
+            // The asker is gone, as at a park: a Send again later goes through the PTY too.
+            for (const asker of memory.get(row.id)?.askers.values() ?? []) {
+              if (asker.answer === undefined) asker.answer = { status: 'closed' };
+            }
             enqueueTurn(row.id, decision);
           });
           effects.touched.push(row.id);
@@ -1189,7 +1193,19 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
         const deadline = deadlineOf(row);
         if (deadline !== null && deadline <= now.getTime()) park(row, 'deadline', effects);
       }
-      effects.touched.push(...releases.expireDue());
+      const due = releases.expireDue();
+      effects.touched.push(...due);
+      // A turn still queued for a release that just ran out would ask for a retry that no
+      // longer passes (X14, R5): it is dropped, and the card offers Send again.
+      for (const caseId of due) {
+        if (deps.pty.stage(caseId) !== 'queued') continue;
+        if (releases.latestOfCase(caseId)?.state !== 'expired') continue;
+        effects.after.push(() => {
+          deps.pty.drop(caseId, { queuedOnly: true });
+          notDelivered.set(caseId, 'not-delivered-restart');
+          awaiting.delete(caseId);
+        });
+      }
       // After a restart: an open case whose asker did not re-send within REJOIN_S of ready.
       if (rejoinOver && rejoin !== null) {
         for (const caseId of rejoin.caseIds) {
