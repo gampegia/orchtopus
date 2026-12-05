@@ -2,7 +2,8 @@
 // publishes through the state tracker; these handlers only validate and answer.
 //   POST   /v1/sessions                 StartSessionInput → 201 SessionView (idempotent by requestId;
 //                                       409 { error, field: 'base' } when the fetch failed)
-//   POST   /v1/sessions/:id/open        { cols, rows } → 200 { terminalId }
+//   POST   /v1/sessions/:id/open        { cols, rows, resume? } → 200 { terminalId } (409 for a
+//                                       stopped or failed session unless resume is true)
 //   POST   /v1/sessions/:id/stop        {} → 204
 //   DELETE /v1/sessions/:id             { confirm: true, deleteIgnored?: { digest } } → 204
 //                                       (409 for a dirty worktree; 409 IgnoredFilesError when
@@ -26,8 +27,10 @@ export function createSessionRoutes(deps: { service: SessionService }): RouteTab
       return { status: 201, body: await service.start(input) };
     },
     'POST /v1/sessions/:id/open': async (req) => {
-      const size = parseBody(openSessionSchema, req.body);
-      return { status: 200, body: await service.open(req.params['id'] ?? '', size) };
+      const { resume, ...size } = parseBody(openSessionSchema, req.body);
+      const id = req.params['id'] ?? '';
+      const opened = await service.open(id, size, { resume: resume === true });
+      return { status: 200, body: opened };
     },
     'POST /v1/sessions/:id/stop': async (req) => {
       await service.stop(req.params['id'] ?? '');

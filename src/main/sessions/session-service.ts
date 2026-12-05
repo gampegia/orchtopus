@@ -29,6 +29,7 @@ import type { HookTokens } from '../api/hook-tokens';
 import { HttpError } from '../api/router';
 import type { BuildingBlock } from '../base-setup/building-blocks';
 import {
+  checkDataFolderPath,
   DEFAULT_SSH_DENY,
   writeSessionFiles,
   type HookInvocation,
@@ -43,6 +44,7 @@ import { findGitOnPath } from '../git/git';
 // Task 20c: the version floor before every resume.
 import { gateClaudeVersion } from '../base-setup/version-gate';
 import { projectConfigSchema, type ProjectConfig } from '../projects/project-config';
+import { checkDotClaudeFolder } from '../projects/dot-claude-check';
 import type { LastStart } from '../projects/project-service';
 import { hooksDisabledBy, hooksDisabledNotice } from '../projects/setup-check';
 import { spawnFile } from '../process/spawn';
@@ -127,9 +129,17 @@ export interface SessionServiceDeps {
 export interface SessionService {
   /** Starts a session; idempotent by action id (default: the request id). */
   start(input: StartSessionInput, actionId?: string): Promise<SessionView>;
-  /** Resumes a stopped or failed session first, then opens (or returns) its attach terminal. */
-  open(sessionId: string, size: TerminalSize): Promise<{ terminalId: string }>;
-  stop(sessionId: string): Promise<void>;
+  /**
+   * Opens (or returns) the session's attach terminal. A stopped or failed session is resumed
+   * first only with `resume: true` (the Resume button); otherwise this answers 409.
+   */
+  open(
+    sessionId: string,
+    size: TerminalSize,
+    options?: { resume?: boolean },
+  ): Promise<{ terminalId: string }>;
+  /** 'already-stopped' when the state already says stopped: no CLI call is made. */
+  stop(sessionId: string): Promise<'stopped' | 'already-stopped'>;
   /**
    * Stops the session, closes its terminal and removes its clean worktree; the branch stays.
    * Ignored files are deleted only when `deleteIgnored` names the digest of the list found now.
@@ -204,6 +214,7 @@ function ignoredFilesError(list: worktrees.IgnoredList): HttpError {
 
 export const MAX_START_ATTEMPTS = 2;
 export const INTERRUPTED_TWICE = 'Start was interrupted twice';
+const STOPPED_MESSAGE = 'This session is stopped. Press Resume to start it again.';
 const NEVER_STARTED = 'This session never started; remove it and start again';
 const OTHER_KIND = 'This request id was already used for another action.';
 export const FIRST_PROMPT_NOT_SENT =
@@ -342,10 +353,15 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
           : 'Claude Code was not found. Install it, then restart Orchtopus.',
       );
     }
+    const dataProblem = checkDataFolderPath(paths);
+    if (dataProblem !== null) throw new HttpError(409, dataProblem);
     // The name is checked before it becomes part of a path.
     const nameError = validateTaskName(input.task);
     if (nameError !== null) throw new HttpError(422, nameError, 'task');
     const plan = makePlan(input, randomUUID());
+    // Before anything is logged: the deny paths and the worktree placement assume a real folder.
+    const plainProblem = await checkDotClaudeFolder(plan.root, 'repository');
+    if (plainProblem !== null) throw new HttpError(409, plainProblem);
     const taken = `A session named ${input.task} already exists. Pick another task name.`;
     if (listSessions(db).some((s) => s.projectId === input.projectId && s.task === input.task)) {
       throw new HttpError(422, taken, 'task');
@@ -358,6 +374,18 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
         params.task === input.task
       ) {
         throw new HttpError(422, taken, 'task');
+      }
+      // A start that has not made its branch yet would lose the race against this one.
+      if (
+        record.kind === 'session.start' &&
+        params.projectId === input.projectId &&
+        params.branch === input.branch
+      ) {
+        throw new HttpError(
+          422,
+          `A session is already starting on the branch ${input.branch}. Pick another branch.`,
+          'branch',
+        );
       }
     }
     if (existsSync(plan.worktree)) {
@@ -472,6 +500,12 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       const copy = await actions.step(actionId, 'copy', () =>
         git.copyIntoWorktree(p.root, p.worktree, config.copyList),
       );
+      // The copy list or a tracked link may have put a link where .claude belongs.
+      await actions.step(actionId, 'dot-claude', async () => {
+        const problem = await checkDotClaudeFolder(p.worktree, 'worktree');
+        if (problem !== null) throw new Error(problem);
+        return true;
+      });
       // Not a logged step: the token must never reach the log. A resumed start issues a new one,
       // which the helper reads from the file at its next call.
       await deps.hookTokens.issue(p.sessionId);
@@ -630,6 +664,22 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
         // Validate and begin one at a time, so two starts cannot take the same task name.
         await serialize('start', async () => {
           const plan = await validateNew(input);
+          // The project may have been removed while validateNew awaited git: nothing is
+          // logged yet, so a plain 404 is the right answer.
+          projectConfig(input.projectId);
+          // A remove that is logged but not finished still has its row: refuse here, in the
+          // same tick as the check above, so the start cannot slip in behind it.
+          if (
+            actions
+              .pending()
+              .some(
+                (record) =>
+                  record.kind === 'project.remove' &&
+                  (record.params as Partial<{ projectId: string }>).projectId === input.projectId,
+              )
+          ) {
+            throw new HttpError(409, 'This project is being removed.');
+          }
           const { stored, prompt } = splitStartParams(input);
           actions.begin('session.start', stored, actionId);
           await actions.step(actionId, 'validate', () => Promise.resolve(plan));
@@ -694,7 +744,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     }
   };
 
-  const open = (sessionId: string, size: TerminalSize) =>
+  const open = (sessionId: string, size: TerminalSize, options?: { resume?: boolean }) =>
     serialize(`session:${sessionId}`, async () => {
       findSession(sessionId);
       // Lock order: a `session:` chain may wait for an `action:` chain (here), never the
@@ -709,6 +759,11 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       refOf(row);
       const word = getSessionState(db, sessionId)?.word;
       if (word === 'stopped' || word === 'failed') {
+        // Looking at a session must not start a process or spend usage.
+        if (options?.resume !== true) throw new HttpError(409, STOPPED_MESSAGE);
+        // Before anything is logged: a refused resume leaves the session stopped.
+        const linked = await checkDotClaudeFolder(row.worktreePath, 'worktree');
+        if (linked !== null) throw new HttpError(409, linked);
         const params: SessionParams = { sessionId };
         const record = actions.begin('session.open', params);
         // The process is gone, so any attach PTY left from it is dead even if its exit has
@@ -721,20 +776,36 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       return { terminalId };
     });
 
-  /** Stops the session's process; false when it never started (nothing to stop). */
+  /**
+   * Stops the session's process; false when it never started (nothing to stop). A start whose
+   * `claude --bg` timed out has no recorded ids but may have created a session, so the agents
+   * list is searched by the worktree path (a list error throws, like a stop error).
+   */
   const stopProcess = async (row: SessionRow): Promise<boolean> => {
-    if (row.claudeSessionId === null || row.shortId === null) return false;
+    if (row.claudeSessionId === null || row.shortId === null) {
+      const found = newestIn(await adapter.list(), row.worktreePath);
+      if (found?.sessionId == null) return false;
+      await adapter.stop({ sessionId: found.sessionId, shortId: found.id, cwd: row.worktreePath });
+      return true;
+    }
     await adapter.stop(refOf(row));
     return true;
   };
 
-  const runStop = async (actionId: string, row: SessionRow): Promise<void> => {
+  const runStop = async (
+    actionId: string,
+    row: SessionRow,
+  ): Promise<'stopped' | 'already-stopped'> => {
     try {
-      await actions.step(actionId, 'stop', async () => {
+      const outcome = await actions.step(actionId, 'stop', async () => {
+        // The state word is read inside the step, so a resumed stop sees the same answer.
+        if (getSessionState(db, row.id)?.word === 'stopped') return 'already-stopped';
         await stopProcess(row);
-        return true;
+        return 'stopped';
       });
-      actions.finish(actionId, null);
+      const result = outcome === 'already-stopped' ? 'already-stopped' : 'stopped';
+      actions.finish(actionId, result);
+      return result;
     } catch (error) {
       const text = message(error);
       if (actions.get(actionId)?.status === 'pending') actions.fail(actionId, text);
@@ -747,7 +818,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       const row = findSession(sessionId);
       if (pendingFor(sessionId)) throw new HttpError(409, STILL_STARTING_MESSAGE);
       const params: SessionParams = { sessionId };
-      await runStop(actions.begin('session.stop', params).id, row);
+      return runStop(actions.begin('session.stop', params).id, row);
     });
 
   /**

@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentAdapter } from './adapter/agent-adapter';
 import { createBackgroundAdapter } from './adapter/background-adapter';
 import { createTerminalRegistry } from './adapter/terminals';
@@ -26,7 +26,31 @@ import { openStore, readEvents, type Store } from './store/event-log';
 import { getSession, getSessionState } from './store/projections';
 import { makeTempDir, type TempDir } from './store/testing';
 import { createTempRepo, type TempRepo } from './test-helpers/temp-repo';
-import { runStartup, STARTUP_STEPS, type RunningApp, type StartupDeps } from './startup';
+import {
+  runStartup,
+  StartupError,
+  STARTUP_STEPS,
+  type RunningApp,
+  type StartupDeps,
+} from './startup';
+
+// Passes through to the real registry and records every closeAll call.
+const registryCloses = vi.hoisted(() => ({ count: 0 }));
+vi.mock('./adapter/terminals', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./adapter/terminals')>();
+  return {
+    ...original,
+    createTerminalRegistry: (...args: Parameters<typeof original.createTerminalRegistry>) => {
+      const registry = original.createTerminalRegistry(...args);
+      const closeAll = registry.closeAll.bind(registry);
+      registry.closeAll = () => {
+        registryCloses.count += 1;
+        closeAll();
+      };
+      return registry;
+    },
+  };
+});
 
 const BLOCKS = fileURLToPath(new URL(`../../${BUILDING_BLOCKS_DIR}`, import.meta.url));
 const CLI_OK = { found: true, version: '2.1.332', supported: true };
@@ -357,5 +381,89 @@ describe('restart sequence', { timeout: 60_000 }, () => {
     expect(steps.slice(0, -1).every(([, ready]) => !ready)).toBe(true);
     expect(steps.at(-1)).toEqual(['ready', true]);
     expect(app.ctx.snapshot().ready).toBe(true);
+  });
+
+  it('a throw after step spool-again is reported as step claude-version', async () => {
+    const error = await runStartup(
+      startupDeps({
+        onStep: (step) => {
+          if (step === 'spool-again') throw new Error('boom');
+        },
+      }),
+    ).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(StartupError);
+    const failure = error as StartupError;
+    expect(failure.step).toBe('claude-version');
+    expect((failure.cause as Error).message).toBe('boom');
+  });
+
+  it('a failed startup closes the API and the store', async () => {
+    let closes = 0;
+    await expect(
+      runStartup(
+        startupDeps({
+          openStore: (file) => {
+            const opened = openStore(file);
+            const close = opened.close.bind(opened);
+            opened.close = () => {
+              closes += 1;
+              close();
+            };
+            return opened;
+          },
+          onStep: (step) => {
+            if (step === 'spool-again') throw new Error('boom');
+          },
+        }),
+      ),
+    ).rejects.toBeInstanceOf(StartupError);
+    expect(closes).toBe(1);
+    // api.json goes with the API.
+    expect(existsSync(paths.apiFile)).toBe(false);
+  });
+
+  it('a failed startup stops the poller and closes the terminals', async () => {
+    const base = realAdapter();
+    let lists = 0;
+    registryCloses.count = 0;
+    await expect(
+      runStartup(
+        startupDeps({
+          pollIntervalMs: 20,
+          adapter: {
+            ...base,
+            list: () => {
+              lists += 1;
+              return base.list();
+            },
+          },
+          // The poller is running once step "poller" is reported.
+          onStep: (step) => {
+            if (step === 'poller') throw new Error('boom');
+          },
+        }),
+      ),
+    ).rejects.toBeInstanceOf(StartupError);
+    expect(registryCloses.count).toBeGreaterThan(0);
+    const after = lists;
+    await sleep(200);
+    expect(lists).toBe(after);
+  });
+
+  it('a throw before the first step is reported as step store', async () => {
+    const error = await runStartup(
+      startupDeps({
+        openStore: () => {
+          throw new Error('locked');
+        },
+      }),
+    ).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect((error as StartupError).step).toBe('store');
   });
 });

@@ -177,6 +177,26 @@ function systemExe(systemRoot: string, name: string): string {
   return join(requireSystemRoot(systemRoot), 'System32', name);
 }
 
+/**
+ * What is wrong with the state and data folder paths for the hook command line, or null when
+ * they work. cmd /c drops the quotes around a path that holds & ( ) and splits the line there,
+ * and it expands %name% even inside quotes; the status line shell expands $ and backticks. A
+ * broken pr-block hook (onFailure: block) would block every shell call, so such a path is
+ * refused. The launcher lives in the state folder, so its path covers the state folder.
+ */
+export function checkDataFolderPath(paths: DataPaths): string | null {
+  for (const path of [paths.launcher, paths.root]) {
+    const special = /[&()^%|<>$`]/.exec(path);
+    if (special) {
+      return (
+        `The data folder path contains "${special[0]}", which the hook command line cannot carry. ` +
+        'Move the data folder to a path without & ( ) ^ % | < > $ or `.'
+      );
+    }
+  }
+  return null;
+}
+
 /** How every hook and the status line call the launcher at <data>\bin\ (check T6). */
 export function hookInvocation(
   paths: DataPaths,
@@ -185,16 +205,8 @@ export function hookInvocation(
   if (/["\r\n\0]/.test(paths.launcher)) {
     throw new Error('the launcher path cannot be written into a command line');
   }
-  // cmd /c drops the quotes around a path that holds & ( ) and splits the line there, and it
-  // expands %name% even inside quotes; the status line shell expands $ and backticks. A broken
-  // pr-block hook (onFailure: block) would block every shell call, so refuse such a path.
-  const special = /[&()^%|<>$`]/.exec(paths.launcher);
-  if (special) {
-    throw new Error(
-      `The data folder path contains "${special[0]}", which the hook command line cannot carry. ` +
-        'Move the data folder to a path without & ( ) ^ % | < > $ or `.',
-    );
-  }
+  const problem = checkDataFolderPath(paths);
+  if (problem !== null) throw new Error(problem);
   return {
     command: systemExe(systemRoot, 'cmd.exe'),
     args: (mode) => ['/d', '/c', paths.launcher, mode],

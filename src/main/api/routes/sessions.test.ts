@@ -22,7 +22,7 @@ function stubService() {
       Promise.resolve({ id: 's1', state: 'running' } as SessionView),
     ),
     open: vi.fn<SessionService['open']>(() => Promise.resolve({ terminalId: 't1' })),
-    stop: vi.fn<SessionService['stop']>(() => Promise.resolve()),
+    stop: vi.fn<SessionService['stop']>(() => Promise.resolve('stopped')),
     remove: vi.fn<SessionService['remove']>(() => Promise.resolve()),
     reveal: vi.fn<SessionService['reveal']>(() => Promise.resolve()),
     vscodeAvailable: vi.fn<SessionService['vscodeAvailable']>(() => Promise.resolve(false)),
@@ -69,6 +69,18 @@ describe('session routes', () => {
     expect(res.status).toBe(422);
     expect(await res.json()).toMatchObject({ field: 'task' });
     expect(service.start).not.toHaveBeenCalled();
+  });
+
+  it('POST /v1/sessions/:id/open passes resume: true to the service', async () => {
+    const { service, send } = await setup();
+    expect((await send('POST', '/v1/sessions/s1/open', { cols: 120, rows: 30 })).status).toBe(200);
+    expect(service.open).toHaveBeenLastCalledWith('s1', { cols: 120, rows: 30 }, { resume: false });
+    const res = await send('POST', '/v1/sessions/s1/open', { cols: 120, rows: 30, resume: true });
+    expect(res.status).toBe(200);
+    expect(service.open).toHaveBeenLastCalledWith('s1', { cols: 120, rows: 30 }, { resume: true });
+    expect(
+      (await send('POST', '/v1/sessions/s1/open', { cols: 1, rows: 1, resume: 'yes' })).status,
+    ).toBe(422);
   });
 
   it('open, stop, remove and reveal validate their bodies', async () => {

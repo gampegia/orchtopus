@@ -109,6 +109,8 @@ export const startSessionSchema = z.object({
 export const openSessionSchema = z.object({
   cols: z.int().min(1).max(500),
   rows: z.int().min(1).max(300),
+  /** Only the Resume button sends true: opening a stopped session never starts it otherwise. */
+  resume: z.boolean().optional(),
 });
 
 /** DELETE /v1/sessions/:id */
