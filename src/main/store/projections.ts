@@ -599,10 +599,12 @@ function applyCaseEvent(db: Db, event: StoredEvent): void {
         event.at,
         p.caseId,
       );
-      // The release clock of a parked case starts at confirmed delivery (spec 1.4, 1.5).
+      // The release clock of a parked case starts at confirmed delivery (spec 1.4, 1.5). Only a
+      // release still waiting for it: one with a clock keeps that clock (X6).
       if (p.releaseExpiresAt !== null) {
         update(
-          `UPDATE releases SET expires_at = ? WHERE case_id = ? AND state = 'created'`,
+          `UPDATE releases SET expires_at = ?
+             WHERE case_id = ? AND state = 'created' AND expires_at IS NULL`,
           p.releaseExpiresAt,
           p.caseId,
         );

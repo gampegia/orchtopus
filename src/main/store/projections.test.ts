@@ -821,6 +821,16 @@ describe('case, release and rule projections', () => {
     emit('release.expired', { releaseId: 'r2', reason: 'restart' });
     expect(getRelease(store.db, 'r2')?.state).toBe('expired');
 
+    // A delivery starts only a clock that has not started: a release with one keeps it (X6).
+    emit('release.created', released('r-clock', { expiresAt: '2026-11-27T09:05:00.000Z' }));
+    emit('case.delivered', {
+      caseId: 'c1',
+      via: 'pty',
+      promptSha256: 'p-hash-2',
+      releaseExpiresAt: '2026-11-27T09:20:00.000Z',
+    });
+    expect(getRelease(store.db, 'r-clock')?.expiresAt).toBe('2026-11-27T09:05:00.000Z');
+
     // A restart, a resume or a gone session also ends a used release; the TTL does not.
     for (const reason of ['restart', 'session-resume', 'session-gone'] as const) {
       const id = `r-${reason}`;
