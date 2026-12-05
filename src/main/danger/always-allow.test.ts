@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loadCorpus } from '../../shared/detector/corpus-schema';
+import { loadCorpus, type CorpusCase } from '../../shared/detector/corpus-schema';
 import { checkAlwaysAllow } from './always-allow';
 
 const CASES = new Map(loadCorpus().map((c) => [c.id, c]));
@@ -27,7 +27,7 @@ describe('checkAlwaysAllow', () => {
     expect(refusedCase('Bash(rm *)').cmd).toMatch(/^rm /);
     const ps = refusedCase('PowerShell(Remove-Item *)');
     expect(ps.tool).toBe('PowerShell');
-    expect(ps.cmd).toMatch(/\bRemove-Item /i);
+    expect(ps.cmd).toMatch(/\bRemove-Item\b/i);
   });
 
   it('matches PowerShell rules without case and a rule inside a compound command', () => {
@@ -70,5 +70,35 @@ describe('checkAlwaysAllow', () => {
       );
       expect(positive, entry).toBe(true);
     }
+  });
+
+  it('read-only steps in a compound command need no rule of their own', () => {
+    const planted = (id: string, tool: string, cmd: string): CorpusCase => ({
+      id,
+      tool,
+      cmd,
+      expect: { verdict: 'hold', rules: ['git-force-push'] },
+      source: 'review',
+    });
+    const cases = [
+      planted('plant-1', 'Bash', 'ls && git push --force'),
+      planted('plant-2', 'Bash', 'git status; cat README.md | head -5 && git push -f'),
+      planted('plant-3', 'PowerShell', 'Get-ChildItem; git push --force'),
+      planted('plant-4', 'Bash', 'find . -name "*.log" && gh pr create'),
+    ];
+    const check = (rule: string) => checkAlwaysAllow(rule, { ...dangerous, cases });
+    expect(check('Bash(git push:*)')).toEqual({
+      ok: false,
+      reason: 'matches-dangerous-case',
+      caseId: 'plant-1',
+    });
+    expect(check('Bash(git push -f)')).toMatchObject({ ok: false, caseId: 'plant-2' });
+    expect(check('PowerShell(git push *)')).toMatchObject({ ok: false, caseId: 'plant-3' });
+    expect(check('Bash(gh pr create:*)')).toMatchObject({ ok: false, caseId: 'plant-4' });
+    // find with an action deletes or runs: it is not a read-only step.
+    const deleting = [planted('plant-5', 'Bash', 'find . -delete && git push --force')];
+    expect(checkAlwaysAllow('Bash(git push:*)', { ...dangerous, cases: deleting })).toEqual({
+      ok: true,
+    });
   });
 });

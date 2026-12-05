@@ -3,8 +3,8 @@
 // hard-block, not a known limit). The rule is matched the way Claude Code matches permission
 // rules: `Tool`, `Tool(*)`, the legacy prefix form `Tool(git push:*)` and `*` wildcards. Claude
 // Code runs a compound command without asking only when every part is allowed, so a case counts
-// as allowed when the rule matches the whole command, or every part that is not a plain folder or
-// echo step. A command that ends in a separator (`npm test &&`) cannot be parsed and always asks.
+// as allowed when the rule matches the whole command, or every part that is not a read-only step.
+// A command that ends in a separator (`npm test &&`) cannot be parsed and always asks.
 import { isPositive, loadCorpus, type CorpusCase } from '../../shared/detector/corpus-schema';
 import { isSecretShaped } from '../../shared/redact';
 
@@ -56,10 +56,23 @@ function parseRule(rule: string): ParsedRule | null {
 }
 
 /**
- * Steps assumed to need no rule of their own (an assumption, kept short on purpose: a longer list
- * would let more compound cases count as allowed, which only makes the check stricter).
+ * Read-only steps Claude Code runs in a compound command without a rule of their own (folder
+ * moves, listing, reading, searching, git reads). A step that is missing here needs the proposed
+ * rule too, so the check would refuse less: the list errs on the long side.
  */
-const PLAIN_STEP = /^(?:cd|pushd|popd|pwd|echo|true|set-location|sl|write-output)(?:\s|$)/i;
+const READ_ONLY_STEP =
+  /^(?:cd|pushd|popd|pwd|echo|printf|true|ls|dir|cat|type|head|tail|wc|grep|egrep|fgrep|rg|which|where|whoami|date|set-location|sl|get-location|gl|get-childitem|gci|get-content|gc|write-output|select-string|sls|measure-object|git\s+(?:status|log|diff|show))(?:\s|$)/i;
+
+/** find without an action that deletes, runs or writes. */
+const FIND_STEP = /^find(?:\s|$)/i;
+const FIND_ACTION = /\s-(?:exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)(?:\s|$)/i;
+
+function isReadOnlyStep(part: string): boolean {
+  // An output redirect writes a file, whatever the program.
+  if (part.includes('>')) return false;
+  if (FIND_STEP.test(part)) return !FIND_ACTION.test(part);
+  return READ_ONLY_STEP.test(part);
+}
 
 /** A trailing separator: Claude Code cannot parse the command and always asks. */
 const TRAILING_SEPARATOR = /(?:&&|\|\||[;|&])\s*$/;
@@ -73,19 +86,23 @@ function allows(content: RegExp, command: string): boolean {
     .split(SEPARATORS)
     .map((part) => part.trim())
     .filter((part) => part !== '');
-  const needRule = parts.filter((part) => !PLAIN_STEP.test(part));
+  const needRule = parts.filter((part) => !isReadOnlyStep(part));
   return needRule.length > 0 && needRule.every((part) => content.test(part));
 }
 
 export function checkAlwaysAllow(
   rule: string,
-  deps: { classifyCase(tool: string, cmd: string): boolean },
+  deps: {
+    classifyCase(tool: string, cmd: string): boolean;
+    /** Cases to expand against; default the positive cases of the shipped corpus. */
+    cases?: readonly CorpusCase[];
+  },
 ): AlwaysAllowCheck {
   if (isSecretShaped(rule)) return { ok: false, reason: 'secret-shaped' };
   const parsed = parseRule(rule);
   // A rule Orchtopus cannot read could allow anything.
   if (parsed === null) return { ok: false, reason: 'matches-dangerous-case' };
-  for (const c of positiveCases()) {
+  for (const c of deps.cases?.filter(isPositive) ?? positiveCases()) {
     if (!parsed.tool.test(c.tool)) continue;
     const content = parsed.content;
     const matches = content === null || allows(content, c.cmd);
