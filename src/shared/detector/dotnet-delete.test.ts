@@ -48,4 +48,12 @@ describe('.NET deletes', () => {
       expect(await verdict(command, 'Bash'), command).toEqual({ kind: 'pass' });
     }
   });
+
+  it.each([
+    "pwsh -NoProfile -Command - <<'EOF'\n[IO.Directory]::Delete('build', $true)\nEOF",
+    `echo '[IO.Directory]::Delete("build", $true)' | pwsh -Command -`,
+    `cmd /c powershell -c "[IO.Directory]::Delete('x',1)"`,
+  ])('round 3 (R1): Bash text that feeds PowerShell holds: %s', async (command) => {
+    expect(await verdict(command, 'Bash')).toEqual(HOLD);
+  });
 });

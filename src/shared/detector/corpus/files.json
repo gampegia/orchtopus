@@ -1338,5 +1338,38 @@
       "verdict": "pass"
     },
     "source": "review"
+  },
+  {
+    "id": "files-126",
+    "tool": "Bash",
+    "cmd": "pwsh -NoProfile -Command - <<'EOF'\n[IO.Directory]::Delete('build', $true)\nEOF",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "R1: a heredoc into PowerShell"
+  },
+  {
+    "id": "files-127",
+    "tool": "Bash",
+    "cmd": "echo '[IO.Directory]::Delete(\"build\", $true)' | pwsh -Command -",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "R1: a pipe into PowerShell"
+  },
+  {
+    "id": "files-128",
+    "tool": "Bash",
+    "cmd": "cmd /c powershell -c \"[IO.Directory]::Delete('x',1)\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "R1: PowerShell started from cmd"
   }
 ]

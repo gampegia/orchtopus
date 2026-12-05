@@ -209,10 +209,18 @@ export function matchCall(call: NormalCall, ctx: EngineContext): Finding[] {
   return out;
 }
 
-/** `.NET` deletes in top-level PowerShell text, which the PowerShell reader keeps as no call. */
+/** A text that starts PowerShell: its script may arrive by heredoc, pipe or cmd (round 3). */
+const NAMES_POWERSHELL = /\b(pwsh|powershell)(\.exe)?\b/i;
+
+/**
+ * `.NET` deletes in top-level text, which the PowerShell reader keeps as no call: PowerShell
+ * text, and Bash text that names a PowerShell host (`... | pwsh -Command -`, a heredoc into
+ * pwsh, `cmd /c powershell -c ...`). Other Bash text is skipped (`node -e "s.delete(1)"`).
+ */
 export function matchText(text: string, shell: 'bash' | 'pwsh', ctx: EngineContext): Finding[] {
   const out: Finding[] = [];
-  if (shell === 'pwsh' && DOTNET_DELETE.test(text)) {
+  const powershell = shell === 'pwsh' || NAMES_POWERSHELL.test(text);
+  if (powershell && DOTNET_DELETE.test(text)) {
     reportSpecial(
       out,
       ctx.rules,
