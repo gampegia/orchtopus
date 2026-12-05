@@ -1,0 +1,190 @@
+// The card of a case (`CaseView`) and the card facts taken from a tool call: display text,
+// title, questions and the suggested rule (spec 1.5, 2.6, 3.5, 4).
+import type { CaseView, OpenCaseRequest, Question } from '../../shared/api-types';
+import { canonicalJson } from '../../shared/canonical-json';
+import type { CaseKind } from '../../shared/cases';
+import { showHidden } from '../../shared/hidden-chars';
+import { redact } from '../../shared/redact';
+import { SHELL_TOOLS } from '../../shared/tool-input';
+import { capText } from '../../shared/wire-values';
+import type { Db } from '../store/db';
+import { getSession, listProjects, type CaseRow, type SessionRow } from '../store/projections';
+import type { CaseMemories } from './case-memory';
+import { ruleOfSuggestion } from './hook-output';
+import { isReleaseExpired, type Releases } from './releases';
+
+const EDIT_TOOLS: readonly string[] = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
+/** Caps of the question facts in `case.opened` (O: room for a real question, not a document). */
+export const QUESTIONS_MAX = 10;
+export const OPTIONS_MAX = 20;
+export const QUESTION_TEXT_MAX = 1000;
+export const LABEL_MAX = 200;
+/** The card text of a danger case whose full command was lost to a restart (spec 3.5). */
+export const HIDDEN_AFTER_RESTART =
+  'The full command is kept only in memory, so details are hidden after a restart.';
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function stringField(input: unknown, key: string): string | null {
+  const value = isRecord(input) ? input[key] : undefined;
+  return typeof value === 'string' ? value : null;
+}
+
+/** The command text of a shell call, or null for another tool. */
+export function shellCommand(tool: string, input: unknown): string | null {
+  return SHELL_TOOLS.includes(tool) ? stringField(input, 'command') : null;
+}
+
+/** What the card shows as the call: the command, the edit target, or the input as JSON. */
+export function displayText(tool: string, input: unknown): string | null {
+  if (SHELL_TOOLS.includes(tool)) return stringField(input, 'command');
+  if (EDIT_TOOLS.includes(tool)) {
+    return stringField(input, 'file_path') ?? stringField(input, 'notebook_path');
+  }
+  if (tool === 'AskUserQuestion') return null;
+  try {
+    return capText(canonicalJson(input), 4096);
+  } catch {
+    return null;
+  }
+}
+
+export function titleOf(kind: CaseKind, tool: string, questions: Question[] | null): string {
+  if (kind === 'danger') {
+    return SHELL_TOOLS.includes(tool) ? 'Dangerous command' : 'Protected file change';
+  }
+  if (kind === 'question') return redact(questions?.[0]?.header ?? 'Question');
+  return `${tool} needs permission`;
+}
+
+/** Redacted, then cut to `max` code units with the truncation marker. */
+function cardText(text: string, max: number): string {
+  return capText(redact(text), max);
+}
+
+/** The questions of an `AskUserQuestion` input (K7 shape), redacted and capped, or null. */
+export function questionsOf(input: unknown): Question[] | null {
+  const list = isRecord(input) ? input['questions'] : undefined;
+  if (!Array.isArray(list) || list.length === 0) return null;
+  const out: Question[] = [];
+  for (const q of list.slice(0, QUESTIONS_MAX)) {
+    if (!isRecord(q) || typeof q['question'] !== 'string' || !Array.isArray(q['options'])) {
+      return null;
+    }
+    const options = q['options'].slice(0, OPTIONS_MAX).flatMap((o) =>
+      isRecord(o) && typeof o['label'] === 'string'
+        ? [
+            {
+              label: cardText(o['label'], LABEL_MAX),
+              description: cardText(
+                typeof o['description'] === 'string' ? o['description'] : '',
+                QUESTION_TEXT_MAX,
+              ),
+            },
+          ]
+        : [],
+    );
+    out.push({
+      question: cardText(q['question'], QUESTION_TEXT_MAX),
+      header: cardText(typeof q['header'] === 'string' ? q['header'] : '', LABEL_MAX),
+      options,
+      multiSelect: q['multiSelect'] === true,
+    });
+  }
+  return out;
+}
+
+/** Spec 2.6: the first `addRules` suggestion, else the exact rule; none in auto mode. */
+export function suggestedRuleOf(req: OpenCaseRequest, session: SessionRow): string | null {
+  if (req.kind !== 'permission' || session.mode === 'auto') return null;
+  const suggested = ruleOfSuggestion(req.permissionSuggestions);
+  if (suggested !== null) return suggested;
+  const command = shellCommand(req.tool, req.input);
+  return command === null ? null : `${req.tool}(${command})`;
+}
+
+export interface ViewContext {
+  db: Db;
+  clock: () => Date;
+  memory: CaseMemories;
+  releases: Releases;
+  blastSummary?: ((caseId: string) => string | null) | undefined;
+}
+
+export function caseView(ctx: ViewContext, row: CaseRow): CaseView {
+  const mem = ctx.memory.get(row.id);
+  const session = getSession(ctx.db, row.sessionId);
+  const projectId = row.projectId ?? session?.projectId ?? '';
+  const project = listProjects(ctx.db).find((p) => p.id === projectId);
+  const fullText = mem?.text ?? null;
+  const shown = fullText ?? row.text;
+  const release = ctx.releases.latestOfCase(row.id);
+  const releaseExpired = release !== undefined && isReleaseExpired(release, ctx.clock());
+  const deadlines = [...(mem?.askers.values() ?? [])].map((a) => a.deadlineAt).sort();
+  let blastRadius: CaseView['blastRadius'] = null;
+  if (row.kind === 'danger') {
+    if (fullText === null) {
+      blastRadius = {
+        status: 'unavailable',
+        summary: null,
+        atLeast: false,
+        reason: HIDDEN_AFTER_RESTART,
+      };
+    } else {
+      const summary = ctx.blastSummary?.(row.id) ?? null;
+      blastRadius = {
+        status: summary === null ? 'pending' : 'ready',
+        summary,
+        atLeast: false,
+        reason: null,
+      };
+    }
+  }
+  return {
+    id: row.id,
+    sessionId: row.sessionId,
+    sessionTask: session?.task ?? '',
+    projectId,
+    projectName: project?.name ?? projectId,
+    kind: row.kind,
+    state: row.state,
+    toolName: row.toolName,
+    title: row.facts.title,
+    description: row.facts.description,
+    command: shown === null ? null : showHidden(shown).text,
+    commandIsRedacted: fullText === null && row.text !== null,
+    cwd: row.cwd,
+    ruleIds: row.facts.ruleIds,
+    category: row.facts.category,
+    outsideWorktree: row.facts.outsideWorktree,
+    hiddenCharCount: row.facts.hiddenCharCount,
+    identicalCount: row.identicalCount,
+    retryCount: row.retryCount,
+    openedAt: row.openedAt,
+    waitUntil: row.state === 'open' ? (deadlines.at(-1) ?? row.facts.waitUntil) : null,
+    answerInTerminal: false,
+    terminalOnly: false,
+    counted: row.counted,
+    release: release
+      ? { state: releaseExpired ? 'expired' : release.state, expiresAt: release.expiresAt }
+      : null,
+    deliveryState: row.deliveredAt === null ? 'none' : 'delivered',
+    blastRadius,
+    questions: row.facts.questions,
+    lastAssistantMessage: null,
+    suggestedRule: row.facts.suggestedRule,
+    alwaysAllowRefusal: null,
+    stall: null,
+    pauseLimits: null,
+    closedText: null,
+    closedAt:
+      row.state === 'decided'
+        ? row.decidedAt
+        : row.state === 'closed-elsewhere'
+          ? row.updatedAt
+          : null,
+    shellFlags: row.facts.shellFlags,
+  };
+}
