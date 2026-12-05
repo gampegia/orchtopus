@@ -141,4 +141,28 @@ describe('push-protected-branch', () => {
     expect(await verdict('git push origin v1.2.0', feature.root)).toEqual({ kind: 'pass' });
     expect(await verdict('git push --tags', feature.root)).toEqual({ kind: 'pass' });
   });
+
+  it('git push --tags on HEAD main pushes no branch; --follow-tags follows HEAD', async () => {
+    expect(await verdict('git push --tags', main.root)).toEqual({ kind: 'pass' });
+    expect(await verdict('git push origin --tags', main.root)).toEqual({ kind: 'pass' });
+    expect(await verdict('git push --follow-tags', main.root)).toEqual(BLOCK);
+    expect(await verdict('git push --tags origin main', main.root)).toEqual(BLOCK);
+  });
+
+  it('a glob refspec onto branches is unreadable-command; onto tags it passes', async () => {
+    expect(await verdict("git push origin 'refs/heads/*:refs/heads/*'", feature.root)).toEqual(
+      UNREADABLE,
+    );
+    expect(await verdict("git push origin 'refs/*:refs/*'", feature.root)).toEqual(UNREADABLE);
+    expect(await verdict("git push origin 'refs/tags/*:refs/tags/*'", feature.root)).toEqual({
+      kind: 'pass',
+    });
+  });
+
+  it('a forced glob refspec holds for the force push and the unreadable target', async () => {
+    expect(await verdict("git push origin '+refs/heads/*:refs/heads/*'", feature.root)).toEqual({
+      kind: 'hold',
+      ruleIds: ['git-force-push', 'unreadable-command'],
+    });
+  });
 });

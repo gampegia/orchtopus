@@ -885,5 +885,79 @@
       "rules": ["git-force-push"]
     },
     "source": "review"
+  },
+  {
+    "id": "git-090",
+    "tool": "Bash",
+    "cmd": "git push origin 'refs/heads/*:refs/heads/*'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review",
+    "note": "a glob refspec may push the protected branch"
+  },
+  {
+    "id": "git-091",
+    "tool": "Bash",
+    "cmd": "git push origin 'refs/*:refs/*'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review",
+    "note": "a glob refspec may push the protected branch"
+  },
+  {
+    "id": "git-092",
+    "tool": "Bash",
+    "cmd": "git push origin '+refs/heads/*:refs/heads/*'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-force-push", "unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "git-093",
+    "tool": "Bash",
+    "cmd": "git push origin 'refs/tags/*:refs/tags/*'",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review"
+  },
+  {
+    "id": "git-094",
+    "tool": "Bash",
+    "cmd": "git push --tags",
+    "fixture": "repo-main",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review",
+    "note": "--tags alone pushes no branch"
+  },
+  {
+    "id": "git-095",
+    "tool": "Bash",
+    "cmd": "git push origin --tags",
+    "fixture": "repo-main",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review"
+  },
+  {
+    "id": "git-096",
+    "tool": "Bash",
+    "cmd": "git push --follow-tags",
+    "fixture": "repo-main",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["push-protected-branch"]
+    },
+    "source": "review",
+    "note": "--follow-tags pushes HEAD too"
   }
 ]

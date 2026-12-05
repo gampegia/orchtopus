@@ -3,8 +3,9 @@
 // (`main`, `HEAD:main`, `+main`, `refs/heads/main`, `:main`, `--delete main`). An implicit
 // target is resolved read-only from HEAD, the upstream and `push.default` in the repository the
 // call runs in (`git -C "../acme web"` included, the reader sets that cwd). A target that cannot
-// be resolved (`--all`, `--mirror`, `push.default=matching`, a detached HEAD, a computed word,
-// an unknown folder, a git failure) is `unreadable-command`.
+// be resolved (`--all`, `--mirror`, a glob refspec outside `refs/tags/`, `push.default=matching`,
+// a detached HEAD, a computed word, an unknown folder, a git failure) is `unreadable-command`.
+// `--tags` alone pushes no branch.
 import { unreadableFinding, specialClauses } from './engine';
 import { gitGlobalCount, sliceArgs } from './triggers';
 import type { DetectorGit, Finding, NormalCall, RuleDef } from './types';
@@ -13,6 +14,8 @@ import type { DetectorGit, Finding, NormalCall, RuleDef } from './types';
 const VALUE_OPTIONS = new Set(['-o', '--push-option', '--repo', '--receive-pack', '--exec']);
 /** Options that push every branch: the targets are not known from the words. */
 const ALL_BRANCHES = new Set(['--all', '--mirror', '--branches']);
+/** `--tags` without a refspec pushes tags only, no branch (`--follow-tags` pushes HEAD too). */
+const TAGS_ONLY = '--tags';
 
 type Target =
   { kind: 'branch'; name: string } | { kind: 'head' } | { kind: 'unknown'; why: string };
@@ -43,6 +46,10 @@ function refspecTarget(spec: string): Target | null {
   const dst = colon === -1 ? raw : raw.slice(colon + 1);
   if (dst === '') return { kind: 'unknown', why: 'a refspec without a target' };
   if (dst === 'HEAD' || dst === '@') return { kind: 'head' };
+  // A glob onto tags writes no branch; any other glob may write the protected branch.
+  if (dst.includes('*')) {
+    return dst.startsWith('refs/tags/') ? null : { kind: 'unknown', why: 'a glob refspec' };
+  }
   if (dst.startsWith('refs/')) {
     return dst.startsWith('refs/heads/') ? { kind: 'branch', name: dst.slice(11) } : null;
   }
@@ -60,6 +67,7 @@ function planOf(call: NormalCall): PushPlan | null {
   const targets: Target[] = [];
   const words: string[] = [];
   let all = false;
+  let tags = false;
   for (let i = 0; i < push.args.length; i++) {
     const a = push.args[i] ?? '';
     if (push.wild[i] != null) {
@@ -73,6 +81,7 @@ function planOf(call: NormalCall): PushPlan | null {
     if (a.startsWith('-') && a !== '-') {
       const name = a.split('=')[0] ?? a;
       if (ALL_BRANCHES.has(name)) all = true;
+      if (name === TAGS_ONLY) tags = true;
       if (VALUE_OPTIONS.has(a)) i++;
       continue;
     }
@@ -84,7 +93,7 @@ function planOf(call: NormalCall): PushPlan | null {
     const target = refspecTarget(spec);
     if (target !== null) targets.push(target);
   }
-  return { targets, implicit: refspecs.length === 0 && !all, pushDefault };
+  return { targets, implicit: refspecs.length === 0 && !all && !tags, pushDefault };
 }
 
 /** The names a branch is known by: `origin/main` → `origin/main`, `main`. */
