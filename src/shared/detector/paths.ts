@@ -29,6 +29,18 @@ export function toWindowsPath(word: string): string {
   return word.replace(/\//g, '\\');
 }
 
+/**
+ * A network path: `\\host\share`, `//host/share` or `\\?\UNC\host\share` (spec 5.3). The
+ * detector never touches one: an SMB lookup can stall for seconds and can send credentials.
+ * `\\?\C:\` and `\\.\C:\` are local.
+ */
+export function isNetworkPath(path: string): boolean {
+  const w = path.replace(/\//g, '\\');
+  if (/^\\\\[?.]\\unc\\/i.test(w)) return true;
+  if (/^\\\\[?.]\\/.test(w)) return false;
+  return w.startsWith('\\\\');
+}
+
 /** Real paths already resolved in one analysis, by resolved path in lower case. */
 export type RealPathCache = Map<string, string>;
 
@@ -38,6 +50,7 @@ export function realPathOf(path: string, cache?: RealPathCache): string {
   const key = start.toLowerCase();
   const hit = cache?.get(key);
   if (hit !== undefined) return hit;
+  if (isNetworkPath(start)) return start;
   const rest: string[] = [];
   let current = start;
   let real = start;
@@ -92,6 +105,8 @@ export function describePath(
     return describePath(home + word.slice(1), cwd, worktree, undefined, cache);
   }
   const resolved = win32.resolve(cwd, toWindowsPath(word));
+  // A network path is never looked at: it counts as outside the worktree.
+  if (isNetworkPath(resolved)) return { resolved, real: resolved, inside: false, viaLink: false };
   const real = realPathOf(resolved, cache);
   const realWorktree = realPathOf(worktree, cache);
 

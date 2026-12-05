@@ -17,6 +17,7 @@ import {
   type EngineContext,
 } from './engine';
 import { MAX_ALIAS_DEPTH, mayBeAlias, resolveAlias } from './git-alias';
+import { guardNetwork } from './network-guard';
 import { readScripts, scriptCallOf, scriptNameFindings } from './package-scripts';
 import { pushFindings } from './push-target';
 import { readCommand, type UnreadableReason } from './read';
@@ -272,7 +273,8 @@ async function analyzeShell(
 }
 
 /** Classifies one tool call (spec 3.1). Never throws for a bad input; the hosts catch the rest. */
-export async function analyze(input: ClassifyInput, deps: DetectorDeps): Promise<Analysis> {
+export async function analyze(input: ClassifyInput, given: DetectorDeps): Promise<Analysis> {
+  const deps = guardNetwork(given);
   const rules = deps.rules.rules;
   const shell = SHELL_TOOLS[input.tool];
   if (shell !== undefined) return analyzeShell(input, shell, deps);

@@ -5,7 +5,7 @@
 // it holds when its literal part names a protected place (fail-safe). Win32 spellings of the
 // same file (`x.`, `x `, `x::$DATA`, `\\?\C:\x`) are normalised before every comparison.
 import { win32 } from 'node:path';
-import { toWindowsPath } from './paths';
+import { isNetworkPath, toWindowsPath } from './paths';
 import type { NormalCall } from './types';
 
 export interface PathWord {
@@ -86,14 +86,25 @@ function tooLong(text: string): boolean {
 function candidate(raw: string, computed: boolean, glob: boolean, roots: VariableRoots): PathWord {
   const { text, unknown } = computed ? expandKnown(raw, roots) : { text: raw, unknown: false };
   const normal = normalizeWin32(text);
-  return { text: normal, resolvable: !unknown && !tooLong(normal), glob };
+  // A URL or a network path is checked by its name only, never on disk (re-review N1).
+  const remote = URL_WORD.test(text) || isNetworkPath(normal);
+  return { text: normal, resolvable: !unknown && !remote && !tooLong(normal), glob };
 }
 
-/** `HEAD:.env`, `main:config/x`: the path part of a git `rev:path` word (not `C:\x`). */
+/** `https://x`, `ssh://x`, `file://x`: a URL, not a path on this machine. */
+const URL_WORD = /^[a-z][a-z0-9+.-]*:\/\//i;
+
+/**
+ * `HEAD:.env`, `main:config/x`: the path part of a git `rev:path` word. Not `C:\x`, not a URL
+ * (`https://host/x`) and not the scp form `git@host:x` (re-review N1).
+ */
 function gitRevPath(word: string): string | null {
   const colon = word.indexOf(':');
   if (colon <= 0 || /^[a-z]:[\\/]/i.test(word)) return null;
-  return word.slice(colon + 1);
+  const rev = word.slice(0, colon);
+  const path = word.slice(colon + 1);
+  if (path.startsWith('//') || /[/@]/.test(rev)) return null;
+  return path;
 }
 
 /**

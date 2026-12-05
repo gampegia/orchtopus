@@ -959,5 +959,35 @@
     },
     "source": "review",
     "note": "--follow-tags pushes HEAD too"
+  },
+  {
+    "id": "git-097",
+    "tool": "Bash",
+    "cmd": "git clone https://github.com/acme/acme-web",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review",
+    "note": "N1: a URL is never looked up as a UNC path"
+  },
+  {
+    "id": "git-098",
+    "tool": "Bash",
+    "cmd": "git clone git@github.com:acme/acme-web.git",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review"
+  },
+  {
+    "id": "git-099",
+    "tool": "Bash",
+    "cmd": "cat //fileserver/share/.ssh/id_rsa",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["secret-read"]
+    },
+    "source": "review",
+    "note": "N1: a UNC word is checked by name only"
   }
 ]
