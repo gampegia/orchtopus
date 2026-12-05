@@ -103,4 +103,6 @@ Node.js 24, npm. Run from the repository root.
 | Build / preview the build | `npm run build` / `npm run start` |
 | Unsigned directory build in `release/win-unpacked/` | `npm run package` |
 
+Tests never put a window in the foreground: e2e runs with `ORCHTOPUS_BACKGROUND_WINDOW=1` (window off screen, out of the taskbar, never focused), and new window, dialog, toast or spawn code honours that mode; every child process gets `windowsHide: true`. [text]
+
 CI (`.github/workflows/ci.yml`) calls only these npm scripts on `windows-latest`, plus gitleaks. Add a new check as an npm script first.
