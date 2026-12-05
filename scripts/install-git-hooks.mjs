@@ -34,6 +34,7 @@ function git(...args) {
     stdio: ['ignore', 'pipe', 'pipe'],
     // English messages, so "not a git repository" is recognised on every system language.
     env: { ...process.env, LC_ALL: 'C', LANGUAGE: 'C' },
+    windowsHide: true,
   }).trim();
 }
 

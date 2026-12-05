@@ -1124,11 +1124,14 @@ describe('ignored files on remove', () => {
       const locked = join(path, 'config', 'a.json');
       const user = process.env['USERNAME'] ?? '';
       // Read denied: lstat works, open fails (EPERM), as for a file another process locks.
-      execFileSync('icacls', [locked, '/deny', `${user}:(R)`], { stdio: 'ignore' });
+      execFileSync('icacls', [locked, '/deny', `${user}:(R)`], {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
       try {
         expect(await listIgnoredForRemove(root, path, ['config'])).toEqual(['config/']);
       } finally {
-        execFileSync('icacls', [locked, '/remove:d', user], { stdio: 'ignore' });
+        execFileSync('icacls', [locked, '/remove:d', user], { stdio: 'ignore', windowsHide: true });
       }
     },
   );
@@ -1157,7 +1160,11 @@ describe('ignored files on remove', () => {
     // " R README-new.md\0README.md\0", so the source field starts with R.
     renameSync(join(path, 'README.md'), join(path, 'README-new.md'));
     git(path, ['add', '-N', 'README-new.md']);
-    const status = execFileSync('git', ['status', '--porcelain'], { cwd: path, encoding: 'utf8' });
+    const status = execFileSync('git', ['status', '--porcelain'], {
+      cwd: path,
+      encoding: 'utf8',
+      windowsHide: true,
+    });
     expect(status).toMatch(/^ R README\.md -> README-new\.md$/m);
     expect(await listIgnoredForRemove(root, path, [])).toEqual(['Ä.log']);
   });

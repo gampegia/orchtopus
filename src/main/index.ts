@@ -9,6 +9,7 @@ import {
   nativeTheme,
   Notification,
   protocol,
+  screen,
   session,
   shell,
 } from 'electron';
@@ -26,7 +27,11 @@ import { createActivationRouter } from './notify/activation';
 import { configureNotificationIdentity } from './notify/identity';
 import { createQuitGate, isRendererUsable } from './quit-gate';
 import { denyAllPermissions, hardenWebContents } from './security';
-import { showMainWindow } from './show-window';
+import {
+  focusMainWindow as bringWindowForward,
+  showMainWindow,
+  withBackgroundWindowOptions,
+} from './show-window';
 import { runStartup, type RunningApp } from './startup';
 import { createMainWindowOptions, pageBackgroundColor, titleBarOverlay } from './window-options';
 
@@ -89,11 +94,7 @@ const quitGate = createQuitGate({
 });
 
 function focusMainWindow(): void {
-  const window = mainWindow;
-  if (window === null || window.isDestroyed()) return;
-  if (window.isMinimized()) window.restore();
-  window.show();
-  window.focus();
+  bringWindowForward(mainWindow, process.env);
 }
 
 // A second start brings the running window to the front instead.
@@ -114,11 +115,15 @@ const activation = createActivationRouter({
 
 function createMainWindow(): void {
   const window = new BrowserWindow(
-    createMainWindowOptions({
-      preloadPath: join(__dirname, '../preload/index.js'),
-      dark: nativeTheme.shouldUseDarkColors,
-      devTools: !app.isPackaged,
-    }),
+    withBackgroundWindowOptions(
+      createMainWindowOptions({
+        preloadPath: join(__dirname, '../preload/index.js'),
+        dark: nativeTheme.shouldUseDarkColors,
+        devTools: !app.isPackaged,
+      }),
+      process.env,
+      screen.getAllDisplays(),
+    ),
   );
   mainWindow = window;
   window.once('ready-to-show', () => {

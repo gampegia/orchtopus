@@ -191,7 +191,7 @@ describe('background adapter', { timeout: 30_000 }, () => {
         "import { spawnSync } from 'node:child_process';",
         'const args = process.argv.slice(2);',
         "if (args.includes('--bg')) {",
-        `  spawnSync(process.execPath, [${JSON.stringify(fake.cmd.prefixArgs[0])}, ...args], { stdio: 'ignore' });`,
+        `  spawnSync(process.execPath, [${JSON.stringify(fake.cmd.prefixArgs[0])}, ...args], { stdio: 'ignore', windowsHide: true });`,
         "  process.stdout.write('backgrounded · 0badc0de · upload-fix\\n');",
         '} else {',
         `  await import(${JSON.stringify(pathToFileURL(fake.cmd.prefixArgs[0] ?? '').href)});`,

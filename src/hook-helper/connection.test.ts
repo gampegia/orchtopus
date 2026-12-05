@@ -19,7 +19,7 @@ afterEach(() => {
 
 /** Pid of a process that has exited. */
 function exitedPid(): number {
-  return spawnSync(process.execPath, ['-e', '0']).pid;
+  return spawnSync(process.execPath, ['-e', '0'], { windowsHide: true }).pid;
 }
 
 function endpoint() {
