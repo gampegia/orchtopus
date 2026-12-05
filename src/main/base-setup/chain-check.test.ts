@@ -16,11 +16,11 @@ describe('checkChain', () => {
   });
 
   it('ok when the guard is first', () => {
-    expect(checkChain(fixture('debug-chain-ok.log'))).toEqual({ aheadOfGuard: [], linesSeen: 1 });
+    expect(checkChain(fixture('debug-chain-ok.txt'))).toEqual({ aheadOfGuard: [], linesSeen: 1 });
   });
 
   it('a deciding id ahead of orchtopus-guard@inline is reported', () => {
-    expect(checkChain(fixture('debug-chain-ahead.log'))).toEqual({
+    expect(checkChain(fixture('debug-chain-ahead.txt'))).toEqual({
       aheadOfGuard: ['acme-probe@acme-market'],
       linesSeen: 1,
     });

@@ -1,0 +1,6 @@
+# From the T1 text (docs/spikes/2026-11-30-m2-open-tests.md T1 and the mods-guard spike chain lines), not a recorded log. Task 23 step 12 replaces it with a trimmed real log.
+2026-11-30T09:00:00.000Z [DEBUG] hooks module orchtopus-guard@inline loaded (worker, environment 2, tier user)
+2026-11-30T09:00:00.100Z [DEBUG] hooks module acme-probe@acme-market loaded (worker, environment 3, tier user)
+2026-11-30T09:00:00.200Z [DEBUG] plugin.register: acme-probe (user, acme-probe@acme-market), judged by orchtopus-guard: admitted
+2026-11-30T09:00:05.200Z [DEBUG] hooks module orchtopus-guard@inline, acme-probe@acme-market tool.call settled in 5200.0ms
+2026-11-30T09:00:05.300Z [DEBUG] tool.check Bash: allow -> deny by plugins orchtopus-guard, acme-probe, cc-plugin-privacy: ORCH_GUARD_CHECK
