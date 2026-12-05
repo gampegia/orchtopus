@@ -1,23 +1,23 @@
 // The guard is built from the same shared modules as the helper and the app (plan Task 12,
 // step 4): for every corpus command its park record carries the input hash of hashToolInput and
-// the text of redact, and passes parseParkRecord. The corpus is the dangerous-commands spike's
-// list plus non-ASCII and edit-tool cases (the Task 8 corpus replaces it once merged).
+// the text of redact, and passes parseParkRecord. The corpus is the shell cases of the detector
+// corpus (Task 8) plus non-ASCII and edit-tool cases.
 import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildGuard } from '../../../scripts/build-guard.mjs';
 import { FakeApp, fakeClock } from '../../hook-helper/testing/fake-app';
 import { hashToolInput } from '../../shared/hash';
 import { capParkCommand, PARK_REASON, parseParkRecord } from '../../shared/park-record';
-import { detectPrCommand } from '../../shared/pr-block';
+import { detectPrCommand } from '../../guard-mod/pr-lexer';
+import { CORPUS_FILES, type CorpusCase } from '../../shared/detector/corpus-schema';
 import { redact } from '../../shared/redact';
 import { STATE_LAYOUT, stateJoin } from '../../shared/state-layout';
 import { makeTempDir, type TempDir } from '../store/testing';
 import { loadGuard, ModsRuntime } from './testing/mods-runtime-stub';
 
 const SESSION = 'acme-app-s1';
-const CORPUS = resolve(import.meta.dirname, '../../../spikes/dangerous-commands/cases.mjs');
+const CORPUS_DIR = resolve(import.meta.dirname, '../../shared/detector/corpus');
 
 interface Case {
   tool: string;
@@ -50,11 +50,11 @@ let cases: Case[];
 beforeAll(async () => {
   temp = makeTempDir();
   bundle = await buildGuard(join(temp.dir, 'guard'));
-  const corpus = (await import(pathToFileURL(CORPUS).href)) as {
-    CASES: { tool: string; cmd: string }[];
-  };
+  const corpus = CORPUS_FILES.flatMap(
+    (name) => JSON.parse(readFileSync(join(CORPUS_DIR, `${name}.json`), 'utf8')) as CorpusCase[],
+  ).filter((c) => c.tool === 'Bash' || c.tool === 'PowerShell');
   const shell: Case[] = [];
-  for (const c of corpus.CASES) {
+  for (const c of corpus) {
     // A PR command is denied before any park record; the PR block has its own tests.
     if ((await detectPrCommand(c.cmd)) === null) {
       shell.push({ tool: c.tool, input: { command: c.cmd } });

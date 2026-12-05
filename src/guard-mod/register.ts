@@ -25,7 +25,7 @@ import type { Verdict } from '../shared/cases';
 import { HOOK_TOKEN_PATTERN } from '../shared/capabilities';
 import { capParkCommand, PARK_REASON, parseParkRecord } from '../shared/park-record';
 import type { ParkRecord, ParkRecordReason } from '../shared/park-record';
-import { detectPrCommand, PR_BLOCK_REASON } from '../shared/pr-block';
+import { detectPrCommand, PR_BLOCK_REASON } from './pr-lexer';
 import { redact } from '../shared/redact';
 import {
   hookTokenSegments,
