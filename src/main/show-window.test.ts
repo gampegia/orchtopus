@@ -104,7 +104,7 @@ describe('offscreenPosition', () => {
   });
 
   it('works without displays', () => {
-    expect(offscreenPosition([]).x).toBeGreaterThan(0);
+    expect(offscreenPosition([])).toEqual({ x: 2000, y: 0 });
   });
 });
 

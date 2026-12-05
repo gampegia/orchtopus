@@ -329,6 +329,46 @@ describe('fake claude CLI', { timeout: 30_000 }, () => {
     expect(resumed?.pid).not.toBe(first?.pid);
   });
 
+  it('hooks get the env of the --settings file on top of the process env', async () => {
+    const dir = await makeRepo('acme-app');
+    const script = join(root, 'env.mjs');
+    const out = join(root, 'env.jsonl');
+    await fs.writeFile(
+      script,
+      [
+        "import { appendFileSync } from 'node:fs';",
+        "process.stdin.on('data', () => {});",
+        "process.stdin.on('end', () => {",
+        '  const e = process.env;',
+        `  appendFileSync(${JSON.stringify(out)}, JSON.stringify({ session: e.ORCHTOPUS_SESSION, state: e.ORCHTOPUS_STATE, blank: e.ACME_BLANK ?? null, path: typeof e.PATH }) + '\\n');`,
+        '});',
+      ].join('\n'),
+    );
+    const settings = join(root, 'settings.json');
+    await fs.writeFile(
+      settings,
+      JSON.stringify({
+        env: {
+          ORCHTOPUS_SESSION: 'sess-1',
+          ORCHTOPUS_STATE: 'C:\\Users\\demo\\state',
+          ACME_BLANK: '',
+        },
+        hooks: { SessionStart: [{ hooks: [{ type: 'command', command: NODE, args: [script] }] }] },
+      }),
+    );
+    await startBg(dir, ['--settings', settings, 'Export the report.']);
+    const rows = await waitFor(async () => {
+      const list = await readJsonl('env');
+      return list.length > 0 ? list : undefined;
+    });
+    expect(rows[0]).toEqual({
+      session: 'sess-1',
+      state: 'C:\\Users\\demo\\state',
+      blank: '',
+      path: 'string',
+    });
+  });
+
   it('a second attach takes the session over', async () => {
     const dir = await makeRepo('acme-app');
     const id = await startBg(dir, ['Install the packages.'], 'needs-you');

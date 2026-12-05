@@ -1,8 +1,8 @@
 // The launcher <data>\bin\orchtopus-hook.cmd that every hook and the status line call (spec
 // section 5, check T6). It runs the helper next to it with the Orchtopus executable in Node mode.
 // When either is gone it fails closed in blocking modes (BLOCKING_MODES: exit 2 with a line on
-// stderr, so the PR block never passes silently) and exits 0 in all other modes. While the
-// executable is missing (an uninstall, or an update that moves the install folder) every call of a
+// stderr, so the PR block and the danger check never pass silently) and exits 0 in all other
+// modes. While the executable is missing (an uninstall, or an update that moves the install folder) every call of a
 // blocking hook is blocked until Orchtopus is back; the launcher cannot tell the two apart.
 //
 // A session can set environment variables for hook processes (for example `env` in project
@@ -43,7 +43,7 @@ function escapeEcho(text: string): string {
 
 function missingMessage(exe: string): string {
   return (
-    `Orchtopus is not installed at ${exe}, so the PR block cannot run. ` +
+    `Orchtopus is not installed at ${exe}, so the Orchtopus hook cannot run. ` +
     'If Orchtopus is updating, try again in a moment; otherwise reinstall it, ' +
     'or start this session without Orchtopus.'
   );

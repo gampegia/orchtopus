@@ -9,8 +9,10 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
+// Task 20c: the home folder for the session files.
 import { homedir } from 'node:os';
-import { win32 } from 'node:path';
+// Task 20c: `dirname` gives the Claude Code config folder from its settings path.
+import { dirname, win32 } from 'node:path';
 import {
   STILL_STARTING_MESSAGE,
   type AppStatus,
@@ -36,6 +38,10 @@ import type { ClaudeConfigPaths } from '../claude/claude-home';
 import { filterByCwd, type AgentEntry } from '../claude/agents';
 import { debugLogFile, sessionFiles, type DataPaths } from '../data-folder';
 import * as worktrees from '../git/worktrees';
+// Task 20c: resolve git the way the git runner does.
+import { findGitOnPath } from '../git/git';
+// Task 20c: the version floor before every resume.
+import { gateClaudeVersion } from '../base-setup/version-gate';
 import { projectConfigSchema, type ProjectConfig } from '../projects/project-config';
 import type { LastStart } from '../projects/project-service';
 import { hooksDisabledBy, hooksDisabledNotice } from '../projects/setup-check';
@@ -143,6 +149,19 @@ export interface SessionService {
   /** Continues or ends the session actions a crash left pending (restart sequence). */
   resumePending(): Promise<void>;
 }
+
+// Task 20c: the absolute git the app runs (git.ts lookup). On Windows never '' or a bare name;
+// other platforms keep git.ts's bare 'git' (Orchtopus targets Windows).
+function requireGitExe(): string {
+  if (process.platform !== 'win32') return 'git';
+  const git = findGitOnPath(process.env['PATH'] ?? '');
+  if (git === null) throw new Error('Git was not found on PATH; sessions need it.');
+  return git;
+}
+
+// Task 20c: the resume gate's reason when this app run could not rewrite the session files.
+const REWRITE_FAILED_MESSAGE =
+  'The settings of this session could not be rewritten when Orchtopus started, so it cannot resume safely. Restart Orchtopus; if this happens again, start a new session.';
 
 /** What the `validate` step decides once; a resumed start reads it from the log. */
 interface StartPlan {
@@ -373,7 +392,15 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     });
   };
 
-  const filesInput = (config: ProjectConfig, branch: string): SessionFilesInput => ({
+  // Task 20c: sessions whose files this app run could not rewrite; the resume gate refuses them.
+  const rewriteFailed = new Set<string>();
+
+  const filesInput = (
+    config: ProjectConfig,
+    branch: string,
+    // Task 20c: the session the files belong to (stopgap until Task 12/20 wire the M2 inputs).
+    session: { sessionId: string; worktree: string; projectId: string },
+  ): SessionFilesInput => ({
     launcher: deps.launcher(),
     remotes: config.remotes,
     projectName: config.name,
@@ -381,6 +408,27 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     instruction: deps.instruction(),
     branch,
     defaultBranch: config.defaultBranch,
+    // Task 20c: real values the service has.
+    sessionId: session.sessionId,
+    worktree: session.worktree,
+    projectId: session.projectId,
+    home: homedir(),
+    // Task 20c: the folder of Claude Code's user settings (CLAUDE_CONFIG_DIR aware).
+    claudeConfigDir: dirname(deps.claudePaths.userSettings),
+    claudeVersion: deps.cliStatus().version,
+    dataDir: paths.root,
+    // Task 20c: fail-closed defaults until the owning tasks pass real values.
+    // The default branch is the protected branch of spec 3 (push-protected-branch).
+    protectedBranches: [config.defaultBranch],
+    // The git the app itself runs; no git means no session (the worktree needs it).
+    gitExe: requireGitExe(),
+    // No "always allow" rules and no admitted deciding mods: the guard refuses every one.
+    projectAllowRules: [],
+    allowedMods: [],
+    disabledPluginIds: [],
+    // Every built-in rule at its default, nothing disabled, no regenerable-folder exemption.
+    ruleSettings: { disabled: [], enabled: [], exemptRegenerable: false },
+    projectRules: [],
   });
 
   /** Newest background entry in a folder, from the agents list. */
@@ -428,7 +476,15 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       // which the helper reads from the file at its next call.
       await deps.hookTokens.issue(p.sessionId);
       const files = await actions.step(actionId, 'files', () =>
-        writeSessionFiles(paths, p.sessionId, filesInput(config, p.branch)),
+        writeSessionFiles(
+          paths,
+          // Task 20c: pass the session ids.
+          filesInput(config, p.branch, {
+            sessionId: p.sessionId,
+            worktree: p.worktree,
+            projectId: p.projectId,
+          }),
+        ),
       );
       // A crash between claude --bg and its log entry: the session is found by its folder and
       // adopted, so a resume never starts a second one. Checked once per attempt.
@@ -598,6 +654,9 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     const ref = refOf(row);
     tracker.onStartBegun(row.id);
     try {
+      // Task 20c: the resume gate (fix round 1, F6): the version floor, and current files.
+      await gateClaudeVersion(() => Promise.resolve(deps.cliStatus().version));
+      if (rewriteFailed.has(row.id)) throw new Error(REWRITE_FAILED_MESSAGE);
       const resumed = await actions.step(actionId, 'resume', async () => {
         const spawnedAt = now();
         await adapter.resume(ref);
@@ -843,10 +902,18 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       try {
         await writeSessionFiles(
           paths,
-          row.id,
-          filesInput(projectConfig(row.projectId), row.branch),
+          // Task 20c: pass the session ids.
+          filesInput(projectConfig(row.projectId), row.branch, {
+            sessionId: row.id,
+            worktree: row.worktreePath,
+            projectId: row.projectId,
+          }),
         );
+        // Task 20c: rewritten now, so a resume may use the files.
+        rewriteFailed.delete(row.id);
       } catch (error) {
+        // Task 20c: old files stay behind; the resume gate refuses this session.
+        rewriteFailed.add(row.id);
         log(`Could not rewrite the session files of ${row.id}: ${message(error)}`);
       }
     }

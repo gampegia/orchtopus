@@ -355,10 +355,14 @@ test('adds acme-app through the dialog and shows the checklist', async () => {
     timeout: 15_000,
   });
   for (const item of await items.all()) {
-    await expect(item.locator('[data-status-word]')).toHaveText(/^(ok|hint|problem|info)$/);
+    await expect(item.locator('[data-status-word]')).toHaveText(
+      /^(Ready|Suggestion|Needs fixing|Note)$/,
+    );
   }
   // Every finding comes with a suggested fix the user can copy.
-  const findings = items.filter({ has: page.locator('[data-status-word]', { hasText: 'hint' }) });
+  const findings = items.filter({
+    has: page.locator('[data-status-word]', { hasText: 'Suggestion' }),
+  });
   for (const finding of await findings.all()) {
     await expect(finding.getByRole('button', { name: /^Copy fix for/ })).toBeVisible();
   }

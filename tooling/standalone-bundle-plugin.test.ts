@@ -36,10 +36,11 @@ describe('buildStandaloneCjs', () => {
       encoding: 'utf8',
       timeout: 20_000,
       windowsHide: true,
+      env: { ...process.env, ORCHTOPUS_STATE: temp.dir },
     });
     expect(result.status).toBe(0);
     expect(result.stdout).toBe('');
-    // The data folder is the parent of the helper's folder.
+    // The helper finds the state folder through ORCHTOPUS_STATE only.
     const spool = readFileSync(join(temp.dir, 'spool', 'events.jsonl'), 'utf8');
     expect(spool).toContain('"hook":"Stop"');
   });

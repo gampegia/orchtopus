@@ -82,3 +82,11 @@ describe('SessionHeader notices', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 });
+
+describe('SessionHeader failed start', () => {
+  it('carries the full failure reason in a title', () => {
+    const reason = 'The branch feat/upload-fix already exists in another worktree of acme-app';
+    render(<SessionHeader session={session({ state: 'failed', stateReason: reason })} />);
+    expect(screen.getByText(reason).getAttribute('title')).toBe(reason);
+  });
+});

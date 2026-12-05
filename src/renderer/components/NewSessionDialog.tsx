@@ -40,7 +40,7 @@ export function NewSessionDialog({
   project: ProjectView;
   onClose: () => void;
 }): React.JSX.Element {
-  const select = useAppStore((store) => store.select);
+  const selectPending = useAppStore((store) => store.selectPending);
   const remote = baseRemote(project);
   const [task, setTask] = useState('');
   const [taskTouched, setTaskTouched] = useState(false);
@@ -91,7 +91,7 @@ export function NewSessionDialog({
       })
       .then((session) => {
         setPending(false);
-        select(session.id);
+        selectPending(session.id);
         onClose();
       })
       .catch((reason: unknown) => {
