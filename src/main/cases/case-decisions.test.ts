@@ -619,13 +619,18 @@ describe('fix round 1: delivery edges', () => {
     const view = await h.service.sendAgain(caseId, HOLD_MS);
     expect(view).toMatchObject({ deliveryState: 'waiting', release: { state: 'created' } });
     expect(releasesOf(caseId)[1]?.expiresAt).toBeNull();
+    // The dropped text may still sit on the line (X13): nothing is typed until a lone Enter.
+    h.service.sweep();
+    expect(h.writes).toHaveLength(1);
+    h.keystroke(SESSION, 'submit');
+    h.advance(PTY_TYPING_PAUSE_S);
     h.service.sweep();
     expect(h.writes).toHaveLength(2);
     expect(h.submitTyped(SESSION)).toBe(caseId);
     expect(h.service.get(caseId)?.deliveryState).toBe('delivered');
   });
 
-  it('the confirm window also frees the lane for an auto-block turn, which Send again retypes', async () => {
+  it('the confirm window frees the lane for the next turn once the user cleared the line', async () => {
     h.observe(SESSION, IDLE);
     const caseId = derivedCase('auto-block');
     await h.service.decide(caseId, { decision: { kind: 'allow' }, holdMs: null });
@@ -635,6 +640,10 @@ describe('fix round 1: delivery edges', () => {
     expect(h.service.get(caseId)?.deliveryState).toBe('not-delivered-restart');
     const other = derivedCase('auto-block', 'rm -rf dist');
     await h.service.decide(other, { decision: { kind: 'allow' }, holdMs: null });
+    h.service.sweep();
+    expect(h.writes).toHaveLength(1);
+    h.keystroke(SESSION, 'interrupt');
+    h.advance(PTY_TYPING_PAUSE_S);
     h.service.sweep();
     expect(h.writes).toHaveLength(2);
     expect(h.writes[1]?.[1]).toContain('rm -rf dist');

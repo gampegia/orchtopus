@@ -18,7 +18,6 @@ import { HOLD_DEADLINE_S } from '../timings';
 import { appendAudit } from '../api/audit';
 import type { Keystroke } from '../api/routes/terminals';
 import { openStore, readEvents, type StoredEvent, type Store } from '../store/event-log';
-import { lastPromptAt } from '../store/projections';
 import { makeTempDir, type TempDir } from '../store/testing';
 import { createCaseService } from './case-service';
 import { createPtyDelivery } from './pty-delivery';
@@ -127,10 +126,6 @@ export function makeCaseHarness(over: Partial<CaseServiceDeps> = {}): CaseHarnes
       now: () => ms,
       observed: (id) => observed.get(id) ?? 'unknown',
       lastKeystroke: (id) => keystrokes.get(id) ?? null,
-      lastSubmitAt: (id) => {
-        const at = lastPromptAt(store.db, id);
-        return at === null ? null : Date.parse(at);
-      },
       write: (sessionId, text) => {
         writes.push([sessionId, text.replace(/\r$/, '')]);
         return Promise.resolve();

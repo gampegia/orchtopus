@@ -47,7 +47,11 @@ export interface PtyDelivery {
    * typed turns that were not confirmed within the confirm window (dropped, not delivered).
    */
   tick(): string[];
-  /** The case id whose typed text has this hash (that delivery is done), or null. */
+  /**
+   * Every `UserPromptSubmit` of the session goes here (Task 5c, through `confirmDelivery`): a
+   * prompt not typed by Orchtopus clears the prompt line. Returns the case id whose typed text
+   * has this hash (that delivery is done), or null.
+   */
   onPromptSubmitted(sessionId: string, promptSha256: string): string | null;
   /** True when Orchtopus typed the prompt with this hash (it never ends a deny window). */
   isOwnPrompt(sessionId: string, promptSha256: string): boolean;

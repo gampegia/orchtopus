@@ -12,7 +12,6 @@ const IDLE: ObservedTriple = { state: 'working', status: 'idle', waitingFor: nul
 let ms: number;
 let observed: Map<string, ObservedTriple | 'missing' | 'unknown'>;
 let keystrokes: Map<string, Keystroke>;
-let submits: Map<string, number>;
 let write: ReturnType<typeof vi.fn<(sessionId: string, text: string) => Promise<void>>>;
 
 function make() {
@@ -20,7 +19,6 @@ function make() {
     now: () => ms,
     observed: (id) => observed.get(id) ?? 'unknown',
     lastKeystroke: (id) => keystrokes.get(id) ?? null,
-    lastSubmitAt: (id) => submits.get(id) ?? null,
     write,
   });
 }
@@ -35,7 +33,6 @@ beforeEach(() => {
   ms = Date.UTC(2026, 11, 1, 9, 0, 0);
   observed = new Map([[SESSION, IDLE]]);
   keystrokes = new Map();
-  submits = new Map();
   write = vi.fn(() => Promise.resolve());
 });
 
@@ -166,18 +163,37 @@ describe('createPtyDelivery (spec 1.5)', () => {
   it('never types over unsent input: a keystroke after the last submit that was not Enter or Ctrl+C', () => {
     const pty = make();
     pty.enqueue('case-1', SESSION, 'hello');
-    const typedAt = ms - 60_000;
-    keystrokes.set(SESSION, { at: typedAt, kind: 'other' });
+    // A prompt of the user's before the keystroke does not clean the line.
+    pty.onPromptSubmitted(SESSION, sha256Hex('earlier'));
+    ms += 1;
+    keystrokes.set(SESSION, { at: ms, kind: 'other' });
+    ms += 60_000;
     pty.tick();
     expect(write).not.toHaveBeenCalled();
-    // A submit before the keystroke does not clean the line either.
-    submits.set(SESSION, typedAt - 1);
-    pty.tick();
-    expect(write).not.toHaveBeenCalled();
-    // The line was submitted after the keystroke: clean.
-    submits.set(SESSION, typedAt);
+    // The user's prompt arrived after the keystroke: clean.
+    pty.onPromptSubmitted(SESSION, sha256Hex('npm test'));
     pty.tick();
     expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("our own typed turn arriving after the user's keystroke does not clean the line (X12)", async () => {
+    const pty = make();
+    pty.enqueue('case-1', SESSION, 'first');
+    pty.tick();
+    await flush();
+    // The user starts a draft before the first turn's UserPromptSubmit arrives.
+    keystrokes.set(SESSION, { at: ms, kind: 'other' });
+    ms += 1_000;
+    expect(pty.onPromptSubmitted(SESSION, sha256Hex('first'))).toBe('case-1');
+    pty.enqueue('case-2', SESSION, 'second');
+    ms += PTY_TYPING_PAUSE_S * 1000;
+    pty.tick();
+    expect(write).toHaveBeenCalledTimes(1);
+    // A lone Enter sends the draft: clean again.
+    keystrokes.set(SESSION, { at: ms, kind: 'submit' });
+    ms += PTY_TYPING_PAUSE_S * 1000;
+    pty.tick();
+    expect(write.mock.calls.at(-1)).toEqual([SESSION, 'second\r']);
   });
 
   it('a last keystroke of Enter or Ctrl+C leaves the line clean', () => {
@@ -207,7 +223,16 @@ describe('createPtyDelivery (spec 1.5)', () => {
     // A late confirmation confirms nothing, but the turn stays Orchtopus's own.
     expect(pty.onPromptSubmitted(SESSION, sha256Hex('first'))).toBeNull();
     expect(pty.isOwnPrompt(SESSION, sha256Hex('first'))).toBe(true);
-    // The lane is free: the next turn of the session is typed.
+    // The lane is free, but the dropped text may still sit on the line (X13): nothing is typed
+    // until the user clears it with a lone Enter or Ctrl+C after the drop.
+    expect(write).toHaveBeenCalledTimes(1);
+    keystrokes.set(SESSION, { at: ms - 1, kind: 'interrupt' });
+    ms += PTY_TYPING_PAUSE_S * 1000;
+    pty.tick();
+    expect(write).toHaveBeenCalledTimes(1);
+    keystrokes.set(SESSION, { at: ms, kind: 'interrupt' });
+    ms += PTY_TYPING_PAUSE_S * 1000;
+    pty.tick();
     expect(write.mock.calls.at(-1)).toEqual([SESSION, 'second\r']);
   });
 
