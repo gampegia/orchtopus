@@ -609,7 +609,7 @@ async function screen(
   return { deny: verdict.kind === 'hard-block' ? verdict.reason : PARK_REASON };
 }
 
-/** The .catch version of `screen`: no helper run, no new hello (a handler has 1 s). */
+/** The .catch version of `screen`: no classify fallback through the helper; `connect()` may redo hello when api.json changed. */
 async function quickScreen(
   $: GuardApi,
   cfg: GuardConfig,
