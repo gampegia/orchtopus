@@ -30,6 +30,7 @@ describe('CI workflow', () => {
         'npm ci',
         'npm run check',
         'npm run smoke:native',
+        'npm run smoke:packaged',
         'npm run e2e',
         'npm run audit',
       ]),
