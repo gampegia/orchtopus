@@ -27,6 +27,7 @@
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "smoke:native": "electron scripts/smoke-native.js",
+    "smoke:packaged": "npm run package && node scripts/smoke-packaged.mjs",
     "package": "npm run build && electron-builder --dir",
     "audit": "npm audit --audit-level=high",
     "hooks:install": "node scripts/install-git-hooks.mjs",

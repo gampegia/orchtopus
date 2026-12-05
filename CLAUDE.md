@@ -99,6 +99,7 @@ Node.js 24, npm. Run from the repository root.
 | Install the pre-push gate (also runs on `npm ci` outside CI; needs gitleaks) | `npm run hooks:install` |
 | End-to-end test of the built app (Playwright) | `npm run e2e` |
 | Native modules load in Electron (node-pty, better-sqlite3) | `npm run smoke:native` |
+| Packaged build keeps the fuse settings and the hook launcher works | `npm run smoke:packaged` |
 | Dependency audit | `npm run audit` |
 | Build / preview the build | `npm run build` / `npm run start` |
 | Unsigned directory build in `release/win-unpacked/` | `npm run package` |
