@@ -148,7 +148,7 @@ async function expand(exp: Expansion, deps: DetectorDeps, reader: ReaderDeps): P
       const key = `${call.cwd.kind === 'known' ? call.cwd.path.toLowerCase() : '?'}|${script.name}`;
       if (!script.computed && !scriptsSeen.has(key)) {
         scriptsSeen.add(key);
-        const read = await readScripts(call, script, deps.fs);
+        const read = await readScripts(call, script, deps.fs, reader.home);
         if (read.kind === 'unknown-shell') {
           exp.findings.push(
             ...unreadableFinding(
@@ -159,10 +159,16 @@ async function expand(exp: Expansion, deps: DetectorDeps, reader: ReaderDeps): P
           );
         } else if (read.kind === 'texts') {
           for (const t of read.texts) {
-            await addRead(t.text, read.shell, read.dir, `package script "${t.label}"`, (c) => ({
-              ...c,
-              wrappers: [call.program, ...c.wrappers],
-            }));
+            await addRead(
+              t.text,
+              read.shell,
+              read.dir,
+              `package script "${redact(t.label)}"`,
+              (c) => ({
+                ...c,
+                wrappers: [call.program, ...c.wrappers],
+              }),
+            );
           }
         }
       }

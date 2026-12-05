@@ -1,10 +1,12 @@
 // Package scripts (spec 3.2, user pick 5): `npm`, `pnpm`, `yarn` and `bun` script calls read
 // `package.json` in the resolved cwd with fs. The script and its `pre` and `post` scripts are
-// read with the cmd.exe reader, npm's default script shell on Windows, unless the project's
-// `.npmrc` sets `script-shell`. No project code runs. Workspace and folder flags fall back to
-// the name match (known limit): the script's content is not read then.
+// read in the shell the runner uses (lead ruling 11): Bash for bun (Bun Shell) and yarn 2+
+// (its portable shell); cmd.exe for npm, pnpm and yarn 1, unless the project's `.npmrc` or
+// else the user's `~/.npmrc` sets `script-shell`. No project code runs. Workspace and folder
+// flags fall back to the name match (known limit): the script's content is not read then.
 import { readFile } from 'node:fs/promises';
 import { win32 } from 'node:path';
+import { redact } from '../redact';
 import { asClause } from './rules-schema';
 import type { Finding, NormalCall, RuleDef } from './types';
 
@@ -142,7 +144,7 @@ export function scriptNameFindings(
         out.push({
           ruleId: rule.id,
           clauseIndex: index,
-          why: `package script "${name}" (by its name)`,
+          why: `package script "${redact(name)}" (by its name)`,
           call,
         });
       }
@@ -157,16 +159,28 @@ export interface ScriptFs {
 
 const defaultFs: ScriptFs = { readFile: (path, encoding) => readFile(path, encoding) };
 
-/** The shell npm runs scripts with: cmd.exe unless the project's `.npmrc` names another. */
-async function scriptShell(dir: string, fs: ScriptFs): Promise<'cmd' | 'bash' | 'pwsh' | null> {
-  let text: string;
+type Shell = 'cmd' | 'bash' | 'pwsh';
+
+async function readOrNull(fs: ScriptFs, path: string): Promise<string | null> {
   try {
-    text = await fs.readFile(win32.join(dir, '.npmrc'), 'utf8');
+    return await fs.readFile(path, 'utf8');
   } catch {
-    return 'cmd';
+    return null;
   }
+}
+
+/** yarn 2+ runs scripts in its own Bash-like shell: `packageManager`, else `.yarnrc.yml`. */
+async function isYarnBerry(dir: string, packageManager: unknown, fs: ScriptFs): Promise<boolean> {
+  const pinned = typeof packageManager === 'string' ? /^yarn@(\d+)/.exec(packageManager) : null;
+  if (pinned !== null) return Number(pinned[1]) >= 2;
+  return (await readOrNull(fs, win32.join(dir, '.yarnrc.yml'))) !== null;
+}
+
+/** The `script-shell` an `.npmrc` text sets; undefined when it sets none. */
+function npmrcShell(text: string | null): Shell | null | undefined {
+  if (text === null) return undefined;
   const line = /^\s*script-shell\s*=\s*(.*?)\s*$/im.exec(text);
-  if (line === null) return 'cmd';
+  if (line === null) return undefined;
   const exe = (
     win32.basename((line[1] ?? '').replace(/^["']|["']$/g, '')).toLowerCase() || ''
   ).replace(/\.exe$/, '');
@@ -174,6 +188,25 @@ async function scriptShell(dir: string, fs: ScriptFs): Promise<'cmd' | 'bash' | 
   if (['pwsh', 'powershell'].includes(exe)) return 'pwsh';
   if (exe === 'cmd') return 'cmd';
   return null;
+}
+
+/** The shell the runner reads the script with; null for a script shell the check cannot read. */
+async function scriptShell(
+  program: string,
+  dir: string,
+  packageManager: unknown,
+  fs: ScriptFs,
+  home: string | undefined,
+): Promise<Shell | null> {
+  if (program === 'bun') return 'bash';
+  if (program === 'yarn' && (await isYarnBerry(dir, packageManager, fs))) return 'bash';
+  const project = npmrcShell(await readOrNull(fs, win32.join(dir, '.npmrc')));
+  if (project !== undefined) return project;
+  if (home !== undefined) {
+    const user = npmrcShell(await readOrNull(fs, win32.join(home, '.npmrc')));
+    if (user !== undefined) return user;
+  }
+  return 'cmd';
 }
 
 export interface ScriptText {
@@ -193,21 +226,24 @@ export async function readScripts(
   call: NormalCall,
   script: ScriptCall,
   fs: ScriptFs = defaultFs,
+  home?: string,
 ): Promise<ScriptRead> {
   if (script.elsewhere || script.computed || call.cwd.kind !== 'known') return { kind: 'not-read' };
   const dir = call.cwd.path;
   let scripts: Record<string, unknown>;
+  let packageManager: unknown;
   try {
     const parsed: unknown = JSON.parse(await fs.readFile(win32.join(dir, 'package.json'), 'utf8'));
     const value = (parsed as { scripts?: unknown } | null)?.scripts;
     if (typeof value !== 'object' || value === null) return { kind: 'not-read' };
     scripts = value as Record<string, unknown>;
+    packageManager = (parsed as { packageManager?: unknown }).packageManager;
   } catch {
     return { kind: 'not-read' };
   }
   const main = scripts[script.name];
   if (typeof main !== 'string') return { kind: 'texts', dir, shell: 'cmd', texts: [] };
-  const shell = await scriptShell(dir, fs);
+  const shell = await scriptShell(call.program, dir, packageManager, fs, home);
   if (shell === null) return { kind: 'unknown-shell' };
   const texts: ScriptText[] = [];
   const pre = scripts[`pre${script.name}`];
