@@ -7,6 +7,8 @@ import { emitCall, type RawCall, type Scope } from './normalise';
 import type { PendingText, ReadContext } from './read';
 import type { NormalCall } from './types';
 
+type Redirect = NormalCall['redirects'][number];
+
 interface Segment {
   words: string[];
   /** Parallel to `words`: the word had double quotes (a `start` title). */
@@ -21,6 +23,8 @@ interface Segment {
   afterAnd: boolean;
   /** The chain of `&&`/`||` the segment belongs to; a plain `&` or a new line starts the next. */
   chain: number;
+  /** `>`, `>>`, `n>`, `n>&m` and `<` with their targets, outside quotes and carets. */
+  redirects: Redirect[];
 }
 
 interface Group {
@@ -48,6 +52,47 @@ function setEnd(text: string, open: number): number {
   return -1;
 }
 
+/** A `%X%` or `!X!` that cmd.exe expands before it runs the command. */
+const EXPANDED = /%[^%\s]+%|![^!\s]+!/;
+
+/**
+ * Reads the redirect whose operator starts at `at` (a `>` or `<` outside quotes). `fd` is a
+ * digit glued in front of it (`2>`). Returns the redirect and the index of its last character.
+ */
+function readRedirect(
+  text: string,
+  at: number,
+  fd: string,
+  stop: (ch: string) => boolean,
+): { redirect: Redirect; end: number } {
+  let i = at;
+  let op = fd + (text[i] ?? '');
+  if (text[i] === '>' && text[i + 1] === '>') op += text[++i] ?? '';
+  // `2>&1`: a handle, no file.
+  const handle = /^&\d/.exec(text.slice(i + 1, i + 3));
+  if (handle !== null && op.includes('>')) {
+    return { redirect: { op: `${op}${handle[0]}`, target: '', wild: false }, end: i + 2 };
+  }
+  i++;
+  while (i < text.length && /[ \t]/.test(text[i] ?? '')) i++;
+  let target = '';
+  let quoted = false;
+  for (; i < text.length; i++) {
+    const ch = text[i] ?? '';
+    if (ch === '^' && !quoted) {
+      target += text[++i] ?? '';
+      continue;
+    }
+    if (ch === '"') {
+      quoted = !quoted;
+      continue;
+    }
+    if (!quoted && (/\s/.test(ch) || '&|<>'.includes(ch) || stop(ch))) break;
+    target += ch;
+  }
+  return { redirect: { op, target, wild: EXPANDED.test(target) }, end: i - 1 };
+}
+
 /**
  * Splits cmd.exe text into commands and words. Carets escape, double quotes group, whitespace
  * separates words. Unquoted `,` `;` and a single `=` are recorded as cuts; `==` is not one.
@@ -58,6 +103,7 @@ export function splitCmd(text: string): Segment[] {
   let words: string[] = [];
   let quotedWords: boolean[] = [];
   let cuts: number[][] = [];
+  let redirects: Redirect[] = [];
   let word = '';
   let wordCuts: number[] = [];
   let wordQuoted = false;
@@ -93,11 +139,13 @@ export function splitCmd(text: string): Segment[] {
         piped,
         afterAnd,
         chain,
+        redirects,
       });
     }
     words = [];
     quotedWords = [];
     cuts = [];
+    redirects = [];
     piped = false;
   };
 
@@ -156,6 +204,16 @@ export function splitCmd(text: string): Segment[] {
       }
       piped = pipeNext;
       pipeNext = false;
+      continue;
+    }
+    if (ch === '>' || ch === '<') {
+      // A single digit glued in front is the handle (`2>nul`); any other word ends here.
+      const fd = /^\d$/.test(word) && !wordQuoted ? word : '';
+      if (fd !== '') word = '';
+      endWord();
+      const read = readRedirect(text, i, fd, (c) => c === ')' && groups.length > 1);
+      redirects.push(read.redirect);
+      i = read.end;
       continue;
     }
     if (ch === '=' && text[i + 1] === '=') {
@@ -380,7 +438,7 @@ export function readCmd(ctx: ReadContext, item: PendingText): void {
       fromPipe: segment.piped ? prev : null,
       stdinText: null,
       stdinDynamic: false,
-      redirects: [],
+      redirects: segment.redirects,
       depth: item.depth,
     };
     const keyword = at.keyword === null ? null : `a cd inside ${at.keyword}`;

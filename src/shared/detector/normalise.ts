@@ -46,6 +46,14 @@ const PS_ALIASES: Readonly<Record<string, string>> = {
   type: 'get-content',
   echo: 'write-output',
   write: 'write-output',
+  // Writers (code review M3).
+  ni: 'new-item',
+  cpi: 'copy-item',
+  mi: 'move-item',
+  rni: 'rename-item',
+  clc: 'clear-content',
+  ac: 'add-content',
+  sc: 'set-content',
 };
 
 /** Lower case, no folder, no `.exe`/`.cmd`/`.bat`/`.com`, no quotes, backticks or carets. */

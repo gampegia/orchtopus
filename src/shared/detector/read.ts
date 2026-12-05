@@ -125,9 +125,10 @@ class Reading implements ReadContext {
   }
 }
 
+/** `cmd` reads a package script, which npm runs with cmd.exe on Windows (Task 8). */
 export async function readCommand(input: {
   text: string;
-  shell: 'bash' | 'pwsh';
+  shell: ShellKind;
   cwd: string;
   deps: ReaderDeps;
 }): Promise<ReadResult> {
