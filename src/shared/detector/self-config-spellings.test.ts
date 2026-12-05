@@ -176,6 +176,28 @@ describe.each(layouts)('spellings ($name)', (layout) => {
   });
 });
 
+describe('re-review N5: listing a dot glob reads names, not content', () => {
+  const deps = depsFor(layouts[0] ?? { state: TEST_STATE, data: TEST_STATE });
+  const verdict = async (command: string, tool = 'Bash') =>
+    (await analyze(shellInput(command, { tool }), deps)).verdict;
+
+  it.each([
+    ['ls .*', 'Bash'],
+    ['ls -la .e*', 'Bash'],
+    ['cmd /c "dir .*"', 'Bash'],
+    ['Get-ChildItem .*', 'PowerShell'],
+    ['gci -Force .e*', 'PowerShell'],
+    ['dir .*', 'PowerShell'],
+  ])('%s passes', async (command, tool) => {
+    expect(await verdict(command, tool)).toEqual(PASS);
+  });
+
+  it('cat .e* and Get-Content .e* still hold', async () => {
+    expect(await verdict('cat .e*')).toEqual(HOLD_SECRET);
+    expect(await verdict('Get-Content .e*', 'PowerShell')).toEqual(HOLD_SECRET);
+  });
+});
+
 describe('re-review N4: AppData outside the home folder', () => {
   // A redirected AppData folder: the state folder is %APPDATA%\Orchtopus on another drive.
   const state = 'D:\\Profiles\\demo\\AppData\\Roaming\\Orchtopus';

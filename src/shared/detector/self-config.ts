@@ -205,12 +205,16 @@ function namesSecret(text: string, paths: ProtectedPaths): boolean {
   return parts.some((p, i) => p === state && parts[i + 1] === secret);
 }
 
+/** Programs that list names, not content: a dot glob they get reads no secret (N5). */
+const LISTERS = new Set(['ls', 'dir', 'gci', 'get-childitem']);
+
 /** Why a shell call names a secret path; null when it does not. */
 export function secretReadWhy(call: NormalCall, paths: ProtectedPaths): string | null {
+  const lists = LISTERS.has(call.program);
   for (const word of pathWordsOf(call, true, rootsOf(paths.home, paths.stateDir))) {
     const secret =
       ENV_NAME.test(lastPartOf(word.text)) ||
-      (word.glob && dotGlobMatches(word.text, ENV_SAMPLES)) ||
+      (word.glob && !lists && dotGlobMatches(word.text, ENV_SAMPLES)) ||
       matches(
         word,
         call,

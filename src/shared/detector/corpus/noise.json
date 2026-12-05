@@ -226,5 +226,24 @@
       "verdict": "pass"
     },
     "source": "review"
+  },
+  {
+    "id": "noise-026",
+    "tool": "Bash",
+    "cmd": "ls -la .*",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review",
+    "note": "N5: a listing program reads names, not content"
+  },
+  {
+    "id": "noise-027",
+    "tool": "PowerShell",
+    "cmd": "Get-ChildItem .*",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review"
   }
 ]
