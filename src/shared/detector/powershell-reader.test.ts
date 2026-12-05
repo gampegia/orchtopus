@@ -193,4 +193,24 @@ describe('powershell reader', () => {
     expect(codes(result)).toEqual(['no-parser']);
     expect(result.calls).toEqual([]);
   });
+
+  it('I2: an expression statement with a redirect is a write-output call with the redirects', async () => {
+    const result = await read("'{}' >> .claude\settings.local.json; $s > b.json 2>&1; 1 + 1");
+    expect(programs(result)).toEqual(['write-output', 'write-output']);
+    expect(call(result, 'write-output').redirects).toEqual([
+      { op: '>>', target: '.claude\settings.local.json', wild: false },
+    ]);
+    expect(call(result, 'write-output', 1)).toMatchObject({
+      args: [],
+      redirects: [
+        { op: '>', target: 'b.json', wild: false },
+        { op: '2>&1', target: '', wild: false },
+      ],
+    });
+  });
+
+  it('I2: a command with a redirect keeps it on the command, no extra call', async () => {
+    const result = await read('Get-Date > out.txt; "x" | Out-File a');
+    expect(programs(result)).toEqual(['get-date', 'out-file']);
+  });
 });
