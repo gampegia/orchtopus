@@ -19,7 +19,7 @@ import type {
   StateWord,
 } from '../../shared/events';
 import { isClaudeSessionId } from '../../shared/hook-envelope';
-import { RELEASE_CLAIM_GRACE_ON, RELEASE_CLAIM_GRACE_S } from '../timings';
+import { RELEASE_CLAIM_GRACE_ON, RELEASE_CLAIM_GRACE_S, RELEASE_TTL_S } from '../timings';
 import type { Db } from './db';
 import { readEvents, type StoredEvent } from './event-rows';
 
@@ -646,9 +646,12 @@ function applyReleaseEvent(db: Db, event: StoredEvent): void {
     }
     case 'release.expired': {
       const p = event.payload as EventPayloads['release.expired'];
-      db.prepare(`UPDATE releases SET state = 'expired' WHERE id = ? AND state = 'created'`).run(
-        p.releaseId,
-      );
+      // A restart, a resume or a gone session also ends a used release (its same-call pass);
+      // the TTL only ends an unused one.
+      db.prepare(
+        `UPDATE releases SET state = 'expired'
+           WHERE id = ? AND (state = 'created' OR (state = 'used' AND ? <> 'ttl'))`,
+      ).run(p.releaseId, p.reason);
       return;
     }
     default:
@@ -967,13 +970,17 @@ export interface ReleaseQuery {
   toolUseId: string | null;
   /** ISO time to compare expiry against. */
   now: string;
+  /** Only releases of this case (a poll answer looks up its own case's release). */
+  caseId?: string;
+  /** Only releases created at or after this ISO time (this app run; spec 1.4). */
+  createdFrom?: string;
 }
 
 /**
  * The release that covers this call (spec 1.4, 2.2 step 2): one already used by this
- * `toolUseId` (a repeated check of the same call), else a `created` one that has not expired.
- * One used by another id is never returned, except within RELEASE_CLAIM_GRACE_S while
- * RELEASE_CLAIM_GRACE_ON is set (off: K9 passed).
+ * `toolUseId` within RELEASE_TTL_S of its use (a repeated check of the same call), else a
+ * `created` one that has not expired. One used by another id is never returned, except within
+ * RELEASE_CLAIM_GRACE_S while RELEASE_CLAIM_GRACE_ON is set (off: K9 passed).
  */
 export function findRelease(db: Db, q: ReleaseQuery): ReleaseRow | undefined {
   const rows = db
@@ -982,10 +989,20 @@ export function findRelease(db: Db, q: ReleaseQuery): ReleaseRow | undefined {
          ORDER BY created_at DESC, id DESC`,
     )
     .all(q.sessionId, q.inputHash, q.cwd)
-    .map(toReleaseRow);
+    .map(toReleaseRow)
+    .filter(
+      (r) =>
+        (q.caseId === undefined || r.caseId === q.caseId) &&
+        (q.createdFrom === undefined || r.createdAt >= q.createdFrom),
+    );
   const now = Date.parse(q.now);
   const sameCall = rows.find(
-    (r) => r.state === 'used' && q.toolUseId !== null && r.usedBy === q.toolUseId,
+    (r) =>
+      r.state === 'used' &&
+      q.toolUseId !== null &&
+      r.usedBy === q.toolUseId &&
+      r.usedAt !== null &&
+      now < Date.parse(r.usedAt) + RELEASE_TTL_S * 1000,
   );
   if (sameCall) return sameCall;
   const open = rows.find(

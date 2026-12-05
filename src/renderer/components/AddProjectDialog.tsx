@@ -2,7 +2,8 @@
 // see the setup check and, when Claude Code does not trust the folder yet, the trust step.
 import { useEffect, useRef, useState } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
-import { X } from 'lucide-react';
+import { Collapsible } from '@base-ui/react/collapsible';
+import { ChevronRight, X } from 'lucide-react';
 import type {
   CheckCommandsView,
   InspectResult,
@@ -17,10 +18,10 @@ import { TrustStep } from './TrustStep';
 /** How often the dialog re-checks trust while Claude Code does not trust the folder. */
 const TRUST_RECHECK_MS = 2000;
 
-const COMMANDS: { key: keyof CheckCommandsView; label: string }[] = [
-  { key: 'test', label: 'Test' },
-  { key: 'lint', label: 'Lint' },
-  { key: 'typecheck', label: 'Type check' },
+const COMMANDS: { key: keyof CheckCommandsView; label: string; hint: string }[] = [
+  { key: 'test', label: 'Test', hint: 'Runs the tests. Empty skips this check.' },
+  { key: 'lint', label: 'Lint', hint: 'Checks code style. Empty skips this check.' },
+  { key: 'typecheck', label: 'Type check', hint: 'Checks types. Empty skips this check.' },
 ];
 
 const PROVIDER_LABEL = { github: 'GitHub', gitlab: 'GitLab' } as const;
@@ -210,7 +211,11 @@ export function AddProjectDialog({ onClose }: { onClose: () => void }): React.JS
                     placeholder="C:\path\to\repository"
                     title={path === '' ? undefined : path}
                     aria-invalid={refusal !== null}
-                    aria-describedby={refusal !== null ? 'project-folder-error' : undefined}
+                    aria-describedby={
+                      refusal !== null
+                        ? 'project-folder-hint project-folder-error'
+                        : 'project-folder-hint'
+                    }
                     onChange={(event) => {
                       // What was found belongs to the old path; check the new one first.
                       setPath(event.target.value);
@@ -236,6 +241,9 @@ export function AddProjectDialog({ onClose }: { onClose: () => void }): React.JS
                     {checking ? 'Checking' : 'Check'}
                   </button>
                 </div>
+                <p id="project-folder-hint" className="field-hint">
+                  The top folder of the repository: paste the path or use Browse.
+                </p>
                 {refusal !== null && (
                   <p id="project-folder-error" className="field-error" role="alert">
                     {refusal}
@@ -288,122 +296,144 @@ export function AddProjectDialog({ onClose }: { onClose: () => void }): React.JS
 
                   <fieldset className="field-group">
                     <legend className="section-title">Check commands</legend>
-                    {COMMANDS.map(({ key, label }) => {
+                    {COMMANDS.map(({ key, label, hint }) => {
                       const value = fields.checkCommands[key];
                       return (
                         <div className="field inline" key={key}>
                           <label className="field-label" htmlFor={`check-${key}`}>
                             {label}
                           </label>
-                          <div className="field-row">
-                            <input
-                              id={`check-${key}`}
-                              className="input mono-input"
-                              value={value}
-                              spellCheck={false}
-                              autoComplete="off"
-                              placeholder="No command"
-                              title={value === '' ? undefined : value}
-                              onChange={(event) => {
-                                const next = event.target.value;
-                                update((current) => ({
-                                  ...current,
-                                  checkCommands: { ...current.checkCommands, [key]: next },
-                                }));
-                              }}
-                            />
-                            <button
-                              type="button"
-                              className="icon-btn"
-                              aria-label={`Clear ${label.toLowerCase()} command`}
-                              disabled={value === ''}
-                              onClick={() => {
-                                update((current) => ({
-                                  ...current,
-                                  checkCommands: { ...current.checkCommands, [key]: '' },
-                                }));
-                              }}
-                            >
-                              <X className="icon-small" strokeWidth={1.5} aria-hidden="true" />
-                            </button>
+                          <div className="field-stack">
+                            <div className="field-row">
+                              <input
+                                id={`check-${key}`}
+                                aria-describedby={`check-${key}-hint`}
+                                className="input mono-input"
+                                value={value}
+                                spellCheck={false}
+                                autoComplete="off"
+                                placeholder="No command"
+                                title={value === '' ? undefined : value}
+                                onChange={(event) => {
+                                  const next = event.target.value;
+                                  update((current) => ({
+                                    ...current,
+                                    checkCommands: { ...current.checkCommands, [key]: next },
+                                  }));
+                                }}
+                              />
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                aria-label={`Clear ${label.toLowerCase()} command`}
+                                disabled={value === ''}
+                                onClick={() => {
+                                  update((current) => ({
+                                    ...current,
+                                    checkCommands: { ...current.checkCommands, [key]: '' },
+                                  }));
+                                }}
+                              >
+                                <X className="icon-small" strokeWidth={1.5} aria-hidden="true" />
+                              </button>
+                            </div>
+                            <p id={`check-${key}-hint`} className="field-hint">
+                              {hint}
+                            </p>
                           </div>
                         </div>
                       );
                     })}
                   </fieldset>
 
-                  <fieldset className="field-group">
-                    <legend className="section-title">Copy into new worktrees</legend>
-                    <p className="field-hint">Git-ignored files such as .env</p>
-                    {fields.copyList.length > 0 && (
-                      <ul role="list" aria-label="Copy list" className="copy-list">
-                        {fields.copyList.map((entry) => (
-                          <li key={entry} className="copy-entry">
-                            <span className="mono truncate" title={entry}>
-                              {entry}
-                            </span>
-                            <button
-                              type="button"
-                              className="icon-btn"
-                              aria-label={`Remove ${entry}`}
-                              onClick={() => {
-                                update((current) => ({
-                                  ...current,
-                                  copyList: current.copyList.filter((e) => e !== entry),
-                                }));
-                              }}
-                            >
-                              <X className="icon-small" strokeWidth={1.5} aria-hidden="true" />
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    <div className="field-row">
-                      <input
-                        className="input mono-input"
-                        aria-label="File to copy"
-                        value={newEntry}
-                        spellCheck={false}
-                        autoComplete="off"
-                        placeholder=".env.local"
-                        onChange={(event) => {
-                          setNewEntry(event.target.value);
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter') {
-                            event.preventDefault();
-                            addEntry();
-                          }
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={newEntry.trim() === ''}
-                        onClick={addEntry}
-                      >
-                        Add file
-                      </button>
-                    </div>
-                  </fieldset>
+                  <Collapsible.Root className="advanced">
+                    <Collapsible.Trigger className="advanced-trigger">
+                      <ChevronRight className="icon-small" strokeWidth={1.5} aria-hidden="true" />
+                      Advanced
+                    </Collapsible.Trigger>
+                    <Collapsible.Panel keepMounted className="advanced-panel">
+                      <fieldset className="field-group">
+                        <legend className="section-title">Copy into new worktrees</legend>
+                        <p id="copy-list-hint" className="field-hint">
+                          Git-ignored files, such as .env, copied into each new worktree. Empty is
+                          fine.
+                        </p>
+                        {fields.copyList.length > 0 && (
+                          <ul role="list" aria-label="Copy list" className="copy-list">
+                            {fields.copyList.map((entry) => (
+                              <li key={entry} className="copy-entry">
+                                <span className="mono truncate" title={entry}>
+                                  {entry}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="icon-btn"
+                                  aria-label={`Remove ${entry}`}
+                                  onClick={() => {
+                                    update((current) => ({
+                                      ...current,
+                                      copyList: current.copyList.filter((e) => e !== entry),
+                                    }));
+                                  }}
+                                >
+                                  <X className="icon-small" strokeWidth={1.5} aria-hidden="true" />
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        <div className="field-row">
+                          <input
+                            className="input mono-input"
+                            aria-label="File to copy"
+                            aria-describedby="copy-list-hint"
+                            value={newEntry}
+                            spellCheck={false}
+                            autoComplete="off"
+                            placeholder=".env.local"
+                            onChange={(event) => {
+                              setNewEntry(event.target.value);
+                            }}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter') {
+                                event.preventDefault();
+                                addEntry();
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="btn"
+                            disabled={newEntry.trim() === ''}
+                            onClick={addEntry}
+                          >
+                            Add file
+                          </button>
+                        </div>
+                      </fieldset>
 
-                  <div className="field">
-                    <label className="field-label" htmlFor="branch-prefix">
-                      Branch prefix
-                    </label>
-                    <input
-                      id="branch-prefix"
-                      className="input mono-input short"
-                      value={fields.branchPrefix}
-                      spellCheck={false}
-                      autoComplete="off"
-                      onChange={(event) => {
-                        const next = event.target.value;
-                        update((current) => ({ ...current, branchPrefix: next }));
-                      }}
-                    />
-                  </div>
+                      <div className="field">
+                        <label className="field-label" htmlFor="branch-prefix">
+                          Branch prefix
+                        </label>
+                        <input
+                          id="branch-prefix"
+                          aria-describedby="branch-prefix-hint"
+                          className="input mono-input short"
+                          value={fields.branchPrefix}
+                          spellCheck={false}
+                          autoComplete="off"
+                          onChange={(event) => {
+                            const next = event.target.value;
+                            update((current) => ({ ...current, branchPrefix: next }));
+                          }}
+                        />
+                        <p id="branch-prefix-hint" className="field-hint">
+                          New session branches start with this.
+                        </p>
+                      </div>
+                    </Collapsible.Panel>
+                  </Collapsible.Root>
 
                   <section className="field-group" aria-labelledby="setup-title">
                     <h3 id="setup-title" className="section-title">

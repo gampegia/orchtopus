@@ -50,16 +50,79 @@ describe('keepSelection', () => {
   );
 
   it('keeps the selection while the session exists', () => {
-    expect(keepSelection(twoProjects, 'report-export')).toBe('report-export');
+    expect(keepSelection(twoProjects, 'report-export', null)).toBe('report-export');
   });
 
   it('falls back to the first row in list order when the session is gone', () => {
-    expect(keepSelection(twoProjects, 'image-resize')).toBe('upload-fix');
-    expect(keepSelection(twoProjects, null)).toBe('upload-fix');
+    expect(keepSelection(twoProjects, 'image-resize', null)).toBe('upload-fix');
+    expect(keepSelection(twoProjects, null, null)).toBe('upload-fix');
   });
 
   it('selects nothing when there are no sessions', () => {
-    expect(keepSelection(state(['acme-app'], []), 'upload-fix')).toBeNull();
+    expect(keepSelection(state(['acme-app'], []), 'upload-fix', null)).toBeNull();
+  });
+});
+
+describe('keepSelection with a pending id', () => {
+  const rows = state(['acme-app'], [['upload-fix', 'acme-app']]);
+
+  it('never falls back to the first row while the pending session is not in the state', () => {
+    expect(keepSelection(rows, 'report-export', 'report-export')).toBe('report-export');
+  });
+
+  it('still falls back for a selection that is not the pending id', () => {
+    expect(keepSelection(rows, 'image-resize', 'report-export')).toBe('upload-fix');
+  });
+});
+
+describe('selectPending', () => {
+  const started = session('report-export', 'acme-app');
+
+  beforeEach(() => {
+    useAppStore.setState({
+      state: { ...state(['acme-app'], [['upload-fix', 'acme-app']]), ready: true },
+      selectedSessionId: 'upload-fix',
+      pendingSessionId: null,
+      view: 'inbox',
+    });
+  });
+
+  it('keeps the new id through a status message that arrives before its session message', () => {
+    useAppStore.getState().selectPending('report-export');
+    useAppStore.getState().apply({
+      v: 1,
+      kind: 'status',
+      status: initialClientState().status,
+      ready: true,
+    });
+    const store = useAppStore.getState();
+    expect(store.selectedSessionId).toBe('report-export');
+    expect(store.view).toBe('sessions');
+  });
+
+  it('clears the pending id once the session appears and keeps the selection', () => {
+    useAppStore.getState().selectPending('report-export');
+    useAppStore.getState().apply({ v: 1, kind: 'session', session: started });
+    const store = useAppStore.getState();
+    expect(store.pendingSessionId).toBeNull();
+    expect(store.selectedSessionId).toBe('report-export');
+  });
+
+  it('sets no pending id when the session is already in the state, so its removal falls back', () => {
+    useAppStore.getState().apply({ v: 1, kind: 'session', session: started });
+    useAppStore.getState().selectPending('report-export');
+    expect(useAppStore.getState().pendingSessionId).toBeNull();
+    useAppStore.getState().apply({ v: 1, kind: 'session-removed', sessionId: 'report-export' });
+    const store = useAppStore.getState();
+    expect(store.pendingSessionId).toBeNull();
+    expect(store.selectedSessionId).toBe('upload-fix');
+  });
+
+  it('a later select drops the pending id', () => {
+    useAppStore.getState().selectPending('report-export');
+    useAppStore.getState().select('upload-fix');
+    expect(useAppStore.getState().pendingSessionId).toBeNull();
+    expect(useAppStore.getState().selectedSessionId).toBe('upload-fix');
   });
 });
 

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { FIRST_PROMPT_MAX } from '../../shared/new-session-form';
 import { validateTaskName } from '../../shared/task-name';
 import { branchPrefixSchema, copyListEntrySchema } from '../projects/project-config';
+import { POLL_S } from '../timings';
 import { HttpError } from './router';
 
 /** Parses a request body; on failure throws HttpError 422 naming the first invalid field. */
@@ -123,3 +124,95 @@ export const removeSessionSchema = z.object({
 
 /** POST /v1/sessions/:id/reveal */
 export const revealSessionSchema = z.object({ target: z.enum(['explorer', 'vscode']) });
+
+// Case routes (M2 Task 5). Everything a hook client sends is untrusted (spec 1.2): strict
+// objects, size caps, and the app hashes the input itself.
+
+/** The asker's fresh nonce: hex, as the hello check takes it. */
+const askerNonceSchema = z
+  .string()
+  .regex(/^[0-9a-f]{32,64}$/, { error: 'Use 32 to 64 lowercase hex characters' });
+const caseSessionIdSchema = z.string().min(1).max(128);
+const toolNameSchema = z.string().min(1).max(128);
+const cwdSchema = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine((p) => !p.includes('\0'), { error: 'The folder cannot contain a NUL character' });
+const toolInputSchema = z
+  .unknown()
+  .refine((value) => value !== undefined, { error: 'The tool input is missing' });
+/** 0 to 10 minutes of holding the danger button, or null when no hold was needed. */
+const holdMsSchema = z.int().min(0).max(600_000).nullable();
+
+/** POST /v1/cases (`OpenCaseRequest`). */
+export const openCaseSchema = z.strictObject({
+  v: z.literal(1),
+  kind: z.enum(['permission', 'question', 'danger']),
+  sessionId: caseSessionIdSchema,
+  via: z.enum(['helper', 'guard']),
+  toolUseId: z.string().min(1).max(256).nullable(),
+  tool: toolNameSchema,
+  input: toolInputSchema,
+  inputHash: z.string().regex(/^[0-9a-f]{64}$/, { error: 'Use a SHA-256 in lowercase hex' }),
+  cwd: cwdSchema,
+  askerNonce: askerNonceSchema,
+  commandFull: z
+    .string()
+    .max(256 * 1024)
+    .nullable(),
+  commandRedacted: z
+    .string()
+    .max(256 * 1024)
+    .nullable(),
+  description: z.string().max(4000).nullable(),
+  ruleIds: z.array(z.string().min(1).max(128)).max(64),
+  permissionSuggestions: z.array(z.unknown()).max(32),
+  questions: z.array(z.unknown()).max(16).nullable(),
+  deadlineAt: z.iso.datetime(),
+  lookupOnly: z.boolean(),
+});
+
+/** GET /v1/cases/:id/answer?nonce&waitSeconds (query strings). */
+export const answerQuerySchema = z.strictObject({
+  nonce: askerNonceSchema,
+  waitSeconds: z
+    .string()
+    .regex(/^\d{1,3}$/, { error: 'Use whole seconds' })
+    .transform(Number)
+    .pipe(z.int().min(0).max(POLL_S)),
+});
+
+export const decisionSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('allow') }),
+  z.strictObject({ kind: z.literal('allow-always'), rule: z.string().min(1).max(1000) }),
+  z.strictObject({
+    kind: z.literal('deny'),
+    note: z.string().max(2000).nullable(),
+    stop: z.boolean(),
+  }),
+  z.strictObject({
+    kind: z.literal('answer'),
+    answers: z.record(z.string().max(2000), z.string().max(2000)),
+  }),
+  z.strictObject({ kind: z.literal('dismiss') }),
+]);
+
+/** POST /v1/cases/:id/decision. A danger allow below HOLD_MS is refused by the service (422). */
+export const decisionBodySchema = z.strictObject({
+  decision: decisionSchema,
+  holdMs: holdMsSchema,
+});
+
+/** POST /v1/cases/:id/redeliver (ruling C3). */
+export const redeliverBodySchema = z.strictObject({ holdMs: holdMsSchema });
+
+/** POST /v1/danger/classify (`ClassifyRequest`). */
+export const classifyRequestSchema = z.strictObject({
+  v: z.literal(1),
+  sessionId: caseSessionIdSchema,
+  tool: toolNameSchema,
+  input: toolInputSchema,
+  cwd: cwdSchema,
+  askerNonce: askerNonceSchema,
+});
