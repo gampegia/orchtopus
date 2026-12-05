@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentAdapter } from './adapter/agent-adapter';
 import { createBackgroundAdapter } from './adapter/background-adapter';
 import { createTerminalRegistry } from './adapter/terminals';
+import { createHookTokens } from './api/hook-tokens';
 import { setupFakeClaude, sleep, type FakeClaude } from './adapter/testing';
 import { createAppContext } from './app-context';
 import {
@@ -179,6 +180,7 @@ function crashingService(store: Store, hang: 'createWorktree' | 'copyIntoWorktre
     sessionView: ctx.sessionView,
     shell: { openPath: () => Promise.resolve(''), openExternal: () => Promise.resolve() },
     whereCode: () => Promise.resolve(false),
+    hookTokens: createHookTokens({ paths }),
     git: hang === 'createWorktree' ? { createWorktree: never } : { copyIntoWorktree: never },
   });
 }
@@ -327,6 +329,23 @@ describe('restart sequence', { timeout: 60_000 }, () => {
     expect(Object.keys(settings.hooks)).toContain('SessionStart');
     expect(readFileSync(files.systemPrompt, 'utf8')).toContain('orch/s1');
     expect(existsSync(paths.launcher)).toBe(true);
+  });
+
+  it('deletes the M1 api-token, and a failed delete logs one line and still starts', async () => {
+    writeFileSync(paths.tokenFile, 'old');
+    await start();
+    expect(existsSync(paths.tokenFile)).toBe(false);
+    await running?.close();
+    running = null;
+    // A folder in place of the file makes the delete fail.
+    mkdirSync(join(paths.tokenFile, 'held'), { recursive: true });
+    writeFileSync(join(paths.tokenFile, 'held', 'secret-content'), 'never logged');
+    const lines: string[] = [];
+    const app = await start({ log: (line) => lines.push(line) });
+    expect(app.ctx.snapshot().ready).toBe(true);
+    const failed = lines.filter((line) => line.startsWith('Could not delete the M1 api-token'));
+    expect(failed).toHaveLength(1);
+    expect(lines.join('\n')).not.toContain('never logged');
   });
 
   it('sets ready only at the end', async () => {

@@ -84,7 +84,7 @@ export function toSessionView(
     effort: row.effort,
     terminal: { ...terminal },
     createdAt: row.createdAt,
-    notice: null,
+    notice: state?.notice ?? null,
     modsNotice: null,
   };
 }

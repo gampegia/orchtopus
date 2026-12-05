@@ -20,6 +20,8 @@ import {
 } from '../adapter/testing';
 import { HttpError } from '../api/router';
 import { createHookRoutes, setEnvelopeListener } from '../api/routes/hooks';
+import { createHookTokens, type HookTokens } from '../api/hook-tokens';
+import { hookCaller, routeRequest } from '../api/testing';
 import { createAppContext, type AppContext } from '../app-context';
 import { hookInvocation } from '../base-setup/settings';
 import {
@@ -29,7 +31,13 @@ import {
 } from '../base-setup/building-blocks';
 import { claudeConfigPaths } from '../claude/claude-home';
 import { filterByCwd } from '../claude/agents';
-import { resolveDataPaths, sessionFiles, type DataPaths } from '../data-folder';
+import {
+  debugLogFile,
+  hookTokenFile,
+  resolveDataPaths,
+  sessionFiles,
+  type DataPaths,
+} from '../data-folder';
 import { runGit } from '../git/git';
 import {
   checkRemovable,
@@ -45,6 +53,8 @@ import { openStore, readEvents, type Store } from '../store/event-log';
 import { getSession, getSessionState, listActionsOfKind, listSessions } from '../store/projections';
 import { makeTempDir, type TempDir } from '../store/testing';
 import { createTempRepo, git, type TempRepo } from '../test-helpers/temp-repo';
+import { sha256Hex } from '../../shared/hash';
+import { splitStartParams } from './start-params';
 import { createStateTracker, type StateTracker } from './state-tracker';
 import {
   createSessionService,
@@ -72,6 +82,7 @@ let projects: ProjectService;
 let adapter: AgentAdapter;
 let projectId: string;
 let published: StreamMessage[];
+let hookTokens: HookTokens;
 let counter = 0;
 let extraRepos: TempRepo[] = [];
 
@@ -91,6 +102,7 @@ beforeEach(async () => {
   temp = makeTempDir();
   paths = resolveDataPaths({ env: { ORCHTOPUS_DATA_DIR: temp.dir }, appData: temp.dir });
   store = openStore(paths.stateDb);
+  hookTokens = createHookTokens({ paths });
   repo = await createTempRepo({ withRemote: true });
   trust(repo.root);
   ctx = createAppContext({ paths, store });
@@ -154,6 +166,7 @@ function deps(overrides: Partial<SessionServiceDeps> = {}): SessionServiceDeps {
     sessionView: ctx.sessionView,
     shell: { openPath: () => Promise.resolve(''), openExternal: () => Promise.resolve() },
     whereCode: () => Promise.resolve(false),
+    hookTokens,
     ...overrides,
   };
 }
@@ -345,6 +358,133 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(branch).toMatchObject({ status: 422, field: 'branch' });
   });
 
+  it('start logs promptSha256 and promptLength, never the text', async () => {
+    const prompt = 'acme-first-prompt-42';
+    const req = input({ prompt });
+    await service().start(req);
+    for (const event of readEvents(store.db)) {
+      expect(JSON.stringify(event.payload)).not.toContain(prompt);
+    }
+    const started = readEvents(store.db).find(
+      (e) =>
+        e.type === 'action.started' &&
+        (e.payload as { actionId?: string }).actionId === req.requestId,
+    );
+    expect((started?.payload as { params: unknown }).params).toMatchObject({
+      promptSha256: sha256Hex(prompt),
+      promptLength: prompt.length,
+    });
+    expect(actions.get(req.requestId)?.params).not.toHaveProperty('prompt');
+  });
+
+  it('the prompt reaches adapter.start from memory', async () => {
+    const prompts: (string | null)[] = [];
+    const spying: AgentAdapter = {
+      ...adapter,
+      start: (startInput) => {
+        prompts.push(startInput.prompt);
+        return adapter.start(startInput);
+      },
+    };
+    const view = await service({ adapter: spying }).start(input({ prompt: 'acme-first-prompt' }));
+    expect(prompts).toEqual(['acme-first-prompt']);
+    expect(getSessionState(store.db, view.id)?.notice).toBeNull();
+    expect(view.notice).toBeNull();
+  });
+
+  it('a start resumed after a crash before claude-bg starts without the prompt and sets the notice "The first prompt was not sent. Send it again in the terminal."', async () => {
+    const req = input({ prompt: 'acme-first-prompt' });
+    // The first run "crashed" right after its action was logged: the text was only in memory.
+    actions.begin('session.start', splitStartParams(req).stored, req.requestId);
+    const prompts: (string | null)[] = [];
+    const spying: AgentAdapter = {
+      ...adapter,
+      start: (startInput) => {
+        prompts.push(startInput.prompt);
+        return adapter.start(startInput);
+      },
+    };
+    await service({ adapter: spying }).resumePending();
+    expect(prompts).toEqual([null]);
+    expect(bgCalls().flat().join(' ')).not.toContain('acme-first-prompt');
+    const sessionId = listSessions(store.db)[0]?.id ?? '';
+    const notice = 'The first prompt was not sent. Send it again in the terminal.';
+    expect(getSessionState(store.db, sessionId)?.notice).toBe(notice);
+    expect(ctx.sessionView(sessionId)?.notice).toBe(notice);
+    expect(actions.get(req.requestId)?.status).toBe('done');
+  });
+
+  it('a retry with the same requestId after a crash sends the logged prompt again, without the notice', async () => {
+    const req = input({ prompt: 'acme-first-prompt' });
+    actions.begin('session.start', splitStartParams(req).stored, req.requestId);
+    const prompts: (string | null)[] = [];
+    const spying: AgentAdapter = {
+      ...adapter,
+      start: (startInput) => {
+        prompts.push(startInput.prompt);
+        return adapter.start(startInput);
+      },
+    };
+    const view = await service({ adapter: spying }).start(req);
+    expect(prompts).toEqual(['acme-first-prompt']);
+    expect(view.notice).toBeNull();
+  });
+
+  it('a retry whose prompt differs from the logged hash starts without it', async () => {
+    const req = input({ prompt: 'acme-first-prompt' });
+    actions.begin('session.start', splitStartParams(req).stored, req.requestId);
+    const prompts: (string | null)[] = [];
+    const spying: AgentAdapter = {
+      ...adapter,
+      start: (startInput) => {
+        prompts.push(startInput.prompt);
+        return adapter.start(startInput);
+      },
+    };
+    const view = await service({ adapter: spying }).start({ ...req, prompt: 'something else' });
+    expect(prompts).toEqual([null]);
+    expect(view.notice).toBe('The first prompt was not sent. Send it again in the terminal.');
+  });
+
+  it('a start whose validate step fails keeps no prompt in memory', async () => {
+    const req = input({ prompt: 'acme-first-prompt' });
+    let failValidate = true;
+    const flaky: ActionRunner = {
+      ...actions,
+      step: (actionId, name, run) => {
+        if (name === 'validate' && failValidate) {
+          failValidate = false;
+          return Promise.reject(new Error('disk full'));
+        }
+        return actions.step(actionId, name, run);
+      },
+    };
+    const prompts: (string | null)[] = [];
+    const spying: AgentAdapter = {
+      ...adapter,
+      start: (startInput) => {
+        prompts.push(startInput.prompt);
+        return adapter.start(startInput);
+      },
+    };
+    const s = service({ actions: flaky, adapter: spying });
+    await expect(s.start(req)).rejects.toThrow('disk full');
+    // The same service continues the logged action; a retry without the text must not find it.
+    const view = await s.start({ ...req, prompt: null });
+    expect(prompts).toEqual([null]);
+    expect(view.notice).toBe('The first prompt was not sent. Send it again in the terminal.');
+  });
+
+  it('a start without a prompt stores promptLength 0', async () => {
+    const req = input({ prompt: null });
+    const view = await service().start(req);
+    expect(actions.get(req.requestId)?.params).toMatchObject({
+      promptSha256: null,
+      promptLength: 0,
+    });
+    expect(view.notice).toBeNull();
+  });
+
   it('interrupted after claude-bg adopts the session found by cwd', async () => {
     const req = input();
     // The first run "crashes": claude --bg ran, but its result never reached the log.
@@ -439,8 +579,9 @@ describe('session service', { timeout: 60_000 }, () => {
     };
     setEnvelopeListener(tracker.onEnvelope);
     try {
-      const route = createHookRoutes({ store })['POST /v1/hooks/events'];
-      expect((await route?.({ params: {}, body: envelope }))?.status).toBe(202);
+      const route = createHookRoutes({ store, audit: () => undefined })['POST /v1/hooks/events'];
+      const req = routeRequest({ body: envelope, caller: hookCaller(view.id) });
+      expect((await route?.(req))?.status).toBe(202);
     } finally {
       setEnvelopeListener(null);
     }
@@ -541,6 +682,70 @@ describe('session service', { timeout: 60_000 }, () => {
     const after = ctx.sessionView(view.id);
     expect(after?.state).toBe('failed');
     expect(after?.stateReason).toMatch(/Workspace not trusted/);
+  });
+
+  it('start issues a hook token before the files step', async () => {
+    const seen: { settingsExisted: boolean }[] = [];
+    const s = service({
+      hookTokens: {
+        ...hookTokens,
+        issue: (id) => {
+          seen.push({ settingsExisted: existsSync(sessionFiles(paths, id).settings) });
+          return hookTokens.issue(id);
+        },
+      },
+    });
+    const view = await s.start(input());
+    expect(seen).toEqual([{ settingsExisted: false }]);
+    const token = readFileSync(hookTokenFile(paths, view.id), 'utf8');
+    expect(hookTokens.sessionFor(token)).toBe(view.id);
+    // The token never reaches the event log.
+    expect(JSON.stringify(readEvents(store.db))).not.toContain(token);
+  });
+
+  it('remove deletes the token and the session debug log', async () => {
+    const s = service();
+    const view = await s.start(input());
+    const token = readFileSync(hookTokenFile(paths, view.id), 'utf8');
+    const debugLog = debugLogFile(paths, view.id);
+    mkdirSync(join(debugLog, '..'), { recursive: true });
+    writeFileSync(debugLog, 'debug output');
+    await s.remove(view.id, true);
+    expect(existsSync(hookTokenFile(paths, view.id))).toBe(false);
+    expect(existsSync(debugLog)).toBe(false);
+    expect(hookTokens.sessionFor(token)).toBeNull();
+  });
+
+  it('a crash right after session.removed leaves no hook token and no debug log', async () => {
+    const view = await service().start(input());
+    const debugLog = debugLogFile(paths, view.id);
+    mkdirSync(join(debugLog, '..'), { recursive: true });
+    writeFileSync(debugLog, 'debug output');
+    // The process dies as soon as session.removed is in the log.
+    const crashing = new Proxy(store, {
+      get(target, key, receiver) {
+        if (key !== 'append') return Reflect.get(target, key, receiver) as unknown;
+        return (event: Parameters<Store['append']>[0]) => {
+          const result = target.append(event);
+          if (event.type === 'session.removed') throw new Error('crash');
+          return result;
+        };
+      },
+    });
+    await expect(service({ store: crashing }).remove(view.id, true)).rejects.toThrow();
+    expect(getSession(store.db, view.id)).toBeUndefined();
+    expect(existsSync(hookTokenFile(paths, view.id))).toBe(false);
+    expect(existsSync(debugLog)).toBe(false);
+  });
+
+  it('rewriteSessionFiles issues missing tokens for live sessions', async () => {
+    const view = await service().start(input());
+    rmSync(hookTokenFile(paths, view.id));
+    // A restart: a fresh token set that knows nothing yet.
+    const restarted = createHookTokens({ paths });
+    await service({ hookTokens: restarted }).rewriteSessionFiles();
+    const token = readFileSync(hookTokenFile(paths, view.id), 'utf8');
+    expect(restarted.sessionFor(token)).toBe(view.id);
   });
 
   it('remove refuses a dirty worktree and keeps everything', async () => {

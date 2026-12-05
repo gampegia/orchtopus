@@ -556,7 +556,7 @@ describe('httpPost', () => {
   it('gets 202 from the hook route and 401 with a wrong token', async () => {
     const dir = makeTempDir();
     const store = openStore(dir.file('state.db'));
-    const api = await startTestApi({ routes: createHookRoutes({ store }) });
+    const api = await startTestApi({ routes: createHookRoutes({ store, audit: () => undefined }) });
     try {
       const url = api.url('/v1/hooks/events');
       const body = JSON.stringify({
@@ -569,7 +569,8 @@ describe('httpPost', () => {
         cwd: null,
         fields: {},
       });
-      const ok = await httpPost(url, api.server.token(), body, POST_TIMEOUT_MS);
+      const hookToken = await api.hookTokens.issue('upload-fix');
+      const ok = await httpPost(url, hookToken, body, POST_TIMEOUT_MS);
       expect(ok.status).toBe(202);
       const refused = await httpPost(url, 'b'.repeat(64), body, POST_TIMEOUT_MS);
       expect(refused.status).toBe(401);

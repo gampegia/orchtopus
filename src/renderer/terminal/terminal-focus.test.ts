@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { isTerminalEscapeKey, mayTakeFocus } from './terminal-focus';
+import { vi } from 'vitest';
+import { isTerminalEscapeKey, mayTakeFocus, terminalKeyFilter } from './terminal-focus';
 
 const key = (overrides: Partial<KeyboardEvent>): KeyboardEvent =>
   ({
@@ -50,5 +51,44 @@ describe('mayTakeFocus', () => {
 
   it('leaves focus alone without a frame', () => {
     expect(mayTakeFocus(row, body, null)).toBe(false);
+  });
+});
+
+describe('terminalKeyFilter', () => {
+  it('keeps an app key from the terminal, so the window handler gets it alone', () => {
+    const onEscape = vi.fn();
+    const event = key({ key: 'N', ctrlKey: true, shiftKey: true });
+    expect(terminalKeyFilter(event, onEscape)).toBe(false);
+    expect(onEscape).not.toHaveBeenCalled();
+  });
+
+  it('passes Enter, Esc, Ctrl+N and plain letters on to the terminal', () => {
+    for (const event of [
+      key({ key: 'Enter' }),
+      key({ key: 'Escape' }),
+      key({ key: 'n', ctrlKey: true }),
+      key({ key: 'N', shiftKey: true }),
+      key({ key: 'a' }),
+    ]) {
+      expect(terminalKeyFilter(event, vi.fn())).toBe(true);
+    }
+  });
+
+  it('ignores keyup, also for the app key', () => {
+    expect(
+      terminalKeyFilter(key({ type: 'keyup', key: 'N', ctrlKey: true, shiftKey: true }), vi.fn()),
+    ).toBe(true);
+  });
+
+  it('still leaves the terminal on F6 and calls onEscape', () => {
+    const onEscape = vi.fn();
+    const preventDefault = vi.fn();
+    expect(terminalKeyFilter(key({ key: 'F6', preventDefault }), onEscape)).toBe(false);
+    expect(onEscape).toHaveBeenCalledTimes(1);
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends F6 on when no onEscape is given', () => {
+    expect(terminalKeyFilter(key({ key: 'F6' }), undefined)).toBe(true);
   });
 });

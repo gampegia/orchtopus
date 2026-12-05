@@ -22,9 +22,11 @@ import {
   type StreamMessage,
 } from '../../shared/api-types';
 import { MIN_CLAUDE_VERSION } from '../../shared/claude-version';
+import { sha256Hex } from '../../shared/hash';
 import { validateTaskName } from '../../shared/task-name';
 import type { AgentAdapter, SessionRef, TerminalSize } from '../adapter/agent-adapter';
 import type { TerminalRegistry } from '../adapter/terminals';
+import type { HookTokens } from '../api/hook-tokens';
 import { HttpError } from '../api/router';
 import type { BuildingBlock } from '../base-setup/building-blocks';
 import {
@@ -36,7 +38,7 @@ import {
 import type { ClaudeConfigPaths } from '../claude/claude-home';
 import { filterByCwd, type AgentEntry } from '../claude/agents';
 import { cleanEnv } from '../child-env';
-import { sessionFiles, type DataPaths } from '../data-folder';
+import { debugLogFile, sessionFiles, type DataPaths } from '../data-folder';
 import * as worktrees from '../git/worktrees';
 // Task 20c: resolve git the way the git runner does.
 import { findGitOnPath } from '../git/git';
@@ -56,6 +58,7 @@ import {
   listSessions,
   type SessionRow,
 } from '../store/projections';
+import { splitStartParams, type StoredStartParams } from './start-params';
 import type { StateTracker } from './state-tracker';
 
 export interface StartSessionInput {
@@ -112,6 +115,8 @@ export interface SessionServiceDeps {
   publish: (message: StreamMessage) => void;
   sessionView: (sessionId: string) => SessionView | undefined;
   shell: ShellOps;
+  /** One hook token per session (spec 1.2, 5.1): issued at start, deleted with the session. */
+  hookTokens: HookTokens;
   /** True when `where code` finds VS Code; defaults to running `where code`. */
   whereCode?: () => Promise<boolean>;
   git?: Partial<GitOps>;
@@ -136,7 +141,10 @@ export interface SessionService {
   ): Promise<void>;
   reveal(sessionId: string, target: RevealTarget): Promise<void>;
   vscodeAvailable(): Promise<boolean>;
-  /** Writes the settings and system prompt file of every stored session again (app start). */
+  /**
+   * Writes the settings and system prompt file of every stored session again (app start) and
+   * reads their hook tokens back, issuing the missing ones.
+   */
   rewriteSessionFiles(): Promise<void>;
   /** Continues or ends the session actions a crash left pending (restart sequence). */
   resumePending(): Promise<void>;
@@ -198,6 +206,8 @@ export const MAX_START_ATTEMPTS = 2;
 export const INTERRUPTED_TWICE = 'Start was interrupted twice';
 const NEVER_STARTED = 'This session never started; remove it and start again';
 const OTHER_KIND = 'This request id was already used for another action.';
+export const FIRST_PROMPT_NOT_SENT =
+  'The first prompt was not sent. Send it again in the terminal.';
 const BUSY_RETRY_MS = 250;
 const BUSY_RETRY_TRIES = 20;
 const WHERE_TIMEOUT_MS = 5_000;
@@ -255,6 +265,9 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       }));
   const log = (text: string): void => deps.log?.(text);
 
+  // First prompts by start action id, kept until the claude-bg step is done (spec 5.4).
+  const prompts = new Map<string, string>();
+
   // One chain per key: an action id, a session id, or 'start' for validate-and-begin.
   const chains = new Map<string, Promise<unknown>>();
   const serialize = <T>(key: string, run: () => Promise<T>): Promise<T> => {
@@ -301,7 +314,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       return false;
     });
 
-  const makePlan = (input: StartSessionInput, sessionId: string): StartPlan => {
+  const makePlan = (input: StoredStartParams | StartSessionInput, sessionId: string): StartPlan => {
     const config = projectConfig(input.projectId);
     return {
       sessionId,
@@ -335,7 +348,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       throw new HttpError(422, taken, 'task');
     }
     for (const record of actions.pending()) {
-      const params = record.params as Partial<StartSessionInput>;
+      const params = record.params as Partial<StoredStartParams>;
       if (
         record.kind === 'session.start' &&
         params.projectId === input.projectId &&
@@ -357,7 +370,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     return plan;
   };
 
-  const sessionCreated = (plan: StartPlan, input: StartSessionInput): void => {
+  const sessionCreated = (plan: StartPlan, input: StoredStartParams): void => {
     store.append({
       id: `session:${plan.sessionId}:created`,
       type: 'session.created',
@@ -424,7 +437,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
   const runStart = async (actionId: string): Promise<SessionView> => {
     const record = actions.get(actionId);
     if (!record) throw new Error(`unknown action ${actionId}`);
-    const input = record.params as StartSessionInput;
+    const input = record.params as StoredStartParams;
     let plan: StartPlan | undefined;
     let created = false;
     try {
@@ -456,6 +469,9 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       const copy = await actions.step(actionId, 'copy', () =>
         git.copyIntoWorktree(p.root, p.worktree, config.copyList),
       );
+      // Not a logged step: the token must never reach the log. A resumed start issues a new one,
+      // which the helper reads from the file at its next call.
+      await deps.hookTokens.issue(p.sessionId);
       const files = await actions.step(actionId, 'files', () =>
         writeSessionFiles(
           paths,
@@ -492,6 +508,12 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       });
       const ids = await actions.step(actionId, 'claude-bg', async (): Promise<StartedIds> => {
         if (found !== null) return found;
+        // The text lives only in this process's memory. After a crash before this step the
+        // session starts without it, and the user is told (spec 5.4).
+        const prompt = prompts.get(actionId) ?? null;
+        if (prompt === null && input.promptLength > 0) {
+          tracker.setNotice(p.sessionId, FIRST_PROMPT_NOT_SENT);
+        }
         // The spawn time, so a first prompt can never predate the process start.
         const spawnedAt = now();
         const started = await adapter.start({
@@ -502,7 +524,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
           mode: input.mode,
           model: input.model,
           effort: input.effort,
-          prompt: input.prompt,
+          prompt,
           agentsJson: null,
           pluginDirs: [],
         });
@@ -513,6 +535,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
           adopted: false,
         };
       });
+      prompts.delete(actionId);
       await actions.step(actionId, 'record', () => {
         store.append({
           id: `session:${p.sessionId}:started:${actionId}`,
@@ -554,6 +577,9 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       }
       if (error instanceof HttpError) throw error;
       throw new HttpError(409, text);
+    } finally {
+      // A start that ends here, done or failed, never needs the text again.
+      prompts.delete(actionId);
     }
   };
 
@@ -571,7 +597,11 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     throw new HttpError(409, record.error ?? 'This request failed before.');
   };
 
-  const start = (input: StartSessionInput, actionId: string = input.requestId) =>
+  /**
+   * Continues the start action `actionId`, or begins it from `input` when none is logged. A
+   * continued start uses its logged params; its prompt text is known only to this process.
+   */
+  const startAction = (actionId: string, input: StartSessionInput | null) =>
     serialize(`action:${actionId}`, async () => {
       const existing = actions.get(actionId);
       if (existing && existing.kind !== 'session.start') throw new HttpError(409, OTHER_KIND);
@@ -586,17 +616,29 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
           return answerFinished(failed);
         }
         actions.begin('session.start', existing.params, actionId);
+        // A client retry after a crash carries the text again; take it when it is the logged one.
+        const logged = (existing.params as Partial<StoredStartParams>).promptSha256;
+        if (input?.prompt != null && logged != null && sha256Hex(input.prompt) === logged) {
+          prompts.set(actionId, input.prompt);
+        }
+      } else if (input === null) {
+        throw new Error(`unknown action ${actionId}`);
       } else {
         // Validate and begin one at a time, so two starts cannot take the same task name.
         await serialize('start', async () => {
           const plan = await validateNew(input);
-          const params: StartSessionInput = { ...input };
-          actions.begin('session.start', params, actionId);
+          const { stored, prompt } = splitStartParams(input);
+          actions.begin('session.start', stored, actionId);
           await actions.step(actionId, 'validate', () => Promise.resolve(plan));
+          // Only now: if a step above throws, runStart (whose finally clears it) never runs.
+          if (prompt !== null) prompts.set(actionId, prompt);
         });
       }
       return runStart(actionId);
     });
+
+  const start = (input: StartSessionInput, actionId: string = input.requestId) =>
+    startAction(actionId, input);
 
   const refOf = (row: SessionRow): SessionRef => {
     if (row.claudeSessionId === null || row.shortId === null) {
@@ -766,6 +808,14 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
         }
         return result;
       });
+      // The token and the debug log (spec 2.4) go with the session. Both deletes are idempotent
+      // and run before session.removed: after it, a crash leaves no row that a resume could find.
+      await deps.hookTokens.revoke(row.id).catch((error: unknown) => {
+        log(`Could not delete the hook token of ${row.id}: ${message(error)}`);
+      });
+      await rm(debugLogFile(paths, row.id), { force: true }).catch((error: unknown) => {
+        log(`Could not delete the debug log of ${row.id}: ${message(error)}`);
+      });
       store.append({
         id: `session:${row.id}:removed`,
         type: 'session.removed',
@@ -843,6 +893,8 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
   };
 
   const rewriteSessionFiles = async (): Promise<void> => {
+    const { failed } = await deps.hookTokens.load(listSessions(db).map((row) => row.id));
+    if (failed.length > 0) log(`Could not load the hook tokens of: ${failed.join(', ')}`);
     for (const row of listSessions(db)) {
       try {
         await writeSessionFiles(
@@ -868,7 +920,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     switch (record.kind) {
       case 'session.start': {
         // start() gives up on a start that was already interrupted twice.
-        await start(record.params as StartSessionInput, record.id);
+        await startAction(record.id, null);
         return;
       }
       case 'session.open': {
