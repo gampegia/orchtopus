@@ -537,7 +537,8 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(bgCalls().filter((argv) => argv.includes('--resume'))).toHaveLength(1);
   });
 
-  // Task 20c: the resume gate (fix round 1, F6).
+  // Task 20c: the resume gate (fix round 1, F6). Since Task 18 only the Resume action resumes,
+  // so the gate runs there and its reason wins over the generic Resume text.
   it('open refuses to resume on a Claude Code below the floor', async () => {
     let version = '2.1.332';
     const s = service({ cliStatus: () => ({ found: true, version, supported: true }) });
@@ -545,13 +546,14 @@ describe('session service', { timeout: 60_000 }, () => {
     await s.stop(view.id);
     await poll();
     version = '2.1.331';
-    await expect(s.open(view.id, SIZE)).rejects.toThrow(
+    await expect(s.open(view.id, SIZE, { resume: true })).rejects.toThrow(
       'Claude Code 2.1.331 is older than 2.1.332, the minimum for Orchtopus sessions. Update it with: claude update',
     );
     expect(bgCalls().filter((argv) => argv.includes('--resume'))).toHaveLength(0);
   });
 
-  // Task 20c: the resume gate (fix round 1, F6).
+  // Task 20c: the resume gate (fix round 1, F6). Since Task 18 only the Resume action resumes,
+  // so the gate runs there and its reason wins over the generic Resume text.
   it('open refuses to resume a session whose files could not be rewritten', async () => {
     const s = service();
     const view = await s.start(input());
@@ -561,7 +563,7 @@ describe('session service', { timeout: 60_000 }, () => {
     rmSync(files.modsAllowed);
     mkdirSync(files.modsAllowed);
     await s.rewriteSessionFiles();
-    await expect(s.open(view.id, SIZE)).rejects.toThrow(
+    await expect(s.open(view.id, SIZE, { resume: true })).rejects.toThrow(
       'The settings of this session could not be rewritten when Orchtopus started, so it cannot resume safely. Restart Orchtopus; if this happens again, start a new session.',
     );
     expect(bgCalls().filter((argv) => argv.includes('--resume'))).toHaveLength(0);
@@ -569,7 +571,7 @@ describe('session service', { timeout: 60_000 }, () => {
     // Task 20c: a later successful rewrite in the same app run clears the refusal.
     rmSync(files.modsAllowed, { recursive: true });
     await s.rewriteSessionFiles();
-    await s.open(view.id, SIZE);
+    await s.open(view.id, SIZE, { resume: true });
     expect(bgCalls().filter((argv) => argv.includes('--resume'))).toHaveLength(1);
   });
 
