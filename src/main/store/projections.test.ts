@@ -15,7 +15,9 @@ import {
   listProjects,
   listRules,
   listSessions,
+  dueReleaseIds,
   rebuildProjections,
+  releaseUsedBy,
   type SessionStateWithNotice,
 } from './projections';
 import { makeTempDir, stepClock, type TempDir } from './testing';
@@ -767,6 +769,26 @@ describe('case, release and rule projections', () => {
     expect(getCase(store.db, 'c1')).toMatchObject({ state: 'parked', parkReason: 'asker-gone' });
     expect(listCases(store.db, { states: ['parked'], kinds: ['danger'] })).toHaveLength(1);
     expect(listCases(store.db, { sessionId: 's2' })).toHaveLength(0);
+    // Reopened, the case is no longer parked for any reason (a decision now reaches the asker).
+    emit('case.reopened', { caseId: 'c1', via: 'helper' });
+    expect(getCase(store.db, 'c1')).toMatchObject({ state: 'open', parkReason: null });
+  });
+
+  it('releaseUsedBy and dueReleaseIds read the releases (Task 5b)', () => {
+    emit('case.opened', opened('c1'));
+    emit('release.created', released('r1', { expiresAt: '2026-11-27T09:30:00.000Z' }));
+    emit('release.created', released('r2'));
+    emit('release.created', released('r3', { expiresAt: '2026-11-27T09:40:00.000Z' }));
+    expect(dueReleaseIds(store.db, '2026-11-27T09:29:59.999Z')).toEqual([]);
+    expect(dueReleaseIds(store.db, '2026-11-27T09:30:00.000Z')).toEqual(['r1']);
+    expect(releaseUsedBy(store.db, 's1', 'tu-7')).toBe(false);
+    emit('release.used', { releaseId: 'r3', usedBy: 'tu-7', via: 'guard' });
+    expect(releaseUsedBy(store.db, 's1', 'tu-7')).toBe(true);
+    expect(releaseUsedBy(store.db, 's2', 'tu-7')).toBe(false);
+    // A used release is never due, and stays "used by" after it ends.
+    expect(dueReleaseIds(store.db, '2026-11-27T10:00:00.000Z')).toEqual(['r1']);
+    emit('release.expired', { releaseId: 'r3', reason: 'restart' });
+    expect(releaseUsedBy(store.db, 's1', 'tu-7')).toBe(true);
   });
 
   it('release.created, release.used and release.expired move the release state; case.delivered with releaseExpiresAt sets expires_at', () => {
