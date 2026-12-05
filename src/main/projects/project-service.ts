@@ -19,6 +19,7 @@ import { toProjectView } from '../app-context';
 import type { ClaudeConfigPaths } from '../claude/claude-home';
 import { readTrust } from '../claude/trust';
 import { projectFile, type DataPaths } from '../data-folder';
+import { refNameProblem } from '../git/ref-names';
 import { inspectRepo, samePath, type RepoInspection } from '../git/repo-info';
 import type { ActionRecord, ActionRunner } from '../store/actions';
 import type { Store } from '../store/event-log';
@@ -138,6 +139,10 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
   const inspectForAdd = async (path: string): Promise<RepoInspection & { ok: true }> => {
     const repo = await inspectRepo(path);
     if (!repo.ok) throw new HttpError(422, repo.message, 'path');
+    // The default branch is the base of every session and reaches git as an argument.
+    const problem = refNameProblem('branch', repo.defaultBranch);
+    if (problem !== null)
+      throw new HttpError(422, `The default branch cannot be used. ${problem}`, 'path');
     return repo;
   };
 
