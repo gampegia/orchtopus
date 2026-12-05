@@ -175,3 +175,27 @@ describe.each(layouts)('spellings ($name)', (layout) => {
     );
   });
 });
+
+describe('re-review N4: AppData outside the home folder', () => {
+  // A redirected AppData folder: the state folder is %APPDATA%\Orchtopus on another drive.
+  const state = 'D:\\Profiles\\demo\\AppData\\Roaming\\Orchtopus';
+  const deps = detectorDeps({
+    selfConfigRoots: { home: TEST_HOME, dataDir: state, stateDir: state },
+    secretPaths: { home: TEST_HOME, secretDir: `${state}\\secret` },
+  });
+  const verdict = async (command: string, tool = 'Bash') =>
+    (await analyze(shellInput(command, { tool }), deps)).verdict;
+
+  it.each([
+    ['echo x > "$APPDATA/Orchtopus/api.json"', 'Bash'],
+    ['Set-Content "$env:APPDATA\\Orchtopus\\api.json" x', 'PowerShell'],
+    ['cmd /c "echo x > %APPDATA%\\Orchtopus\\api.json"', 'Bash'],
+  ])('%s holds as self-config', async (command, tool) => {
+    expect(await verdict(command, tool)).toEqual(HOLD_SELF);
+  });
+
+  it('a secret below the state folder holds; another AppData folder passes', async () => {
+    expect(await verdict('cat $APPDATA/Orchtopus/secret/hook-s1')).toEqual(HOLD_SECRET);
+    expect(await verdict('echo x > "$APPDATA/acme-app/log.txt"')).toEqual(PASS);
+  });
+});

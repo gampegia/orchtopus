@@ -20,6 +20,14 @@ export interface PathWord {
 /** The folders the known variables stand for. */
 export interface VariableRoots {
   home: string;
+  /** Every folder `%APPDATA%` may be; a word with it is checked once per folder (N4). */
+  appData: readonly string[];
+  localAppData: string;
+}
+
+/** The roots with one AppData folder, as one expansion uses them. */
+interface OneRoots {
+  home: string;
   appData: string;
   localAppData: string;
 }
@@ -32,7 +40,7 @@ const VARIABLE = /\$\{env:(\w+)\}|\$env:(\w+)|\$\{(\w+)\}|\$(\w+)|%(\w+)%/gi;
 /** What is left of a variable after the known ones are expanded. */
 const LEFT_OVER = /\$|%[^%\s]+%|![^!\s]+!/;
 
-function knownValue(name: string, roots: VariableRoots): string | undefined {
+function knownValue(name: string, roots: OneRoots): string | undefined {
   switch (name.toUpperCase()) {
     case 'HOME':
     case 'USERPROFILE':
@@ -47,10 +55,7 @@ function knownValue(name: string, roots: VariableRoots): string | undefined {
 }
 
 /** Expands the known variables; `unknown` when any other variable is left. */
-export function expandKnown(
-  word: string,
-  roots: VariableRoots,
-): { text: string; unknown: boolean } {
+export function expandKnown(word: string, roots: OneRoots): { text: string; unknown: boolean } {
   // An unknown variable stays in the text, so the left-over test finds it.
   const text = word.replace(VARIABLE, (match, ...groups: (string | undefined)[]) => {
     const name = groups.slice(0, 5).find((g) => g !== undefined) ?? '';
@@ -83,12 +88,24 @@ function tooLong(text: string): boolean {
 }
 
 /** One candidate word: expanded when computed, then normalised and bounded. */
-function candidate(raw: string, computed: boolean, glob: boolean, roots: VariableRoots): PathWord {
+function candidate(raw: string, computed: boolean, glob: boolean, roots: OneRoots): PathWord {
   const { text, unknown } = computed ? expandKnown(raw, roots) : { text: raw, unknown: false };
   const normal = normalizeWin32(text);
   // A URL or a network path is checked by its name only, never on disk (re-review N1).
   const remote = URL_WORD.test(text) || isNetworkPath(normal);
   return { text: normal, resolvable: !unknown && !remote && !tooLong(normal), glob };
+}
+
+/** The candidates of a word: one per AppData folder when it is computed, else one. */
+function candidates(
+  raw: string,
+  computed: boolean,
+  glob: boolean,
+  roots: VariableRoots,
+): PathWord[] {
+  const folders = computed ? roots.appData : roots.appData.slice(0, 1);
+  const out = folders.map((appData) => candidate(raw, computed, glob, { ...roots, appData }));
+  return out.filter((w, i) => out.findIndex((o) => o.text === w.text) === i);
 }
 
 /** `https://x`, `ssh://x`, `file://x`: a URL, not a path on this machine. */
@@ -139,14 +156,14 @@ export function pathWordsOf(
   }
   return raws
     .filter((w) => !/^\d+$/.test(w.raw))
-    .map((w) => candidate(w.raw, w.computed, w.glob, roots));
+    .flatMap((w) => candidates(w.raw, w.computed, w.glob, roots));
 }
 
 /** The redirect targets a call writes to (no `<`, no `n>&m`). */
 export function writeRedirectsOf(call: NormalCall, roots: VariableRoots): PathWord[] {
   return call.redirects
     .filter((r) => r.target !== '' && !r.op.includes('<') && !/&\d*$/.test(r.op))
-    .map((r) => candidate(r.target, r.wild, false, roots));
+    .flatMap((r) => candidates(r.target, r.wild, false, roots));
 }
 
 /** The last part of a normalised word. */
@@ -174,11 +191,15 @@ export function dotGlobMatches(text: string, names: readonly string[]): boolean 
   return names.some((n) => re.test(n));
 }
 
-/** The default AppData folders under a home folder. */
-export function rootsOf(home: string): VariableRoots {
-  return {
-    home,
-    appData: win32.join(home, 'AppData', 'Roaming'),
-    localAppData: win32.join(home, 'AppData', 'Local'),
-  };
+/**
+ * The folders the known variables stand for. `%APPDATA%` is the state folder's parent (the
+ * state folder is always `%APPDATA%\Orchtopus`, also when AppData is redirected) and the
+ * default `<home>\AppData\Roaming`; both are checked (re-review N4).
+ */
+export function rootsOf(home: string, stateDir?: string): VariableRoots {
+  const fallback = win32.join(home, 'AppData', 'Roaming');
+  const fromState = stateDir === undefined ? fallback : win32.dirname(stateDir);
+  const appData =
+    fromState.toLowerCase() === fallback.toLowerCase() ? [fallback] : [fromState, fallback];
+  return { home, appData, localAppData: win32.join(home, 'AppData', 'Local') };
 }

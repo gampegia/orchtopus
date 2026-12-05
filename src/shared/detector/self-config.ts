@@ -155,7 +155,7 @@ function matches(
 
 /** Why a shell call writes to a protected path; null when it does not. */
 export function selfConfigShellWhy(call: NormalCall, paths: ProtectedPaths): string | null {
-  const roots = rootsOf(paths.home);
+  const roots = rootsOf(paths.home, paths.stateDir);
   const words = writes(call) ? pathWordsOf(call, true, roots) : writeRedirectsOf(call, roots);
   for (const word of words) {
     const hit = matches(
@@ -207,7 +207,7 @@ function namesSecret(text: string, paths: ProtectedPaths): boolean {
 
 /** Why a shell call names a secret path; null when it does not. */
 export function secretReadWhy(call: NormalCall, paths: ProtectedPaths): string | null {
-  for (const word of pathWordsOf(call, true, rootsOf(paths.home))) {
+  for (const word of pathWordsOf(call, true, rootsOf(paths.home, paths.stateDir))) {
     const secret =
       ENV_NAME.test(lastPartOf(word.text)) ||
       (word.glob && dotGlobMatches(word.text, ENV_SAMPLES)) ||
