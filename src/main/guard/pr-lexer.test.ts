@@ -1,0 +1,78 @@
+// The guard's local PR lexer against the reader-based PR check of the app and the helper. The
+// test may import src/shared/pr-block.ts: tests are not bundled into the guard.
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  detectPrCommand as lexPrCommand,
+  PR_BLOCK_REASON as GUARD_REASON,
+} from '../../guard-mod/pr-lexer';
+import type { CorpusCase } from '../../shared/detector/corpus-schema';
+import { createParserHost } from '../../shared/detector/parser-host';
+import { detectPrCommand, PR_BLOCK_REASON } from '../../shared/pr-block';
+
+const ROOT = resolve(import.meta.dirname, '../../..');
+const parsers = createParserHost({
+  powershellWasm: join(
+    ROOT,
+    'node_modules',
+    'tree-sitter-powershell',
+    'tree-sitter-powershell.wasm',
+  ),
+});
+const CREATE_OR_MERGE = new Set(['gh-pr-create', 'gh-pr-merge', 'glab-mr-create', 'glab-mr-merge']);
+
+type Shell = 'Bash' | 'PowerShell';
+
+const corpus: { tool: Shell; cmd: string }[] = (
+  JSON.parse(
+    readFileSync(join(ROOT, 'src', 'shared', 'detector', 'corpus', 'pr-block.json'), 'utf8'),
+  ) as CorpusCase[]
+).flatMap((c) =>
+  c.tool === 'Bash' || c.tool === 'PowerShell' ? [{ tool: c.tool, cmd: c.cmd }] : [],
+);
+
+/** Forms of the pr-block tests beyond the corpus: wrappers, keywords and nesting. */
+const EXTRA: { tool: Shell; cmd: string }[] = [
+  'nice -n 10 gh pr create',
+  'sudo -u x gh pr merge 2',
+  'timeout -s KILL 30s glab mr merge 3',
+  'echo 3 | xargs -n 1 gh pr merge',
+  'if false; then :; elif gh pr create; then :; fi',
+  '{ gh pr create; }',
+  'bash -lc "gh pr create"',
+  'pwsh -Command "gh pr merge 2"',
+  'cmd /c gh pr create',
+].map((cmd) => ({ tool: 'Bash', cmd }));
+
+/**
+ * Create or merge commands the reader-based check finds and the lexer does not. Nested forms
+ * may land here; the app's classify and the helper's PreToolUse `check` still block them.
+ * Empty today: the lexer reads every case of the corpus and the extra list.
+ */
+const KNOWN_MISSES: readonly string[] = [];
+
+describe('the guard PR lexer', () => {
+  it('denies with the same reason as the shared PR block', () => {
+    expect(GUARD_REASON).toBe(PR_BLOCK_REASON);
+  });
+
+  it('flags every create or merge the reader-based check flags', async () => {
+    let checked = 0;
+    const misses: string[] = [];
+    for (const c of [...corpus, ...EXTRA]) {
+      const shared = await detectPrCommand(c.cmd, c.tool, parsers);
+      if (shared === null || !CREATE_OR_MERGE.has(shared.kind)) continue;
+      checked += 1;
+      if ((await lexPrCommand(c.cmd)) === null) misses.push(c.cmd);
+    }
+    expect(checked).toBeGreaterThan(20);
+    expect(misses).toEqual(KNOWN_MISSES);
+  });
+
+  it('passes ordinary commands', async () => {
+    for (const cmd of ['gh pr list', 'git push -u origin upload-fix', 'echo glab mr']) {
+      expect(await lexPrCommand(cmd)).toBeNull();
+    }
+  });
+});

@@ -1,0 +1,6 @@
+{
+  "name": "orchtopus-guard",
+  "version": "1.0.0",
+  "description": "Orchtopus guard: holds dangerous commands and blocks pull request commands in Orchtopus sessions, ahead of the user's mods",
+  "author": { "name": "Orchtopus" }
+}

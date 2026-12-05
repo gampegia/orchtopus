@@ -16,7 +16,8 @@
   "main": "out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
-    "build": "electron-vite build",
+    "build": "npm run build:guard && electron-vite build",
+    "build:guard": "node scripts/build-guard.mjs",
     "start": "electron-vite preview",
     "check": "npm run lint && npm run typecheck && npm run test && npm run build",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.e2e.json",
