@@ -53,11 +53,20 @@ export function createTerminalRoutes(deps: { registry: TerminalRegistry }): Rout
   };
 }
 
+/**
+ * The last keystroke of a session's attached terminal. `submit`: the input ended with Enter;
+ * `interrupt`: with Ctrl+C; `other`: anything else, so the prompt line may hold unsent text.
+ */
+export interface Keystroke {
+  at: number;
+  kind: 'submit' | 'interrupt' | 'other';
+}
+
 export interface KeystrokeClock {
-  /** The terminal stream handler with one more listener: the time of each input frame. */
+  /** The terminal stream handler with one more listener: the last input frame per session. */
   wrap(handler: TerminalStreamHandler): TerminalStreamHandler;
-  /** When the user last typed into the session's attached terminal, or null. */
-  lastKeystrokeAt(sessionId: string): number | null;
+  /** The last keystroke into the session's attached terminal, or null. */
+  lastKeystroke(sessionId: string): Keystroke | null;
 }
 
 function frameText(data: RawData): string {
@@ -65,17 +74,24 @@ function frameText(data: RawData): string {
   return Buffer.from(data as ArrayBuffer).toString('utf8');
 }
 
+/** What the last character of an input frame leaves on the prompt line. */
+export function keystrokeKind(data: string): Keystroke['kind'] {
+  if (data.endsWith('\r')) return 'submit';
+  if (data.endsWith('\u0003')) return 'interrupt';
+  return 'other';
+}
+
 /**
- * Records the time of the last keystroke per session (spec 1.5). Only well-formed `input`
- * frames count; a trust terminal (no session) is ignored. The wrapped handler still checks and
- * writes every frame itself.
+ * Records the time and kind of the last keystroke per session (spec 1.5). Only well-formed
+ * `input` frames count; a trust terminal (no session) is ignored. The wrapped handler still
+ * checks and writes every frame itself.
  */
 export function createKeystrokeClock(deps: {
   now: () => number;
   /** The session a terminal id belongs to, or null (trust terminals). */
   sessionOf: (terminalId: string) => string | null;
 }): KeystrokeClock {
-  const last = new Map<string, number>();
+  const last = new Map<string, Keystroke>();
   return {
     wrap: (handler) => (terminalId: string, socket: WebSocket) => {
       socket.on('message', (data: RawData, isBinary: boolean) => {
@@ -89,10 +105,11 @@ export function createKeystrokeClock(deps: {
         const parsed = terminalClientMessageSchema.safeParse(value);
         if (!parsed.success || parsed.data.type !== 'input') return;
         const sessionId = deps.sessionOf(terminalId);
-        if (sessionId !== null) last.set(sessionId, deps.now());
+        if (sessionId === null) return;
+        last.set(sessionId, { at: deps.now(), kind: keystrokeKind(parsed.data.data) });
       });
       handler(terminalId, socket);
     },
-    lastKeystrokeAt: (sessionId) => last.get(sessionId) ?? null,
+    lastKeystroke: (sessionId) => last.get(sessionId) ?? null,
   };
 }

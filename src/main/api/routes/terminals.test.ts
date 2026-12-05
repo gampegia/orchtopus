@@ -5,7 +5,7 @@ import type { TerminalRegistry } from '../../adapter/terminals';
 import { makeTempDir, type TempDir } from '../../store/testing';
 import { HttpError } from '../router';
 import { routeRequest } from '../testing';
-import { createKeystrokeClock, createTerminalRoutes } from './terminals';
+import { createKeystrokeClock, createTerminalRoutes, keystrokeKind } from './terminals';
 
 let temp: TempDir;
 let opened: string[];
@@ -84,20 +84,29 @@ describe('createKeystrokeClock (spec 1.5 typing pause)', () => {
     const session = fakeSocket();
     handler('term-1', session.socket);
     expect(inner).toHaveBeenCalledWith('term-1', session.socket);
-    expect(clock.lastKeystrokeAt('upload-fix')).toBeNull();
+    expect(clock.lastKeystroke('upload-fix')).toBeNull();
     session.emit(JSON.stringify({ type: 'resize', cols: 80, rows: 24 }));
     session.emit('not json');
     session.emit(JSON.stringify({ type: 'input', data: 'a' }), true);
-    expect(clock.lastKeystrokeAt('upload-fix')).toBeNull();
+    expect(clock.lastKeystroke('upload-fix')).toBeNull();
     session.emit(JSON.stringify({ type: 'input', data: 'a' }));
-    expect(clock.lastKeystrokeAt('upload-fix')).toBe(1_000);
+    expect(clock.lastKeystroke('upload-fix')).toEqual({ at: 1_000, kind: 'other' });
     ms = 2_500;
-    session.emit(JSON.stringify({ type: 'input', data: 'b' }));
-    expect(clock.lastKeystrokeAt('upload-fix')).toBe(2_500);
-    // A trust terminal belongs to no session.
+    session.emit(JSON.stringify({ type: 'input', data: 'b\r' }));
+    expect(clock.lastKeystroke('upload-fix')).toEqual({ at: 2_500, kind: 'submit' });
+    // A trust terminal belongs to no session: its input changes no session's keystroke.
+    ms = 4_000;
     const trust = fakeSocket();
     handler('trust-1', trust.socket);
     trust.emit(JSON.stringify({ type: 'input', data: 'c' }));
-    expect(clock.lastKeystrokeAt('report-export')).toBeNull();
+    expect(clock.lastKeystroke('upload-fix')).toEqual({ at: 2_500, kind: 'submit' });
+  });
+
+  it('tells Enter, Ctrl+C and other keys apart by the last character of the frame', () => {
+    expect(keystrokeKind('npm test\r')).toBe('submit');
+    expect(keystrokeKind('\u0003')).toBe('interrupt');
+    expect(keystrokeKind('npm te')).toBe('other');
+    expect(keystrokeKind('\r!rm')).toBe('other');
+    expect(keystrokeKind('\u001b')).toBe('other');
   });
 });
