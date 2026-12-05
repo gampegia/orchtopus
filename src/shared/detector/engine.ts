@@ -182,7 +182,10 @@ export function matchCall(call: NormalCall, ctx: EngineContext): Finding[] {
   }
   const network = networkExecWhy(c);
   if (network !== null) reportSpecial(out, ctx.rules, 'network-exec', network, call);
-  if (call.args.some((a) => DOTNET_DELETE.test(a))) {
+  // PowerShell text only: a call in PowerShell, or a PowerShell started with its script as an
+  // argument. `.delete(1)` in Bash, cmd or node text is something else (re-review N2).
+  const powershellText = call.shell === 'pwsh' || PWSH.has(c.program);
+  if (powershellText && call.args.some((a) => DOTNET_DELETE.test(a))) {
     reportSpecial(
       out,
       ctx.rules,
@@ -206,10 +209,10 @@ export function matchCall(call: NormalCall, ctx: EngineContext): Finding[] {
   return out;
 }
 
-/** `.NET` deletes in the top-level text, which the PowerShell reader keeps as no call. */
-export function matchText(text: string, ctx: EngineContext): Finding[] {
+/** `.NET` deletes in top-level PowerShell text, which the PowerShell reader keeps as no call. */
+export function matchText(text: string, shell: 'bash' | 'pwsh', ctx: EngineContext): Finding[] {
   const out: Finding[] = [];
-  if (DOTNET_DELETE.test(text)) {
+  if (shell === 'pwsh' && DOTNET_DELETE.test(text)) {
     reportSpecial(
       out,
       ctx.rules,

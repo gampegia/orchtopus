@@ -37,4 +37,15 @@ describe('.NET deletes', () => {
     expect(await verdict('[IO.File]::Delete("a.txt")')).toEqual({ kind: 'pass' });
     expect(await verdict('git branch --delete upload-fix', 'Bash')).toEqual({ kind: 'pass' });
   });
+
+  it('re-review N2: .delete(1) in Bash, cmd or node text is no .NET delete', async () => {
+    for (const command of [
+      'grep -n "map.delete(1)" src/a.ts',
+      'node -e "s.delete(1)"',
+      'echo "[IO.Directory]::Delete(x, $true)" >> notes.md',
+      "cmd /c 'echo x.Delete(1)'",
+    ]) {
+      expect(await verdict(command, 'Bash'), command).toEqual({ kind: 'pass' });
+    }
+  });
 });

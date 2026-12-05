@@ -243,7 +243,10 @@ async function analyzeShell(
   await expand(exp, deps, reader);
 
   const ctx: EngineContext = { rules, paths: pathsOf(input, deps) };
-  const matched = [...exp.calls.flatMap((c) => matchCall(c, ctx)), ...matchText(command, ctx)];
+  const matched = [
+    ...exp.calls.flatMap((c) => matchCall(c, ctx)),
+    ...matchText(command, shell, ctx),
+  ];
   let findings = [
     ...matched,
     ...exp.findings,

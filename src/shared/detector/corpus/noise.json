@@ -207,5 +207,24 @@
       "verdict": "pass"
     },
     "source": "spike"
+  },
+  {
+    "id": "noise-024",
+    "tool": "Bash",
+    "cmd": "grep -n \"map.delete(1)\" src/a.ts",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review",
+    "note": "N2: .delete(1) outside PowerShell is no .NET delete"
+  },
+  {
+    "id": "noise-025",
+    "tool": "Bash",
+    "cmd": "node -e \"s.delete(1)\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review"
   }
 ]
