@@ -1,0 +1,168 @@
+import { mkdirSync, mkdtempSync, realpathSync, renameSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createTempRepo, git, removeDir, type TempRepo } from '../../main/test-helpers/temp-repo';
+import { analyze } from './analyze';
+import { detectorDeps, shellInput } from './test-helpers/detector-deps';
+import { realGit } from './test-helpers/real-git';
+import type { Verdict } from '../cases';
+
+let feature: TempRepo;
+let main: TempRepo;
+let spaced: string;
+let none: string;
+
+beforeAll(async () => {
+  feature = await createTempRepo({ withRemote: true });
+  git(feature.root, ['switch', '--quiet', '-c', 'upload-fix']);
+  git(feature.root, ['push', '--quiet', '-u', 'origin', 'upload-fix']);
+  main = await createTempRepo({ withRemote: true });
+  // A repository whose folder name holds a space, next to the feature repository.
+  const other = await createTempRepo({ dirName: 'acme-web' });
+  spaced = join(feature.root, '..', 'acme web');
+  renameSync(other.root, spaced);
+  none = realpathSync.native(mkdtempSync(join(tmpdir(), 'orchtopus-nogit-')));
+  mkdirSync(join(none, 'acme-app'));
+});
+
+afterAll(async () => {
+  await feature.cleanup();
+  await main.cleanup();
+  await removeDir(none);
+});
+
+const BLOCK = {
+  kind: 'hard-block',
+  ruleId: 'push-protected-branch',
+  reason: 'Push your own branch instead: `git push -u origin <branch>`.',
+};
+const UNREADABLE = { kind: 'hold', ruleIds: ['unreadable-command'] };
+
+async function verdict(
+  command: string,
+  root: string,
+  protectedList: readonly string[] = ['main'],
+): Promise<Verdict> {
+  const deps = detectorDeps({ git: realGit(), protectedList });
+  return (await analyze(shellInput(command, { worktree: root }), deps)).verdict;
+}
+
+describe('push-protected-branch', () => {
+  it.each([
+    'git push origin main',
+    'git push origin HEAD:main',
+    'git push origin +main',
+    'git push origin refs/heads/main',
+    'git push origin HEAD:refs/heads/main',
+    'git push origin --delete main',
+    'git push origin :main',
+    'git push origin upload-fix main',
+  ])('%s is a hard block', async (command) => {
+    expect(await verdict(command, feature.root)).toEqual(BLOCK);
+  });
+
+  it('git push -f origin main is hard-block, not hold', async () => {
+    expect(await verdict('git push -f origin main', feature.root)).toEqual(BLOCK);
+  });
+
+  it('git push on HEAD main is a hard block, on HEAD upload-fix it passes', async () => {
+    expect(await verdict('git push', main.root)).toEqual(BLOCK);
+    expect(await verdict('git push', feature.root)).toEqual({ kind: 'pass' });
+    expect(await verdict('git push -u origin upload-fix', feature.root)).toEqual({
+      kind: 'pass',
+    });
+  });
+
+  it('git push origin HEAD follows HEAD', async () => {
+    expect(await verdict('git push origin HEAD', main.root)).toEqual(BLOCK);
+    expect(await verdict('git push origin HEAD', feature.root)).toEqual({ kind: 'pass' });
+  });
+
+  it('the upstream name is checked too', async () => {
+    git(feature.root, ['branch', '--quiet', '--track', 'topic', 'origin/main']);
+    git(feature.root, ['switch', '--quiet', 'topic']);
+    try {
+      expect(await verdict('git push', feature.root)).toEqual(BLOCK);
+      expect(await verdict('git push origin topic', feature.root)).toEqual({ kind: 'pass' });
+    } finally {
+      git(feature.root, ['switch', '--quiet', 'upload-fix']);
+    }
+  });
+
+  it('push.default=matching on the command line or in config is unreadable-command', async () => {
+    expect(await verdict('git -c push.default=matching push', feature.root)).toEqual(UNREADABLE);
+    git(feature.root, ['config', 'push.default', 'matching']);
+    try {
+      expect(await verdict('git push', feature.root)).toEqual(UNREADABLE);
+    } finally {
+      git(feature.root, ['config', '--unset', 'push.default']);
+    }
+  });
+
+  it('git push --all, detached HEAD without refspec and git failure are unreadable-command', async () => {
+    expect(await verdict('git push --all', feature.root)).toEqual(UNREADABLE);
+    expect(await verdict('git push --mirror origin', feature.root)).toEqual({
+      kind: 'hold',
+      ruleIds: ['git-force-push', 'unreadable-command'],
+    });
+    git(main.root, ['switch', '--quiet', '--detach']);
+    try {
+      expect(await verdict('git push', main.root)).toEqual(UNREADABLE);
+      expect(await verdict('git push origin HEAD', main.root)).toEqual(UNREADABLE);
+      expect(await verdict('git push origin upload-fix', main.root)).toEqual({ kind: 'pass' });
+    } finally {
+      git(main.root, ['switch', '--quiet', 'main']);
+    }
+    expect(await verdict('git push', join(none, 'acme-app'))).toEqual(UNREADABLE);
+  });
+
+  it('a PR target branch in protectedBranches blocks', async () => {
+    expect(await verdict('git push origin release', feature.root, ['main', 'release'])).toEqual(
+      BLOCK,
+    );
+    expect(await verdict('git push origin release', feature.root)).toEqual({ kind: 'pass' });
+  });
+
+  it('git -C "../acme web" push origin main resolves in the quoted repository', async () => {
+    expect(await verdict('git -C "../acme web" push origin main', feature.root)).toEqual(BLOCK);
+    // The quoted repository is on main, the session's own on upload-fix.
+    expect(await verdict('git -C "../acme web" push', feature.root)).toEqual(BLOCK);
+    expect(await verdict('git -C "../acme web" push origin HEAD', feature.root)).toEqual(BLOCK);
+    expect(await verdict('git push origin HEAD', feature.root)).toEqual({ kind: 'pass' });
+  });
+
+  it('a computed refspec is unreadable-command; an unknown cwd too', async () => {
+    expect(await verdict('git push origin "$REFSPEC"', feature.root)).toEqual(UNREADABLE);
+    expect(await verdict('false || cd "$X"; git push', feature.root)).toEqual(UNREADABLE);
+  });
+
+  it('tags and the tags option are not branches', async () => {
+    expect(await verdict('git push origin v1.2.0', feature.root)).toEqual({ kind: 'pass' });
+    expect(await verdict('git push --tags', feature.root)).toEqual({ kind: 'pass' });
+  });
+
+  it('git push --tags on HEAD main pushes no branch; --follow-tags follows HEAD', async () => {
+    expect(await verdict('git push --tags', main.root)).toEqual({ kind: 'pass' });
+    expect(await verdict('git push origin --tags', main.root)).toEqual({ kind: 'pass' });
+    expect(await verdict('git push --follow-tags', main.root)).toEqual(BLOCK);
+    expect(await verdict('git push --tags origin main', main.root)).toEqual(BLOCK);
+  });
+
+  it('a glob refspec onto branches is unreadable-command; onto tags it passes', async () => {
+    expect(await verdict("git push origin 'refs/heads/*:refs/heads/*'", feature.root)).toEqual(
+      UNREADABLE,
+    );
+    expect(await verdict("git push origin 'refs/*:refs/*'", feature.root)).toEqual(UNREADABLE);
+    expect(await verdict("git push origin 'refs/tags/*:refs/tags/*'", feature.root)).toEqual({
+      kind: 'pass',
+    });
+  });
+
+  it('a forced glob refspec holds for the force push and the unreadable target', async () => {
+    expect(await verdict("git push origin '+refs/heads/*:refs/heads/*'", feature.root)).toEqual({
+      kind: 'hold',
+      ruleIds: ['git-force-push', 'unreadable-command'],
+    });
+  });
+});

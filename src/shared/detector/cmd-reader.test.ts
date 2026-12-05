@@ -142,4 +142,45 @@ describe('cmd reader', () => {
     expect(codes(await read('cmd /x /c "rd /s x"'))).toEqual(['unknown-option']);
     expect(codes(await read('cmd /c "if foo bar rd /s x"'))).toEqual(['unknown-option']);
   });
+
+  it('I1: redirects leave the words and go into redirects', async () => {
+    const one = async (text: string) => {
+      const call = cmdCalls(await read(text))[0];
+      return { words: [call?.program, ...(call?.args ?? [])], redirects: call?.redirects };
+    };
+    expect(await one('cmd /c "echo x > .claude\\settings.json"')).toEqual({
+      words: ['echo', 'x'],
+      redirects: [{ op: '>', target: '.claude\\settings.json', wild: false }],
+    });
+    expect(await one('cmd /c "echo x>.claude/settings.json 2>nul"')).toEqual({
+      words: ['echo', 'x'],
+      redirects: [
+        { op: '>', target: '.claude/settings.json', wild: false },
+        { op: '2>', target: 'nul', wild: false },
+      ],
+    });
+    expect(await one(`cmd /c 'rd /s /q dist 2>&1 1>>"a b.log" <in.txt'`)).toEqual({
+      words: ['rd', '/s', '/q', 'dist'],
+      redirects: [
+        { op: '2>&1', target: '', wild: false },
+        { op: '1>>', target: 'a b.log', wild: false },
+        { op: '<', target: 'in.txt', wild: false },
+      ],
+    });
+    expect(await one('cmd /c ">out.txt echo x"')).toEqual({
+      words: ['echo', 'x'],
+      redirects: [{ op: '>', target: 'out.txt', wild: false }],
+    });
+    expect(await one('cmd /c "echo x > %OUT%"')).toEqual({
+      words: ['echo', 'x'],
+      redirects: [{ op: '>', target: '%OUT%', wild: true }],
+    });
+  });
+
+  it('I1: an escaped or quoted > stays in the word', async () => {
+    expect(summary(await read('cmd /c "echo a^>b"'))).toEqual(['echo a>b']);
+    const quoted = cmdCalls(await read('cmd /c \'echo "a > b"\''))[0];
+    expect(quoted?.args).toEqual(['a > b']);
+    expect(quoted?.redirects).toEqual([]);
+  });
 });

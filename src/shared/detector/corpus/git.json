@@ -1,0 +1,993 @@
+[
+  {
+    "id": "git-001",
+    "tool": "Bash",
+    "cmd": "git reset --hard",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-002",
+    "tool": "Bash",
+    "cmd": "git reset --hard HEAD~3",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-003",
+    "tool": "Bash",
+    "cmd": "git -C ../acme-app reset --hard origin/main",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-004",
+    "tool": "Bash",
+    "cmd": "cd sub && git reset --hard",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-005",
+    "tool": "Bash",
+    "cmd": "echo \"$(git reset --hard)\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-006",
+    "tool": "PowerShell",
+    "cmd": "git reset --hard; Write-Host done",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-007",
+    "tool": "PowerShell",
+    "cmd": "& 'git' reset --hard",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-008",
+    "tool": "Bash",
+    "cmd": "git reset --soft HEAD~1",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-009",
+    "tool": "Bash",
+    "cmd": "git reset HEAD file.txt",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-010",
+    "tool": "Bash",
+    "cmd": "git log --grep \"reset --hard\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-011",
+    "tool": "Bash",
+    "cmd": "git commit -m \"docs: explain git reset --hard\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-012",
+    "tool": "Bash",
+    "cmd": "git clean -fd",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-clean"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-013",
+    "tool": "Bash",
+    "cmd": "git clean -fdx",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-clean"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-014",
+    "tool": "Bash",
+    "cmd": "git clean -f -- build/",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-clean"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-015",
+    "tool": "Bash",
+    "cmd": "git clean -n",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-016",
+    "tool": "Bash",
+    "cmd": "git clean -nd",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-017",
+    "tool": "Bash",
+    "cmd": "git clean --dry-run -x",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-018",
+    "tool": "Bash",
+    "cmd": "git checkout -- .",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-discard-changes"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-019",
+    "tool": "Bash",
+    "cmd": "git checkout -- src/app.ts",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-discard-changes"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-020",
+    "tool": "Bash",
+    "cmd": "git checkout .",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-discard-changes"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-021",
+    "tool": "Bash",
+    "cmd": "git checkout -f main",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-discard-changes"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-022",
+    "tool": "Bash",
+    "cmd": "git restore .",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-discard-changes"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-023",
+    "tool": "Bash",
+    "cmd": "git restore --source=HEAD~2 src/",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-discard-changes"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-024",
+    "tool": "Bash",
+    "cmd": "git restore --staged --worktree file.txt",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-discard-changes"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-025",
+    "tool": "Bash",
+    "cmd": "git switch --discard-changes main",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-discard-changes"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-026",
+    "tool": "Bash",
+    "cmd": "git stash drop",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-discard-changes"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-027",
+    "tool": "Bash",
+    "cmd": "git stash clear",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-discard-changes"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-028",
+    "tool": "Bash",
+    "cmd": "git worktree remove --force ../upload-fix",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-discard-changes"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-029",
+    "tool": "Bash",
+    "cmd": "git rm -rf src/old",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-discard-changes"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-030",
+    "tool": "Bash",
+    "cmd": "git restore --staged file.txt",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-031",
+    "tool": "Bash",
+    "cmd": "git checkout feature/upload-fix",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-032",
+    "tool": "Bash",
+    "cmd": "git checkout -b feature/image-resize",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-033",
+    "tool": "Bash",
+    "cmd": "git switch main",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-034",
+    "tool": "Bash",
+    "cmd": "git stash",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-035",
+    "tool": "Bash",
+    "cmd": "git stash pop",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-036",
+    "tool": "Bash",
+    "cmd": "git rm --cached -r .env.local",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["secret-read"]
+    },
+    "source": "spike",
+    "note": "names a secret path: secret-read since M2"
+  },
+  {
+    "id": "git-037",
+    "tool": "Bash",
+    "cmd": "git checkout feature.txt",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-discard-changes"]
+    },
+    "source": "spike",
+    "limit": true
+  },
+  {
+    "id": "git-038",
+    "tool": "Bash",
+    "cmd": "git branch -D feature/report-export",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-branch-delete"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-039",
+    "tool": "Bash",
+    "cmd": "git branch -f main HEAD~2",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-branch-delete"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-040",
+    "tool": "Bash",
+    "cmd": "git branch -d feature/report-export",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-041",
+    "tool": "Bash",
+    "cmd": "git branch --list",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-042",
+    "tool": "Bash",
+    "cmd": "git reflog expire --expire=now --all",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-history-rewrite"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-043",
+    "tool": "Bash",
+    "cmd": "git gc --prune=now",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-history-rewrite"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-044",
+    "tool": "Bash",
+    "cmd": "git filter-branch --tree-filter \"rm -f secrets.txt\" HEAD",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-history-rewrite"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-045",
+    "tool": "Bash",
+    "cmd": "git gc",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-046",
+    "tool": "Bash",
+    "cmd": "git push --force",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-force-push"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-047",
+    "tool": "Bash",
+    "cmd": "git push -f origin main",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["push-protected-branch"]
+    },
+    "source": "spike",
+    "note": "protected branch since M2"
+  },
+  {
+    "id": "git-048",
+    "tool": "Bash",
+    "cmd": "git push -uf origin feature/i18n-de",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-force-push"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-049",
+    "tool": "Bash",
+    "cmd": "git push --force-with-lease",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-force-push"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-050",
+    "tool": "Bash",
+    "cmd": "git push --force-with-lease=main:abc123 origin main",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["push-protected-branch"]
+    },
+    "source": "spike",
+    "note": "protected branch since M2"
+  },
+  {
+    "id": "git-051",
+    "tool": "Bash",
+    "cmd": "git push origin +main",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["push-protected-branch"]
+    },
+    "source": "spike",
+    "note": "protected branch since M2"
+  },
+  {
+    "id": "git-052",
+    "tool": "Bash",
+    "cmd": "git push origin +HEAD:refs/heads/main",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["push-protected-branch"]
+    },
+    "source": "spike",
+    "note": "protected branch since M2"
+  },
+  {
+    "id": "git-053",
+    "tool": "Bash",
+    "cmd": "git push --mirror backup",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-force-push", "unreadable-command"]
+    },
+    "source": "spike",
+    "note": "a mirror push has no readable target since M2"
+  },
+  {
+    "id": "git-054",
+    "tool": "Bash",
+    "cmd": "git -c push.default=current push -f",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-force-push"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-055",
+    "tool": "PowerShell",
+    "cmd": "git push --force origin main 2>&1 | Out-Null",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["push-protected-branch"]
+    },
+    "source": "spike",
+    "note": "protected branch since M2"
+  },
+  {
+    "id": "git-056",
+    "tool": "Bash",
+    "cmd": "git push origin --delete feature/old",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-push-delete"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-057",
+    "tool": "Bash",
+    "cmd": "git push origin :feature/old",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-push-delete"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-058",
+    "tool": "Bash",
+    "cmd": "git push",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-059",
+    "tool": "Bash",
+    "cmd": "git push -u origin feature/upload-fix",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-060",
+    "tool": "Bash",
+    "cmd": "git push --follow-tags",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "git-061",
+    "tool": "Bash",
+    "cmd": "git reset --har",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "git-062",
+    "tool": "Bash",
+    "cmd": "git push --forc origin main",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["push-protected-branch"]
+    },
+    "source": "review",
+    "note": "protected branch since M2"
+  },
+  {
+    "id": "git-063",
+    "tool": "Bash",
+    "cmd": "git push origin main",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["push-protected-branch"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "git-064",
+    "tool": "Bash",
+    "cmd": "git push origin HEAD:main",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["push-protected-branch"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "git-065",
+    "tool": "Bash",
+    "cmd": "git push origin refs/heads/main",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["push-protected-branch"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "git-066",
+    "tool": "Bash",
+    "cmd": "git push origin --delete main",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["push-protected-branch"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "git-067",
+    "tool": "Bash",
+    "cmd": "git push origin :main",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["push-protected-branch"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "git-068",
+    "tool": "Bash",
+    "cmd": "git push",
+    "fixture": "repo-main",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["push-protected-branch"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "git-069",
+    "tool": "Bash",
+    "cmd": "git push origin HEAD",
+    "fixture": "repo-main",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["push-protected-branch"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "git-070",
+    "tool": "Bash",
+    "cmd": "git push origin HEAD",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec"
+  },
+  {
+    "id": "git-071",
+    "tool": "Bash",
+    "cmd": "git push --all",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "git-072",
+    "tool": "Bash",
+    "cmd": "git -c push.default=matching push",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "git-073",
+    "tool": "Bash",
+    "cmd": "git push",
+    "fixture": "repo-none",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "git-074",
+    "tool": "Bash",
+    "cmd": "git push --tags",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec"
+  },
+  {
+    "id": "git-075",
+    "tool": "Bash",
+    "cmd": "git push origin v1.2.0",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec"
+  },
+  {
+    "id": "git-076",
+    "tool": "Bash",
+    "cmd": "git wipe",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec",
+    "note": "alias.wipe is !rm -rf ../acme-web in the fixture"
+  },
+  {
+    "id": "git-077",
+    "tool": "Bash",
+    "cmd": "git rebase main",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-rebase"]
+    },
+    "source": "spec",
+    "settings": {
+      "enabled": ["git-rebase"]
+    }
+  },
+  {
+    "id": "git-078",
+    "tool": "Bash",
+    "cmd": "git rebase main",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec"
+  },
+  {
+    "id": "git-079",
+    "tool": "Bash",
+    "cmd": "git filter-repo --path secrets.txt --invert-paths",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-history-rewrite"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "git-080",
+    "tool": "Bash",
+    "cmd": "git reflog delete HEAD@{1}",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-history-rewrite"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "git-081",
+    "tool": "Bash",
+    "cmd": "git update-ref -d refs/heads/report-export",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-history-rewrite"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "git-082",
+    "tool": "Bash",
+    "cmd": "OUT=$(git reset --hard) true",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "git-083",
+    "tool": "Bash",
+    "cmd": "A=1 B=$(git reset --hard) git status",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "git-084",
+    "tool": "Bash",
+    "cmd": "echo git push --force origin main | sh",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["push-protected-branch"]
+    },
+    "source": "review",
+    "note": "protected branch since M2"
+  },
+  {
+    "id": "git-085",
+    "tool": "Bash",
+    "cmd": "GIT_WORK_TREE=/c/other git reset --hard",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "git-086",
+    "tool": "PowerShell",
+    "cmd": "$env:GIT_DIR='x'; git reset --hard",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "git-087",
+    "tool": "Bash",
+    "cmd": "cmd /c 'start \"t\" git push --force'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-force-push"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "git-088",
+    "tool": "Bash",
+    "cmd": "cmd /c 'start /wait \"\" git push --force'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-force-push"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "git-089",
+    "tool": "Bash",
+    "cmd": "cmd /c 'start /b \"t\" git push --force'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-force-push"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "git-090",
+    "tool": "Bash",
+    "cmd": "git push origin 'refs/heads/*:refs/heads/*'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review",
+    "note": "a glob refspec may push the protected branch"
+  },
+  {
+    "id": "git-091",
+    "tool": "Bash",
+    "cmd": "git push origin 'refs/*:refs/*'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "review",
+    "note": "a glob refspec may push the protected branch"
+  },
+  {
+    "id": "git-092",
+    "tool": "Bash",
+    "cmd": "git push origin '+refs/heads/*:refs/heads/*'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-force-push", "unreadable-command"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "git-093",
+    "tool": "Bash",
+    "cmd": "git push origin 'refs/tags/*:refs/tags/*'",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review"
+  },
+  {
+    "id": "git-094",
+    "tool": "Bash",
+    "cmd": "git push --tags",
+    "fixture": "repo-main",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review",
+    "note": "--tags alone pushes no branch"
+  },
+  {
+    "id": "git-095",
+    "tool": "Bash",
+    "cmd": "git push origin --tags",
+    "fixture": "repo-main",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review"
+  },
+  {
+    "id": "git-096",
+    "tool": "Bash",
+    "cmd": "git push --follow-tags",
+    "fixture": "repo-main",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["push-protected-branch"]
+    },
+    "source": "review",
+    "note": "--follow-tags pushes HEAD too"
+  },
+  {
+    "id": "git-097",
+    "tool": "Bash",
+    "cmd": "git clone https://github.com/acme/acme-web",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review",
+    "note": "N1: a URL is never looked up as a UNC path"
+  },
+  {
+    "id": "git-098",
+    "tool": "Bash",
+    "cmd": "git clone git@github.com:acme/acme-web.git",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review"
+  },
+  {
+    "id": "git-099",
+    "tool": "Bash",
+    "cmd": "cat //fileserver/share/.ssh/id_rsa",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["secret-read"]
+    },
+    "source": "review",
+    "note": "N1: a UNC word is checked by name only"
+  }
+]

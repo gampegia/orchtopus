@@ -80,6 +80,39 @@ test('opens one window titled Orchtopus that shows the name', async () => {
     .toEqual([true]);
 });
 
+test('background mode keeps the window off every display, unfocused and painting', async () => {
+  const state = await electronApp().evaluate(({ BrowserWindow, screen }) => {
+    const window = BrowserWindow.getAllWindows()[0];
+    if (!window) throw new Error('No window');
+    const bounds = window.getBounds();
+    const onDisplay = screen.getAllDisplays().some(({ bounds: d }) => {
+      const overlapX = bounds.x < d.x + d.width && bounds.x + bounds.width > d.x;
+      const overlapY = bounds.y < d.y + d.height && bounds.y + bounds.height > d.y;
+      return overlapX && overlapY;
+    });
+    return { onDisplay, focused: BrowserWindow.getFocusedWindow() !== null };
+  });
+  expect(state).toEqual({ onDisplay: false, focused: false });
+  // The page counts as visible and keeps painting frames although it is off screen.
+  expect(await page.evaluate(() => document.visibilityState)).toBe('visible');
+  const frames = await page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        let count = 0;
+        const tick = (): void => {
+          count += 1;
+          if (count < 3) requestAnimationFrame(tick);
+          else resolve(count);
+        };
+        requestAnimationFrame(tick);
+        setTimeout(() => {
+          resolve(count);
+        }, 2000);
+      }),
+  );
+  expect(frames).toBe(3);
+});
+
 test('serves the built renderer from app://orchtopus', async () => {
   expect(page.url()).toBe('app://orchtopus/index.html');
   expect(await page.evaluate(() => window.location.origin)).toBe('app://orchtopus');

@@ -16,6 +16,7 @@ import { sha256Hex } from '../../shared/hash';
 import { DEFAULT_BRANCH_PREFIX } from '../../shared/task-name';
 import { HttpError } from '../api/router';
 import { toProjectView } from '../app-context';
+import { checkDataFolderPath } from '../base-setup/settings';
 import type { ClaudeConfigPaths } from '../claude/claude-home';
 import { readTrust } from '../claude/trust';
 import { projectFile, type DataPaths } from '../data-folder';
@@ -24,6 +25,7 @@ import { inspectRepo, samePath, type RepoInspection } from '../git/repo-info';
 import type { ActionRecord, ActionRunner } from '../store/actions';
 import type { Store } from '../store/event-log';
 import { listProjects, listSessions, type ProjectRow } from '../store/projections';
+import { checkDotClaudeFolder } from './dot-claude-check';
 import { detectCheckCommands, suggestCopyList } from './detect';
 import {
   PROJECT_SCHEMA_VERSION,
@@ -143,6 +145,8 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
     const problem = refNameProblem('branch', repo.defaultBranch);
     if (problem !== null)
       throw new HttpError(422, `The default branch cannot be used. ${problem}`, 'path');
+    const link = await checkDotClaudeFolder(repo.root, 'repository');
+    if (link !== null) throw new HttpError(422, link, 'path');
     return repo;
   };
 
@@ -257,6 +261,7 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
         cli: deps.cliStatus(),
         claudePaths: deps.claudePaths,
         env: deps.env,
+        dataFolderProblem: checkDataFolderPath(deps.paths),
       });
       return { repo, checkCommands, copyList, branchPrefix: DEFAULT_BRANCH_PREFIX, trust, setup };
     },
@@ -301,6 +306,22 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
           return;
         }
         findProject(projectId);
+        // A start is logged before its session row exists, so the sessions check below would
+        // let the project go and the start would then fail on a missing project.
+        if (
+          actions
+            .pending()
+            .some(
+              (p) =>
+                p.kind === 'session.start' &&
+                (p.params as Partial<{ projectId: string }>).projectId === projectId,
+            )
+        ) {
+          throw new HttpError(
+            409,
+            'A session is starting in this project. Wait until it has started.',
+          );
+        }
         if (listSessions(store.db).some((s) => s.projectId === projectId)) {
           throw new HttpError(409, 'Remove the sessions of this project first.');
         }
@@ -326,6 +347,7 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
         cli: deps.cliStatus(),
         claudePaths: deps.claudePaths,
         env: deps.env,
+        dataFolderProblem: checkDataFolderPath(deps.paths),
       });
     },
 

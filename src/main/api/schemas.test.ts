@@ -7,6 +7,7 @@ import {
   decisionBodySchema,
   folderPathSchema,
   openCaseSchema,
+  openSessionSchema,
   redeliverBodySchema,
   startSessionSchema,
 } from './schemas';
@@ -79,6 +80,15 @@ describe('startSessionSchema first prompt', () => {
   it('counts an emoji as two code units', () => {
     expect(ok('\u{1F600}'.repeat(8_000))).toBe(true);
     expect(ok('\u{1F600}'.repeat(8_000) + 'a')).toBe(false);
+  });
+});
+
+describe('openSessionSchema', () => {
+  it('openSessionSchema accepts resume: true and rejects resume: "yes"', () => {
+    const size = { cols: 120, rows: 30 };
+    expect(openSessionSchema.parse({ ...size, resume: true })).toEqual({ ...size, resume: true });
+    expect(openSessionSchema.parse(size)).toEqual(size);
+    expect(openSessionSchema.safeParse({ ...size, resume: 'yes' }).success).toBe(false);
   });
 });
 

@@ -63,6 +63,47 @@ export const STARTUP_STEPS = [
 
 export type StartupStep = (typeof STARTUP_STEPS)[number];
 
+/** A failed start: `step` is the step that was running (the one after the last that finished). */
+export class StartupError extends Error {
+  constructor(
+    readonly step: StartupStep,
+    cause: unknown,
+  ) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = 'StartupError';
+  }
+}
+
+/** What a failed start must close again; filled as the sequence goes. */
+interface StartupProgress {
+  last: StartupStep | null;
+  store: Store | null;
+  api: ApiServer | null;
+  poller: AgentsPoller | null;
+  terminals: TerminalRegistry | null;
+}
+
+function stepAfter(last: StartupStep | null): StartupStep {
+  const next = last === null ? 0 : STARTUP_STEPS.indexOf(last) + 1;
+  return STARTUP_STEPS[Math.min(next, STARTUP_STEPS.length - 1)] ?? 'store';
+}
+
+/** Best effort: every part is closed even when an earlier one fails. */
+async function closeAfterFailure(progress: StartupProgress): Promise<void> {
+  progress.poller?.stop();
+  setEnvelopeListener(null);
+  const attempt = async (close: () => unknown): Promise<void> => {
+    try {
+      await close();
+    } catch {
+      // The start failure is the error that matters.
+    }
+  };
+  await attempt(() => progress.terminals?.closeAll());
+  await attempt(() => progress.api?.close());
+  await attempt(() => progress.store?.close());
+}
+
 export interface StartupDeps {
   paths: DataPaths;
   hookSource: HookFileSource;
@@ -119,13 +160,33 @@ function missingClaudeAdapter(): AgentAdapter {
 }
 
 export async function runStartup(deps: StartupDeps): Promise<RunningApp> {
+  const progress: StartupProgress = {
+    last: null,
+    store: null,
+    api: null,
+    poller: null,
+    terminals: null,
+  };
+  try {
+    return await runSequence(deps, progress);
+  } catch (error: unknown) {
+    await closeAfterFailure(progress);
+    throw new StartupError(stepAfter(progress.last), error);
+  }
+}
+
+async function runSequence(deps: StartupDeps, progress: StartupProgress): Promise<RunningApp> {
   const { paths, log } = deps;
   const now = deps.now ?? Date.now;
   const clock = (): string => new Date(now()).toISOString();
 
   const store = (deps.openStore ?? openStore)(paths.stateDb);
+  progress.store = store;
   const ctx = createAppContext({ paths, store });
-  const step = (name: StartupStep): void => deps.onStep?.(name, { snapshot: ctx.snapshot });
+  const step = (name: StartupStep): void => {
+    progress.last = name;
+    deps.onStep?.(name, { snapshot: ctx.snapshot });
+  };
   const actions = createActionRunner(store, clock);
   const adapter =
     deps.adapter ??
@@ -148,6 +209,7 @@ export async function runStartup(deps: StartupDeps): Promise<RunningApp> {
     sessionView: ctx.sessionView,
   });
   const terminals = createTerminalRegistry(adapter, { onStatus: ctx.setTerminal });
+  progress.terminals = terminals;
   const projects = createProjectService({
     paths,
     store,
@@ -187,6 +249,7 @@ export async function runStartup(deps: StartupDeps): Promise<RunningApp> {
     tracker,
     intervalMs: deps.pollIntervalMs ?? POLL_INTERVAL_MS,
   });
+  progress.poller = poller;
   // Hook envelopes update the session state at once.
   setEnvelopeListener(tracker.onEnvelope);
   step('store');
@@ -236,6 +299,7 @@ export async function runStartup(deps: StartupDeps): Promise<RunningApp> {
     audit, // Task 20c: audit.refused events
     log,
   });
+  progress.api = api;
   api.registerTerminalStream(createTerminalStreamHandler(terminals));
   ctx.attachPublisher(api.publish);
   deps.onApiReady?.(api);

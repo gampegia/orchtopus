@@ -66,7 +66,8 @@ export async function launchApp(options: LaunchOptions = {}): Promise<LaunchedAp
     ...baseEnv(),
     ORCHTOPUS_DATA_DIR: dataDir,
     CLAUDE_CONFIG_DIR: claudeHome,
-    // BACKGROUND_WINDOW_ENV in src/main/show-window.ts: show the window without taking focus.
+    // BACKGROUND_WINDOW_ENV in src/main/show-window.ts: the window opens off screen, out of the
+    // taskbar, and never takes focus.
     ORCHTOPUS_BACKGROUND_WINDOW: '1',
     // CLAUDE_COMMAND_ENV in src/main/claude/cli.ts: the restart sequence polls the fake CLI,
     // never the real one. A real Node command, because the clean env drops ELECTRON_RUN_AS_NODE.
@@ -92,6 +93,7 @@ export function cleanupFakeClaude(claudeHome: string): void {
   execFileSync(process.execPath, [FAKE_CLAUDE, '--fake-cleanup'], {
     env: { ...baseEnv(), CLAUDE_CONFIG_DIR: claudeHome },
     stdio: 'ignore',
+    windowsHide: true,
   });
 }
 

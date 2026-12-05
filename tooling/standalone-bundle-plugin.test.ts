@@ -35,6 +35,7 @@ describe('buildStandaloneCjs', () => {
       input: JSON.stringify({ hook_event_name: 'Stop', session_id: 'c0ffee00', cwd: 'C:\\x' }),
       encoding: 'utf8',
       timeout: 20_000,
+      windowsHide: true,
       env: { ...process.env, ORCHTOPUS_STATE: temp.dir },
     });
     expect(result.status).toBe(0);
@@ -49,6 +50,7 @@ describe('buildStandaloneCjs', () => {
       input: JSON.stringify({ context_window: { used_percentage: 18 } }),
       encoding: 'utf8',
       timeout: 20_000,
+      windowsHide: true,
     });
     expect(result.status).toBe(0);
     expect(result.stdout).toBe('ctx 18 %');

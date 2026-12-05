@@ -9,6 +9,7 @@ import {
   nativeTheme,
   Notification,
   protocol,
+  screen,
   session,
   shell,
 } from 'electron';
@@ -22,16 +23,28 @@ import { APP_SCHEME_PRIVILEGES, createAppProtocolHandler } from './app-protocol'
 import { resolveDataPaths } from './data-folder';
 import { registerIpc } from './ipc';
 import { loadRenderer, resolveRendererTarget } from './load-renderer';
+import { openLogFile, type LogFile } from './log-file';
 import { createActivationRouter } from './notify/activation';
 import { configureNotificationIdentity } from './notify/identity';
 import { createQuitGate, isRendererUsable } from './quit-gate';
 import { denyAllPermissions, hardenWebContents } from './security';
-import { showMainWindow } from './show-window';
+import {
+  focusMainWindow as bringWindowForward,
+  showMainWindow,
+  withBackgroundWindowOptions,
+} from './show-window';
 import { runStartup, type RunningApp } from './startup';
+import { describeStartupFailure, showStartupFailure } from './startup-failure';
 import { createMainWindowOptions, pageBackgroundColor, titleBarOverlay } from './window-options';
+
+// Opened once the instance lock is taken (a second instance must not rotate the log).
+let logFile: LogFile | null = null;
+// The API token, known once the API listens; the log never holds it.
+let apiToken: string | null = null;
 
 const warn = (message: string): void => {
   console.warn(message);
+  logFile?.log(message);
 };
 
 // Before any child process: without it libuv looks for a bare command (git, where) in the
@@ -51,6 +64,12 @@ app.setPath('userData', paths.electronUserData);
 // second instance would open the same state.db, attach the same PTYs and overwrite api.json.
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.exit(0);
+else {
+  logFile = openLogFile(paths.logsDir, {
+    now: () => new Date(),
+    secrets: () => (apiToken === null ? [] : [apiToken]),
+  });
+}
 
 // Before the app is ready: Electron writes the toast shortcut and COM registration with these.
 if (primaryInstance) configureNotificationIdentity(app, warn);
@@ -89,11 +108,7 @@ const quitGate = createQuitGate({
 });
 
 function focusMainWindow(): void {
-  const window = mainWindow;
-  if (window === null || window.isDestroyed()) return;
-  if (window.isMinimized()) window.restore();
-  window.show();
-  window.focus();
+  bringWindowForward(mainWindow, process.env);
 }
 
 // A second start brings the running window to the front instead.
@@ -114,11 +129,15 @@ const activation = createActivationRouter({
 
 function createMainWindow(): void {
   const window = new BrowserWindow(
-    createMainWindowOptions({
-      preloadPath: join(__dirname, '../preload/index.js'),
-      dark: nativeTheme.shouldUseDarkColors,
-      devTools: !app.isPackaged,
-    }),
+    withBackgroundWindowOptions(
+      createMainWindowOptions({
+        preloadPath: join(__dirname, '../preload/index.js'),
+        dark: nativeTheme.shouldUseDarkColors,
+        devTools: !app.isPackaged,
+      }),
+      process.env,
+      screen.getAllDisplays(),
+    ),
   );
   mainWindow = window;
   window.once('ready-to-show', () => {
@@ -205,6 +224,7 @@ async function startServices(): Promise<void> {
     // The API is up before the window loads, so the renderer can connect at once; it shows no
     // sessions until the snapshot says ready.
     onApiReady: (server) => {
+      apiToken = server.token();
       registerConnectionIpc(server);
       createMainWindow();
     },
@@ -228,9 +248,24 @@ if (primaryInstance) {
       );
       await startServices();
     })
-    .catch((error: unknown) => {
-      console.error(error);
-      app.exit(1);
+    .catch(async (error: unknown) => {
+      const failure = describeStartupFailure(error, () => (apiToken === null ? [] : [apiToken]));
+      // Never the raw error: its text can hold the API token or a URL with credentials.
+      console.error(`Startup failed while ${failure.words}: ${failure.detail}`);
+      logFile?.log(`Startup failed while ${failure.words}: ${failure.detail}`);
+      if (error instanceof Error && error.stack !== undefined) logFile?.log(error.stack);
+      try {
+        await showStartupFailure(failure, {
+          showMessageBox: (options) => dialog.showMessageBox(options),
+          openPath: (path) => shell.openPath(path),
+          exit: (code) => {
+            app.exit(code);
+          },
+          logFolder: paths.logsDir,
+        });
+      } catch {
+        app.exit(1);
+      }
     });
 }
 

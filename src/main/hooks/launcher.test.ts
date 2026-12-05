@@ -169,6 +169,7 @@ function runLauncher(
     input: options.input ?? '',
     encoding: 'utf8',
     timeout: 20_000,
+    windowsHide: true,
     ...(options.env === undefined ? {} : { env: options.env }),
     ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
   });

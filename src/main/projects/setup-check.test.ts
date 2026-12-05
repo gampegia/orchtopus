@@ -72,6 +72,7 @@ function input(overrides: Partial<SetupCheckInput> = {}): SetupCheckInput {
     cli: { found: true, version: '2.1.332', supported: true },
     claudePaths,
     env: {},
+    dataFolderProblem: null,
     ...overrides,
   };
 }
@@ -89,6 +90,7 @@ describe('runSetupCheck', () => {
     const items = await runSetupCheck(input());
     expect(items.map((i) => i.id)).toEqual([
       'claude-version',
+      'data-folder',
       'trust',
       'check-command',
       'claude-md-length',
@@ -105,6 +107,20 @@ describe('runSetupCheck', () => {
     expect(SETUP_ITEM_IDS.filter((id) => id !== 'hooks-disabled')).toEqual(items.map((i) => i.id));
     // A clean setup: everything ok except the pointer.
     for (const i of items) expect(i.status, i.id).toBe(i.id === 'prompt-audit' ? 'info' : 'ok');
+  });
+
+  describe('data-folder', () => {
+    it('a data-folder item with status problem and the same text', async () => {
+      const text = 'The data folder path contains "&". Move the data folder.';
+      const found = await item('data-folder', { dataFolderProblem: text });
+      expect(found.status).toBe('problem');
+      expect(found.detail).toBe(text);
+    });
+
+    it('status ok otherwise', async () => {
+      const found = await item('data-folder');
+      expect(found.status).toBe('ok');
+    });
   });
 
   describe('claude-version', () => {
