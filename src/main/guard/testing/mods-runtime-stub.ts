@@ -151,6 +151,12 @@ export class ModsRuntime {
   coreDecision: 'allow' | 'ask' | 'deny' = 'allow';
   /** `$.clock.now` rejects, so a hook that needs it throws and its .catch handler runs. */
   clockFails = false;
+  /** Core throws for these events (after next.called is set), as a failing tool would. */
+  coreThrows = new Set<string>();
+  /** How often core ran per event. */
+  readonly coreCalls = new Map<string, number>();
+  /** From this clock time (ms since start) on, next.signal reads as aborted. */
+  abortAtElapsedMs: number | null = null;
   private mods: LoadedMod[] = [];
 
   constructor(options: RuntimeOptions) {
@@ -229,13 +235,21 @@ export class ModsRuntime {
     Object.defineProperty(next, 'called', { get: called });
     return Object.assign(next, {
       origin,
-      signal: new AbortController().signal,
+      signal: this.signal(),
       budget,
       ...(error === undefined ? {} : { error }),
     }) as unknown as StubNext;
   }
 
+  private signal(): AbortSignal {
+    const aborted = (): boolean =>
+      this.abortAtElapsedMs !== null && this.clock.elapsedMs() >= this.abortAtElapsedMs;
+    return Object.defineProperty({}, 'aborted', { get: aborted }) as AbortSignal;
+  }
+
   private async core(event: string, e: Event, plugin: string): Promise<unknown> {
+    this.coreCalls.set(event, (this.coreCalls.get(event) ?? 0) + 1);
+    if (this.coreThrows.has(event)) throw new Error(`${event} failed in core`);
     switch (event) {
       case 'tool.call':
       case 'tool.run':

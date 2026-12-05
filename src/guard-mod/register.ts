@@ -205,7 +205,7 @@ function displayText(tool: string, input: unknown): string {
 /** An argv as one Bash line, so the detector reads another mod's process run. */
 function argvText(argv: readonly string[]): string {
   return argv
-    .map((arg) => (/^[\w@%+=:,./\\-]+$/.test(arg) ? arg : `"${arg.replace(/["\\$`]/g, '\\$&')}"`))
+    .map((arg) => (/^[\w@%+=:,./-]+$/.test(arg) ? arg : `"${arg.replace(/["\\$`]/g, '\\$&')}"`))
     .join(' ');
 }
 
@@ -246,7 +246,8 @@ interface GuardConfig {
   pingExe: string;
 }
 
-const DRIVE_PATH = /^[A-Za-z]:[\\/][^"\0\r\n]*$/;
+/** A drive path without characters cmd.exe reads as syntax (the launcher runs through it). */
+const DRIVE_PATH = /^[A-Za-z]:[\\/][^"\0\r\n&|^%<>]*$/;
 
 /** Null without ORCHTOPUS_SESSION: the guard is passive. */
 async function guardConfig($: GuardApi): Promise<GuardConfig | null> {
@@ -623,12 +624,14 @@ async function quickScreen(
   if (call.command !== null && (await detectPrCommand(call.command)) !== null) {
     return { deny: PR_BLOCK_REASON };
   }
-  const cached = helloCache;
-  if (!cfg.usable || cached === null) return { deny: PARK_REASON };
+  if (!cfg.usable || helloCache === null) return { deny: PARK_REASON };
+  // connect() reads api.json again and runs hello again when its bytes changed.
+  const port = await connect($, cfg);
+  if (port === null) return { deny: PARK_REASON };
   const nonce = freshNonce();
   try {
     const body = classifyBody(cfg, call, nonce);
-    const response = await sendHook($, cfg, cached.port, 'POST', '/v1/danger/classify', body);
+    const response = await sendHook($, cfg, port, 'POST', '/v1/danger/classify', body);
     const signed =
       response.status === 200 ? signedVerdictOf(response.text, cfg, call, nonce) : null;
     if (signed?.body.verdict.kind === 'pass') return 'pass';
@@ -683,7 +686,9 @@ type HoldResult =
   | { kind: 'deny'; reason: string }
   | { kind: 'unreachable' }
   | { kind: 'deadline' }
-  | { kind: 'verify-failed' };
+  | { kind: 'verify-failed' }
+  | { kind: 'pass' }
+  | { kind: 'aborted' };
 
 type Step = HoldResult | { kind: 'next' } | { kind: 'retry' } | { kind: 'refresh' };
 
@@ -702,6 +707,7 @@ async function pause(
   const wait = Math.max(0, Math.min(ms, deadlineMs - (await $.clock.now())));
   if (wait === 0) return;
   const room = (next.budget?.remainingMs ?? 0) - BUDGET_RESERVE_MS;
+  if (next.signal?.aborted === true) return;
   if (room >= wait) {
     await $.clock.sleep(wait, next.signal === undefined ? undefined : { signal: next.signal });
     return;
@@ -845,6 +851,7 @@ async function holdCall(
   }
 
   for (;;) {
+    if (next.signal?.aborted === true) return { kind: 'aborted' };
     if ((await $.clock.now()) >= deadlineMs) return { kind: 'deadline' };
     const port = await connect($, cfg);
     let step: Step;
@@ -860,7 +867,10 @@ async function holdCall(
     state.caseId = null;
     if (step.kind === 'refresh') {
       const fresh = await appVerdict($, cfg, call, nonce);
-      if (fresh?.body.verdict.kind === 'hold') signedVerdict = fresh;
+      const refreshed = fresh?.body.verdict;
+      if (fresh !== null && refreshed?.kind === 'hold') signedVerdict = fresh;
+      if (refreshed?.kind === 'pass') return { kind: 'pass' };
+      if (refreshed?.kind === 'hard-block') return { kind: 'deny', reason: refreshed.reason };
     }
   }
 }
@@ -958,6 +968,12 @@ async function guardToolCall($: GuardApi, e: GuardEvent, next: GuardNext): Promi
       // The answer cannot be checked; park the case so its card does not wait (spec 1.1).
       await writePark($, cfg, call, verdict.ruleIds, 'classify-failed');
       return { deny: PARK_REASON };
+    case 'pass':
+      // The restarted app no longer holds this call.
+      remember(call.toolUseId, { kind: 'pass', claimed: false, inputHash: call.inputHash });
+      return next(e);
+    case 'aborted':
+      return { deny: PARK_REASON };
   }
 }
 
@@ -1033,22 +1049,28 @@ async function guardProcessRun($: GuardApi, e: GuardEvent, next: GuardNext): Pro
   return { deny: PROCESS_REFUSED };
 }
 
-function isOrchtopusName(name: unknown): boolean {
-  return typeof name === 'string' && name.toUpperCase().startsWith('ORCHTOPUS_');
+/** ORCHTOPUS_* and the variables the guard's own child processes depend on. */
+function isProtectedName(name: unknown): boolean {
+  if (typeof name !== 'string') return false;
+  const upper = name.toUpperCase();
+  return upper.startsWith('ORCHTOPUS_') || upper === 'SYSTEMROOT' || upper === 'COMSPEC';
 }
 
 async function guardEnvSet($: GuardApi, e: GuardEvent, next: GuardNext): Promise<unknown> {
   const cfg = await guardConfig($);
-  if (cfg === null || !isOrchtopusName(e['name'])) return next(e);
-  await audit($, cfg, 'env.set', 'orchtopus-variable', null);
+  if (cfg === null || !isProtectedName(e['name'])) return next(e);
+  await audit($, cfg, 'env.set', 'protected-variable', null);
   return { deny: ENV_REFUSED };
 }
 
 // ---- .catch handlers: refuse PR and dangerous calls, pass the rest ----
 
+// A hook that threw after next(e) ran: the chain ran once, so the handler denies.
+
 async function catchToolCall($: GuardApi, e: GuardEvent, next: GuardNext): Promise<unknown> {
   const cfg = await guardConfig($);
   if (cfg === null) return next(e);
+  if (next.called === true) return { deny: PARK_REASON };
   const tool = typeof e['tool'] === 'string' ? e['tool'] : '';
   const screened = await quickScreen($, cfg, tool, callInputOf(e), e['tool_use_id']);
   if (screened === 'pass' || screened === 'claimed') return next(e);
@@ -1058,6 +1080,7 @@ async function catchToolCall($: GuardApi, e: GuardEvent, next: GuardNext): Promi
 async function catchDecision($: GuardApi, e: GuardEvent, next: GuardNext): Promise<unknown> {
   const cfg = await guardConfig($);
   if (cfg === null) return next(e);
+  if (next.called === true) return { decision: 'deny', reason: PARK_REASON };
   const tool = typeof e['tool'] === 'string' ? e['tool'] : '';
   const screened = await quickScreen($, cfg, tool, e['input'], e['tool_use_id']);
   if (screened === 'pass' || screened === 'claimed') return next(e);
@@ -1066,22 +1089,29 @@ async function catchDecision($: GuardApi, e: GuardEvent, next: GuardNext): Promi
 
 async function catchPluginRegister($: GuardApi, e: GuardEvent, next: GuardNext): Promise<unknown> {
   const cfg = await guardConfig($);
-  if (cfg === null || decidingEvents(e).length === 0) return next(e);
-  return { refuse: MOD_REFUSED };
+  if (cfg === null) return next(e);
+  if (next.called === true || decidingEvents(e).length > 0) return { refuse: MOD_REFUSED };
+  return next(e);
 }
 
 async function catchProcessRun($: GuardApi, e: GuardEvent, next: GuardNext): Promise<unknown> {
   const cfg = await guardConfig($);
-  if (cfg === null || isOwnOrEngine(next)) return next(e);
+  if (cfg === null) return next(e);
+  if (next.called === true) return { deny: PROCESS_REFUSED };
+  if (isOwnOrEngine(next)) return next(e);
   const argv = isStringList(e['argv']) ? e['argv'] : [];
   const screened = await quickScreen($, cfg, 'Bash', { command: argvText(argv) }, null);
   if (screened === 'pass' || screened === 'claimed') return next(e);
+  await audit($, cfg, 'process.run', screened.deny === PR_BLOCK_REASON ? 'pr' : 'danger', null);
   return { deny: PROCESS_REFUSED };
 }
 
 async function catchEnvSet($: GuardApi, e: GuardEvent, next: GuardNext): Promise<unknown> {
   const cfg = await guardConfig($);
-  if (cfg === null || !isOrchtopusName(e['name'])) return next(e);
+  if (cfg === null) return next(e);
+  if (next.called === true) return { deny: ENV_REFUSED };
+  if (!isProtectedName(e['name'])) return next(e);
+  await audit($, cfg, 'env.set', 'protected-variable', null);
   return { deny: ENV_REFUSED };
 }
 

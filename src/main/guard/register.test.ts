@@ -10,6 +10,7 @@ import {
   GUARD_DECIDING_PATTERNS,
   GUARD_NAME,
   HELPER_TIMEOUT_MS,
+  MEMO_MAX,
   MOD_REFUSED,
   PROCESS_REFUSED,
 } from '../../guard-mod/register';
@@ -25,6 +26,8 @@ import {
   STATE_LAYOUT,
   stateJoin,
 } from '../../shared/state-layout';
+import { readCommand } from '../../shared/detector/read';
+import { readerDeps } from '../../shared/detector/test-helpers/fixtures';
 import { HOLD_DEADLINE_S, POLL_S } from '../timings';
 import { makeTempDir, type TempDir } from '../store/testing';
 import { loadGuard, loadMod, ModsRuntime, validatorProblems } from './testing/mods-runtime-stub';
@@ -642,4 +645,153 @@ describe('shape', () => {
     expect(inline).not.toBe(code);
     expect(validatorProblems(inline)).not.toEqual([]);
   });
+});
+
+describe('review round', () => {
+  const OTHER = { plugin: 'user-exec', tier: 'user' };
+
+  /** An event whose `key` throws on the first read only: the hook throws, its .catch reads it. */
+  function throwOnce(e: Record<string, unknown>, key: string): Record<string, unknown> {
+    const value = e[key];
+    let reads = 0;
+    const copy = { ...e };
+    Object.defineProperty(copy, key, {
+      enumerable: true,
+      get: () => {
+        reads += 1;
+        if (reads === 1) throw new Error(`${key} unreadable`);
+        return value;
+      },
+    });
+    return copy;
+  }
+
+  it("quotes Windows paths of another mod's argv so the reader sees the real program", async () => {
+    const { rt, app } = await rig();
+    await rt.dispatch(
+      'process.run',
+      { argv: ['C:\\Git\\bin\\git.exe', 'reset', '--hard'], init: {} },
+      OTHER,
+    );
+    await rt.dispatch(
+      'process.run',
+      { argv: ['C:\\Windows\\System32\\cmd.exe', '/c', 'rmdir /s /q dist'], init: {} },
+      OTHER,
+    );
+    const texts = app
+      .requestsTo('/v1/danger/classify')
+      .map((req) => (req.body as { input: { command: string } }).input.command);
+    const read = await Promise.all(
+      texts.map((text) => readCommand({ text, shell: 'bash', cwd: rt.cwd, deps: readerDeps() })),
+    );
+    const calls = read.flatMap((result) => result.calls.map((c) => [c.program, ...c.args]));
+    expect(calls).toContainEqual(['git', 'reset', '--hard']);
+    expect(calls).toContainEqual(['rmdir', '/s', '/q', 'dist']);
+  });
+
+  it.each([
+    ['hard-block', { deny: 'Formatting a drive is blocked.' }],
+    ['pass', CORE_RESULT],
+  ] as const)('a refreshed %s verdict after a restart ends the hold', async (kind, expected) => {
+    const { rt, app } = await rig();
+    let calls = 0;
+    rt.verdictFor = () => {
+      calls += 1;
+      if (calls === 1) return { kind: 'hold', ruleIds: ['git-reset-hard'] };
+      return kind === 'pass'
+        ? { kind: 'pass' }
+        : { kind: 'hard-block', ruleId: 'format-drive', reason: 'Formatting a drive is blocked.' };
+    };
+    app.restartAt(100_000);
+    app.answerWith('allow', {}, 150_000);
+    expect(await rt.dispatch('tool.call', bash('git reset --hard'))).toEqual(expected);
+    expect(app.clock.elapsedMs()).toBeLessThan(160_000);
+  });
+
+  it('a .catch handler after next(e) ran denies without running the chain again', async () => {
+    const { rt } = await rig();
+    await rt.dispatch('tool.call', bash('git status'));
+    rt.coreThrows.add('tool.check');
+    const out = await rt.dispatch('tool.check', {
+      tool: 'Bash',
+      tool_use_id: 'toolu_twice',
+      input: { command: 'npm test' },
+    });
+    expect(out).toEqual({ decision: 'deny', reason: PARK_REASON });
+    expect(rt.coreCalls.get('tool.check')).toBe(1);
+  });
+
+  it('a .catch handler runs hello again when api.json changed; no token for a bad hello', async () => {
+    const { rt, app } = await rig();
+    await rt.dispatch('tool.call', bash('git status'));
+    rt.clockFails = true;
+    writeFileSync(app.paths.apiFile, JSON.stringify({ pid: app.pid, port: app.port }));
+    expect(await rt.dispatch('tool.call', bash('npm test'))).toEqual(CORE_RESULT);
+    expect(app.requestsTo('/v1/hello')).toHaveLength(2);
+    writeFileSync(app.paths.apiFile, JSON.stringify({ port: app.port, pid: app.pid + 1 }));
+    const tokens = app.tokenRequests().length;
+    expect(await rt.dispatch('tool.call', bash('npm test'))).toEqual({ deny: PARK_REASON });
+    expect(app.tokenRequests()).toHaveLength(tokens);
+  });
+
+  it('a state folder with cmd.exe syntax characters is unusable: deny, no child process', async () => {
+    const { rt } = await rig();
+    rt.env['ORCHTOPUS_STATE'] = 'C:\\state&calc';
+    expect(await rt.dispatch('tool.call', bash('git status'))).toEqual({ deny: PARK_REASON });
+    expect(rt.processCalls).toEqual([]);
+  });
+
+  it.each(['SystemRoot', 'COMSPEC'])('refuses an env.set of %s', async (name) => {
+    const { rt } = await rig();
+    expect(await rt.dispatch('env.set', { name, value: 'C:\\acme-app' }, OTHER)).toEqual({
+      deny: ENV_REFUSED,
+    });
+  });
+
+  it('the process.run and env.set .catch handlers audit their refusals', async () => {
+    const { rt, app } = await rig();
+    expect(
+      await rt.dispatch(
+        'process.run',
+        throwOnce({ argv: ['gh', 'pr', 'create'], init: {} }, 'argv'),
+        OTHER,
+      ),
+    ).toEqual({ deny: PROCESS_REFUSED });
+    expect(
+      await rt.dispatch(
+        'env.set',
+        throwOnce({ name: 'ORCHTOPUS_SESSION', value: '' }, 'name'),
+        OTHER,
+      ),
+    ).toEqual({ deny: ENV_REFUSED });
+    expect(rt.failures.map((f) => f.event)).toEqual(['process.run', 'env.set']);
+    const blocked = app
+      .requestsTo('/v1/hooks/events')
+      .map((req) => (req.body as { fields: { blocked: string } }).fields.blocked);
+    expect(blocked).toEqual(['pr', 'protected-variable']);
+  });
+
+  it('an aborted call ends the hold with a deny and no park record', async () => {
+    const { rt, clock, stateRoot } = await rig();
+    rt.abortAtElapsedMs = 30_000;
+    expect(await rt.dispatch('tool.call', bash('git reset --hard'))).toEqual({
+      deny: PARK_REASON,
+    });
+    expect(clock.elapsedMs()).toBeLessThan(60_000);
+    expect(parked(stateRoot)).toEqual([]);
+  });
+
+  it(`forgets the oldest verdict beyond ${String(MEMO_MAX)} tool_use_ids`, async () => {
+    const { rt, app } = await rig();
+    for (let i = 0; i <= MEMO_MAX; i++) {
+      await rt.dispatch('tool.call', bash('npm test', `toolu_memo${String(i)}`));
+    }
+    const check = (id: string): Promise<unknown> =>
+      rt.dispatch('tool.check', { tool: 'Bash', tool_use_id: id, input: { command: 'npm test' } });
+    const before = app.requestsTo('/v1/danger/classify').length;
+    await check(`toolu_memo${String(MEMO_MAX)}`);
+    expect(app.requestsTo('/v1/danger/classify')).toHaveLength(before);
+    await check('toolu_memo0');
+    expect(app.requestsTo('/v1/danger/classify')).toHaveLength(before + 1);
+  }, 30_000);
 });
