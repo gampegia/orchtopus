@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { pathOf } from '../exe-on-path';
 import { createTempRepo, git, removeDir, type TempRepo } from '../test-helpers/temp-repo';
-import { findGitOnPath, GIT_CONFIG_ARGS, GitMissingError } from './git';
+import { DEFAULT_GIT_TIMEOUT_MS, findGitOnPath, GIT_CONFIG_ARGS, GitMissingError } from './git';
 import {
   createGitRunner,
   ensureEmptyDir,
@@ -93,13 +93,15 @@ describe('createGitRunner with a fake exec', () => {
     expect(exec.calls[0]?.extraEnv).toEqual({ GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' });
   });
 
-  it('adds --no-ext-diff --no-textconv to diff, log and show only', async () => {
+  it('adds --no-ext-diff --no-textconv to diff, log, show and stash show only', async () => {
     const exec = fakeExec();
     const runner = createGitRunner({ exe: 'git.exe', hooksDir: HOOKS, exec });
     const prefix = gitPosture({ hooksDir: HOOKS }).prefix;
     for (const sub of ['diff', 'log', 'show']) {
       await runner.run([sub, '--stat', 'HEAD'], { cwd, label: sub });
     }
+    await runner.run(['stash', 'show', '--numstat'], { cwd, label: 'stash' });
+    await runner.run(['stash', 'list'], { cwd, label: 'stash' });
     for (const sub of ['status', 'rev-list', 'ls-files']) {
       await runner.run([sub, '--stat'], { cwd, label: sub });
     }
@@ -108,6 +110,8 @@ describe('createGitRunner with a fake exec', () => {
       ['diff', '--no-ext-diff', '--no-textconv', '--stat', 'HEAD'],
       ['log', '--no-ext-diff', '--no-textconv', '--stat', 'HEAD'],
       ['show', '--no-ext-diff', '--no-textconv', '--stat', 'HEAD'],
+      ['stash', 'show', '--no-ext-diff', '--no-textconv', '--numstat'],
+      ['stash', 'list'],
       ['status', '--stat'],
       ['rev-list', '--stat'],
       ['ls-files', '--stat'],
@@ -128,6 +132,7 @@ describe('createGitRunner with a fake exec', () => {
       expect(call.cwd).toBe(cwd);
     }
     expect(exec.calls.map((c) => c.label)).toEqual(['blast', 'detector']);
+    expect(exec.calls[0]?.timeoutMs).toBe(DEFAULT_GIT_TIMEOUT_MS);
     expect(exec.calls[1]?.timeoutMs).toBe(1500);
   });
 

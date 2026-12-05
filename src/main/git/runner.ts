@@ -158,7 +158,9 @@ function withDiffFlags(args: readonly string[]): string[] {
     i += GLOBAL_VALUE_OPTIONS.has(args[i] ?? '') ? 2 : 1;
   }
   const sub = args[i];
-  if (sub === undefined || !DIFF_COMMANDS.has(sub)) return [...args];
+  // `stash show` prints a diff too and takes the same flags.
+  if (sub === 'stash' && args[i + 1] === 'show') i++;
+  else if (sub === undefined || !DIFF_COMMANDS.has(sub)) return [...args];
   return [...args.slice(0, i + 1), '--no-ext-diff', '--no-textconv', ...args.slice(i + 1)];
 }
 

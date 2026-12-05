@@ -102,6 +102,9 @@ describe('createDetectorGit on a temp repository', () => {
       expect(await detector.currentBranch(none)).toBeNull();
       expect(await detector.upstreamBranch(none, 'main')).toBeNull();
       expect(await detector.pushDefault(none)).toBeNull();
+      // Deviation 3: git applies the user's global aliases outside a repository too; the
+      // test's own global config has none, so the map is empty rather than null.
+      expect(await detector.aliases(none)).toEqual({});
     } finally {
       await removeDir(none);
     }
