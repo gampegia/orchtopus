@@ -2,11 +2,20 @@
 // answer Claude Code's own trust prompt. Session terminals are opened by the session service.
 //   POST   /v1/terminals/trust { path }  → { terminalId }
 //   DELETE /v1/terminals/:id             → 204; trust terminals only (killed at once, nothing typed)
+// Also the time of the last keystroke from an attached session terminal, which the PTY delivery
+// waits on (spec 1.5 typing pause).
 import { stat } from 'node:fs/promises';
+import type { RawData, WebSocket } from 'ws';
 import type { TerminalRegistry } from '../../adapter/terminals';
 import { realpathLocal } from '../../paths/links';
 import { HttpError, type RouteTable } from '../router';
-import { DRIVE_PATH, parseBody, trustTerminalBodySchema } from '../schemas';
+import {
+  DRIVE_PATH,
+  parseBody,
+  terminalClientMessageSchema,
+  trustTerminalBodySchema,
+} from '../schemas';
+import type { TerminalStreamHandler } from '../streams';
 
 /** The first size of a trust terminal; the client sends its real size on connect. */
 export const TRUST_TERMINAL_SIZE = { cols: 120, rows: 30 } as const;
@@ -41,5 +50,49 @@ export function createTerminalRoutes(deps: { registry: TerminalRegistry }): Rout
       if (!closed) throw new HttpError(404, 'No trust terminal with this id');
       return { status: 204 };
     },
+  };
+}
+
+export interface KeystrokeClock {
+  /** The terminal stream handler with one more listener: the time of each input frame. */
+  wrap(handler: TerminalStreamHandler): TerminalStreamHandler;
+  /** When the user last typed into the session's attached terminal, or null. */
+  lastKeystrokeAt(sessionId: string): number | null;
+}
+
+function frameText(data: RawData): string {
+  if (Array.isArray(data)) return Buffer.concat(data).toString('utf8');
+  return Buffer.from(data as ArrayBuffer).toString('utf8');
+}
+
+/**
+ * Records the time of the last keystroke per session (spec 1.5). Only well-formed `input`
+ * frames count; a trust terminal (no session) is ignored. The wrapped handler still checks and
+ * writes every frame itself.
+ */
+export function createKeystrokeClock(deps: {
+  now: () => number;
+  /** The session a terminal id belongs to, or null (trust terminals). */
+  sessionOf: (terminalId: string) => string | null;
+}): KeystrokeClock {
+  const last = new Map<string, number>();
+  return {
+    wrap: (handler) => (terminalId: string, socket: WebSocket) => {
+      socket.on('message', (data: RawData, isBinary: boolean) => {
+        if (isBinary) return;
+        let value: unknown;
+        try {
+          value = JSON.parse(frameText(data));
+        } catch {
+          return;
+        }
+        const parsed = terminalClientMessageSchema.safeParse(value);
+        if (!parsed.success || parsed.data.type !== 'input') return;
+        const sessionId = deps.sessionOf(terminalId);
+        if (sessionId !== null) last.set(sessionId, deps.now());
+      });
+      handler(terminalId, socket);
+    },
+    lastKeystrokeAt: (sessionId) => last.get(sessionId) ?? null,
   };
 }

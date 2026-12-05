@@ -1,10 +1,11 @@
 import { mkdirSync, realpathSync, symlinkSync } from 'node:fs';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { WebSocket } from 'ws';
 import type { TerminalRegistry } from '../../adapter/terminals';
 import { makeTempDir, type TempDir } from '../../store/testing';
 import { HttpError } from '../router';
 import { routeRequest } from '../testing';
-import { createTerminalRoutes } from './terminals';
+import { createKeystrokeClock, createTerminalRoutes } from './terminals';
 
 let temp: TempDir;
 let opened: string[];
@@ -50,5 +51,53 @@ describe('POST /v1/terminals/trust', () => {
       await expect(trust(path)).rejects.toBeInstanceOf(HttpError);
     }
     expect(opened).toEqual([]);
+  });
+});
+
+describe('createKeystrokeClock (spec 1.5 typing pause)', () => {
+  type Listener = (data: unknown, isBinary: boolean) => void;
+
+  function fakeSocket(): { socket: WebSocket; emit: (data: string, isBinary?: boolean) => void } {
+    const listeners: Listener[] = [];
+    const socket = {
+      on: (event: string, fn: Listener) => {
+        if (event === 'message') listeners.push(fn);
+        return socket;
+      },
+    };
+    return {
+      socket: socket as unknown as WebSocket,
+      emit: (data, isBinary = false) => {
+        for (const fn of listeners) fn(Buffer.from(data, 'utf8'), isBinary);
+      },
+    };
+  }
+
+  it('records the time of the last input frame from a session terminal, and only that', () => {
+    let ms = 1_000;
+    const inner = vi.fn();
+    const clock = createKeystrokeClock({
+      now: () => ms,
+      sessionOf: (terminalId) => (terminalId === 'term-1' ? 'upload-fix' : null),
+    });
+    const handler = clock.wrap(inner);
+    const session = fakeSocket();
+    handler('term-1', session.socket);
+    expect(inner).toHaveBeenCalledWith('term-1', session.socket);
+    expect(clock.lastKeystrokeAt('upload-fix')).toBeNull();
+    session.emit(JSON.stringify({ type: 'resize', cols: 80, rows: 24 }));
+    session.emit('not json');
+    session.emit(JSON.stringify({ type: 'input', data: 'a' }), true);
+    expect(clock.lastKeystrokeAt('upload-fix')).toBeNull();
+    session.emit(JSON.stringify({ type: 'input', data: 'a' }));
+    expect(clock.lastKeystrokeAt('upload-fix')).toBe(1_000);
+    ms = 2_500;
+    session.emit(JSON.stringify({ type: 'input', data: 'b' }));
+    expect(clock.lastKeystrokeAt('upload-fix')).toBe(2_500);
+    // A trust terminal belongs to no session.
+    const trust = fakeSocket();
+    handler('trust-1', trust.socket);
+    trust.emit(JSON.stringify({ type: 'input', data: 'c' }));
+    expect(clock.lastKeystrokeAt('report-export')).toBeNull();
   });
 });

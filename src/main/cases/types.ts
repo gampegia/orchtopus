@@ -19,22 +19,39 @@ import type { RuleRow } from '../store/projections';
 import type { DecisionKeys } from './decision-keys';
 import type { HookAnswer } from './hook-output';
 
-/** A signal that can end a case without a decision (spec 4.2); Task 5b handles it. */
+/**
+ * A signal that can end a case without a decision (spec 4.2). Without `toolUseId` and
+ * `inputHash` it is about every case of the session (`next-turn`, `turn-stopped`,
+ * `session-gone`, `idle-without-stop`).
+ */
 export interface CaseSignal {
   origin: 'app' | 'hook';
   sessionId: string;
   kind: CaseSignalKind;
+  /** The call it is about: the case with this `tool_use_id`. */
   toolUseId?: string;
+  /**
+   * `PostToolUse` only: an open case with `toolUseId: null` (a `PermissionRequest` case, K7)
+   * matches by input hash and cwd instead.
+   */
+  inputHash?: string;
+  cwd?: string;
 }
 
 /** Types a PTY turn into a session when it is safe (spec 1.5); built in Task 5b. */
 export interface PtyDelivery {
+  /** Queues a turn; while one is pending for the case, another enqueue changes nothing. */
   enqueue(caseId: string, sessionId: string, text: string): void;
+  /** Types what may be typed now; the case service's `sweep` calls it. */
   tick(): void;
-  /** The case id whose typed text has this hash, or null. */
+  /** The case id whose typed text has this hash (that delivery is done), or null. */
   onPromptSubmitted(sessionId: string, promptSha256: string): string | null;
   /** True when Orchtopus typed the prompt with this hash (it never ends a deny window). */
   isOwnPrompt(sessionId: string, promptSha256: string): boolean;
+  /** Forgets the pending turn of a case (not delivered); frees its key. */
+  drop(caseId: string): void;
+  /** True while a turn of the case waits to be typed or confirmed. */
+  isPending(caseId: string): boolean;
 }
 
 /** "Always allow in this project" rules (spec 2.6); built in Task 5c. */
@@ -86,6 +103,12 @@ export interface CaseService {
   decide(caseId: string, input: { decision: Decision; holdMs: number | null }): Promise<CaseView>;
   sendAgain(caseId: string, holdMs: number | null): Promise<CaseView>;
   signal(s: CaseSignal): void;
+  /**
+   * A `UserPromptSubmit` whose prompt hash is a turn the PTY delivery typed: logs
+   * `case.delivered` (via `pty`) and starts the release clock (spec 1.4, 1.5). Returns the
+   * case id, or null when the prompt was no pending delivery. Task 5c's signals call it.
+   */
+  confirmDelivery(sessionId: string, promptSha256: string): string | null;
   openDerived(r: DerivedCaseRequest): Promise<CaseView | null>;
   closeDerived(sessionId: string, kind: CaseKind, reason: string): void;
   importParked(records: readonly ParkRecord[]): void;
