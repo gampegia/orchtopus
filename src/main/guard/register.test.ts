@@ -17,6 +17,7 @@ import { FakeApp, fakeClock, type FakeClock } from '../../hook-helper/testing/fa
 import { DECIDING_PATTERNS } from '../base-setup/fallback-c';
 import type { Verdict } from '../../shared/cases';
 import { PARK_REASON, parseParkRecord, type ParkRecord } from '../../shared/park-record';
+import { hashToolInput } from '../../shared/hash';
 import { PR_BLOCK_REASON } from '../../shared/pr-block';
 import {
   SESSION_FILE_LAYOUT,
@@ -121,6 +122,29 @@ function polls(app: FakeApp): { waitSeconds: number; at: number }[] {
   return app
     .requestsTo(/^\/v1\/cases\/[^/]+\/answer$/)
     .map((r) => ({ waitSeconds: Number(r.query['waitSeconds']), at: r.at }));
+}
+
+/**
+ * After the restart at 100 s: a second hello was verified through the helper, and every open
+ * request (the first and each re-sent one) carries the same case key and asker nonce.
+ */
+function expectRejoinAfterRestart(rt: ModsRuntime, app: FakeApp): void {
+  const helloVerifies = rt.helperRuns('verify').filter((run) => {
+    const items = JSON.parse(run.stdin ?? '[]') as { kind?: string }[];
+    return items.some((item) => item.kind === 'hello');
+  });
+  expect(helloVerifies.length).toBeGreaterThanOrEqual(2);
+  expect(app.requestsTo('/v1/hello').some((r) => r.at >= 100_000)).toBe(true);
+  const opens = app.requestsTo('/v1/cases').map((r) => r.body as Record<string, unknown>);
+  expect(opens.length).toBeGreaterThanOrEqual(2);
+  const keyOf = (body: Record<string, unknown>): unknown[] => [
+    body['toolUseId'],
+    body['inputHash'],
+    body['cwd'],
+    body['askerNonce'],
+  ];
+  const first = keyOf(opens[0] ?? {});
+  for (const body of opens) expect(keyOf(body)).toEqual(first);
 }
 
 const CORE_RESULT = { result: { stdout: 'CORE_RAN', stderr: '', interrupted: false } };
@@ -283,6 +307,9 @@ describe('a hold', () => {
         deny: PARK_REASON,
       });
       expect(rt.coreRuns).toEqual([]);
+      expect(parked(rt.env['ORCHTOPUS_STATE'] ?? '').map((r) => r.reason)).toEqual([
+        'classify-failed',
+      ]);
     });
 
     it.each([
@@ -315,6 +342,7 @@ describe('a hold', () => {
     expect(clock.elapsedMs()).toBeGreaterThanOrEqual(HOLD_DEADLINE_S * 1000);
     expect(clock.elapsedMs()).toBeLessThan((HOLD_DEADLINE_S + 10) * 1000);
     expect(parked(stateRoot).map((r) => r.reason)).toEqual(['deadline']);
+    expectRejoinAfterRestart(rt, app);
   }, 30_000);
 
   it('Review Focus 1 twin: an allow signed with the new key after a restart is taken', async () => {
@@ -325,6 +353,7 @@ describe('a hold', () => {
     expect(clock.elapsedMs()).toBeLessThan(160_000);
     // The verdict of the old key was replaced by a fresh one from the restarted app.
     expect(app.requestsTo('/v1/danger/classify').length).toBeGreaterThanOrEqual(2);
+    expectRejoinAfterRestart(rt, app);
   });
 
   it('a 401 before any case is open means the app is unreachable: parked at once', async () => {
@@ -385,7 +414,11 @@ describe('a hold', () => {
       toolUseId: 'toolu_deadline',
       ruleIds: ['git-reset-hard'],
       commandRedacted: 'git reset --hard',
+      inputHash: hashToolInput('Bash', { command: 'git reset --hard' }),
     });
+    expect(readdirSync(stateJoin(stateRoot, STATE_LAYOUT.parkedDir))).toEqual([
+      `${record?.id ?? ''}.json`,
+    ]);
   });
 });
 

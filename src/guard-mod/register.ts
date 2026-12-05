@@ -682,7 +682,8 @@ type HoldResult =
   | { kind: 'allow' }
   | { kind: 'deny'; reason: string }
   | { kind: 'unreachable' }
-  | { kind: 'deadline' };
+  | { kind: 'deadline' }
+  | { kind: 'verify-failed' };
 
 type Step = HoldResult | { kind: 'next' } | { kind: 'retry' } | { kind: 'refresh' };
 
@@ -775,7 +776,7 @@ async function holdCall(
       { kind: 'verdict', signed: signedVerdict, expect },
       { kind: 'answer', signed, expect: { ...expect, caseId } },
     ]);
-    if (out === null) return { kind: 'deny', reason: PARK_REASON };
+    if (out === null) return { kind: 'verify-failed' };
     const [verdictOut, answerOut] = out;
     // A verdict of another key: the app restarted since classify. Ask it for a fresh one.
     if (verdictOut?.ok !== true && verdictOut?.reason !== 'expired') return { kind: 'refresh' };
@@ -952,6 +953,10 @@ async function guardToolCall($: GuardApi, e: GuardEvent, next: GuardNext): Promi
       return { deny: PARK_REASON };
     case 'deadline':
       await writePark($, cfg, call, verdict.ruleIds, 'deadline');
+      return { deny: PARK_REASON };
+    case 'verify-failed':
+      // The answer cannot be checked; park the case so its card does not wait (spec 1.1).
+      await writePark($, cfg, call, verdict.ruleIds, 'classify-failed');
       return { deny: PARK_REASON };
   }
 }
