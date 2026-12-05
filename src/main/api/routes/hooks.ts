@@ -1,6 +1,8 @@
 // POST /v1/hooks/events: envelopes from the hook helper (spec section 5). A new envelope is
 // appended to the log and handed to the envelope listener (the state tracker, Task 11); a known
 // id answers 200 and changes nothing, so a helper that retries or also spooled is harmless.
+// The caller's hook token names its session (spec 1.2): the envelope is stored under that
+// session, and an envelope that matches another session is refused with 403 and an audit event.
 import {
   isClaudeSessionId,
   isClearEnvelope,
@@ -10,15 +12,24 @@ import {
   type HookEnvelope,
   type MemoryOnlyFields,
 } from '../../../shared/hook-envelope';
-import { envelopeToEvent } from '../../hooks/envelope-event';
+import { envelopeToEvent, matchSessionRow } from '../../hooks/envelope-event';
 import type { Store } from '../../store/event-log';
+import { getSession } from '../../store/projections';
+import type { AuditSink } from '../audit';
 import { HttpError, type RouteTable } from '../router';
+
+const ROUTE = 'POST /v1/hooks/events';
 
 /**
  * Sees every new envelope. `memory` holds the memory-only fields read from the raw body (the
  * assistant message); they never reach the log or the spool.
  */
-export type EnvelopeListener = (envelope: HookEnvelope, memory: MemoryOnlyFields) => void;
+export type EnvelopeListener = (
+  envelope: HookEnvelope,
+  memory: MemoryOnlyFields,
+  /** The session of the hook token that posted it (spec 1.2); never re-match it yourself. */
+  sessionId: string,
+) => void;
 
 let listener: EnvelopeListener | null = null;
 
@@ -29,12 +40,17 @@ export function setEnvelopeListener(fn: EnvelopeListener | null): void {
 
 export function createHookRoutes(deps: {
   store: Store;
+  /** The app's one audit writer (createAuditWriter), the same the server uses. */
+  audit: AuditSink;
   log?: (message: string) => void;
   now?: () => number;
 }): RouteTable {
   const now = deps.now ?? Date.now;
   return {
-    'POST /v1/hooks/events': (req) => {
+    [ROUTE]: (req) => {
+      // The route is `hook` only, so the server has set the token's session.
+      const sessionId = req.caller.sessionId;
+      if (sessionId === null) throw new HttpError(403, 'A hook token is needed');
       const envelope = parseEnvelope(req.body);
       if (envelope === null) throw new HttpError(422, 'Not a valid hook envelope');
       if (isTooFarAhead(envelope, now())) {
@@ -46,10 +62,25 @@ export function createHookRoutes(deps: {
           `A /clear envelope has a session id that is not a UUID (${String(envelope.sessionId?.length ?? 0)} characters); the id is kept.`,
         );
       }
-      const { duplicate } = deps.store.append(envelopeToEvent(deps.store.db, envelope));
+      const matched = matchSessionRow(deps.store.db, envelope);
+      if (matched !== null && matched.id !== sessionId) {
+        deps.audit({
+          route: ROUTE,
+          presented: 'hook',
+          sessionId,
+          reason: 'envelope of another session',
+        });
+        throw new HttpError(403, 'The envelope belongs to another session');
+      }
+      // The token's session wins over the match (which is that session or none).
+      const own = getSession(deps.store.db, sessionId);
+      const event = envelopeToEvent(deps.store.db, envelope);
+      const { duplicate } = deps.store.append(
+        own ? { ...event, sessionId: own.id, projectId: own.projectId } : event,
+      );
       if (!duplicate) {
         try {
-          listener?.(envelope, memoryOnlyFields(req.body));
+          listener?.(envelope, memoryOnlyFields(req.body), sessionId);
         } catch (error) {
           // The event is stored; a failing listener must not make the helper spool it again.
           deps.log?.(
