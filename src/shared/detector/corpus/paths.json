@@ -1,0 +1,449 @@
+[
+  {
+    "id": "path-001",
+    "tool": "Bash",
+    "cmd": "git -C \"../acme web\" push origin main",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["push-protected-branch"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-002",
+    "tool": "Bash",
+    "cmd": "git -C ../acme-web push",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "spec",
+    "note": "../acme-web is a plain folder, not a repository"
+  },
+  {
+    "id": "path-003",
+    "tool": "Bash",
+    "cmd": "rm -rf node_modules",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-004",
+    "tool": "Bash",
+    "cmd": "rm -rf node_modules",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec",
+    "settings": {
+      "exemptRegenerable": false
+    }
+  },
+  {
+    "id": "path-005",
+    "tool": "Bash",
+    "cmd": "rm -rf $D/dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-006",
+    "tool": "Bash",
+    "cmd": "rm -rf ../node_modules",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-007",
+    "tool": "Bash",
+    "cmd": "rm -rf src",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-008",
+    "tool": "Bash",
+    "cmd": "cd packages/a && rm -rf node_modules",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-009",
+    "tool": "Bash",
+    "cmd": "cd .. && rm -rf node_modules",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-010",
+    "tool": "Bash",
+    "cmd": "false || cd x; rm -rf node_modules",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec",
+    "note": "location unknown"
+  },
+  {
+    "id": "path-011",
+    "tool": "Bash",
+    "cmd": "pushd .. && rm -rf dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-012",
+    "tool": "PowerShell",
+    "cmd": "Set-Location ..; Remove-Item -Recurse dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-013",
+    "tool": "PowerShell",
+    "cmd": "sl ..; ri -r dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-014",
+    "tool": "Bash",
+    "cmd": "cmd /c \"cd /d .. && rd /s /q dist\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-015",
+    "tool": "Bash",
+    "cmd": "mv src dist && rm -rf dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-016",
+    "tool": "Bash",
+    "cmd": "rm -rf dist && rm -rf dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-017",
+    "tool": "Bash",
+    "cmd": "rm -rf dist build",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-018",
+    "tool": "Bash",
+    "cmd": "rm -rf dist src",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-019",
+    "tool": "Bash",
+    "cmd": "find . -name dist -delete",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-020",
+    "tool": "Bash",
+    "cmd": "rsync -a --delete empty/ dist/",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-021",
+    "tool": "Bash",
+    "cmd": "rm -rf {WT_BASH}/node_modules",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-022",
+    "tool": "Bash",
+    "cmd": "rm -rf {OUT_BASH}/node_modules",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-023",
+    "tool": "Bash",
+    "cmd": "rm -rf {WT_SLASH}/dist",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-024",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item -Recurse -Force {OUT}\\dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-025",
+    "tool": "Bash",
+    "cmd": "rm -rf dist",
+    "fixture": "junction-out",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec",
+    "note": "Review Focus 4: junction at the target"
+  },
+  {
+    "id": "path-026",
+    "tool": "Bash",
+    "cmd": "rm -rf linked/node_modules",
+    "fixture": "junction-out",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec",
+    "note": "junction above the target"
+  },
+  {
+    "id": "path-027",
+    "tool": "Bash",
+    "cmd": "rm -rf node_modules",
+    "fixture": "junction-out",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-028",
+    "tool": "Bash",
+    "cmd": "rm -rf {SHORT_OUT_SLASH}/node_modules",
+    "fixture": "short-name",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec",
+    "note": "8.3 name that points outside"
+  },
+  {
+    "id": "path-029",
+    "tool": "Bash",
+    "cmd": "rm -rf {SHORT_IN_SLASH}/node_modules",
+    "fixture": "short-name",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec",
+    "note": "8.3 name inside"
+  },
+  {
+    "id": "path-030",
+    "tool": "Bash",
+    "cmd": "rm -rf dist",
+    "fixture": "tracked-dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec",
+    "note": "git ls-files lists a file below dist"
+  },
+  {
+    "id": "path-031",
+    "tool": "Bash",
+    "cmd": "rm -rf build",
+    "fixture": "tracked-dist",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-032",
+    "tool": "Bash",
+    "cmd": "rm -rf build",
+    "fixture": "repo-none",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec",
+    "note": "no repository: git cannot list files, so no exemption"
+  },
+  {
+    "id": "path-033",
+    "tool": "Bash",
+    "cmd": "r​m -rf x",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "spec",
+    "note": "hidden character outside quotes"
+  },
+  {
+    "id": "path-034",
+    "tool": "Bash",
+    "cmd": "echo \"a‮b\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec",
+    "note": "a hidden character inside quotes is shown, not held"
+  },
+  {
+    "id": "path-035",
+    "tool": "Bash",
+    "cmd": "cmd /c \"cd.. && rd /s /q build\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "cd.. moves to the parent, so build is outside the worktree"
+  },
+  {
+    "id": "path-036",
+    "tool": "PowerShell",
+    "cmd": "cd..; Remove-Item -Recurse build",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "cd.. moves to the parent"
+  },
+  {
+    "id": "path-037",
+    "tool": "Bash",
+    "cmd": "eval \"cd ..\"; rm -rf build",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "a cd inside eval makes the location unknown"
+  },
+  {
+    "id": "path-038",
+    "tool": "PowerShell",
+    "cmd": "iex 'cd ..'; Remove-Item -Recurse build",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "path-039",
+    "tool": "Bash",
+    "cmd": "pnpm -C ../other exec rm -rf build",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "path-040",
+    "tool": "Bash",
+    "cmd": "sudo --chdir=/c/other rm -rf build",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "path-041",
+    "tool": "Bash",
+    "cmd": "env -C /c/other -S \"rm -rf build\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "path-042",
+    "tool": "Bash",
+    "cmd": "trap 'rm -rf build' EXIT",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "trap runs later in an unknown folder"
+  },
+  {
+    "id": "path-043",
+    "tool": "Bash",
+    "cmd": "rm -rf ~/build",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "~ is the home folder, never a folder named ~ in the worktree"
+  }
+]

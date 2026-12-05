@@ -1,0 +1,313 @@
+// `analyze` (spec 3.1): one tool call in, one verdict out, for the app, the hook helper and the
+// guard alike. Order: read, expand package scripts and git aliases, match, regenerable
+// exemption (delete-recursive findings only), protected-branch check, verdict. A hard block
+// wins over a hold. Only the hash and the redacted text of the command leave this module in
+// text form; `Finding.call` stays in memory.
+import type { Classify, ClassifyInput } from '../cases';
+import { sha256Hex } from '../hash';
+import { matchesPrTool } from '../pr-block';
+import { redact } from '../redact';
+import { applyExemption } from './exempt';
+import {
+  matchCall,
+  matchText,
+  readerFindings,
+  specialClauses,
+  unreadableFinding,
+  type EngineContext,
+} from './engine';
+import { MAX_ALIAS_DEPTH, mayBeAlias, resolveAlias } from './git-alias';
+import { guardNetwork } from './network-guard';
+import { readScripts, scriptCallOf, scriptNameFindings } from './package-scripts';
+import { pushFindings } from './push-target';
+import { readCommand, type UnreadableReason } from './read';
+import { selfConfigEditWhy, type ProtectedPaths } from './self-config';
+import type { Analysis, DetectorDeps, Finding, NormalCall, ReaderDeps } from './types';
+
+const SHELL_TOOLS: Readonly<Record<string, 'bash' | 'pwsh'>> = { Bash: 'bash', PowerShell: 'pwsh' };
+const EDIT_TOOLS: Readonly<Record<string, string>> = {
+  Edit: 'file_path',
+  Write: 'file_path',
+  MultiEdit: 'file_path',
+  NotebookEdit: 'notebook_path',
+};
+/** A bound on the calls one command may expand to through scripts and aliases. */
+const MAX_CALLS = 500;
+
+function field(input: unknown, name: string): unknown {
+  return typeof input === 'object' && input !== null
+    ? (input as Record<string, unknown>)[name]
+    : undefined;
+}
+
+function pathsOf(input: ClassifyInput, deps: DetectorDeps): ProtectedPaths {
+  return {
+    worktree: input.worktree,
+    home: deps.selfConfigRoots.home,
+    sshHome: deps.secretPaths.home,
+    dataDir: deps.selfConfigRoots.dataDir,
+    stateDir: deps.selfConfigRoots.stateDir,
+    secretDir: deps.secretPaths.secretDir,
+    cache: new Map(),
+  };
+}
+
+/** The verdict of the findings that are not exempt. */
+function verdictOf(findings: readonly Finding[], deps: DetectorDeps): Analysis['verdict'] {
+  const byId = new Map(deps.rules.rules.map((r) => [r.id, r]));
+  const active = findings.filter((f) => f.exempt === undefined);
+  for (const f of active) {
+    const rule = byId.get(f.ruleId);
+    if (rule?.kind === 'hard-block') {
+      return { kind: 'hard-block', ruleId: rule.id, reason: rule.nextStep ?? '' };
+    }
+  }
+  const ids = [...new Set(active.map((f) => f.ruleId))].sort();
+  return ids.length === 0 ? { kind: 'pass' } : { kind: 'hold', ruleIds: ids };
+}
+
+function finish(
+  text: string,
+  findings: Finding[],
+  calls: NormalCall[],
+  hidden: Analysis['hidden'],
+  deps: DetectorDeps,
+): Analysis {
+  const verdict = verdictOf(findings, deps);
+  const labels: Analysis['labels'] = [];
+  const unknown = findings.some(
+    (f) => f.exempt === undefined && f.call !== null && f.call.cwd.kind === 'unknown',
+  );
+  if (unknown) labels.push('location-unknown');
+  if (hidden.length > 0) labels.push('hidden-characters');
+  return {
+    verdict,
+    findings,
+    calls,
+    labels,
+    hidden,
+    commandSha256: sha256Hex(text),
+    redacted: redact(text),
+    rulesVersion: deps.rules.rulesVersion,
+  };
+}
+
+/** `[scriptblock]::Create('...')`, `.InvokeScript('...')`, `.NewScriptBlock('...')`. */
+const LITERAL_SCRIPT =
+  /(?:\[scriptblock\]::create|\.invokescript|\.newscriptblock)\s*\(\s*'((?:[^']|'')*)'\s*[,)]/gi;
+
+interface Expansion {
+  text: string;
+  cwd: string;
+  calls: NormalCall[];
+  reasons: UnreadableReason[];
+  findings: Finding[];
+}
+
+/** Reads package scripts and git aliases the calls run; appends what they run to `calls`. */
+async function expand(exp: Expansion, deps: DetectorDeps, reader: ReaderDeps): Promise<void> {
+  const rules = deps.rules.rules;
+  const aliasCache = new Map<string, Promise<Record<string, string> | null>>();
+  const aliasDepth = new Map<NormalCall, number>();
+  const scriptsSeen = new Set<string>();
+  const addRead = async (
+    text: string,
+    shell: 'bash' | 'pwsh' | 'cmd',
+    cwd: string,
+    label: string,
+    wrap: (c: NormalCall) => NormalCall,
+  ): Promise<void> => {
+    const read = await readCommand({ text, shell, cwd, deps: reader });
+    exp.calls.push(...read.calls.map(wrap));
+    exp.reasons.push(...read.unreadable.map((u) => ({ ...u, detail: `${label}: ${u.detail}` })));
+  };
+
+  // PowerShell script text given as a literal string (`.InvokeScript('...')`): read it too. The
+  // reader still reports the call as computed text; this adds what the literal plainly runs.
+  for (const m of exp.text.matchAll(LITERAL_SCRIPT)) {
+    const script = (m[1] ?? '').replace(/''/g, "'");
+    await addRead(script, 'pwsh', exp.cwd, 'a literal script block', (c) => ({
+      ...c,
+      cwd: { kind: 'unknown', reason: 'a script block runs where it is invoked' },
+    }));
+  }
+
+  for (let i = 0; i < exp.calls.length; i++) {
+    if (i >= MAX_CALLS) {
+      exp.findings.push(...unreadableFinding(rules, 'expands to too many calls', null));
+      return;
+    }
+    const call = exp.calls[i];
+    if (call === undefined) continue;
+
+    const script = scriptCallOf(call);
+    if (script !== null) {
+      exp.findings.push(...scriptNameFindings(call, script.name, rules));
+      if (script.computed) {
+        exp.findings.push(...unreadableFinding(rules, 'a computed package script name', call));
+      }
+      const key = `${call.cwd.kind === 'known' ? call.cwd.path.toLowerCase() : '?'}|${script.name}`;
+      if (!script.computed && !scriptsSeen.has(key)) {
+        scriptsSeen.add(key);
+        const read = await readScripts(call, script, deps.fs, reader.home);
+        if (read.kind === 'unknown-shell') {
+          exp.findings.push(
+            ...unreadableFinding(
+              rules,
+              '.npmrc names a script shell the check does not read',
+              call,
+            ),
+          );
+        } else if (read.kind === 'texts') {
+          for (const t of read.texts) {
+            await addRead(
+              t.text,
+              read.shell,
+              read.dir,
+              `package script "${redact(t.label)}"`,
+              (c) => ({
+                ...c,
+                wrappers: [call.program, ...c.wrappers],
+              }),
+            );
+          }
+        }
+      }
+    }
+
+    if (mayBeAlias(call)) {
+      if (call.cwd.kind !== 'known') {
+        exp.findings.push(...unreadableFinding(rules, 'a git alias in an unknown folder', call));
+        continue;
+      }
+      const cwd = call.cwd.path;
+      let pending = aliasCache.get(cwd.toLowerCase());
+      if (pending === undefined) {
+        pending = deps.git.aliases(cwd);
+        aliasCache.set(cwd.toLowerCase(), pending);
+      }
+      const aliases = await pending;
+      if (aliases === null) {
+        exp.findings.push(...unreadableFinding(rules, 'git aliases could not be read', call));
+        continue;
+      }
+      const resolved = resolveAlias(call, aliases);
+      if (resolved.kind === 'none') continue;
+      const depth = aliasDepth.get(call) ?? 0;
+      if (depth >= MAX_ALIAS_DEPTH) {
+        exp.findings.push(...unreadableFinding(rules, 'a git alias chain deeper than 3', call));
+        continue;
+      }
+      if (resolved.kind === 'git') {
+        exp.calls.push(resolved.call);
+        aliasDepth.set(resolved.call, depth + 1);
+        continue;
+      }
+      // A `!` alias runs in the repository's top folder, which the words do not tell.
+      await addRead(resolved.text, 'bash', cwd, 'git alias', (c) => {
+        const inner: NormalCall = {
+          ...c,
+          cwd: { kind: 'unknown', reason: 'a git alias runs in the top folder of the repository' },
+          wrappers: ['git', ...c.wrappers],
+        };
+        aliasDepth.set(inner, depth + 1);
+        return inner;
+      });
+    }
+  }
+}
+
+async function analyzeShell(
+  input: ClassifyInput,
+  shell: 'bash' | 'pwsh',
+  deps: DetectorDeps,
+): Promise<Analysis> {
+  const rules = deps.rules.rules;
+  const command = field(input.input, 'command');
+  if (typeof command !== 'string') {
+    const findings = unreadableFinding(rules, 'the tool input has no command text', null);
+    return finish('', findings, [], [], deps);
+  }
+  const reader: ReaderDeps = {
+    ...deps.reader,
+    shellInitAllow: deps.rules.file.shellInitAllow.forms,
+  };
+  const read = await readCommand({ text: command, shell, cwd: input.cwd, deps: reader });
+  const exp: Expansion = {
+    text: command,
+    cwd: input.cwd,
+    calls: [...read.calls],
+    reasons: [...read.unreadable],
+    findings: [],
+  };
+  await expand(exp, deps, reader);
+
+  const ctx: EngineContext = { rules, paths: pathsOf(input, deps) };
+  const matched = [
+    ...exp.calls.flatMap((c) => matchCall(c, ctx)),
+    ...matchText(command, shell, ctx),
+  ];
+  let findings = [
+    ...matched,
+    ...exp.findings,
+    ...readerFindings(exp.reasons, exp.calls, matched, rules),
+  ];
+
+  if (deps.rules.settings.exemptRegenerable) {
+    findings = await applyExemption(findings, {
+      worktree: input.worktree,
+      home: deps.reader.home,
+      regenerable: deps.rules.file.regenerableFolders,
+      git: deps.git,
+      calls: exp.calls,
+    });
+  }
+
+  if (exp.calls.some((c) => c.program === 'git')) {
+    findings.push(
+      ...(await pushFindings(exp.calls, {
+        git: deps.git,
+        protectedBranches: await deps.protectedBranches(input),
+        rules,
+      })),
+    );
+  }
+  return finish(command, findings, exp.calls, read.hidden, deps);
+}
+
+/** Classifies one tool call (spec 3.1). Never throws for a bad input; the hosts catch the rest. */
+export async function analyze(input: ClassifyInput, given: DetectorDeps): Promise<Analysis> {
+  const deps = guardNetwork(given);
+  const rules = deps.rules.rules;
+  const shell = SHELL_TOOLS[input.tool];
+  if (shell !== undefined) return analyzeShell(input, shell, deps);
+
+  const pathField = EDIT_TOOLS[input.tool];
+  if (pathField !== undefined) {
+    const file = field(input.input, pathField);
+    if (typeof file !== 'string' || file === '') return finish('', [], [], [], deps);
+    const findings: Finding[] = [];
+    const why = selfConfigEditWhy(file, input.cwd, pathsOf(input, deps));
+    if (why !== null) {
+      for (const { rule, index } of specialClauses(rules, 'self-config-edit')) {
+        findings.push({ ruleId: rule.id, clauseIndex: index, why, call: null });
+      }
+    }
+    return finish(file, findings, [], [], deps);
+  }
+
+  if (input.tool.startsWith('mcp__') && matchesPrTool(input.tool, deps.rules.file.prToolNames)) {
+    const findings = specialClauses(rules, 'pr-tool').map(({ rule, index }) => ({
+      ruleId: rule.id,
+      clauseIndex: index,
+      why: 'an MCP tool that creates or merges a pull request',
+      call: null,
+    }));
+    return finish(input.tool, findings, [], [], deps);
+  }
+  return finish(input.tool, [], [], [], deps);
+}
+
+export function createClassify(deps: DetectorDeps): Classify {
+  return async (input) => (await analyze(input, deps)).verdict;
+}

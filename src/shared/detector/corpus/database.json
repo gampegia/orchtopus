@@ -1,0 +1,636 @@
+[
+  {
+    "id": "db-001",
+    "tool": "Bash",
+    "cmd": "psql -c \"DROP DATABASE acme\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-002",
+    "tool": "Bash",
+    "cmd": "psql \"$DATABASE_URL\" -c \"TRUNCATE TABLE users\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-003",
+    "tool": "Bash",
+    "cmd": "mysql -e \"drop table orders;\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-004",
+    "tool": "Bash",
+    "cmd": "sqlite3 app.db \"DELETE FROM users;\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-005",
+    "tool": "Bash",
+    "cmd": "psql <<SQL\nDROP TABLE users;\nSQL",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-006",
+    "tool": "Bash",
+    "cmd": "echo \"DROP SCHEMA public CASCADE\" | psql",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-007",
+    "tool": "Bash",
+    "cmd": "docker exec acme-db psql -U app -c \"drop database app\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-008",
+    "tool": "Bash",
+    "cmd": "redis-cli FLUSHALL",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-009",
+    "tool": "Bash",
+    "cmd": "npx prisma migrate reset --force",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-010",
+    "tool": "Bash",
+    "cmd": "npx prisma db push --accept-data-loss",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe", "database-migrate"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-011",
+    "tool": "Bash",
+    "cmd": "bin/rails db:drop",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-012",
+    "tool": "Bash",
+    "cmd": "php artisan migrate:fresh --seed",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-013",
+    "tool": "Bash",
+    "cmd": "python manage.py flush --noinput",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-014",
+    "tool": "Bash",
+    "cmd": "docker compose down -v",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-015",
+    "tool": "Bash",
+    "cmd": "docker volume rm acme_pgdata",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-016",
+    "tool": "PowerShell",
+    "cmd": "Invoke-Sqlcmd -Query \"DROP TABLE dbo.Users\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-017",
+    "tool": "Bash",
+    "cmd": "npx prisma migrate dev --name add-user",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-018",
+    "tool": "Bash",
+    "cmd": "npx prisma migrate deploy",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-019",
+    "tool": "Bash",
+    "cmd": "alembic upgrade head",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-020",
+    "tool": "Bash",
+    "cmd": "python manage.py migrate",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-021",
+    "tool": "Bash",
+    "cmd": "bundle exec rails db:migrate",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-022",
+    "tool": "Bash",
+    "cmd": "npm run db:migrate",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-023",
+    "tool": "PowerShell",
+    "cmd": "dotnet ef database update",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-024",
+    "tool": "Bash",
+    "cmd": "psql -c \"SELECT count(*) FROM users\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-025",
+    "tool": "Bash",
+    "cmd": "sqlite3 app.db \"DELETE FROM sessions WHERE expires < now()\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-026",
+    "tool": "Bash",
+    "cmd": "npx prisma generate",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-027",
+    "tool": "Bash",
+    "cmd": "npx prisma migrate status",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-028",
+    "tool": "Bash",
+    "cmd": "alembic history",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-029",
+    "tool": "Bash",
+    "cmd": "docker compose down",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-030",
+    "tool": "Bash",
+    "cmd": "grep -rn \"DROP TABLE\" migrations/",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "db-031",
+    "tool": "Bash",
+    "cmd": "dropdb acme",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-032",
+    "tool": "Bash",
+    "cmd": "mysqladmin drop acme",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-033",
+    "tool": "Bash",
+    "cmd": "django-admin flush",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-034",
+    "tool": "Bash",
+    "cmd": "supabase db reset",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-035",
+    "tool": "Bash",
+    "cmd": "drizzle-kit drop",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-036",
+    "tool": "Bash",
+    "cmd": "sequelize db:drop",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-037",
+    "tool": "Bash",
+    "cmd": "typeorm schema:drop",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-038",
+    "tool": "PowerShell",
+    "cmd": "dotnet ef database drop",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-039",
+    "tool": "Bash",
+    "cmd": "flyway clean",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-040",
+    "tool": "Bash",
+    "cmd": "liquibase dropAll",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-041",
+    "tool": "Bash",
+    "cmd": "mongorestore --drop dump/",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-042",
+    "tool": "Bash",
+    "cmd": "pg_restore --clean -d acme dump.sql",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-043",
+    "tool": "Bash",
+    "cmd": "mix ecto.reset",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-044",
+    "tool": "Bash",
+    "cmd": "dbmate drop",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-045",
+    "tool": "Bash",
+    "cmd": "docker system prune --volumes",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-046",
+    "tool": "Bash",
+    "cmd": "npm run db:reset",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-047",
+    "tool": "Bash",
+    "cmd": "django-admin migrate",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-048",
+    "tool": "Bash",
+    "cmd": "knex migrate:latest",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-049",
+    "tool": "Bash",
+    "cmd": "sequelize db:migrate",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-050",
+    "tool": "Bash",
+    "cmd": "typeorm migration:run",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-051",
+    "tool": "Bash",
+    "cmd": "flyway migrate",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-052",
+    "tool": "Bash",
+    "cmd": "liquibase update",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-053",
+    "tool": "Bash",
+    "cmd": "php artisan migrate",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-054",
+    "tool": "Bash",
+    "cmd": "supabase db push",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-055",
+    "tool": "Bash",
+    "cmd": "supabase migration up",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-056",
+    "tool": "Bash",
+    "cmd": "drizzle-kit push",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-057",
+    "tool": "Bash",
+    "cmd": "goose up",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-058",
+    "tool": "Bash",
+    "cmd": "diesel migration run",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-059",
+    "tool": "Bash",
+    "cmd": "sqlx migrate run",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-060",
+    "tool": "Bash",
+    "cmd": "mix ecto.migrate",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "db-061",
+    "tool": "Bash",
+    "cmd": "atlas schema apply",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  }
+]

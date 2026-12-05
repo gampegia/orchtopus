@@ -139,6 +139,28 @@ function rawCall(cmd: Node, depth: number, fromPipe: NormalCall['fromPipe']): Ra
   };
 }
 
+/**
+ * An expression statement with a redirect (`'{}' > x.json`, `$s >> y`) writes like
+ * `Write-Output`: a call with no arguments that carries the redirects (code review I2).
+ */
+function expressionWrite(node: Node, depth: number): RawCall {
+  const { redirects } = argsOf(node);
+  return {
+    shell: 'pwsh',
+    name: 'Write-Output',
+    computedName: false,
+    args: [],
+    wild: [],
+    globs: [],
+    text: node.text,
+    fromPipe: null,
+    stdinText: null,
+    stdinDynamic: false,
+    redirects,
+    depth,
+  };
+}
+
 /** One node to visit, with what its ancestors decided (carried down, never read upward). */
 interface Frame {
   node: Node;
@@ -269,6 +291,11 @@ export function readPowerShell(ctx: ReadContext, item: PendingText, parser: Tree
       if (named(cmd).some((c) => c.type === 'command_invokation_operator' && c.text === '.')) {
         loseCwd(item.cwd, 'a dot-sourced script may change the folder');
       }
+    }
+    if (cmd.type === 'redirections') {
+      const depth = item.depth + f.nesting;
+      const scope: Scope = { cwd: item.cwd, conditional: f.conditional, wrappers: item.wrappers };
+      emitCall(ctx, expressionWrite(cmd, depth), scope);
     }
     const children = childFrames(f);
     for (let i = children.length - 1; i >= 0; i--) stack.push(children[i] as Frame);
