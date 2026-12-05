@@ -54,8 +54,8 @@ export function createTerminalRoutes(deps: { registry: TerminalRegistry }): Rout
 }
 
 /**
- * The last keystroke of a session's attached terminal. `submit`: the input ended with Enter;
- * `interrupt`: with Ctrl+C; `other`: anything else, so the prompt line may hold unsent text.
+ * The last keystroke of a session's attached terminal. `submit`: a lone Enter; `interrupt`: the
+ * input ended with Ctrl+C; `other`: anything else, so the prompt line may hold unsent text.
  */
 export interface Keystroke {
   at: number;
@@ -74,11 +74,22 @@ function frameText(data: RawData): string {
   return Buffer.from(data as ArrayBuffer).toString('utf8');
 }
 
-/** What the last character of an input frame leaves on the prompt line. */
-export function keystrokeKind(data: string): Keystroke['kind'] {
-  if (data.endsWith('\r')) return 'submit';
-  if (data.endsWith('\u0003')) return 'interrupt';
-  return 'other';
+const ESC = '\u001b';
+const CTRL_C = '\u0003';
+
+/**
+ * What an input frame leaves on the prompt line (X11, lead decision). Only a lone Enter is a
+ * submit: one `\r` at the very end, no ESC anywhere, and not after ESC or `\` (Alt+Enter,
+ * Shift+Enter and `\` + Enter insert a newline in Claude Code). `before` is the last character
+ * of the session's previous frame, for an Enter that arrives on its own. A paste with line
+ * breaks and anything unknown is `other`: fail closed.
+ */
+export function keystrokeKind(data: string, before: string | null = null): Keystroke['kind'] {
+  if (data.endsWith(CTRL_C)) return 'interrupt';
+  if (!data.endsWith('\r') || data.indexOf('\r') !== data.length - 1) return 'other';
+  if (data.includes(ESC) || data.includes('\n')) return 'other';
+  const previous = data.length > 1 ? data[data.length - 2] : before;
+  return previous === '\\' || previous === ESC ? 'other' : 'submit';
 }
 
 /**
@@ -92,6 +103,8 @@ export function createKeystrokeClock(deps: {
   sessionOf: (terminalId: string) => string | null;
 }): KeystrokeClock {
   const last = new Map<string, Keystroke>();
+  /** The last character of each session's previous input frame (`\` then Enter). */
+  const lastChar = new Map<string, string>();
   return {
     wrap: (handler) => (terminalId: string, socket: WebSocket) => {
       socket.on('message', (data: RawData, isBinary: boolean) => {
@@ -106,7 +119,12 @@ export function createKeystrokeClock(deps: {
         if (!parsed.success || parsed.data.type !== 'input') return;
         const sessionId = deps.sessionOf(terminalId);
         if (sessionId === null) return;
-        last.set(sessionId, { at: deps.now(), kind: keystrokeKind(parsed.data.data) });
+        const text = parsed.data.data;
+        last.set(sessionId, {
+          at: deps.now(),
+          kind: keystrokeKind(text, lastChar.get(sessionId) ?? null),
+        });
+        if (text !== '') lastChar.set(sessionId, text.slice(-1));
       });
       handler(terminalId, socket);
     },

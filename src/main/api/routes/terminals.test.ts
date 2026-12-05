@@ -102,11 +102,40 @@ describe('createKeystrokeClock (spec 1.5 typing pause)', () => {
     expect(clock.lastKeystroke('upload-fix')).toEqual({ at: 2_500, kind: 'submit' });
   });
 
-  it('tells Enter, Ctrl+C and other keys apart by the last character of the frame', () => {
+  it('counts only a lone Enter as a submit; a newline key, a paste or anything unknown is other (X11)', () => {
+    expect(keystrokeKind('\r')).toBe('submit');
     expect(keystrokeKind('npm test\r')).toBe('submit');
+    expect(keystrokeKind('\r', 'a')).toBe('submit');
     expect(keystrokeKind('\u0003')).toBe('interrupt');
+    expect(keystrokeKind('npm te\u0003')).toBe('interrupt');
+    // Alt+Enter and a set-up Shift+Enter send ESC CR: a newline, the draft stays.
+    expect(keystrokeKind('\u001b\r')).toBe('other');
+    expect(keystrokeKind('\r', '\u001b')).toBe('other');
+    // `\` then Enter: a newline, in one frame or in two.
+    expect(keystrokeKind('npm test \\\r')).toBe('other');
+    expect(keystrokeKind('\r', '\\')).toBe('other');
+    // A pasted multi-line text, bracketed or not.
+    expect(keystrokeKind('echo a\recho b\r')).toBe('other');
+    expect(keystrokeKind('echo a\necho b\r')).toBe('other');
+    expect(keystrokeKind('\u001b[200~echo a\recho b\u001b[201~')).toBe('other');
+    expect(keystrokeKind('\u001b[200~x\r')).toBe('other');
     expect(keystrokeKind('npm te')).toBe('other');
     expect(keystrokeKind('\r!rm')).toBe('other');
     expect(keystrokeKind('\u001b')).toBe('other');
+    expect(keystrokeKind('')).toBe('other');
+  });
+
+  it('reads `\\` then Enter across two frames of the same session as a newline', () => {
+    const clock = createKeystrokeClock({ now: () => 1_000, sessionOf: () => 'upload-fix' });
+    const session = fakeSocket();
+    clock.wrap(vi.fn())('term-1', session.socket);
+    const input = (data: string) => {
+      session.emit(JSON.stringify({ type: 'input', data }));
+    };
+    input('npm test \\');
+    input('\r');
+    expect(clock.lastKeystroke('upload-fix')?.kind).toBe('other');
+    input('\r');
+    expect(clock.lastKeystroke('upload-fix')?.kind).toBe('submit');
   });
 });
