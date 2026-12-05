@@ -317,7 +317,10 @@ async function findingLines(ctx: BlastCtx, finding: Finding): Promise<BlastLine[
   if (id === 'delete-recursive') return deleteLines(ctx, call, cwd);
   if (id === 'database-migrate') return [await migrateLine(ctx, cwd)];
   const g = gitWords(call, cwd);
-  if (g === null) return [];
+  if (g === null) {
+    const why = 'the command names its repository with a global option';
+    return [line(id, `Orchtopus could not tell which repository this changes (${why}).`, why)];
+  }
   if (!describePath(cwd, cwd, ctx.worktree, ctx.home).inside) ctx.outside = true;
   switch (id) {
     case 'git-clean':

@@ -1,6 +1,6 @@
 // Shared parts of the blast radius (spec 3.4): the budget-aware git call, the tree walk and the
 // helpers that turn paths and command words into summary text. Read-only throughout.
-import { opendir, stat } from 'node:fs/promises';
+import { lstat, opendir, stat } from 'node:fs/promises';
 import { join, win32 } from 'node:path';
 import { showHidden } from '../../shared/hidden-chars';
 import { redact } from '../../shared/redact';
@@ -92,7 +92,8 @@ export async function measureTree(
   let bytes = 0;
   let entries = 0;
   try {
-    const s = await stat(path);
+    // lstat: a link or junction named as the target is one entry; the delete removes the link.
+    const s = await lstat(path);
     if (!s.isDirectory()) {
       return {
         files: 1,

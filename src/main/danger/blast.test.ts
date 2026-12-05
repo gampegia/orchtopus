@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { analyze } from '../../shared/detector/analyze';
 import { composeParkReason } from '../../shared/detector/reasons';
 import { detectorDeps, shellInput } from '../../shared/detector/test-helpers/detector-deps';
-import { makeTree } from '../../shared/detector/test-helpers/fixtures';
+import { makeJunction, makeTree } from '../../shared/detector/test-helpers/fixtures';
 import type { Analysis } from '../../shared/detector/types';
 import { pathOf } from '../exe-on-path';
 import { createDetectorGit } from '../git/detector-git';
@@ -133,6 +133,12 @@ describe('delete-recursive', () => {
     );
   });
 
+  it('a junction named as the target counts as one entry and is not followed', async () => {
+    makeJunction(join(repo.root, '..', 'acme-web'), join(repo.root, 'linked-web'));
+    const res = await blastOf('rm -rf linked-web');
+    expect(lineOf(res, 'delete-recursive').text).toMatch(/^Deletes linked-web \(.+\)\./);
+  });
+
   it('a PowerShell Remove-Item counts every path', async () => {
     const res = await blastOf('Remove-Item -Recurse -Force -Path dist,../acme-web', {
       tool: 'PowerShell',
@@ -214,6 +220,13 @@ describe('git rules', () => {
     expect(lineOf(res, 'git-clean').text).toBe(
       `Deletes 2 files (${formatBytes(5)}) git does not track.`,
     );
+  });
+
+  it('a git call that names another repository with --git-dir is not counted', async () => {
+    const res = await blastOf('git --git-dir=../acme-web/.git reset --hard');
+    const line = lineOf(res, 'git-reset-hard');
+    expect(line.unknown).toMatch(/global option/);
+    expect(line.text).not.toMatch(/\d+ files?/);
   });
 
   it('git-reset-hard counts changed files, lines and commits left behind', async () => {

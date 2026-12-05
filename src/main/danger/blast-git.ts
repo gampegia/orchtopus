@@ -24,11 +24,16 @@ export interface GitWords {
   cwd: string;
 }
 
+/** Global options that point git at another repository than the folder it runs in. */
+const REPOSITORY_OPTIONS = /^--(?:git-dir|work-tree|namespace)(?:=|$)/;
+
+/** Null when the call is not git, or names its repository with `--git-dir` or `--work-tree`. */
 export function gitWords(call: NormalCall, cwd: string): GitWords | null {
   if (call.program !== 'git') return null;
   const i = gitGlobalCount(call.args);
   const sub = call.args[i];
   if (sub === undefined) return null;
+  if (call.args.slice(0, i).some((a) => REPOSITORY_OPTIONS.test(a))) return null;
   return {
     sub: sub.toLowerCase(),
     rest: call.args.slice(i + 1),
@@ -398,6 +403,8 @@ export async function forcePushLines(ctx: BlastCtx, g: GitWords): Promise<BlastL
       const [src = '', dst = src] = plain.includes(':') ? plain.split(':', 2) : [plain, plain];
       if (src === '') continue; // a delete: git-push-delete
       if (dst.includes('*')) return unread('a glob refspec');
+      // A word git would read as an option is never passed on.
+      if (src.startsWith('-') || dst.startsWith('-')) return unread('a refspec starts with -');
       pairs.push({ src, dst });
     }
   }
