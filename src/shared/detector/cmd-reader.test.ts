@@ -148,9 +148,9 @@ describe('cmd reader', () => {
       const call = cmdCalls(await read(text))[0];
       return { words: [call?.program, ...(call?.args ?? [])], redirects: call?.redirects };
     };
-    expect(await one('cmd /c "echo x > .claude\settings.json"')).toEqual({
+    expect(await one('cmd /c "echo x > .claude\\settings.json"')).toEqual({
       words: ['echo', 'x'],
-      redirects: [{ op: '>', target: '.claude\settings.json', wild: false }],
+      redirects: [{ op: '>', target: '.claude\\settings.json', wild: false }],
     });
     expect(await one('cmd /c "echo x>.claude/settings.json 2>nul"')).toEqual({
       words: ['echo', 'x'],

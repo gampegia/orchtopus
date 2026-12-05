@@ -195,10 +195,10 @@ describe('powershell reader', () => {
   });
 
   it('I2: an expression statement with a redirect is a write-output call with the redirects', async () => {
-    const result = await read("'{}' >> .claude\settings.local.json; $s > b.json 2>&1; 1 + 1");
+    const result = await read("'{}' >> .claude\\settings.local.json; $s > b.json 2>&1; 1 + 1");
     expect(programs(result)).toEqual(['write-output', 'write-output']);
     expect(call(result, 'write-output').redirects).toEqual([
-      { op: '>>', target: '.claude\settings.local.json', wild: false },
+      { op: '>>', target: '.claude\\settings.local.json', wild: false },
     ]);
     expect(call(result, 'write-output', 1)).toMatchObject({
       args: [],

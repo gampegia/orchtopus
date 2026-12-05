@@ -74,7 +74,7 @@ function readRedirect(
     return { redirect: { op: `${op}${handle[0]}`, target: '', wild: false }, end: i + 2 };
   }
   i++;
-  while (i < text.length && /[ 	]/.test(text[i] ?? '')) i++;
+  while (i < text.length && /[ \t]/.test(text[i] ?? '')) i++;
   let target = '';
   let quoted = false;
   for (; i < text.length; i++) {
