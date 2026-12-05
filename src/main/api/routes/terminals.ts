@@ -2,8 +2,9 @@
 // answer Claude Code's own trust prompt. Session terminals are opened by the session service.
 //   POST   /v1/terminals/trust { path }  → { terminalId }
 //   DELETE /v1/terminals/:id             → 204; trust terminals only (killed at once, nothing typed)
-import { realpath, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import type { TerminalRegistry } from '../../adapter/terminals';
+import { realpathLocal } from '../../paths/links';
 import { HttpError, type RouteTable } from '../router';
 import { DRIVE_PATH, parseBody, trustTerminalBodySchema } from '../schemas';
 
@@ -16,7 +17,7 @@ export const TRUST_TERMINAL_SIZE = { cols: 120, rows: 30 } as const;
 async function localFolder(path: string): Promise<string | null> {
   if (!DRIVE_PATH.test(path)) return null;
   try {
-    const real = await realpath(path);
+    const real = realpathLocal(path);
     if (!DRIVE_PATH.test(real)) return null;
     return (await stat(real)).isDirectory() ? real : null;
   } catch {

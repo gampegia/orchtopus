@@ -6,14 +6,13 @@
 //
 // The service never writes `session.state` itself: the state tracker does, through
 // onStartBegun, onProcessStarted, onStartFailed and clearStarting.
-import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 // Task 20c: the home folder for the session files.
 import { homedir } from 'node:os';
-// Task 20c: the Claude Code config folder from its settings path.
-import { dirname } from 'node:path';
+// Task 20c: `dirname` gives the Claude Code config folder from its settings path.
+import { dirname, win32 } from 'node:path';
 import {
   STILL_STARTING_MESSAGE,
   type AppStatus,
@@ -37,7 +36,6 @@ import {
 } from '../base-setup/settings';
 import type { ClaudeConfigPaths } from '../claude/claude-home';
 import { filterByCwd, type AgentEntry } from '../claude/agents';
-import { cleanEnv } from '../child-env';
 import { debugLogFile, sessionFiles, type DataPaths } from '../data-folder';
 import * as worktrees from '../git/worktrees';
 // Task 20c: resolve git the way the git runner does.
@@ -47,9 +45,11 @@ import { gateClaudeVersion } from '../base-setup/version-gate';
 import { projectConfigSchema, type ProjectConfig } from '../projects/project-config';
 import type { LastStart } from '../projects/project-service';
 import { hooksDisabledBy, hooksDisabledNotice } from '../projects/setup-check';
+import { spawnFile } from '../process/spawn';
 import type { ActionRecord, ActionRunner } from '../store/actions';
 import type { Store } from '../store/event-log';
 import { sessionHasEvent } from '../store/event-rows';
+import { systemRootDir } from '../system-root';
 import {
   getSession,
   getSessionState,
@@ -222,17 +222,20 @@ const defaultGit: GitOps = {
   removeWorktree: worktrees.removeWorktree,
 };
 
-function whereCode(): Promise<boolean> {
-  return new Promise((resolve) => {
-    execFile(
-      'where',
-      ['code'],
-      { env: cleanEnv(), windowsHide: true, timeout: WHERE_TIMEOUT_MS },
-      (error) => {
-        resolve(error === null);
-      },
-    );
+async function whereCode(): Promise<boolean> {
+  let file: string;
+  try {
+    file = win32.join(systemRootDir(), 'System32', 'where.exe');
+  } catch {
+    return false;
+  }
+  const outcome = await spawnFile('where-code', {
+    file,
+    args: ['code'],
+    cwd: homedir(),
+    timeoutMs: WHERE_TIMEOUT_MS,
   });
+  return outcome.kind === 'exit' && outcome.code === 0;
 }
 
 /** The vscode:// link for a folder; each path segment is encoded, so # and ? stay in the path. */
