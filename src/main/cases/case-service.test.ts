@@ -936,8 +936,7 @@ describe('decide and poll (5a part)', () => {
     expect(h.service.get(other)).toMatchObject({ state: 'closed-elsewhere', closedAt });
   });
 
-  it('methods of Tasks 5b and 5c are not implemented yet (S4)', async () => {
-    await expect(h.service.sendAgain('x', null)).rejects.toThrow('not implemented: Task 5b');
+  it('methods of Task 5c are not implemented yet (S4)', async () => {
     await expect(
       h.service.openDerived({
         sessionId: SESSION,
@@ -949,9 +948,6 @@ describe('decide and poll (5a part)', () => {
         counted: true,
       }),
     ).rejects.toThrow('not implemented: Task 5c');
-    expect(() => {
-      h.service.sweep();
-    }).toThrow('not implemented');
     expect(() => h.service.count()).toThrow('not implemented');
     expect(() => h.service.inbox()).toThrow('not implemented');
   });

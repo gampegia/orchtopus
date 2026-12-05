@@ -1,8 +1,7 @@
 // Test helpers for the case service: a temp store, a fake clock, in-memory keys and stub deps.
 import { randomUUID } from 'node:crypto';
-import { vi } from 'vitest';
 import type { OpenCaseRequest, StreamMessage } from '../../shared/api-types';
-import type { Verdict } from '../../shared/cases';
+import type { CaseKind, Verdict } from '../../shared/cases';
 import {
   generateDecisionKeys,
   signAnswer,
@@ -10,14 +9,18 @@ import {
   signVerdict,
   verifyAnswer,
 } from '../../shared/decision-signing';
-import type { AuditEntry } from '../../shared/events';
+import type { AuditEntry, CaseOpenedPayload } from '../../shared/events';
 import { hashToolInput } from '../../shared/hash';
 import type { SignedAnswer, VerifyResult, AnswerBody } from '../../shared/signed-types';
+import { sha256Hex } from '../../shared/hash';
+import type { ObservedTriple } from '../sessions/state-rules';
 import { HOLD_DEADLINE_S } from '../timings';
 import { appendAudit } from '../api/audit';
+import type { Keystroke } from '../api/routes/terminals';
 import { openStore, readEvents, type StoredEvent, type Store } from '../store/event-log';
 import { makeTempDir, type TempDir } from '../store/testing';
 import { createCaseService } from './case-service';
+import { createPtyDelivery } from './pty-delivery';
 import type { DecisionKeys } from './decision-keys';
 import type { CaseService, CaseServiceDeps, PtyDelivery, RuleStore } from './types';
 
@@ -44,6 +47,12 @@ export function nonce(): string {
   return randomUUID().replaceAll('-', '');
 }
 
+export interface DerivedCase {
+  caseId: string;
+  toolUseId: string;
+  inputHash: string;
+}
+
 export interface CaseHarness {
   temp: TempDir;
   store: Store;
@@ -55,9 +64,26 @@ export interface CaseHarness {
   advance(seconds: number): void;
   /** What `classify` answers next (default: hold with `force-push`). */
   setVerdict(verdict: Verdict): void;
-  /** Prompt hashes the stub PTY delivery typed itself. */
+  /** Prompt hashes that count as typed by Orchtopus besides what the PTY delivery typed. */
   ownPrompts: Set<string>;
+  /** A real PTY delivery on the fake clock; it types only once a test calls `observe`. */
   pty: PtyDelivery;
+  /** What the PTY delivery typed: [session id, text without the Enter]. */
+  writes: [string, string][];
+  /** Sets what `agents --json` shows for a session (default 'unknown': nothing is typed). */
+  observe(sessionId: string, observed: ObservedTriple | 'missing' | 'unknown'): void;
+  /** A keystroke into the session's attached terminal, now. */
+  keystroke(sessionId: string, kind: Keystroke['kind']): void;
+  /**
+   * Plays the `UserPromptSubmit` of the last turn typed into the session: logs the hook event
+   * and calls `confirmDelivery`. Returns the confirmed case id.
+   */
+  submitTyped(sessionId: string): string | null;
+  /**
+   * A new app run on the same log: new keys, new PTY delivery and memory, then
+   * `reopenAfterRestart`. Returns the keys of the run before.
+   */
+  restart(): DecisionKeys;
   audits: AuditEntry[];
   published: StreamMessage[];
   events(type?: string): StoredEvent[];
@@ -68,6 +94,8 @@ export interface CaseHarness {
   danger(over?: Partial<OpenCaseRequest> & { command?: string }): OpenCaseRequest;
   /** A permission open request (no tool_use_id, as `PermissionRequest` sends it). */
   permission(over?: Partial<OpenCaseRequest> & { command?: string }): OpenCaseRequest;
+  /** A derived case of the session, logged directly (Task 5c opens these). */
+  derived(kind: CaseKind, command?: string): DerivedCase;
   verify(signed: SignedAnswer, req: OpenCaseRequest, caseId?: string): VerifyResult<AnswerBody>;
   close(): void;
 }
@@ -90,12 +118,25 @@ export function makeCaseHarness(over: Partial<CaseServiceDeps> = {}): CaseHarnes
   const published: StreamMessage[] = [];
   const keys = memoryKeys();
   const writeAudit = appendAudit(store, iso);
-  const pty: PtyDelivery = {
-    enqueue: vi.fn(),
-    tick: vi.fn(),
-    onPromptSubmitted: () => null,
-    isOwnPrompt: (_sessionId, sha) => ownPrompts.has(sha),
+  const observed = new Map<string, ObservedTriple | 'missing' | 'unknown'>();
+  const keystrokes = new Map<string, Keystroke>();
+  const writes: [string, string][] = [];
+  const makePty = (): PtyDelivery => {
+    const real = createPtyDelivery({
+      now: () => ms,
+      observed: (id) => observed.get(id) ?? 'unknown',
+      lastKeystroke: (id) => keystrokes.get(id) ?? null,
+      write: (sessionId, text) => {
+        writes.push([sessionId, text.replace(/\r$/, '')]);
+        return Promise.resolve();
+      },
+    });
+    return {
+      ...real,
+      isOwnPrompt: (sessionId, sha) => ownPrompts.has(sha) || real.isOwnPrompt(sessionId, sha),
+    };
   };
+  const pty = makePty();
   const rules: RuleStore = {
     add: notImplemented('rules.add'),
     remove: notImplemented('rules.remove'),
@@ -117,7 +158,7 @@ export function makeCaseHarness(over: Partial<CaseServiceDeps> = {}): CaseHarnes
     },
     ...over,
   };
-  const service = createCaseService(deps);
+  let service = createCaseService(deps);
 
   const addSession = (id: string, worktree: string, mode: 'auto' | 'manual' = 'manual'): void => {
     store.append({
@@ -175,7 +216,21 @@ export function makeCaseHarness(over: Partial<CaseServiceDeps> = {}): CaseHarnes
     };
   };
 
-  return {
+  const promptSubmitted = (sessionId: string, promptSha256: string): void => {
+    store.append({
+      id: randomUUID(),
+      type: 'hook.received',
+      at: iso(),
+      projectId: PROJECT,
+      sessionId,
+      payload: {
+        hookEventName: 'UserPromptSubmit',
+        data: { claudeSessionId: null, fields: { prompt_sha256: promptSha256 } },
+      },
+    });
+  };
+
+  const self: CaseHarness = {
     temp,
     store,
     keys,
@@ -190,28 +245,81 @@ export function makeCaseHarness(over: Partial<CaseServiceDeps> = {}): CaseHarnes
     },
     ownPrompts,
     pty,
+    writes,
+    keystroke: (sessionId, kind) => {
+      keystrokes.set(sessionId, { at: ms, kind });
+    },
+    observe: (sessionId, value) => {
+      observed.set(sessionId, value);
+    },
+    submitTyped: (sessionId) => {
+      const last = writes.filter(([id]) => id === sessionId).at(-1);
+      if (!last) throw new Error(`nothing was typed into ${sessionId}`);
+      const sha = sha256Hex(last[1]);
+      promptSubmitted(sessionId, sha);
+      return self.service.confirmDelivery(sessionId, sha);
+    },
+    restart: () => {
+      const before = self.keys;
+      self.keys = memoryKeys();
+      self.pty = makePty();
+      self.deps = { ...self.deps, keys: self.keys, pty: self.pty };
+      service = createCaseService(self.deps);
+      self.service = service;
+      service.reopenAfterRestart();
+      return before;
+    },
     audits,
     published,
     events: (type) =>
       readEvents(store.db).filter((event) => type === undefined || event.type === type),
     addSession,
-    promptSubmitted: (sessionId, promptSha256) => {
-      store.append({
-        id: randomUUID(),
-        type: 'hook.received',
-        at: iso(),
-        projectId: PROJECT,
-        sessionId,
-        payload: {
-          hookEventName: 'UserPromptSubmit',
-          data: { claudeSessionId: null, fields: { prompt_sha256: promptSha256 } },
-        },
-      });
-    },
+    promptSubmitted,
     danger: (o = {}) => build('danger', o),
     permission: (o = {}) => build('permission', o),
+    derived: (kind, command = 'rm -rf build') => {
+      const caseId = randomUUID();
+      const toolUseId = `toolu_${nonce()}`;
+      const inputHash = hashToolInput('Bash', { command });
+      const payload: CaseOpenedPayload = {
+        caseId,
+        sessionId: SESSION,
+        projectId: PROJECT,
+        kind,
+        key: JSON.stringify([SESSION, kind, toolUseId]),
+        toolName: 'Bash',
+        toolUseId,
+        inputHash,
+        cwd: WORKTREE,
+        redactedText: command,
+        facts: {
+          title: 'Blocked by auto mode',
+          description: null,
+          ruleIds: [],
+          category: 'Irreversible local deletion',
+          outsideWorktree: false,
+          hiddenCharCount: 0,
+          questions: null,
+          suggestedRule: null,
+          shellFlags: null,
+          waitUntil: null,
+        },
+        counted: true,
+        state: 'open',
+        origin: 'derived',
+      };
+      store.append({
+        id: randomUUID(),
+        type: 'case.opened',
+        at: iso(),
+        sessionId: SESSION,
+        projectId: PROJECT,
+        payload,
+      });
+      return { caseId, toolUseId, inputHash };
+    },
     verify: (signed, req, caseId) =>
-      verifyAnswer(keys.publicKeyPem, signed, {
+      verifyAnswer(self.keys.publicKeyPem, signed, {
         ...(caseId === undefined ? {} : { caseId }),
         askerNonce: req.askerNonce,
         sessionId: req.sessionId,
@@ -224,4 +332,5 @@ export function makeCaseHarness(over: Partial<CaseServiceDeps> = {}): CaseHarnes
       temp.remove();
     },
   };
+  return self;
 }

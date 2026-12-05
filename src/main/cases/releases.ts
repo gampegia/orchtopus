@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import type { AskerVia, ReleaseExpiredPayload } from '../../shared/events';
 import type { Store } from '../store/event-log';
-import { findRelease, getRelease, type ReleaseRow } from '../store/projections';
+import { dueReleaseIds, findRelease, getRelease, type ReleaseRow } from '../store/projections';
 import { RELEASE_TTL_S } from '../timings';
 
 export interface ReleaseLookup {
@@ -40,6 +40,10 @@ export interface Releases {
    * unused releases only; a restart, a resume or a gone session ends used ones too.
    */
   expireAll(filter: { sessionId?: string }, reason: ReleaseExpiredPayload['reason']): string[];
+  /** Expires every `created` release past its expiry (`ttl`) and returns their case ids. */
+  expireDue(): string[];
+  /** Expires one `created` release; false when it is used or expired already. */
+  expire(release: ReleaseRow, reason: ReleaseExpiredPayload['reason']): boolean;
   /** The newest release of a case. */
   latestOfCase(caseId: string): ReleaseRow | undefined;
   /** The expiry of a release whose clock starts at `at`. */
@@ -134,6 +138,22 @@ export function createReleases(deps: { store: Store; clock: () => Date }): Relea
         caseIds.push(row.caseId);
       }
       return caseIds;
+    },
+    expireDue: () => {
+      const caseIds: string[] = [];
+      for (const id of dueReleaseIds(store.db, deps.clock().toISOString())) {
+        const row = getRelease(store.db, id);
+        if (!row) continue;
+        append('release.expired', { releaseId: id, reason: 'ttl' }, row);
+        caseIds.push(row.caseId);
+      }
+      return caseIds;
+    },
+    expire: (release, reason) => {
+      const row = getRelease(store.db, release.id);
+      if (row?.state !== 'created') return false;
+      append('release.expired', { releaseId: row.id, reason }, row);
+      return true;
     },
     latestOfCase: (caseId) => {
       const [id] = ids(

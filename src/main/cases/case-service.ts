@@ -4,21 +4,33 @@
 // only in app memory (case-memory.ts, spec 3.5); events carry SHA-256 and redacted text.
 //
 // Task 5a builds open, join, the check order, releases, import of parked records, views and the
-// minimum of decide and poll. Tasks 5b (decisions, close signals, restart rules, PTY delivery)
-// and 5c (derived cases, rule store, inbox) complete the methods that throw "not implemented".
+// minimum of decide and poll. Task 5b adds the decisions, close signals, restart rules and the
+// PTY delivery. Task 5c (derived cases, rule store, inbox) completes the methods that still
+// throw "not implemented".
 import { randomUUID } from 'node:crypto';
 import type {
   AnswerPollResponse,
   CaseView,
+  DeliveryState,
+  NoticeView,
   OpenCaseRequest,
   OpenCaseResponse,
+  StreamMessage,
 } from '../../shared/api-types';
-import { caseKeyString, type Decision, type Verdict } from '../../shared/cases';
+import {
+  caseKeyString,
+  type CaseKind,
+  type CaseSignalKind,
+  type CloseSignal,
+  type Decision,
+  type Verdict,
+} from '../../shared/cases';
 import type {
   AuditEntry,
   CaseDecidedPayload,
   CaseFacts,
   CaseOpenedPayload,
+  CaseParkedPayload,
 } from '../../shared/events';
 import { hashToolInput, sha256Hex } from '../../shared/hash';
 import { showHidden } from '../../shared/hidden-chars';
@@ -33,10 +45,11 @@ import {
   getCase,
   getSession,
   listCases,
+  releaseUsedBy,
   type CaseRow,
   type SessionRow,
 } from '../store/projections';
-import { HOLD_DEADLINE_S, HOLD_MS, HOOK_TIMEOUT_S, POLL_S } from '../timings';
+import { HOLD_DEADLINE_S, HOLD_MS, HOOK_TIMEOUT_S, POLL_S, REJOIN_S } from '../timings';
 import { createAnswerWait } from './answer-wait';
 import { createCaseMemories, type Asker, type CaseMemory } from './case-memory';
 import {
@@ -59,9 +72,10 @@ import {
   type OpenEffects,
 } from './check-order';
 import { answerOutput, parkOutput } from './hook-output';
+import { ptyMessage } from './pty-message';
 import { createReleases, isReleaseExpired } from './releases';
 import { assertTransition } from './transitions';
-import type { AppendEvent, CaseService, CaseServiceDeps, SignAnswer } from './types';
+import type { AppendEvent, CaseService, CaseServiceDeps, CaseSignal, SignAnswer } from './types';
 
 const OPEN_ROUTE = 'POST /v1/cases';
 const DESCRIPTION_MAX = 1000;
@@ -76,6 +90,43 @@ export const CHECK_FAILED_JOINED_AUDIT =
 export const CHECK_FAILED_RETRY_AUDIT =
   'The danger check failed; the call is a retry and was answered from its case';
 export const CHECK_FAILED_NO_CASE_AUDIT = 'The danger check failed; no case was opened';
+/** The 422 of a danger allow or send again without a full hold. */
+export const HOLD_MESSAGE = 'Hold the button to allow a dangerous command';
+/** The inbox text of a dangerous command that ran without a hold (spec 4.2 signal 4). */
+export const RAN_WITHOUT_HOLD_TEXT =
+  'A dangerous command ran without a hold. Check what it changed in the session.';
+
+/** Signals that tell a danger case its asker is gone: it parks (spec 4.2). */
+const ASKER_GONE: ReadonlySet<CaseSignalKind> = new Set([
+  'request-closed',
+  'idle-without-stop',
+  'next-turn',
+  'turn-stopped',
+]);
+
+/** True when the case's latest decision was delivered (a `case.delivered` at or after it). */
+function deliveredForLatest(row: CaseRow): boolean {
+  return row.deliveredAt !== null && row.decidedAt !== null && row.deliveredAt >= row.decidedAt;
+}
+
+/**
+ * Signals about one call: they need its `tool_use_id` or its input hash. A PostToolUse or a
+ * closed request without either matches nothing (X8, C9). The others are about the session.
+ */
+const CALL_SIGNALS: ReadonlySet<CaseSignalKind> = new Set(['tool-finished', 'request-closed']);
+
+/** True when the signal is about this case: its call, or every case of the session. */
+function signalMatches(row: CaseRow, s: CaseSignal): boolean {
+  if (s.toolUseId === undefined && s.inputHash === undefined) return !CALL_SIGNALS.has(s.kind);
+  if (s.toolUseId !== undefined && row.toolUseId === s.toolUseId) return true;
+  // A `PermissionRequest` case has no tool_use_id (K7): its PostToolUse matches by input.
+  return (
+    s.inputHash !== undefined &&
+    row.toolUseId === null &&
+    row.inputHash === s.inputHash &&
+    (s.cwd === undefined || row.cwd === s.cwd)
+  );
+}
 
 /** The decision as the log keeps it: no free text, a deny note as its SHA-256 only. */
 function decisionPayload(decision: Decision): CaseDecidedPayload['decision'] {
@@ -107,12 +158,19 @@ function hasNoVerdict(row: CaseRow): boolean {
   return (row.facts as StoredFacts).noVerdict === true;
 }
 
-function notImplemented(task: '5b' | '5c'): never {
+function notImplemented(task: '5c'): never {
   throw new Error(`not implemented: Task ${task}`);
 }
 
+/** The decisions a kind's card offers; a kind not listed is checked by the rules above. */
+const OFFERED: Partial<Record<CaseKind, ReadonlySet<Decision['kind']>>> = {
+  'auto-block': new Set(['allow', 'dismiss']),
+  'auto-paused': new Set(['dismiss']),
+  stalled: new Set(),
+};
+
 function newEffects(): OpenEffects {
-  return { touched: [], audits: [], after: [] };
+  return { touched: [], audits: [], after: [], claimed: [] };
 }
 
 export function createCaseService(deps: CaseServiceDeps): CaseService {
@@ -122,6 +180,15 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
   const memory = createCaseMemories();
   const listeners = new Set<(c: CaseView) => void>();
   const answerWait = createAnswerWait();
+  /**
+   * Decisions of this app run that have not reached the session yet (an asker still to poll,
+   * or a PTY turn still to type or confirm). A close signal that beats them marks them.
+   */
+  const awaiting = new Set<string>();
+  /** Deliveries that will not happen: the terminal answered first, or a restart dropped them. */
+  const notDelivered = new Map<string, 'not-delivered-terminal' | 'not-delivered-restart'>();
+  /** After a restart: open asker cases that must be re-sent before `until` (spec 1.1). */
+  let rejoin: { until: number; caseIds: string[] } | null = null;
 
   const append: AppendEvent = (type, payload, where, id = randomUUID()) => {
     store.append({
@@ -153,6 +220,7 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     memory,
     releases,
     blastSummary: deps.blastSummary,
+    deliveryState: (row: CaseRow) => deliveryStateOf(row),
   };
   const orderContext: CheckOrderContext = { db, releases, memory, pty: deps.pty, append, sign };
 
@@ -173,11 +241,7 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
       memory.prune(caseId, getCase(db, caseId)?.state);
       const v = get(caseId);
       if (v) {
-        try {
-          deps.publish({ v: 1, kind: 'case', case: v });
-        } catch {
-          // A failing stream must not turn a committed change into an error for the asker.
-        }
+        publish({ v: 1, kind: 'case', case: v });
         for (const fn of listeners) {
           try {
             fn(v);
@@ -188,6 +252,108 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
       }
       answerWait.wake(caseId);
     }
+  }
+
+  function publish(message: StreamMessage): void {
+    try {
+      deps.publish(message);
+    } catch {
+      // A failing stream must not turn a committed change into an error for the asker.
+    }
+  }
+
+  /** How the latest decision reaches the session (spec 1.5, 4.2). */
+  function deliveryStateOf(row: CaseRow): DeliveryState {
+    if (deps.pty.isPending(row.id)) return 'waiting';
+    const marked = notDelivered.get(row.id);
+    if (marked !== undefined) return marked;
+    return deliveredForLatest(row) ? 'delivered' : 'none';
+  }
+
+  /** True while an asker of the case waits for its answer and its deadline has not passed. */
+  function askerWaits(caseId: string): boolean {
+    const now = deps.clock().getTime();
+    return [...(memory.get(caseId)?.askers.values() ?? [])].some(
+      (a) => a.answer === undefined && Date.parse(a.deadlineAt) > now,
+    );
+  }
+
+  /**
+   * True when a decided case's decision goes through the PTY (spec 1.5): an auto-block allow, a
+   * danger allow whose release waits for a confirmed delivery (no expiry) and was not used, and
+   * a danger deny made while the case was parked. Read from the log, so it holds after a
+   * restart.
+   */
+  function deliversByPty(row: CaseRow): boolean {
+    if (row.state !== 'decided') return false;
+    if (row.kind === 'auto-block') return row.decision?.kind === 'allow';
+    if (row.kind !== 'danger') return false;
+    if (row.decision?.kind === 'allow') {
+      const release = releases.latestOfCase(row.id);
+      return release !== undefined && release.expiresAt === null && release.usedBy === null;
+    }
+    if (row.decision?.kind === 'deny') {
+      return row.parkReason !== null || row.id.startsWith(SPOOL_CASE_PREFIX);
+    }
+    return false;
+  }
+
+  /** Queues the PTY turn of a decision; call after the commit. */
+  function enqueueTurn(caseId: string, decision: Decision): void {
+    const row = getCase(db, caseId);
+    if (!row || (row.kind !== 'danger' && row.kind !== 'auto-block')) return;
+    const risk = row.kind === 'danger' ? row.facts.ruleIds : [row.facts.category ?? ''];
+    const text = ptyMessage({ kind: row.kind, decision, command: row.text, risk });
+    if (text === null) return;
+    notDelivered.delete(caseId);
+    awaiting.add(caseId);
+    deps.pty.enqueue(caseId, row.sessionId, text);
+  }
+
+  /** `case.delivered` for an asker that got the latest decision. Inside a transaction. */
+  function deliveredToAsker(row: CaseRow, effects: OpenEffects): void {
+    if (deliveredForLatest(row)) return;
+    const where = { sessionId: row.sessionId, projectId: row.projectId };
+    append(
+      'case.delivered',
+      { caseId: row.id, via: 'asker', promptSha256: null, releaseExpiresAt: null },
+      where,
+    );
+    effects.after.push(() => {
+      awaiting.delete(row.id);
+      // An asker or a retry got it first: a turn not typed yet is no longer needed (C2, X4).
+      // One already typed stays, so its prompt is still known as our own.
+      deps.pty.drop(row.id, { queuedOnly: true });
+    });
+    effects.touched.push(row.id);
+  }
+
+  /** Parks an open danger case. Inside a transaction. */
+  function park(row: CaseRow, reason: CaseParkedPayload['reason'], effects: OpenEffects): void {
+    assertTransition(row.state, 'parked', { kind: row.kind, origin: 'app' });
+    const where = { sessionId: row.sessionId, projectId: row.projectId };
+    append('case.parked', { caseId: row.id, reason }, where);
+    effects.touched.push(row.id);
+    // Nobody waits now: an asker that still polls gets "closed", and a decision goes through
+    // the PTY. A re-send inside the deadline reopens the case with a fresh asker.
+    effects.after.push(() => {
+      for (const asker of memory.get(row.id)?.askers.values() ?? []) {
+        if (asker.answer === undefined) asker.answer = { status: 'closed' };
+      }
+    });
+  }
+
+  /** Closes a case elsewhere. Inside a transaction. */
+  function close(
+    row: CaseRow,
+    signal: CloseSignal,
+    origin: 'app' | 'hook',
+    effects: OpenEffects,
+  ): void {
+    assertTransition(row.state, 'closed-elsewhere', { kind: row.kind, origin, signal });
+    const where = { sessionId: row.sessionId, projectId: row.projectId };
+    append('case.closed', { caseId: row.id, signal }, where);
+    effects.touched.push(row.id);
   }
 
   function audit(caller: Caller, reason: string): AuditEntry {
@@ -317,6 +483,9 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
         where,
         denyEventId(keyed.id),
       );
+      // The asker learns the deny in this answer.
+      const decided = getCase(db, keyed.id);
+      if (decided) deliveredToAsker(decided, effects);
       effects.after.push(() => {
         memory.of(keyed.id).decision = deny;
       });
@@ -354,6 +523,8 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
       where,
       denyEventId(caseId),
     );
+    const decided = getCase(db, caseId);
+    if (decided) deliveredToAsker(decided, effects);
     effects.after.push(() => {
       memory.of(caseId).decision = deny;
     });
@@ -429,8 +600,21 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     const text = displayText(req.tool, req.input);
     const existing = findCaseByKey(db, caseKeyOf(req));
     if (existing) {
-      const where = { sessionId: existing.sessionId, projectId: existing.projectId };
-      append('case.joined', { caseId: existing.id, reason: 'asker', via: req.via }, where);
+      // As in the normal join: a re-send by an asker already joined appends nothing.
+      if (!(memory.get(existing.id)?.askers.has(req.askerNonce) ?? false)) {
+        const where = { sessionId: existing.sessionId, projectId: existing.projectId };
+        append('case.joined', { caseId: existing.id, reason: 'asker', via: req.via }, where);
+        const asker: Asker = {
+          via: req.via,
+          toolUseId: req.toolUseId,
+          deadlineAt: waitUntilOf(req.deadlineAt),
+          // Answered now with a park; a later poll gets "closed".
+          answer: { status: 'closed' },
+        };
+        effects.after.push(() => {
+          memory.addAsker(existing.id, req.askerNonce, asker);
+        });
+      }
       effects.touched.push(existing.id);
       return {
         response: {
@@ -498,6 +682,11 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
       if (req.kind === 'danger') {
         if (verdict?.kind === 'hard-block') return hardBlock(req, session, verdict, effects);
         const early = checkOrder(orderContext, req, effects, { useReleases: !checkFailed });
+        // A retry passed on the release: the decision reached the session (C2, X4).
+        for (const caseId of effects.claimed) {
+          const claimed = getCase(db, caseId);
+          if (claimed) deliveredToAsker(claimed, effects);
+        }
         if (early) {
           path.reason = CHECK_FAILED_RETRY_AUDIT;
           return early;
@@ -598,65 +787,170 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
   ): Promise<CaseView> {
     const { decision, holdMs } = input;
     if (decision.kind === 'allow-always') notImplemented('5c');
-    if (decision.kind !== 'allow' && decision.kind !== 'deny') notImplemented('5b');
     const before = getCase(db, caseId);
     if (!before) throw new HttpError(404, 'Unknown case');
+    if (decision.kind === 'answer' && before.kind !== 'question') {
+      throw new HttpError(422, 'Only a question takes an answer', 'decision');
+    }
+    if (
+      decision.kind === 'dismiss' &&
+      before.kind !== 'auto-block' &&
+      before.kind !== 'auto-paused'
+    ) {
+      throw new HttpError(422, 'Only an auto mode card can be dismissed', 'decision');
+    }
+    // A card offers only what some path delivers (C11).
+    if (!(OFFERED[before.kind]?.has(decision.kind) ?? true)) {
+      throw new HttpError(422, 'This card does not offer that decision', 'decision');
+    }
     const dangerAllow = before.kind === 'danger' && decision.kind === 'allow';
     if (dangerAllow && (holdMs === null || holdMs < HOLD_MS)) {
-      throw new HttpError(422, 'Hold the button to allow a dangerous command', 'holdMs');
+      throw new HttpError(422, HOLD_MESSAGE, 'holdMs');
+    }
+    // The same decision again is a no-op: no second check either (C15).
+    if (before.state === 'decided' && before.decision?.kind === decision.kind) {
+      if (!newHoldOf(before, decision)) return view(caseId);
     }
     // Whatever the case went through since, an allow without a verdict checks again (Z4).
     if (dangerAllow && hasNoVerdict(before)) await recheck(before);
     const effects = newEffects();
-    store.transaction((): void => {
-      const row = getCase(db, caseId);
-      if (!row) throw new HttpError(404, 'Unknown case');
-      if (row.state === 'decided') {
-        // A new hold after an expired release is `decided → decided` (ruling C4); otherwise the
-        // same decision again is a no-op and another one is refused.
-        const release = releases.latestOfCase(caseId);
-        const newHold =
-          dangerAllow &&
-          row.decision?.kind === 'allow' &&
-          release !== undefined &&
-          isReleaseExpired(release, deps.clock());
-        if (!newHold) {
-          if (row.decision?.kind === decision.kind) return;
-          throw new HttpError(409, 'This case is already decided');
-        }
-      }
-      assertTransition(row.state, 'decided', { kind: row.kind, origin: 'app' });
-      const where = { sessionId: row.sessionId, projectId: row.projectId };
-      append(
-        'case.decided',
-        { caseId, decision: decisionPayload(decision), holdMs },
-        where,
-        decision.kind === 'deny' ? denyEventId(caseId) : undefined,
-      );
-      if (dangerAllow) {
-        // While the asker waits the clock starts now; a parked case's clock starts at the
-        // confirmed PTY delivery (spec 1.4, 1.5; Task 5b).
-        const askerWaits = row.state === 'open';
-        releases.create(
-          {
-            caseId,
-            sessionId: row.sessionId,
-            projectId: row.projectId,
-            inputHash: row.inputHash,
-            cwd: row.cwd,
-          },
-          askerWaits ? releases.expiryFrom(deps.clock()) : null,
-        );
-      }
-      effects.after.push(() => {
-        memory.of(caseId).decision = decision;
-      });
-      effects.touched.push(caseId);
+    store.transaction(() => {
+      decideNow(caseId, decision, holdMs, effects);
     });
     settle(effects);
+    return view(caseId);
+  }
+
+  function view(caseId: string): CaseView {
     const v = get(caseId);
     if (!v) throw new HttpError(404, 'Unknown case');
     return v;
+  }
+
+  /**
+   * True when an allow on a decided danger case is a new hold: its release expired unused
+   * (ruling C4). A used release ran its command already.
+   */
+  function newHoldOf(row: CaseRow, decision: Decision): boolean {
+    if (row.kind !== 'danger' || decision.kind !== 'allow' || row.decision?.kind !== 'allow') {
+      return false;
+    }
+    const release = releases.latestOfCase(row.id);
+    return (
+      release !== undefined && release.usedBy === null && isReleaseExpired(release, deps.clock())
+    );
+  }
+
+  /**
+   * The compare-and-set of a decision (spec 4.2): read, check the transition, log. Inside a
+   * transaction; delivery is queued only after the commit (logged before delivered).
+   */
+  function decideNow(
+    caseId: string,
+    decision: Decision,
+    holdMs: number | null,
+    effects: OpenEffects,
+  ): void {
+    const row = getCase(db, caseId);
+    if (!row) throw new HttpError(404, 'Unknown case');
+    const dangerAllow = row.kind === 'danger' && decision.kind === 'allow';
+    if (row.state === 'decided') {
+      // A new hold after an expired, unused release is `decided → decided` (ruling C4). A
+      // release that was used ran its command already: the same allow is a no-op then.
+      if (!newHoldOf(row, decision)) {
+        if (row.decision?.kind === decision.kind) return;
+        throw new HttpError(409, 'This case is already decided');
+      }
+    }
+    assertTransition(row.state, 'decided', { kind: row.kind, origin: 'app' });
+    // Who delivers (spec 1.5): the asker of an open case; the PTY for an auto-block allow, a
+    // parked danger case, and a danger case no asker waits for (a new hold, an asker past its
+    // deadline before the sweep parked it, an open case after a restart before its asker
+    // rejoined: X7, C6).
+    const viaPty =
+      row.kind === 'auto-block'
+        ? decision.kind === 'allow'
+        : row.kind === 'danger' && (row.state === 'parked' || !askerWaits(caseId));
+    const where = { sessionId: row.sessionId, projectId: row.projectId };
+    append(
+      'case.decided',
+      { caseId, decision: decisionPayload(decision), holdMs },
+      where,
+      decision.kind === 'deny' ? denyEventId(caseId) : undefined,
+    );
+    if (dangerAllow) {
+      // The release clock starts now while an asker waits, at the confirmed PTY delivery
+      // otherwise (spec 1.4, 1.5).
+      releases.create(
+        {
+          caseId,
+          sessionId: row.sessionId,
+          projectId: row.projectId,
+          inputHash: row.inputHash,
+          cwd: row.cwd,
+        },
+        viaPty ? null : releases.expiryFrom(deps.clock()),
+      );
+    }
+    effects.after.push(() => {
+      memory.of(caseId).decision = decision;
+      notDelivered.delete(caseId);
+      if (viaPty) enqueueTurn(caseId, decision);
+      else if (decision.kind !== 'dismiss') awaiting.add(caseId);
+    });
+    effects.touched.push(caseId);
+  }
+
+  async function sendAgain(caseId: string, holdMs: number | null): Promise<CaseView> {
+    const row = getCase(db, caseId);
+    if (!row) throw new HttpError(404, 'Unknown case');
+    // Send again on a danger card is Hold again: it needs the hold (ruling C3).
+    if (row.kind === 'danger' && (holdMs === null || holdMs < HOLD_MS)) {
+      throw new HttpError(422, HOLD_MESSAGE, 'holdMs');
+    }
+    // Only a delivery a restart dropped is sent again; anything else answers with the view.
+    if (row.state === 'decided' && deliveryStateOf(row) === 'not-delivered-restart') {
+      const decision = memory.get(caseId)?.decision ?? decisionOfRow(row);
+      if (row.kind === 'danger' && decision?.kind === 'allow') {
+        return decide(caseId, { decision, holdMs });
+      }
+      if (decision !== null) {
+        enqueueTurn(caseId, decision);
+        settle({ ...newEffects(), touched: [caseId] });
+      }
+    }
+    const v = get(caseId);
+    if (!v) throw new HttpError(404, 'Unknown case');
+    return v;
+  }
+
+  function confirmDelivery(sessionId: string, promptSha256: string): string | null {
+    const caseId = deps.pty.onPromptSubmitted(sessionId, promptSha256);
+    if (caseId === null) return null;
+    const effects = newEffects();
+    store.transaction(() => {
+      const row = getCase(db, caseId);
+      // A retry that passed on the release logged the delivery already (C2, X4).
+      if (!row || row.state !== 'decided' || deliveredForLatest(row)) return;
+      const release = releases.latestOfCase(caseId);
+      const startsClock =
+        release !== undefined && release.state === 'created' && release.expiresAt === null;
+      append(
+        'case.delivered',
+        {
+          caseId,
+          via: 'pty',
+          promptSha256,
+          releaseExpiresAt: startsClock ? releases.expiryFrom(deps.clock()) : null,
+        },
+        { sessionId: row.sessionId, projectId: row.projectId },
+      );
+      effects.touched.push(caseId);
+    });
+    awaiting.delete(caseId);
+    notDelivered.delete(caseId);
+    settle(effects);
+    return caseId;
   }
 
   /**
@@ -693,8 +987,10 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     effects: OpenEffects,
   ): AnswerPollResponse {
     if (row.state !== 'decided') return { status: 'closed' };
+    // The terminal answered first: the request is gone, so the decision is not delivered.
+    if (notDelivered.get(caseId) === 'not-delivered-terminal') return { status: 'closed' };
     const decision = mem.decision ?? decisionOfRow(row);
-    if (decision === null) return { status: 'closed' };
+    if (decision === null || decision.kind === 'dismiss') return { status: 'closed' };
     if (row.kind === 'danger' && decision.kind === 'allow') {
       // Only a release passes a held call: this case's own, bound to this call's tool_use_id.
       if (asker.toolUseId === null) return { status: 'closed' };
@@ -717,10 +1013,9 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
       inputHash: row.inputHash,
       cwd: row.cwd,
     };
-    return {
-      status: 'answered',
-      signed: sign(caseId, bound, answerOutput(row.kind, mem.input, decision)),
-    };
+    const signed = sign(caseId, bound, answerOutput(row.kind, mem.input, decision));
+    deliveredToAsker(row, effects);
+    return { status: 'answered', signed };
   }
 
   async function poll(
@@ -745,9 +1040,256 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     }
   }
 
-  function expire(filter: { sessionId?: string }, reason: 'restart' | 'session-resume'): void {
+  /** Signal 4 of spec 4.2: a danger call finished without a release used by its id. */
+  function ranWithoutHold(
+    row: CaseRow,
+    toolUseId: string | undefined,
+    effects: OpenEffects,
+    notices: NoticeView[],
+  ): void {
+    if (toolUseId === undefined || row.toolUseId !== toolUseId) return;
+    if (releaseUsedBy(db, row.sessionId, toolUseId)) return;
+    // One entry per call, however often its PostToolUse arrives.
+    const id = `integrity.changed:${row.id}:${toolUseId}`;
+    if (store.has(id)) return;
+    const where = { sessionId: row.sessionId, projectId: row.projectId };
+    append(
+      'integrity.changed',
+      { kind: 'ran-without-hold', caseId: row.id, sessionId: row.sessionId, toolUseId },
+      where,
+      id,
+    );
+    notices.push({
+      id,
+      kind: 'integrity',
+      at: deps.clock().toISOString(),
+      text: RAN_WITHOUT_HOLD_TEXT,
+    });
+    effects.touched.push(row.id);
+  }
+
+  /**
+   * A close signal after a decision that has not reached the session (spec 4.2): the decision
+   * stays, its delivery is dropped ("Not delivered: the terminal answered first"). A PTY turn
+   * waits for idle anyway, so only the session going away drops it. A danger decision whose
+   * asker left before pickup goes through the PTY instead, as after a park (C6); its release
+   * keeps the expiry it got at the decision.
+   */
+  function beatDelivery(row: CaseRow, s: CaseSignal, effects: OpenEffects): void {
+    const gone = s.kind === 'session-gone' && (s.origin === 'app' || row.kind !== 'danger');
+    let beaten: boolean;
+    if (deps.pty.isPending(row.id)) beaten = gone;
+    else if (!askerWaits(row.id)) beaten = false;
+    else if (row.kind === 'danger') {
+      if (!gone && ASKER_GONE.has(s.kind)) {
+        const decision = memory.get(row.id)?.decision ?? decisionOfRow(row);
+        if (decision !== null) {
+          effects.after.push(() => {
+            // The asker is gone, as at a park: a Send again later goes through the PTY too.
+            for (const asker of memory.get(row.id)?.askers.values() ?? []) {
+              if (asker.answer === undefined) asker.answer = { status: 'closed' };
+            }
+            enqueueTurn(row.id, decision);
+          });
+          effects.touched.push(row.id);
+        }
+        return;
+      }
+      beaten = gone;
+    } else beaten = s.kind !== 'idle-without-stop';
+    if (!beaten) return;
+    effects.after.push(() => {
+      notDelivered.set(row.id, 'not-delivered-terminal');
+      awaiting.delete(row.id);
+      deps.pty.drop(row.id);
+    });
+    effects.touched.push(row.id);
+  }
+
+  /** One signal on one case. Inside a transaction. */
+  function applySignal(
+    row: CaseRow,
+    s: CaseSignal,
+    effects: OpenEffects,
+    notices: NoticeView[],
+  ): void {
+    if (row.state === 'decided') {
+      if (row.kind === 'danger' && s.kind === 'tool-finished') {
+        ranWithoutHold(row, s.toolUseId, effects, notices);
+      }
+      if (awaiting.has(row.id)) beatDelivery(row, s, effects);
+      return;
+    }
+    if (row.kind === 'danger') {
+      // A danger case closes only when the app sees the session go; a gone asker parks it;
+      // the command running without a hold is reported, never a close (spec 1.2, 4.2).
+      if (s.kind === 'session-gone') {
+        if (s.origin === 'app') close(row, s.kind, s.origin, effects);
+      } else if (s.kind === 'tool-finished') {
+        ranWithoutHold(row, s.toolUseId, effects, notices);
+      } else if (ASKER_GONE.has(s.kind) && row.state === 'open') {
+        park(row, 'asker-gone', effects);
+      }
+      return;
+    }
+    // `idle-without-stop` is the Esc of a danger hold; for other kinds `agents` leaving
+    // `blocked / waiting` arrives as `terminal-answer`.
+    if (row.state !== 'open' || s.kind === 'idle-without-stop') return;
+    close(row, s.kind, s.origin, effects);
+  }
+
+  function signal(s: CaseSignal): void {
     const effects = newEffects();
-    effects.touched.push(...store.transaction(() => releases.expireAll(filter, reason)));
+    const notices: NoticeView[] = [];
+    store.transaction(() => {
+      const rows = new Map<string, CaseRow>();
+      for (const row of listCases(db, { sessionId: s.sessionId, states: ['open', 'parked'] })) {
+        rows.set(row.id, row);
+      }
+      for (const caseId of awaiting) {
+        const row = getCase(db, caseId);
+        if (row?.sessionId === s.sessionId && row.state === 'decided') rows.set(caseId, row);
+      }
+      if (s.kind === 'tool-finished' && s.toolUseId !== undefined) {
+        const key = caseKeyString({
+          sessionId: s.sessionId,
+          kind: 'danger',
+          toolUseId: s.toolUseId,
+          inputHash: '',
+          cwd: '',
+        });
+        const row = findCaseByKey(db, key);
+        if (row?.state === 'decided') rows.set(row.id, row);
+      }
+      for (const row of rows.values()) {
+        if (signalMatches(row, s)) applySignal(row, s, effects, notices);
+      }
+      // The session is gone: its releases end with it (spec 1.4).
+      if (s.kind === 'session-gone' && s.origin === 'app') {
+        effects.touched.push(...releases.expireAll({ sessionId: s.sessionId }, 'session-gone'));
+      }
+    });
+    settle(effects);
+    for (const notice of notices) publish({ v: 1, kind: 'notice', notice });
+  }
+
+  /** When the last asker of a case stops waiting: the latest deadline it knows of. */
+  function deadlineOf(row: CaseRow): number | null {
+    const deadlines = [...(memory.get(row.id)?.askers.values() ?? [])].map((a) =>
+      Date.parse(a.deadlineAt),
+    );
+    if (row.facts.waitUntil !== null) deadlines.push(Date.parse(row.facts.waitUntil));
+    const valid = deadlines.filter((d) => !Number.isNaN(d));
+    return valid.length === 0 ? null : Math.max(...valid);
+  }
+
+  function sweep(): void {
+    const now = deps.clock();
+    const effects = newEffects();
+    const rejoinOver = rejoin !== null && now.getTime() >= rejoin.until;
+    store.transaction(() => {
+      // An open danger case parks once its last asker's deadline passed (spec 1.1).
+      for (const row of listCases(db, { kinds: ['danger'], states: ['open'] })) {
+        const deadline = deadlineOf(row);
+        if (deadline !== null && deadline <= now.getTime()) park(row, 'deadline', effects);
+      }
+      const due = releases.expireDue();
+      effects.touched.push(...due);
+      // A turn still queued for a release that just ran out would ask for a retry that no
+      // longer passes (X14, R5): it is dropped, and the card offers Send again.
+      for (const caseId of due) {
+        if (deps.pty.stage(caseId) !== 'queued') continue;
+        if (releases.latestOfCase(caseId)?.state !== 'expired') continue;
+        effects.after.push(() => {
+          deps.pty.drop(caseId, { queuedOnly: true });
+          notDelivered.set(caseId, 'not-delivered-restart');
+          awaiting.delete(caseId);
+        });
+      }
+      // After a restart: an open case whose asker did not re-send within REJOIN_S of ready.
+      if (rejoinOver && rejoin !== null) {
+        for (const caseId of rejoin.caseIds) {
+          const row = getCase(db, caseId);
+          if (row?.state !== 'open' || (memory.get(caseId)?.askers.size ?? 0) > 0) continue;
+          if (row.kind === 'danger') park(row, 'restart', effects);
+          else close(row, 'restart', 'app', effects);
+        }
+      }
+    });
+    if (rejoinOver) rejoin = null;
+    settle(effects);
+    memory.pruneAll((caseId) => getCase(db, caseId)?.state, now);
+    // A decision nobody will pick up any more (its askers are past their deadline) no longer
+    // waits for delivery.
+    for (const caseId of awaiting) {
+      if (!deps.pty.isPending(caseId) && !askerWaits(caseId)) awaiting.delete(caseId);
+    }
+    dropUnconfirmed(deps.pty.tick());
+  }
+
+  /**
+   * Typed turns whose UserPromptSubmit did not come within the confirm window (C1, X3): the
+   * session's lane is free again, a release waiting for that delivery ends, and the card offers
+   * Send again. `ttl` is the closest expiry reason: the confirm window is the PTY path's TTL.
+   */
+  function dropUnconfirmed(caseIds: readonly string[]): void {
+    if (caseIds.length === 0) return;
+    const effects = newEffects();
+    store.transaction(() => {
+      for (const caseId of caseIds) {
+        const row = getCase(db, caseId);
+        if (!row || row.state !== 'decided' || deliveredForLatest(row)) continue;
+        const release = releases.latestOfCase(caseId);
+        if (release !== undefined && release.expiresAt === null) releases.expire(release, 'ttl');
+        effects.touched.push(caseId);
+        effects.after.push(() => {
+          notDelivered.set(caseId, 'not-delivered-restart');
+          awaiting.delete(caseId);
+        });
+      }
+    });
+    settle(effects);
+  }
+
+  /**
+   * A resumed session ends its releases, and a turn not confirmed yet is never typed into it:
+   * the conversation may have moved on (spec 1.5, X5, C7). The card offers Send again.
+   */
+  function onSessionResumed(sessionId: string): void {
+    const effects = newEffects();
+    effects.touched.push(
+      ...store.transaction(() => releases.expireAll({ sessionId }, 'session-resume')),
+    );
+    for (const caseId of [...awaiting]) {
+      if (!deps.pty.isPending(caseId) || getCase(db, caseId)?.sessionId !== sessionId) continue;
+      deps.pty.drop(caseId);
+      notDelivered.set(caseId, 'not-delivered-restart');
+      awaiting.delete(caseId);
+      effects.touched.push(caseId);
+    }
+    settle(effects);
+  }
+
+  function reopenAfterRestart(): void {
+    // Every release of the last run ends with the app (spec 1.4, 2.2).
+    const effects = newEffects();
+    effects.touched.push(...store.transaction(() => releases.expireAll({}, 'restart')));
+    // A PTY turn still waiting is never typed on its own: the session may have moved on
+    // (spec 1.5). The card offers "Send again".
+    for (const row of listCases(db, { kinds: ['danger', 'auto-block'], states: ['decided'] })) {
+      if (deliveredForLatest(row) || !deliversByPty(row)) continue;
+      notDelivered.set(row.id, 'not-delivered-restart');
+      effects.touched.push(row.id);
+    }
+    // Askers keep polling and re-send their request; the timer starts at ready (spec 1.1).
+    // Derived kinds have no asker; Tasks 5c and 6 own them.
+    rejoin = {
+      until: deps.clock().getTime() + REJOIN_S * 1000,
+      caseIds: listCases(db, {
+        kinds: ['danger', 'permission', 'question'],
+        states: ['open'],
+      }).map((row) => row.id),
+    };
     settle(effects);
   }
 
@@ -755,22 +1297,16 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     open,
     poll,
     decide,
-    sendAgain: () => Promise.reject(new Error('not implemented: Task 5b')),
-    signal: () => notImplemented('5b'),
+    sendAgain,
+    signal,
+    confirmDelivery,
     openDerived: () => Promise.reject(new Error('not implemented: Task 5c')),
     // Returns void, so a rejected promise would go unhandled; it throws until Task 5c.
     closeDerived: () => notImplemented('5c'),
     importParked,
-    reopenAfterRestart: () => {
-      // Task 5a part: every release of the last run expires with the app restart (spec 1.4,
-      // 2.2). Task 5b adds the REJOIN_S timer for open danger cases and the dropped PTY
-      // deliveries, and calls `memory.pruneAll` from `sweep`.
-      expire({}, 'restart');
-    },
-    onSessionResumed: (sessionId) => {
-      expire({ sessionId }, 'session-resume');
-    },
-    sweep: () => notImplemented('5b'),
+    reopenAfterRestart,
+    onSessionResumed,
+    sweep,
     count: () => notImplemented('5c'),
     inbox: () => notImplemented('5c'),
     get,

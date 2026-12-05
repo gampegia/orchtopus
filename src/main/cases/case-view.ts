@@ -1,6 +1,6 @@
 // The card of a case (`CaseView`) and the card facts taken from a tool call: display text,
 // title, questions and the suggested rule (spec 1.5, 2.6, 3.5, 4).
-import type { CaseView, OpenCaseRequest, Question } from '../../shared/api-types';
+import type { CaseView, DeliveryState, OpenCaseRequest, Question } from '../../shared/api-types';
 import { canonicalJson } from '../../shared/canonical-json';
 import type { CaseKind } from '../../shared/cases';
 import { showHidden } from '../../shared/hidden-chars';
@@ -111,6 +111,8 @@ export interface ViewContext {
   memory: CaseMemories;
   releases: Releases;
   blastSummary?: ((caseId: string) => string | null) | undefined;
+  /** How the decision reaches the session; without it, `delivered` or `none` from the row. */
+  deliveryState?: ((row: CaseRow) => DeliveryState) | undefined;
 }
 
 export function caseView(ctx: ViewContext, row: CaseRow): CaseView {
@@ -170,7 +172,7 @@ export function caseView(ctx: ViewContext, row: CaseRow): CaseView {
     release: release
       ? { state: releaseExpired ? 'expired' : release.state, expiresAt: release.expiresAt }
       : null,
-    deliveryState: row.deliveredAt === null ? 'none' : 'delivered',
+    deliveryState: ctx.deliveryState?.(row) ?? (row.deliveredAt === null ? 'none' : 'delivered'),
     blastRadius,
     questions: row.facts.questions,
     lastAssistantMessage: null,

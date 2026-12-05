@@ -15,7 +15,9 @@ import {
   listProjects,
   listRules,
   listSessions,
+  dueReleaseIds,
   rebuildProjections,
+  releaseUsedBy,
   type SessionStateWithNotice,
 } from './projections';
 import { makeTempDir, stepClock, type TempDir } from './testing';
@@ -767,6 +769,26 @@ describe('case, release and rule projections', () => {
     expect(getCase(store.db, 'c1')).toMatchObject({ state: 'parked', parkReason: 'asker-gone' });
     expect(listCases(store.db, { states: ['parked'], kinds: ['danger'] })).toHaveLength(1);
     expect(listCases(store.db, { sessionId: 's2' })).toHaveLength(0);
+    // Reopened, the case is no longer parked for any reason (a decision now reaches the asker).
+    emit('case.reopened', { caseId: 'c1', via: 'helper' });
+    expect(getCase(store.db, 'c1')).toMatchObject({ state: 'open', parkReason: null });
+  });
+
+  it('releaseUsedBy and dueReleaseIds read the releases (Task 5b)', () => {
+    emit('case.opened', opened('c1'));
+    emit('release.created', released('r1', { expiresAt: '2026-11-27T09:30:00.000Z' }));
+    emit('release.created', released('r2'));
+    emit('release.created', released('r3', { expiresAt: '2026-11-27T09:40:00.000Z' }));
+    expect(dueReleaseIds(store.db, '2026-11-27T09:29:59.999Z')).toEqual([]);
+    expect(dueReleaseIds(store.db, '2026-11-27T09:30:00.000Z')).toEqual(['r1']);
+    expect(releaseUsedBy(store.db, 's1', 'tu-7')).toBe(false);
+    emit('release.used', { releaseId: 'r3', usedBy: 'tu-7', via: 'guard' });
+    expect(releaseUsedBy(store.db, 's1', 'tu-7')).toBe(true);
+    expect(releaseUsedBy(store.db, 's2', 'tu-7')).toBe(false);
+    // A used release is never due, and stays "used by" after it ends.
+    expect(dueReleaseIds(store.db, '2026-11-27T10:00:00.000Z')).toEqual(['r1']);
+    emit('release.expired', { releaseId: 'r3', reason: 'restart' });
+    expect(releaseUsedBy(store.db, 's1', 'tu-7')).toBe(true);
   });
 
   it('release.created, release.used and release.expired move the release state; case.delivered with releaseExpiresAt sets expires_at', () => {
@@ -798,6 +820,16 @@ describe('case, release and rule projections', () => {
     emit('release.created', released('r2'));
     emit('release.expired', { releaseId: 'r2', reason: 'restart' });
     expect(getRelease(store.db, 'r2')?.state).toBe('expired');
+
+    // A delivery starts only a clock that has not started: a release with one keeps it (X6).
+    emit('release.created', released('r-clock', { expiresAt: '2026-11-27T09:05:00.000Z' }));
+    emit('case.delivered', {
+      caseId: 'c1',
+      via: 'pty',
+      promptSha256: 'p-hash-2',
+      releaseExpiresAt: '2026-11-27T09:20:00.000Z',
+    });
+    expect(getRelease(store.db, 'r-clock')?.expiresAt).toBe('2026-11-27T09:05:00.000Z');
 
     // A restart, a resume or a gone session also ends a used release; the TTL does not.
     for (const reason of ['restart', 'session-resume', 'session-gone'] as const) {

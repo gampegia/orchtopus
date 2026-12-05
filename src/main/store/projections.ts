@@ -571,7 +571,11 @@ function applyCaseEvent(db: Db, event: StoredEvent): void {
     }
     case 'case.reopened': {
       const p = event.payload as EventPayloads['case.reopened'];
-      moveCase(db, p.caseId, 'open', event.at);
+      // Open again, the case is no longer parked for any reason: `park_reason` set means the
+      // case is parked now or was decided while parked (its decision goes through the PTY).
+      moveCase(db, p.caseId, 'open', event.at, () => {
+        update('UPDATE cases SET park_reason = NULL WHERE id = ?', p.caseId);
+      });
       return;
     }
     case 'case.decided': {
@@ -595,10 +599,12 @@ function applyCaseEvent(db: Db, event: StoredEvent): void {
         event.at,
         p.caseId,
       );
-      // The release clock of a parked case starts at confirmed delivery (spec 1.4, 1.5).
+      // The release clock of a parked case starts at confirmed delivery (spec 1.4, 1.5). Only a
+      // release still waiting for it: one with a clock keeps that clock (X6).
       if (p.releaseExpiresAt !== null) {
         update(
-          `UPDATE releases SET expires_at = ? WHERE case_id = ? AND state = 'created'`,
+          `UPDATE releases SET expires_at = ?
+             WHERE case_id = ? AND state = 'created' AND expires_at IS NULL`,
           p.releaseExpiresAt,
           p.caseId,
         );
@@ -1016,6 +1022,28 @@ export function findRelease(db: Db, q: ReleaseQuery): ReleaseRow | undefined {
       r.usedAt !== null &&
       now - Date.parse(r.usedAt) < RELEASE_CLAIM_GRACE_S * 1000,
   );
+}
+
+/** True when a release of the session was ever used by this `tool_use_id` (spec 4.2 signal 4). */
+export function releaseUsedBy(db: Db, sessionId: string, toolUseId: string): boolean {
+  return (
+    db
+      .prepare<[string, string], { one: number }>(
+        'SELECT 1 AS one FROM releases WHERE session_id = ? AND used_by = ? LIMIT 1',
+      )
+      .get(sessionId, toolUseId) !== undefined
+  );
+}
+
+/** Ids of `created` releases whose expiry is at or before `now` (ISO), oldest first. */
+export function dueReleaseIds(db: Db, now: string): string[] {
+  return db
+    .prepare<[string], { id: string }>(
+      `SELECT id FROM releases WHERE state = 'created' AND expires_at IS NOT NULL
+         AND expires_at <= ? ORDER BY created_at, id`,
+    )
+    .all(now)
+    .map((r) => r.id);
 }
 
 interface RuleDbRow {
