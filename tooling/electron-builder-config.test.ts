@@ -19,7 +19,7 @@ describe('electron-builder.yml', () => {
       grantFileProtocolExtraPrivileges: false,
     };
     for (const [key, value] of Object.entries(expected)) {
-      expect(fuseBlock, key).toMatch(new RegExp(`^ {2}${key}: ${String(value)}\s*$`, 'm'));
+      expect(fuseBlock.split(/\r?\n/), key).toContain(`  ${key}: ${String(value)}`);
     }
   });
 
