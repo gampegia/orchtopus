@@ -1258,5 +1258,85 @@
     },
     "source": "review",
     "note": "I1: a redirect is no delete target"
+  },
+  {
+    "id": "files-118",
+    "tool": "PowerShell",
+    "cmd": "[System.IO.Directory]::Delete((Join-Path $PWD \"build\"), $true)",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "I3: a nested paren in the arguments"
+  },
+  {
+    "id": "files-119",
+    "tool": "PowerShell",
+    "cmd": "[System.IO.Directory]::Delete((Resolve-Path src), $true)",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-120",
+    "tool": "PowerShell",
+    "cmd": "[IO.Directory]::Delete($p, 1)",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-121",
+    "tool": "PowerShell",
+    "cmd": "(Get-Item src).Delete($true)",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-122",
+    "tool": "PowerShell",
+    "cmd": "[IO.DirectoryInfo]::new(\"src\").Delete($true)",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-123",
+    "tool": "PowerShell",
+    "cmd": "$d = Get-Item src; $d.Delete($true)",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-124",
+    "tool": "PowerShell",
+    "cmd": "[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory(\"src\", \"DeleteAllContents\")",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "files-125",
+    "tool": "PowerShell",
+    "cmd": "(Get-Item a.txt).Delete()",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review"
   }
 ]

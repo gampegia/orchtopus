@@ -104,7 +104,12 @@ const FETCHERS = new Set([
 const FETCH_TEXT =
   /\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring|downloadfile|downloaddata|net\.webclient|start-bitstransfer)\b/i;
 const EVALUATORS = new Set(['eval', 'invoke-expression', 'source', '.']);
-const DOTNET_DELETE = /\[(system\.)?io\.(directory|directoryinfo)\]::delete\s*\([^)]*\$true/i;
+/**
+ * .NET folder deletes (code review I3). `Directory.Delete` without recursion only removes an
+ * empty folder, so every call holds; `.Delete($true)` / `.Delete(1)` on any object too.
+ */
+const DOTNET_DELETE =
+  /\[(system\.)?io\.directory(info)?\]::delete\s*\(|\.delete\s*\(\s*(\$true|1)\s*\)|fileio\.filesystem\]::deletedirectory\s*\(/i;
 
 /** Text a pipe feeds into this call when it is literal (echo, a quoted expression). */
 function literalPipeText(call: NormalCall): string | null {

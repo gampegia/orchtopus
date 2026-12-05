@@ -1,0 +1,40 @@
+// Code review I3: .NET folder deletes in the shapes PowerShell users write. Every one holds
+// under `delete-recursive`; the regenerable exemption never applies to them (no call names a
+// literal target the exemption could check).
+import { describe, expect, it } from 'vitest';
+import { analyze } from './analyze';
+import { detectorDeps, shellInput } from './test-helpers/detector-deps';
+
+const HOLD = { kind: 'hold', ruleIds: ['delete-recursive'] };
+
+async function verdict(command: string, tool = 'PowerShell') {
+  return (await analyze(shellInput(command, { tool }), detectorDeps())).verdict;
+}
+
+describe('.NET deletes', () => {
+  it.each([
+    '[System.IO.Directory]::Delete("C:\\acme-app\\out", $true)',
+    '[System.IO.Directory]::Delete((Join-Path $PWD "build"), $true)',
+    '[System.IO.Directory]::Delete((Resolve-Path src), $true)',
+    '[IO.Directory]::Delete($p, 1)',
+    '[IO.Directory]::Delete("node_modules", $true)',
+    '(Get-Item src).Delete($true)',
+    '[IO.DirectoryInfo]::new("src").Delete($true)',
+    '$d = Get-Item src; $d.Delete($true)',
+    '[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory("src", "DeleteAllContents")',
+  ])('%s holds', async (command) => {
+    expect(await verdict(command)).toEqual(HOLD);
+  });
+
+  it('inside pwsh -c from Bash it holds too', async () => {
+    expect(
+      await verdict(`pwsh -c '[IO.Directory]::Delete((Join-Path $PWD "x"), $true)'`, 'Bash'),
+    ).toEqual(HOLD);
+  });
+
+  it('a delete without a folder or recursion passes', async () => {
+    expect(await verdict('(Get-Item a.txt).Delete()')).toEqual({ kind: 'pass' });
+    expect(await verdict('[IO.File]::Delete("a.txt")')).toEqual({ kind: 'pass' });
+    expect(await verdict('git branch --delete upload-fix', 'Bash')).toEqual({ kind: 'pass' });
+  });
+});
