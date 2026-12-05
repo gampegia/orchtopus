@@ -30,11 +30,11 @@ describe('ptyMessage (spec 1.5)', () => {
     );
   });
 
-  it('a deny sends the note, or the default sentence without one', () => {
+  it('a deny quotes the note after the default sentence, or sends the sentence alone', () => {
     const base = { kind: 'danger', command: 'git push --force', risk: ['force-push'] } as const;
     expect(
       ptyMessage({ ...base, decision: { kind: 'deny', note: 'Use a pull request.', stop: false } }),
-    ).toBe('Use a pull request.');
+    ).toBe('I denied this command. Do not run it. My note: "Use a pull request."');
     expect(ptyMessage({ ...base, decision: { kind: 'deny', note: null, stop: false } })).toBe(
       DENY_DEFAULT,
     );
@@ -42,6 +42,25 @@ describe('ptyMessage (spec 1.5)', () => {
       DENY_DEFAULT,
     );
     expect(DENY_DEFAULT).toBe('I denied this command. Do not run it.');
+  });
+
+  it('never puts user text first on the line: a note cannot become a shell or slash command', () => {
+    const base = { kind: 'danger', command: 'git push --force', risk: ['force-push'] } as const;
+    for (const note of ['!rm -rf build', '/compact first', '#remember this', '@acme-app', ' !x']) {
+      const message = ptyMessage({ ...base, decision: { kind: 'deny', note, stop: false } });
+      expect(message?.startsWith('I denied this command.'), note).toBe(true);
+    }
+    expect(
+      ptyMessage({
+        ...base,
+        decision: { kind: 'deny', note: '!rm -rf build\r\n/exit', stop: false },
+      }),
+    ).toBe('I denied this command. Do not run it. My note: "!rm -rf build /exit"');
+    // Every allow turn starts with fixed text too.
+    for (const kind of ['danger', 'auto-block'] as const) {
+      const message = ptyMessage({ kind, decision: { kind: 'allow' }, command: '!x', risk: [] });
+      expect(message?.[0]).toMatch(/[A-Z]/);
+    }
   });
 
   it('is one line: line breaks become spaces, controls and bidi characters become markers', () => {

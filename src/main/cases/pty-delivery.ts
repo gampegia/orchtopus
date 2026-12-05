@@ -1,23 +1,30 @@
 // Types a decision into a session as the user's own turn (spec 1.5): only when `agents` shows
-// `status` `idle`, no dialog is open and nobody typed in the attached terminal for
-// PTY_TYPING_PAUSE_S. One turn per session at a time; it is confirmed only by the
-// `UserPromptSubmit` whose prompt hash is the typed text's. Nothing here survives a restart:
-// a delivery still waiting then is never typed on its own (the case service marks it).
+// `status` `idle`, no dialog is open, nobody typed in the attached terminal for
+// PTY_TYPING_PAUSE_S, and the prompt line holds no unsent input. One turn per session at a
+// time; it is confirmed only by the `UserPromptSubmit` whose prompt hash is the typed text's,
+// within PTY_CONFIRM_S. Nothing here survives a restart: a delivery still waiting then is never
+// typed on its own (the case service marks it).
 import { sha256Hex } from '../../shared/hash';
+import type { Keystroke } from '../api/routes/terminals';
 import type { ObservedTriple } from '../sessions/state-rules';
-import { PTY_TYPING_PAUSE_S } from '../timings';
+import { PTY_TYPING_PAUSE_S, SIGNATURE_TTL_S } from '../timings';
 import type { PtyDelivery } from './types';
 
 export interface PtyDeliveryDeps {
   now: () => number;
   observed(sessionId: string): ObservedTriple | 'missing' | 'unknown';
-  lastKeystrokeAt(sessionId: string): number | null;
+  /** The last keystroke from the session's attached terminal (`createKeystrokeClock`). */
+  lastKeystroke(sessionId: string): Keystroke | null;
+  /** When the session's last `UserPromptSubmit` arrived (ms), or null. */
+  lastSubmitAt(sessionId: string): number | null;
   /** Writes into the session's terminal; Task 20 builds it on `AgentAdapter.attach`. */
   write(sessionId: string, text: string): Promise<void>;
 }
 
 /** O: prompt hashes kept per session as Orchtopus's own (a few per case; the oldest goes). */
 export const OWN_PROMPTS_MAX = 64;
+/** O: the PTY confirm window (lead decision): a typed turn not confirmed by then is dropped. */
+export const PTY_CONFIRM_S = SIGNATURE_TTL_S;
 /** The key that submits a typed turn. */
 const ENTER = '\r';
 
@@ -28,6 +35,8 @@ interface Pending {
   sha: string;
   /** `queued`: not typed yet; `typing`: the write runs; `typed`: waits for its confirmation. */
   step: 'queued' | 'typing' | 'typed';
+  /** When typing started (ms); the confirm window counts from here. */
+  startedAt: number;
 }
 
 export function createPtyDelivery(deps: PtyDeliveryDeps): PtyDelivery {
@@ -41,6 +50,17 @@ export function createPtyDelivery(deps: PtyDeliveryDeps): PtyDelivery {
     own.set(sessionId, list);
   };
 
+  /**
+   * True when the prompt line is empty as far as we can tell: no keystroke, or none since the
+   * last submit, or the last one was Enter or Ctrl+C. Anything else may be unsent input, and
+   * our Enter would send it (fail closed).
+   */
+  const lineClean = (sessionId: string, key: Keystroke): boolean => {
+    if (key.kind !== 'other') return true;
+    const submit = deps.lastSubmitAt(sessionId);
+    return submit !== null && submit >= key.at;
+  };
+
   const mayType = (sessionId: string): boolean => {
     const seen = deps.observed(sessionId);
     // Unknown or missing: never type blind.
@@ -48,32 +68,54 @@ export function createPtyDelivery(deps: PtyDeliveryDeps): PtyDelivery {
     if (seen.status !== 'idle' || seen.state === 'blocked' || seen.waitingFor !== null) {
       return false;
     }
-    const key = deps.lastKeystrokeAt(sessionId);
-    return key === null || deps.now() - key >= PTY_TYPING_PAUSE_S * 1000;
+    const key = deps.lastKeystroke(sessionId);
+    if (key === null) return true;
+    return deps.now() - key.at >= PTY_TYPING_PAUSE_S * 1000 && lineClean(sessionId, key);
   };
 
   const type = (p: Pending): void => {
     p.step = 'typing';
+    p.startedAt = deps.now();
     // Known as our own before the prompt can arrive, so it never counts as the user's turn.
     remember(p.sessionId, p.sha);
-    deps.write(p.sessionId, p.text + ENTER).then(
-      () => {
-        if (pending.get(p.caseId) === p) p.step = 'typed';
-      },
-      () => {
-        // Nothing was typed (the terminal went away): try again on a later tick.
-        if (pending.get(p.caseId) === p) p.step = 'queued';
-      },
-    );
+    const back = (): void => {
+      // Nothing was typed (the terminal went away): try again on a later tick.
+      if (pending.get(p.caseId) === p) p.step = 'queued';
+    };
+    let written: Promise<void>;
+    try {
+      written = deps.write(p.sessionId, p.text + ENTER);
+    } catch {
+      back();
+      return;
+    }
+    written.then(() => {
+      if (pending.get(p.caseId) === p && p.step === 'typing') p.step = 'typed';
+    }, back);
   };
 
   return {
     enqueue: (caseId, sessionId, text) => {
       // Keyed by case id while pending: a second enqueue changes nothing.
       if (pending.has(caseId)) return;
-      pending.set(caseId, { caseId, sessionId, text, sha: sha256Hex(text), step: 'queued' });
+      pending.set(caseId, {
+        caseId,
+        sessionId,
+        text,
+        sha: sha256Hex(text),
+        step: 'queued',
+        startedAt: 0,
+      });
     },
     tick: () => {
+      // A turn not confirmed in time is dropped: the session's lane is free again.
+      const late: string[] = [];
+      for (const p of [...pending.values()]) {
+        if (p.step !== 'queued' && deps.now() - p.startedAt >= PTY_CONFIRM_S * 1000) {
+          pending.delete(p.caseId);
+          late.push(p.caseId);
+        }
+      }
       const busy = new Set<string>();
       for (const p of pending.values()) if (p.step !== 'queued') busy.add(p.sessionId);
       for (const p of [...pending.values()]) {
@@ -81,6 +123,7 @@ export function createPtyDelivery(deps: PtyDeliveryDeps): PtyDelivery {
         busy.add(p.sessionId);
         type(p);
       }
+      return late;
     },
     onPromptSubmitted: (sessionId, promptSha256) => {
       for (const p of pending.values()) {
@@ -92,9 +135,13 @@ export function createPtyDelivery(deps: PtyDeliveryDeps): PtyDelivery {
       return null;
     },
     isOwnPrompt: (sessionId, promptSha256) => own.get(sessionId)?.includes(promptSha256) ?? false,
-    drop: (caseId) => {
+    drop: (caseId, options) => {
+      const p = pending.get(caseId);
+      if (!p || (options?.queuedOnly === true && p.step !== 'queued')) return false;
       pending.delete(caseId);
+      return true;
     },
     isPending: (caseId) => pending.has(caseId),
+    stage: (caseId) => pending.get(caseId)?.step ?? null,
   };
 }

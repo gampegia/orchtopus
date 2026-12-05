@@ -1,7 +1,7 @@
 // Test helpers for the case service: a temp store, a fake clock, in-memory keys and stub deps.
 import { randomUUID } from 'node:crypto';
 import type { OpenCaseRequest, StreamMessage } from '../../shared/api-types';
-import type { Verdict } from '../../shared/cases';
+import type { CaseKind, Verdict } from '../../shared/cases';
 import {
   generateDecisionKeys,
   signAnswer,
@@ -9,14 +9,16 @@ import {
   signVerdict,
   verifyAnswer,
 } from '../../shared/decision-signing';
-import type { AuditEntry } from '../../shared/events';
+import type { AuditEntry, CaseOpenedPayload } from '../../shared/events';
 import { hashToolInput } from '../../shared/hash';
 import type { SignedAnswer, VerifyResult, AnswerBody } from '../../shared/signed-types';
 import { sha256Hex } from '../../shared/hash';
 import type { ObservedTriple } from '../sessions/state-rules';
 import { HOLD_DEADLINE_S } from '../timings';
 import { appendAudit } from '../api/audit';
+import type { Keystroke } from '../api/routes/terminals';
 import { openStore, readEvents, type StoredEvent, type Store } from '../store/event-log';
+import { lastPromptAt } from '../store/projections';
 import { makeTempDir, type TempDir } from '../store/testing';
 import { createCaseService } from './case-service';
 import { createPtyDelivery } from './pty-delivery';
@@ -46,6 +48,12 @@ export function nonce(): string {
   return randomUUID().replaceAll('-', '');
 }
 
+export interface DerivedCase {
+  caseId: string;
+  toolUseId: string;
+  inputHash: string;
+}
+
 export interface CaseHarness {
   temp: TempDir;
   store: Store;
@@ -65,6 +73,8 @@ export interface CaseHarness {
   writes: [string, string][];
   /** Sets what `agents --json` shows for a session (default 'unknown': nothing is typed). */
   observe(sessionId: string, observed: ObservedTriple | 'missing' | 'unknown'): void;
+  /** A keystroke into the session's attached terminal, now. */
+  keystroke(sessionId: string, kind: Keystroke['kind']): void;
   /**
    * Plays the `UserPromptSubmit` of the last turn typed into the session: logs the hook event
    * and calls `confirmDelivery`. Returns the confirmed case id.
@@ -85,6 +95,8 @@ export interface CaseHarness {
   danger(over?: Partial<OpenCaseRequest> & { command?: string }): OpenCaseRequest;
   /** A permission open request (no tool_use_id, as `PermissionRequest` sends it). */
   permission(over?: Partial<OpenCaseRequest> & { command?: string }): OpenCaseRequest;
+  /** A derived case of the session, logged directly (Task 5c opens these). */
+  derived(kind: CaseKind, command?: string): DerivedCase;
   verify(signed: SignedAnswer, req: OpenCaseRequest, caseId?: string): VerifyResult<AnswerBody>;
   close(): void;
 }
@@ -108,12 +120,17 @@ export function makeCaseHarness(over: Partial<CaseServiceDeps> = {}): CaseHarnes
   const keys = memoryKeys();
   const writeAudit = appendAudit(store, iso);
   const observed = new Map<string, ObservedTriple | 'missing' | 'unknown'>();
+  const keystrokes = new Map<string, Keystroke>();
   const writes: [string, string][] = [];
   const makePty = (): PtyDelivery => {
     const real = createPtyDelivery({
       now: () => ms,
       observed: (id) => observed.get(id) ?? 'unknown',
-      lastKeystrokeAt: () => null,
+      lastKeystroke: (id) => keystrokes.get(id) ?? null,
+      lastSubmitAt: (id) => {
+        const at = lastPromptAt(store.db, id);
+        return at === null ? null : Date.parse(at);
+      },
       write: (sessionId, text) => {
         writes.push([sessionId, text.replace(/\r$/, '')]);
         return Promise.resolve();
@@ -234,6 +251,9 @@ export function makeCaseHarness(over: Partial<CaseServiceDeps> = {}): CaseHarnes
     ownPrompts,
     pty,
     writes,
+    keystroke: (sessionId, kind) => {
+      keystrokes.set(sessionId, { at: ms, kind });
+    },
     observe: (sessionId, value) => {
       observed.set(sessionId, value);
     },
@@ -262,6 +282,47 @@ export function makeCaseHarness(over: Partial<CaseServiceDeps> = {}): CaseHarnes
     promptSubmitted,
     danger: (o = {}) => build('danger', o),
     permission: (o = {}) => build('permission', o),
+    derived: (kind, command = 'rm -rf build') => {
+      const caseId = randomUUID();
+      const toolUseId = `toolu_${nonce()}`;
+      const inputHash = hashToolInput('Bash', { command });
+      const payload: CaseOpenedPayload = {
+        caseId,
+        sessionId: SESSION,
+        projectId: PROJECT,
+        kind,
+        key: JSON.stringify([SESSION, kind, toolUseId]),
+        toolName: 'Bash',
+        toolUseId,
+        inputHash,
+        cwd: WORKTREE,
+        redactedText: command,
+        facts: {
+          title: 'Blocked by auto mode',
+          description: null,
+          ruleIds: [],
+          category: 'Irreversible local deletion',
+          outsideWorktree: false,
+          hiddenCharCount: 0,
+          questions: null,
+          suggestedRule: null,
+          shellFlags: null,
+          waitUntil: null,
+        },
+        counted: true,
+        state: 'open',
+        origin: 'derived',
+      };
+      store.append({
+        id: randomUUID(),
+        type: 'case.opened',
+        at: iso(),
+        sessionId: SESSION,
+        projectId: PROJECT,
+        payload,
+      });
+      return { caseId, toolUseId, inputHash };
+    },
     verify: (signed, req, caseId) =>
       verifyAnswer(self.keys.publicKeyPem, signed, {
         ...(caseId === undefined ? {} : { caseId }),

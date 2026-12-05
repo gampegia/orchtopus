@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { sha256Hex } from '../../shared/hash';
 import type { ObservedTriple } from '../sessions/state-rules';
-import { PTY_TYPING_PAUSE_S } from '../timings';
-import { createPtyDelivery } from './pty-delivery';
+import type { Keystroke } from '../api/routes/terminals';
+import { PTY_TYPING_PAUSE_S, SIGNATURE_TTL_S } from '../timings';
+import { createPtyDelivery, PTY_CONFIRM_S } from './pty-delivery';
 
 const SESSION = 'upload-fix';
 const OTHER = 'report-export';
@@ -10,14 +11,16 @@ const IDLE: ObservedTriple = { state: 'working', status: 'idle', waitingFor: nul
 
 let ms: number;
 let observed: Map<string, ObservedTriple | 'missing' | 'unknown'>;
-let keystrokes: Map<string, number>;
+let keystrokes: Map<string, Keystroke>;
+let submits: Map<string, number>;
 let write: ReturnType<typeof vi.fn<(sessionId: string, text: string) => Promise<void>>>;
 
 function make() {
   return createPtyDelivery({
     now: () => ms,
     observed: (id) => observed.get(id) ?? 'unknown',
-    lastKeystrokeAt: (id) => keystrokes.get(id) ?? null,
+    lastKeystroke: (id) => keystrokes.get(id) ?? null,
+    lastSubmitAt: (id) => submits.get(id) ?? null,
     write,
   });
 }
@@ -32,6 +35,7 @@ beforeEach(() => {
   ms = Date.UTC(2026, 11, 1, 9, 0, 0);
   observed = new Map([[SESSION, IDLE]]);
   keystrokes = new Map();
+  submits = new Map();
   write = vi.fn(() => Promise.resolve());
 });
 
@@ -67,7 +71,7 @@ describe('createPtyDelivery (spec 1.5)', () => {
   it('does not type within 5 s of a keystroke', () => {
     const pty = make();
     pty.enqueue('case-1', SESSION, 'hello');
-    keystrokes.set(SESSION, ms - (PTY_TYPING_PAUSE_S * 1000 - 1));
+    keystrokes.set(SESSION, { at: ms - (PTY_TYPING_PAUSE_S * 1000 - 1), kind: 'submit' });
     pty.tick();
     expect(write).not.toHaveBeenCalled();
     ms += 1;
@@ -157,5 +161,78 @@ describe('createPtyDelivery (spec 1.5)', () => {
     pty.enqueue('case-1', SESSION, 'hello again');
     pty.tick();
     expect(write.mock.calls).toEqual([[SESSION, 'hello again\r']]);
+  });
+
+  it('never types over unsent input: a keystroke after the last submit that was not Enter or Ctrl+C', () => {
+    const pty = make();
+    pty.enqueue('case-1', SESSION, 'hello');
+    const typedAt = ms - 60_000;
+    keystrokes.set(SESSION, { at: typedAt, kind: 'other' });
+    pty.tick();
+    expect(write).not.toHaveBeenCalled();
+    // A submit before the keystroke does not clean the line either.
+    submits.set(SESSION, typedAt - 1);
+    pty.tick();
+    expect(write).not.toHaveBeenCalled();
+    // The line was submitted after the keystroke: clean.
+    submits.set(SESSION, typedAt);
+    pty.tick();
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it('a last keystroke of Enter or Ctrl+C leaves the line clean', () => {
+    for (const kind of ['submit', 'interrupt'] as const) {
+      write.mockClear();
+      const pty = make();
+      keystrokes.set(SESSION, { at: ms - 60_000, kind });
+      pty.enqueue('case-1', SESSION, 'hello');
+      pty.tick();
+      expect(write, kind).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('a typed turn not confirmed within the confirm window is dropped and frees the lane', async () => {
+    expect(PTY_CONFIRM_S).toBe(SIGNATURE_TTL_S);
+    const pty = make();
+    pty.enqueue('case-1', SESSION, 'first');
+    pty.enqueue('case-2', SESSION, 'second');
+    expect(pty.tick()).toEqual([]);
+    await flush();
+    ms += PTY_CONFIRM_S * 1000 - 1;
+    expect(pty.tick()).toEqual([]);
+    expect(pty.stage('case-1')).toBe('typed');
+    ms += 1;
+    expect(pty.tick()).toEqual(['case-1']);
+    expect(pty.isPending('case-1')).toBe(false);
+    // A late confirmation confirms nothing, but the turn stays Orchtopus's own.
+    expect(pty.onPromptSubmitted(SESSION, sha256Hex('first'))).toBeNull();
+    expect(pty.isOwnPrompt(SESSION, sha256Hex('first'))).toBe(true);
+    // The lane is free: the next turn of the session is typed.
+    expect(write.mock.calls.at(-1)).toEqual([SESSION, 'second\r']);
+  });
+
+  it('a write that throws at once is tried again on a later tick', () => {
+    write.mockImplementationOnce(() => {
+      throw new Error('no terminal');
+    });
+    const pty = make();
+    pty.enqueue('case-1', SESSION, 'hello');
+    expect(() => pty.tick()).not.toThrow();
+    expect(pty.stage('case-1')).toBe('queued');
+    pty.tick();
+    expect(write).toHaveBeenCalledTimes(2);
+  });
+
+  it('drop with queuedOnly leaves a turn that is already typed', async () => {
+    const pty = make();
+    pty.enqueue('case-1', SESSION, 'hello');
+    pty.enqueue('case-2', OTHER, 'other');
+    expect(pty.drop('case-2', { queuedOnly: true })).toBe(true);
+    pty.tick();
+    await flush();
+    expect(pty.drop('case-1', { queuedOnly: true })).toBe(false);
+    expect(pty.stage('case-1')).toBe('typed');
+    expect(pty.drop('case-1')).toBe(true);
+    expect(pty.stage('case-1')).toBeNull();
   });
 });

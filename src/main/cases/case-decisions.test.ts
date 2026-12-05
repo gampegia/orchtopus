@@ -1,5 +1,4 @@
 // Task 5b: decisions, PTY delivery, send again and the restart rules of the case service.
-import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CaseKind } from '../../shared/cases';
 import { verifyAnswer } from '../../shared/decision-signing';
@@ -8,18 +7,11 @@ import { hashToolInput, sha256Hex } from '../../shared/hash';
 import type { ObservedTriple } from '../sessions/state-rules';
 import { hookCaller } from '../api/testing';
 import { getRelease } from '../store/projections';
-import { HOLD_MS, REJOIN_S, RELEASE_TTL_S } from '../timings';
+import { HOLD_DEADLINE_S, HOLD_MS, PTY_TYPING_PAUSE_S, REJOIN_S, RELEASE_TTL_S } from '../timings';
 import { permissionAllow, permissionDeny } from './hook-output';
+import { PTY_CONFIRM_S } from './pty-delivery';
 import { DENY_DEFAULT, ptyMessage } from './pty-message';
-import {
-  makeCaseHarness,
-  nonce,
-  OTHER_SESSION,
-  PROJECT,
-  SESSION,
-  WORKTREE,
-  type CaseHarness,
-} from './testing';
+import { makeCaseHarness, OTHER_SESSION, SESSION, WORKTREE, type CaseHarness } from './testing';
 
 let h: CaseHarness;
 
@@ -57,45 +49,8 @@ async function parkedCase(command = 'git push --force origin main'): Promise<str
 }
 
 /** A derived case (Task 5c opens these; here it is logged directly). */
-function derivedCase(kind: CaseKind, command = 'rm -rf build'): string {
-  const caseId = randomUUID();
-  const toolUseId = `toolu_${nonce()}`;
-  const payload: CaseOpenedPayload = {
-    caseId,
-    sessionId: SESSION,
-    projectId: PROJECT,
-    kind,
-    key: JSON.stringify([SESSION, kind, toolUseId]),
-    toolName: 'Bash',
-    toolUseId,
-    inputHash: hashToolInput('Bash', { command }),
-    cwd: WORKTREE,
-    redactedText: command,
-    facts: {
-      title: 'Blocked by auto mode',
-      description: null,
-      ruleIds: [],
-      category: 'Irreversible local deletion',
-      outsideWorktree: false,
-      hiddenCharCount: 0,
-      questions: null,
-      suggestedRule: null,
-      shellFlags: null,
-      waitUntil: null,
-    },
-    counted: true,
-    state: 'open',
-    origin: 'derived',
-  };
-  h.store.append({
-    id: randomUUID(),
-    type: 'case.opened',
-    at: h.now().toISOString(),
-    sessionId: SESSION,
-    projectId: PROJECT,
-    payload,
-  });
-  return caseId;
+function derivedCase(kind: CaseKind, command?: string): string {
+  return h.derived(kind, command).caseId;
 }
 
 function countOf(type: string, caseId: string): number {
@@ -278,7 +233,13 @@ describe('decide (spec 1.1, 4.2)', () => {
     const caseId = await openCase(req);
     await h.service.decide(caseId, { decision: { kind: 'allow' }, holdMs: null });
     // The terminal answered before the asker picked the decision up.
-    h.service.signal({ origin: 'hook', sessionId: SESSION, kind: 'request-closed' });
+    h.service.signal({
+      origin: 'hook',
+      sessionId: SESSION,
+      kind: 'request-closed',
+      inputHash: req.inputHash,
+      cwd: req.cwd,
+    });
     expect(h.service.get(caseId)).toMatchObject({
       state: 'decided',
       deliveryState: 'not-delivered-terminal',
@@ -331,7 +292,10 @@ describe('PTY delivery (spec 1.5)', () => {
       holdMs: null,
     });
     h.service.sweep();
-    expect(h.writes.at(-1)).toEqual([SESSION, 'Open a pull request instead.']);
+    expect(h.writes.at(-1)).toEqual([
+      SESSION,
+      'I denied this command. Do not run it. My note: "Open a pull request instead."',
+    ]);
     h.submitTyped(SESSION);
     const plain = await parkedCase('git reset --hard');
     await h.service.decide(plain, {
@@ -444,6 +408,7 @@ describe('send again and restart (spec 1.5, ruling C3)', () => {
     h.observe(SESSION, IDLE);
     await expect(h.service.sendAgain(caseId, HOLD_MS - 1)).rejects.toMatchObject({
       status: 422,
+      message: 'Hold the button to allow a dangerous command',
     });
     await expect(h.service.sendAgain(caseId, null)).rejects.toMatchObject({ status: 422 });
     h.service.sweep();
@@ -602,6 +567,206 @@ describe('send again and restart (spec 1.5, ruling C3)', () => {
     expect(h.events('case.opened').map((e) => (e.payload as CaseOpenedPayload).sessionId)).toEqual([
       SESSION,
     ]);
+    expect(h.events('case.decided')).toHaveLength(0);
+  });
+});
+
+describe('fix round 1: delivery edges', () => {
+  const autoBlockMessage = ptyMessage({
+    kind: 'auto-block',
+    decision: { kind: 'allow' },
+    command: 'rm -rf build',
+    risk: ['Irreversible local deletion'],
+  });
+
+  it('types only while the prompt line holds no unsent input (X2, C3)', async () => {
+    h.observe(SESSION, IDLE);
+    h.keystroke(SESSION, 'other');
+    h.advance(PTY_TYPING_PAUSE_S);
+    const caseId = derivedCase('auto-block');
+    await h.service.decide(caseId, { decision: { kind: 'allow' }, holdMs: null });
+    h.service.sweep();
+    expect(h.writes).toEqual([]);
+    // Enter sent the draft: the line is clean once the typing pause has passed.
+    h.keystroke(SESSION, 'submit');
+    h.service.sweep();
+    expect(h.writes).toEqual([]);
+    h.advance(PTY_TYPING_PAUSE_S);
+    h.service.sweep();
+    expect(h.writes).toEqual([[SESSION, autoBlockMessage]]);
+  });
+
+  it('a typed turn not confirmed within PTY_CONFIRM_S is dropped; Send again types it anew (C1, X3)', async () => {
+    h.observe(SESSION, IDLE);
+    const caseId = await parkedCase();
+    await h.service.decide(caseId, ALLOW);
+    h.service.sweep();
+    expect(h.writes).toHaveLength(1);
+    h.advance(PTY_CONFIRM_S - 1);
+    h.service.sweep();
+    expect(h.service.get(caseId)?.deliveryState).toBe('waiting');
+    h.advance(1);
+    h.service.sweep();
+    expect(h.service.get(caseId)).toMatchObject({
+      deliveryState: 'not-delivered-restart',
+      release: { state: 'expired' },
+    });
+    expect(h.events('release.expired').map((e) => e.payload)).toMatchObject([{ reason: 'ttl' }]);
+    // A confirm after the window changes nothing.
+    expect(h.submitTyped(SESSION)).toBeNull();
+    expect(h.events('case.delivered')).toHaveLength(0);
+    // The session's lane is free again: Send again with a hold queues and types a new turn.
+    const view = await h.service.sendAgain(caseId, HOLD_MS);
+    expect(view).toMatchObject({ deliveryState: 'waiting', release: { state: 'created' } });
+    expect(releasesOf(caseId)[1]?.expiresAt).toBeNull();
+    h.service.sweep();
+    expect(h.writes).toHaveLength(2);
+    expect(h.submitTyped(SESSION)).toBe(caseId);
+    expect(h.service.get(caseId)?.deliveryState).toBe('delivered');
+  });
+
+  it('the confirm window also frees the lane for an auto-block turn, which Send again retypes', async () => {
+    h.observe(SESSION, IDLE);
+    const caseId = derivedCase('auto-block');
+    await h.service.decide(caseId, { decision: { kind: 'allow' }, holdMs: null });
+    h.service.sweep();
+    h.advance(PTY_CONFIRM_S);
+    h.service.sweep();
+    expect(h.service.get(caseId)?.deliveryState).toBe('not-delivered-restart');
+    const other = derivedCase('auto-block', 'rm -rf dist');
+    await h.service.decide(other, { decision: { kind: 'allow' }, holdMs: null });
+    h.service.sweep();
+    expect(h.writes).toHaveLength(2);
+    expect(h.writes[1]?.[1]).toContain('rm -rf dist');
+  });
+
+  it('a retry that passes on the release logs the delivery and drops the queued turn (C2, X4)', async () => {
+    const caseId = await parkedCase();
+    await h.service.decide(caseId, ALLOW);
+    // Claude retries on its own before the session was idle.
+    const retry = await h.service.open(h.danger(), hookCaller(SESSION));
+    expect(retry).toMatchObject({ status: 'answered', caseId });
+    expect(h.events('case.delivered').map((e) => e.payload)).toEqual([
+      { caseId, via: 'asker', promptSha256: null, releaseExpiresAt: null },
+    ]);
+    h.observe(SESSION, IDLE);
+    h.service.sweep();
+    expect(h.writes).toEqual([]);
+    expect(h.service.get(caseId)?.deliveryState).toBe('delivered');
+    // The command ran: a restart does not offer Send again (C5).
+    h.restart();
+    expect(h.service.get(caseId)?.deliveryState).toBe('delivered');
+  });
+
+  it('a session resume drops the pending turn and offers Send again (X5, C7)', async () => {
+    const caseId = await parkedCase();
+    await h.service.decide(caseId, ALLOW);
+    h.service.onSessionResumed(SESSION);
+    expect(h.events('release.expired').map((e) => e.payload)).toMatchObject([
+      { reason: 'session-resume' },
+    ]);
+    h.observe(SESSION, IDLE);
+    h.service.sweep();
+    expect(h.writes).toEqual([]);
+    expect(h.service.get(caseId)?.deliveryState).toBe('not-delivered-restart');
+    await h.service.sendAgain(caseId, HOLD_MS);
+    h.service.sweep();
+    expect(h.writes).toHaveLength(1);
+  });
+
+  it('a danger decision whose asker leaves before pickup goes through the PTY (C6)', async () => {
+    h.observe(SESSION, IDLE);
+    const caseId = await openCase();
+    await h.service.decide(caseId, ALLOW);
+    h.service.sweep();
+    expect(h.writes).toEqual([]);
+    h.service.signal({ origin: 'hook', sessionId: SESSION, kind: 'next-turn' });
+    expect(h.service.get(caseId)?.deliveryState).toBe('waiting');
+    h.service.sweep();
+    expect(h.writes).toEqual([
+      [
+        SESSION,
+        ptyMessage({
+          kind: 'danger',
+          decision: { kind: 'allow' },
+          command: 'git push --force origin main',
+          risk: ['force-push'],
+        }),
+      ],
+    ]);
+    expect(h.submitTyped(SESSION)).toBe(caseId);
+    expect(h.service.get(caseId)?.deliveryState).toBe('delivered');
+  });
+
+  it('an allow on an open danger case whose asker is past its deadline goes through the PTY (X7)', async () => {
+    h.observe(SESSION, IDLE);
+    const caseId = await openCase();
+    // The sweep has not parked it yet.
+    h.advance(HOLD_DEADLINE_S);
+    const view = await h.service.decide(caseId, ALLOW);
+    expect(view.deliveryState).toBe('waiting');
+    expect(releasesOf(caseId)[0]?.expiresAt).toBeNull();
+    h.service.sweep();
+    expect(h.writes).toHaveLength(1);
+  });
+
+  it('a terminal answer while the recheck of an allow waits wins: 409, nothing decided (C8)', async () => {
+    const working = h.deps.classify;
+    h.deps.classify = () => Promise.reject(new Error('detector down'));
+    const parked = await h.service.open(h.danger(), hookCaller(SESSION));
+    if (parked.status !== 'answered') throw new Error('not parked');
+    let resume: () => void = () => undefined;
+    h.deps.classify = (...args: Parameters<typeof working>) =>
+      new Promise((resolve, reject) => {
+        resume = () => {
+          working(...args).then(resolve, reject);
+        };
+      });
+    const decided = h.service.decide(parked.caseId, ALLOW);
+    await Promise.resolve();
+    h.service.signal({ origin: 'app', sessionId: SESSION, kind: 'session-gone' });
+    resume();
+    await expect(decided).rejects.toMatchObject({
+      status: 409,
+      message: 'Already answered in the terminal',
+    });
+    expect(h.events('case.decided')).toHaveLength(0);
+    expect(h.events('release.created')).toHaveLength(0);
+  });
+
+  it('the same allow on a decided case without a verdict runs no second check (C15)', async () => {
+    const working = h.deps.classify;
+    h.deps.classify = () => Promise.reject(new Error('detector down'));
+    const parked = await h.service.open(h.danger(), hookCaller(SESSION));
+    if (parked.status !== 'answered') throw new Error('not parked');
+    let calls = 0;
+    h.deps.classify = (...args: Parameters<typeof working>) => {
+      calls += 1;
+      return working(...args);
+    };
+    await h.service.decide(parked.caseId, ALLOW);
+    expect(calls).toBe(1);
+    const count = h.events().length;
+    await h.service.decide(parked.caseId, ALLOW);
+    expect(calls).toBe(1);
+    expect(h.events()).toHaveLength(count);
+  });
+
+  it('a card refuses a decision it does not offer with 422 (C11)', async () => {
+    const offers = [
+      ['auto-block', { kind: 'deny', note: null, stop: false }],
+      ['auto-paused', { kind: 'allow' }],
+      ['auto-paused', { kind: 'deny', note: null, stop: false }],
+      ['stalled', { kind: 'allow' }],
+      ['stalled', { kind: 'deny', note: null, stop: false }],
+    ] as const;
+    for (const [kind, decision] of offers) {
+      const caseId = derivedCase(kind);
+      await expect(
+        h.service.decide(caseId, { decision, holdMs: null }),
+        `${kind} ${decision.kind}`,
+      ).rejects.toMatchObject({ status: 422, message: 'This card does not offer that decision' });
+    }
     expect(h.events('case.decided')).toHaveLength(0);
   });
 });

@@ -42,16 +42,24 @@ export interface CaseSignal {
 export interface PtyDelivery {
   /** Queues a turn; while one is pending for the case, another enqueue changes nothing. */
   enqueue(caseId: string, sessionId: string, text: string): void;
-  /** Types what may be typed now; the case service's `sweep` calls it. */
-  tick(): void;
+  /**
+   * Types what may be typed now; the case service's `sweep` calls it. Returns the case ids of
+   * typed turns that were not confirmed within the confirm window (dropped, not delivered).
+   */
+  tick(): string[];
   /** The case id whose typed text has this hash (that delivery is done), or null. */
   onPromptSubmitted(sessionId: string, promptSha256: string): string | null;
   /** True when Orchtopus typed the prompt with this hash (it never ends a deny window). */
   isOwnPrompt(sessionId: string, promptSha256: string): boolean;
-  /** Forgets the pending turn of a case (not delivered); frees its key. */
-  drop(caseId: string): void;
+  /**
+   * Forgets the pending turn of a case (not delivered) and frees its key. With `queuedOnly`, a
+   * turn already typing or typed stays. True when a turn was dropped.
+   */
+  drop(caseId: string, options?: { queuedOnly?: boolean }): boolean;
   /** True while a turn of the case waits to be typed or confirmed. */
   isPending(caseId: string): boolean;
+  /** Where the case's turn is, or null when none is pending. */
+  stage(caseId: string): 'queued' | 'typing' | 'typed' | null;
 }
 
 /** "Always allow in this project" rules (spec 2.6); built in Task 5c. */

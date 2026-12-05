@@ -12,6 +12,7 @@ export const DENY_DEFAULT = 'I denied this command. Do not run it.';
 export const MESSAGE_MAX = 2000;
 const COMMAND_MAX = 1500;
 const RISK_MAX = 300;
+const NOTE_MAX = 1500;
 const NO_COMMAND = '(command hidden)';
 
 export interface PtyMessageInput {
@@ -41,8 +42,11 @@ function riskWords(risk: readonly string[], ruleIds: boolean): string {
 /** The turn to type for a decision, or null when the decision has none. */
 export function ptyMessage(m: PtyMessageInput): string | null {
   if (m.decision.kind === 'deny') {
+    // The note is quoted after fixed text, never first on the line: a leading `!` or `/`
+    // would make Claude Code run it as a shell or slash command.
     const note = m.decision.note === null ? '' : oneLine(m.decision.note);
-    return capText(note === '' ? DENY_DEFAULT : note, MESSAGE_MAX);
+    if (note === '') return DENY_DEFAULT;
+    return `${DENY_DEFAULT} My note: "${capText(note, NOTE_MAX)}"`;
   }
   if (m.decision.kind !== 'allow') return null;
   // The command is cut, not the sentence around it: the turn always says what to do.

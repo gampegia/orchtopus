@@ -36,6 +36,8 @@ export interface OpenEffects {
   audits: AuditEntry[];
   /** Memory changes, applied only once the events are committed. */
   after: (() => void)[];
+  /** Cases whose release a call claimed in step 2: the decision reached the session. */
+  claimed: string[];
 }
 
 /** The case key of an open request. */
@@ -126,6 +128,7 @@ export function checkOrder(
       if (spoolTextMatches(owner, shellCommand(req.tool, req.input))) {
         releases.claim(release, req.toolUseId, req.via);
         effects.touched.push(release.caseId);
+        effects.claimed.push(release.caseId);
         return {
           status: 'answered',
           caseId: release.caseId,

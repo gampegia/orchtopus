@@ -2,13 +2,13 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CaseView } from '../../shared/api-types';
-import type { CaseKind, CaseSignalKind } from '../../shared/cases';
-import type { CaseOpenedPayload } from '../../shared/events';
+import type { CaseSignalKind } from '../../shared/cases';
 import { hashToolInput } from '../../shared/hash';
 import { HttpError } from '../api/router';
 import { hookCaller } from '../api/testing';
 import { HOLD_DEADLINE_S, HOLD_MS } from '../timings';
-import { makeCaseHarness, nonce, PROJECT, SESSION, WORKTREE, type CaseHarness } from './testing';
+import { makeCaseHarness, nonce, SESSION, type CaseHarness } from './testing';
+import type { CaseSignal } from './types';
 
 let h: CaseHarness;
 
@@ -34,46 +34,8 @@ function pollOf(caseId: string, askerNonce: string, waitSeconds = 0) {
   );
 }
 
-function derivedCase(kind: CaseKind): string {
-  const caseId = randomUUID();
-  const toolUseId = `toolu_${nonce()}`;
-  const payload: CaseOpenedPayload = {
-    caseId,
-    sessionId: SESSION,
-    projectId: PROJECT,
-    kind,
-    key: JSON.stringify([SESSION, kind, toolUseId]),
-    toolName: 'Bash',
-    toolUseId,
-    inputHash: hashToolInput('Bash', { command: 'npm test' }),
-    cwd: WORKTREE,
-    redactedText: 'npm test',
-    facts: {
-      title: kind,
-      description: null,
-      ruleIds: [],
-      category: null,
-      outsideWorktree: false,
-      hiddenCharCount: 0,
-      questions: null,
-      suggestedRule: null,
-      shellFlags: null,
-      waitUntil: null,
-    },
-    counted: true,
-    state: 'open',
-    origin: 'derived',
-  };
-  h.store.append({
-    id: randomUUID(),
-    type: 'case.opened',
-    at: h.now().toISOString(),
-    sessionId: SESSION,
-    projectId: PROJECT,
-    payload,
-  });
-  return caseId;
-}
+/** Signals about one call; the others are about the whole session. */
+const CALL_SIGNALS: CaseSignalKind[] = ['request-closed', 'tool-finished'];
 
 const CLOSE_SIGNALS: CaseSignalKind[] = [
   'request-closed',
@@ -89,20 +51,37 @@ describe('close signals of ask and derived kinds (spec 4.2)', () => {
     it.each(CLOSE_SIGNALS)(`a ${kind} case closes elsewhere on %s`, async (signal) => {
       let caseId: string;
       let askerNonce: string | null = null;
+      // A signal about one call names it: the tool_use_id of a derived case, the input hash
+      // and cwd of an ask case (C9).
+      let call: Partial<CaseSignal>;
       if (kind === 'permission' || kind === 'question') {
         const req = h.permission({ kind });
         caseId = await openCase(req);
         askerNonce = req.askerNonce;
+        call = { inputHash: req.inputHash, cwd: req.cwd };
       } else {
-        caseId = derivedCase(kind);
+        const derived = h.derived(kind);
+        caseId = derived.caseId;
+        call = { toolUseId: derived.toolUseId };
       }
       const poll = askerNonce === null ? null : pollOf(caseId, askerNonce, 10);
-      h.service.signal({ origin: 'app', sessionId: SESSION, kind: signal });
+      const ids = CALL_SIGNALS.includes(signal) ? call : {};
+      h.service.signal({ origin: 'app', sessionId: SESSION, kind: signal, ...ids });
       expect(h.service.get(caseId)?.state).toBe('closed-elsewhere');
       expect(h.events('case.closed').map((e) => e.payload)).toEqual([{ caseId, signal }]);
       if (poll) expect(await poll).toEqual({ status: 'closed' });
     });
   }
+
+  it.each(CALL_SIGNALS)('%s without ids changes nothing (C9, X8)', async (signal) => {
+    const caseId = await openCase(h.permission());
+    const derived = h.derived('auto-block');
+    const count = h.events().length;
+    h.service.signal({ origin: 'app', sessionId: SESSION, kind: signal });
+    expect(h.service.get(caseId)?.state).toBe('open');
+    expect(h.service.get(derived.caseId)?.state).toBe('open');
+    expect(h.events()).toHaveLength(count);
+  });
 
   it('idle-without-stop is a danger signal only; it closes no ask case', async () => {
     const caseId = await openCase(h.permission());
@@ -160,20 +139,16 @@ describe('close signals of ask and derived kinds (spec 4.2)', () => {
   });
 
   it('a signal for one tool_use_id leaves the other cases of the session alone', () => {
-    const autoBlock = derivedCase('auto-block');
-    const other = derivedCase('auto-block');
-    const toolUseId = h
-      .events('case.opened')
-      .map((e) => e.payload as CaseOpenedPayload)
-      .find((p) => p.caseId === autoBlock)?.toolUseId;
+    const autoBlock = h.derived('auto-block');
+    const other = h.derived('auto-block');
     h.service.signal({
       origin: 'hook',
       sessionId: SESSION,
       kind: 'request-closed',
-      toolUseId: toolUseId ?? '',
+      toolUseId: autoBlock.toolUseId,
     });
-    expect(h.service.get(autoBlock)?.state).toBe('closed-elsewhere');
-    expect(h.service.get(other)?.state).toBe('open');
+    expect(h.service.get(autoBlock.caseId)?.state).toBe('closed-elsewhere');
+    expect(h.service.get(other.caseId)?.state).toBe('open');
   });
 });
 
@@ -184,14 +159,15 @@ describe('close signals of a danger case (spec 4.2)', () => {
       const req = h.danger();
       const caseId = await openCase(req);
       const poll = pollOf(caseId, req.askerNonce, 10);
-      h.service.signal({ origin: 'hook', sessionId: SESSION, kind: signal });
+      const ids = signal === 'request-closed' ? { toolUseId: req.toolUseId ?? '' } : {};
+      h.service.signal({ origin: 'hook', sessionId: SESSION, kind: signal, ...ids });
       expect(h.service.get(caseId)?.state).toBe('parked');
       expect(h.events('case.parked').map((e) => e.payload)).toEqual([
         { caseId, reason: 'asker-gone' },
       ]);
       expect(await poll).toEqual({ status: 'closed' });
       // Parked already: the same signal again changes nothing.
-      h.service.signal({ origin: 'hook', sessionId: SESSION, kind: signal });
+      h.service.signal({ origin: 'hook', sessionId: SESSION, kind: signal, ...ids });
       expect(h.events('case.parked')).toHaveLength(1);
     },
   );
@@ -207,7 +183,12 @@ describe('close signals of a danger case (spec 4.2)', () => {
     ]);
     const notices = h.published.filter((m) => m.kind === 'notice');
     expect(notices).toHaveLength(1);
-    expect(notices[0]).toMatchObject({ notice: { kind: 'integrity' } });
+    expect(notices[0]).toMatchObject({
+      notice: {
+        kind: 'integrity',
+        text: 'A dangerous command ran without a hold. Check what it changed in the session.',
+      },
+    });
     // The same PostToolUse again raises nothing new.
     h.service.signal({ origin: 'hook', sessionId: SESSION, kind: 'tool-finished', toolUseId });
     expect(h.events('integrity.changed')).toHaveLength(1);

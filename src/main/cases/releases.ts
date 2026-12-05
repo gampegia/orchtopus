@@ -42,6 +42,8 @@ export interface Releases {
   expireAll(filter: { sessionId?: string }, reason: ReleaseExpiredPayload['reason']): string[];
   /** Expires every `created` release past its expiry (`ttl`) and returns their case ids. */
   expireDue(): string[];
+  /** Expires one `created` release; false when it is used or expired already. */
+  expire(release: ReleaseRow, reason: ReleaseExpiredPayload['reason']): boolean;
   /** The newest release of a case. */
   latestOfCase(caseId: string): ReleaseRow | undefined;
   /** The expiry of a release whose clock starts at `at`. */
@@ -146,6 +148,12 @@ export function createReleases(deps: { store: Store; clock: () => Date }): Relea
         caseIds.push(row.caseId);
       }
       return caseIds;
+    },
+    expire: (release, reason) => {
+      const row = getRelease(store.db, release.id);
+      if (row?.state !== 'created') return false;
+      append('release.expired', { releaseId: row.id, reason }, row);
+      return true;
     },
     latestOfCase: (caseId) => {
       const [id] = ids(
