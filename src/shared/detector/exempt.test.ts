@@ -80,6 +80,8 @@ describe('regenerable exemption', () => {
     'rm -rf ../node_modules',
     'rm -rf src',
     'rm -rf "node_modules"/../src',
+    // Resolves inside the worktree to a regenerable name; holds only because of the `..`.
+    'rm -rf packages/../node_modules',
     'rm -rf node_modules/*',
   ])('%s holds', async (command) => {
     expect((await run(command)).verdict).toEqual(HOLD);

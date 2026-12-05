@@ -143,6 +143,13 @@ describe('detectPrCommand', () => {
     expect(await detectPrCommand(command, 'PowerShell', parsers)).toEqual({ kind });
   });
 
+  it('an unknown-option report alone stays readable: the PR kind or null', async () => {
+    expect(await detectPrCommand('timeout --bogus 5 gh pr create')).toEqual({
+      kind: 'gh-pr-create',
+    });
+    expect(await detectPrCommand('timeout --bogus 5 echo hi')).toBeNull();
+  });
+
   it('a leading & is a Bash syntax error, so it is unreadable and still blocked', async () => {
     expect(await detectPrCommand('& gh pr create')).toEqual({ kind: 'unreadable' });
   });
