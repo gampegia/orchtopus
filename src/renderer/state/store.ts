@@ -27,6 +27,8 @@ export interface AppStore {
   connection: ConnectionState;
   state: ClientState;
   selectedSessionId: string | null;
+  /** The id of a session just started, selected before its `session` message arrives. */
+  pendingSessionId: string | null;
   view: MainView;
   /**
    * The row selected in the inbox. It is the inbox's own: the session card comes from
@@ -41,6 +43,8 @@ export interface AppStore {
   projectError: { projectId: string; message: string } | null;
   /** Selects a session and shows it. */
   select: (id: string | null) => void;
+  /** Selects a session that was just started and may not be in the state yet. */
+  selectPending: (id: string) => void;
   selectCase: (id: string | null) => void;
   showInbox: () => void;
   showSessions: () => void;
@@ -68,10 +72,19 @@ function firstCaseId(state: ClientState): string | null {
   return inboxRows(buildInbox(state.cases, state.notices, null))[0]?.id ?? null;
 }
 
-/** The selection after a state change: kept while the session exists, else the first row. */
-export function keepSelection(state: ClientState, selected: string | null): string | null {
+/**
+ * The selection after a state change: kept while the session exists, else the first row. A
+ * `pending` id (a session just started whose `session` message has not arrived yet) is kept
+ * too, so a message that comes first never moves the selection to the first row.
+ */
+export function keepSelection(
+  state: ClientState,
+  selected: string | null,
+  pending: string | null,
+): string | null {
   const ordered = sessionsInListOrder(state);
   if (selected !== null && ordered.some((session) => session.id === selected)) return selected;
+  if (selected !== null && selected === pending) return selected;
   return ordered[0]?.id ?? null;
 }
 
@@ -89,6 +102,7 @@ export const useAppStore = create<AppStore>()((set) => ({
   connection: 'connecting',
   state: initialClientState(),
   selectedSessionId: null,
+  pendingSessionId: null,
   view: 'sessions',
   selectedCaseId: null,
   shownCases: {},
@@ -102,7 +116,15 @@ export const useAppStore = create<AppStore>()((set) => ({
   dialog: null,
   projectError: null,
   select: (id) => {
-    set({ selectedSessionId: id, view: 'sessions' });
+    set({ selectedSessionId: id, pendingSessionId: null, view: 'sessions' });
+  },
+  selectPending: (id) => {
+    set((current) => ({
+      selectedSessionId: id,
+      // Only an id the state does not know yet needs holding.
+      pendingSessionId: current.state.sessions.some((item) => item.id === id) ? null : id,
+      view: 'sessions',
+    }));
   },
   selectCase: (id) => {
     set({ selectedCaseId: id });
@@ -129,6 +151,7 @@ export const useAppStore = create<AppStore>()((set) => ({
         return {
           view: 'sessions',
           selectedSessionId: target.sessionId,
+          pendingSessionId: null,
           selectedCaseId: caseId,
           // The one place that says which card a session shows (spec 4.3).
           shownCases: { ...current.shownCases, [target.sessionId]: caseId },
@@ -152,7 +175,20 @@ export const useAppStore = create<AppStore>()((set) => ({
   apply: (message) => {
     set((current) => {
       const state = applyStreamMessage(current.state, message);
-      return { state, selectedSessionId: keepSelection(state, current.selectedSessionId) };
+      const selectedSessionId = keepSelection(
+        state,
+        current.selectedSessionId,
+        current.pendingSessionId,
+      );
+      // Once the session is in the state the id is a normal selection.
+      const arrived =
+        current.pendingSessionId !== null &&
+        state.sessions.some((item) => item.id === current.pendingSessionId);
+      return {
+        state,
+        selectedSessionId,
+        pendingSessionId: arrived ? null : current.pendingSessionId,
+      };
     });
   },
   setConnection: (status) => {

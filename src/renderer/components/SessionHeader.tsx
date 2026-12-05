@@ -68,7 +68,11 @@ export function SessionHeader({ session }: { session: SessionView }): React.JSX.
               </span>
             )}
             {reason !== null && (
-              <span className="session-header-reason" role={error !== null ? 'alert' : undefined}>
+              <span
+                className="session-header-reason"
+                role={error !== null ? 'alert' : undefined}
+                title={reason}
+              >
                 {reason}
               </span>
             )}
