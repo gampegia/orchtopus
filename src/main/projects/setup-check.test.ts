@@ -127,14 +127,15 @@ describe('runSetupCheck', () => {
     it('ok when supported', async () => {
       expect((await item('claude-version')).status).toBe('ok');
     });
-    it('hint, not a refusal, below the tested version', async () => {
+    it('problem, not a hint, below the floor', async () => {
       const i = await item('claude-version', {
-        cli: { found: true, version: '2.1.310', supported: true },
+        cli: { found: true, version: '2.1.331', supported: false },
       });
       expect(i).toMatchObject({
-        status: 'hint',
+        status: 'problem',
+        fix: 'claude update',
         detail:
-          'Claude Code 2.1.310 is older than the tested version 2.1.332. It should work, but it has not been tested.',
+          'Claude Code 2.1.331 is older than 2.1.332, the minimum for Orchtopus sessions. Update it with: claude update',
       });
     });
     it('problem with claude update when too old', async () => {
@@ -143,7 +144,7 @@ describe('runSetupCheck', () => {
       });
       expect(i).toMatchObject({ status: 'problem', fix: 'claude update' });
       expect(i.detail).toContain('2.1.200');
-      expect(i.detail).toContain('2.1.295');
+      expect(i.detail).toContain('2.1.332');
     });
     it('problem when the CLI is missing', async () => {
       const i = await item('claude-version', {

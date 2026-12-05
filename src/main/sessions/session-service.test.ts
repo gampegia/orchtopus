@@ -537,6 +537,42 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(bgCalls().filter((argv) => argv.includes('--resume'))).toHaveLength(1);
   });
 
+  // Task 20c: the resume gate (fix round 1, F6).
+  it('open refuses to resume on a Claude Code below the floor', async () => {
+    let version = '2.1.332';
+    const s = service({ cliStatus: () => ({ found: true, version, supported: true }) });
+    const view = await s.start(input());
+    await s.stop(view.id);
+    await poll();
+    version = '2.1.331';
+    await expect(s.open(view.id, SIZE)).rejects.toThrow(
+      'Claude Code 2.1.331 is older than 2.1.332, the minimum for Orchtopus sessions. Update it with: claude update',
+    );
+    expect(bgCalls().filter((argv) => argv.includes('--resume'))).toHaveLength(0);
+  });
+
+  // Task 20c: the resume gate (fix round 1, F6).
+  it('open refuses to resume a session whose files could not be rewritten', async () => {
+    const s = service();
+    const view = await s.start(input());
+    await s.stop(view.id);
+    await poll();
+    const files = sessionFiles(paths, view.id);
+    rmSync(files.modsAllowed);
+    mkdirSync(files.modsAllowed);
+    await s.rewriteSessionFiles();
+    await expect(s.open(view.id, SIZE)).rejects.toThrow(
+      'The settings of this session could not be rewritten when Orchtopus started, so it cannot resume safely. Restart Orchtopus; if this happens again, start a new session.',
+    );
+    expect(bgCalls().filter((argv) => argv.includes('--resume'))).toHaveLength(0);
+
+    // Task 20c: a later successful rewrite in the same app run clears the refusal.
+    rmSync(files.modsAllowed, { recursive: true });
+    await s.rewriteSessionFiles();
+    await s.open(view.id, SIZE);
+    expect(bgCalls().filter((argv) => argv.includes('--resume'))).toHaveLength(1);
+  });
+
   it('open after a clear resumes with the new id', async () => {
     const s = service();
     const view = await s.start(input());

@@ -34,7 +34,7 @@ const LOCAL_SYSTEM_ROOT = process.env['SystemRoot'] ?? 'C:\\Windows';
 
 function missingMessage(exe: string): string {
   return (
-    `Orchtopus is not installed at ${exe}, so the PR block cannot run. ` +
+    `Orchtopus is not installed at ${exe}, so the Orchtopus hook cannot run. ` +
     'If Orchtopus is updating, try again in a moment; otherwise reinstall it, ' +
     'or start this session without Orchtopus.'
   );
@@ -66,6 +66,8 @@ describe('renderLauncher', () => {
       'exit /b %ERRORLEVEL%',
       ':missing',
       'if "%~1"=="pr-block" goto block',
+      'if "%~1"=="check" goto block',
+      'if "%~1"=="skill-check" goto block',
       'exit /b 0',
       ':block',
       `>&2 echo ${missingMessage(EXE)}`,
@@ -73,10 +75,20 @@ describe('renderLauncher', () => {
     ]);
   });
 
-  it('blocks exactly the pr-block mode', () => {
+  it('blocks exactly pr-block, check and skill-check', () => {
     // A deliberate-change guard: a new blocking mode needs its own runtime test below.
-    expect(BLOCKING_MODES).toEqual(['pr-block']);
-    expect(render(EXE)).toContain('\r\nif "%~1"=="pr-block" goto block\r\n');
+    expect(BLOCKING_MODES).toEqual(['pr-block', 'check', 'skill-check']);
+    for (const mode of BLOCKING_MODES) {
+      expect(render(EXE)).toContain(`\r\nif "%~1"=="${mode}" goto block\r\n`);
+    }
+    // ask stays out: a missing helper falls through to the terminal prompt.
+    expect(render(EXE)).not.toContain('"ask"');
+  });
+
+  it('the missing-exe text names the Orchtopus hook, not the PR block', () => {
+    expect(render(EXE)).toContain(
+      `\r\n>&2 echo Orchtopus is not installed at ${EXE}, so the Orchtopus hook cannot run. If Orchtopus is updating, try again in a moment; otherwise reinstall it, or start this session without Orchtopus.\r\n`,
+    );
   });
 
   it('escapes cmd special characters in the echoed path', () => {
@@ -265,6 +277,27 @@ describe.runIf(windows)('launcher on Windows', () => {
       const result = runLauncher(launcher, { mode: 'pr-block' });
       expect(result.status).toBe(2);
       expect(result.stderr.trim()).toBe(missingMessage(process.execPath));
+    });
+
+    it('check with a missing helper exits 2', () => {
+      const launcher = install(join(temp.dir, 'bin Ä'), process.execPath, 'process.exit(0);\n');
+      rmSync(join(temp.dir, 'bin Ä', 'bin', 'hook-helper.js'));
+      const result = runLauncher(launcher, { mode: 'check' });
+      expect(result.status).toBe(2);
+      expect(result.stderr.trim()).toBe(missingMessage(process.execPath));
+    });
+
+    it('skill-check with a missing exe exits 2', () => {
+      const exe = missingExe();
+      const launcher = install(join(temp.dir, 'bin Ä'), exe, 'process.exit(0);\n');
+      const result = runLauncher(launcher, { mode: 'skill-check' });
+      expect(result.status).toBe(2);
+      expect(result.stderr.trim()).toBe(missingMessage(exe));
+    });
+
+    it('ask with a missing exe exits 0', () => {
+      const launcher = install(join(temp.dir, 'bin Ä'), missingExe(), 'process.exit(0);\n');
+      expect(runLauncher(launcher, { mode: 'ask' })).toMatchObject({ status: 0, stderr: '' });
     });
 
     it('state and statusline with a missing exe exit 0', () => {
