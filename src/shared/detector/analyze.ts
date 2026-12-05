@@ -47,6 +47,7 @@ function pathsOf(input: ClassifyInput, deps: DetectorDeps): ProtectedPaths {
     dataDir: deps.selfConfigRoots.dataDir,
     stateDir: deps.selfConfigRoots.stateDir,
     secretDir: deps.secretPaths.secretDir,
+    cache: new Map(),
   };
 }
 

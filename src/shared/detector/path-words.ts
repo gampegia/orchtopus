@@ -1,0 +1,173 @@
+// The path words of a call, as `self-config` and `secret-read` compare them (code review C1,
+// I5, M4, M5). A computed word with only known variables (`$HOME`, `${HOME}`, `$env:APPDATA`,
+// `%USERPROFILE%`, ...) is expanded from the detector's own home and AppData folders. A word
+// with any other variable, or one too long to resolve cheaply, is checked by its name only:
+// it holds when its literal part names a protected place (fail-safe). Win32 spellings of the
+// same file (`x.`, `x `, `x::$DATA`, `\\?\C:\x`) are normalised before every comparison.
+import { win32 } from 'node:path';
+import { toWindowsPath } from './paths';
+import type { NormalCall } from './types';
+
+export interface PathWord {
+  /** The word after expansion and normalising, with backslashes. */
+  text: string;
+  /** False: an unknown variable or too long; only the name is compared then. */
+  resolvable: boolean;
+  /** An unresolved glob (`.e*`). */
+  glob: boolean;
+}
+
+/** The folders the known variables stand for. */
+export interface VariableRoots {
+  home: string;
+  appData: string;
+  localAppData: string;
+}
+
+/** Longer words, or words with more parts, are not resolved on disk (I5). */
+export const MAX_RESOLVED_LENGTH = 1024;
+export const MAX_RESOLVED_PARTS = 64;
+
+const VARIABLE = /\$\{env:(\w+)\}|\$env:(\w+)|\$\{(\w+)\}|\$(\w+)|%(\w+)%/gi;
+/** What is left of a variable after the known ones are expanded. */
+const LEFT_OVER = /\$|%[^%\s]+%|![^!\s]+!/;
+
+function knownValue(name: string, roots: VariableRoots): string | undefined {
+  switch (name.toUpperCase()) {
+    case 'HOME':
+    case 'USERPROFILE':
+      return roots.home;
+    case 'APPDATA':
+      return roots.appData;
+    case 'LOCALAPPDATA':
+      return roots.localAppData;
+    default:
+      return undefined;
+  }
+}
+
+/** Expands the known variables; `unknown` when any other variable is left. */
+export function expandKnown(
+  word: string,
+  roots: VariableRoots,
+): { text: string; unknown: boolean } {
+  // An unknown variable stays in the text, so the left-over test finds it.
+  const text = word.replace(VARIABLE, (match, ...groups: (string | undefined)[]) => {
+    const name = groups.slice(0, 5).find((g) => g !== undefined) ?? '';
+    return knownValue(name, roots) ?? match;
+  });
+  return { text, unknown: LEFT_OVER.test(text) };
+}
+
+/**
+ * The Win32 spelling of the file a word opens: no `\\?\` prefix, no `:stream` or `::$DATA`
+ * suffix, no trailing dots or spaces on a part (Win32 drops them).
+ */
+export function normalizeWin32(word: string): string {
+  const w = toWindowsPath(word).replace(/^\\\\[?.]\\/, '');
+  return w
+    .split('\\')
+    .map((part, i) => {
+      if (part === '' || part === '.' || part === '..') return part;
+      const from = i === 0 && /^[a-z]:/i.test(part) ? 2 : 0;
+      const colon = part.indexOf(':', from);
+      const named = colon === -1 ? part : part.slice(0, colon);
+      const trimmed = named.replace(/[. ]+$/, '');
+      return trimmed === '' ? part : trimmed;
+    })
+    .join('\\');
+}
+
+function tooLong(text: string): boolean {
+  return text.length > MAX_RESOLVED_LENGTH || text.split('\\').length > MAX_RESOLVED_PARTS;
+}
+
+/** One candidate word: expanded when computed, then normalised and bounded. */
+function candidate(raw: string, computed: boolean, glob: boolean, roots: VariableRoots): PathWord {
+  const { text, unknown } = computed ? expandKnown(raw, roots) : { text: raw, unknown: false };
+  const normal = normalizeWin32(text);
+  return { text: normal, resolvable: !unknown && !tooLong(normal), glob };
+}
+
+/** `HEAD:.env`, `main:config/x`: the path part of a git `rev:path` word (not `C:\x`). */
+function gitRevPath(word: string): string | null {
+  const colon = word.indexOf(':');
+  if (colon <= 0 || /^[a-z]:[\\/]/i.test(word)) return null;
+  return word.slice(colon + 1);
+}
+
+/**
+ * The path words a call names: args, the value of `--x=value` / `-X:value`, git `rev:path`
+ * words and, with `withRedirects`, the redirect targets that write (`>`, `>>`, `n>`).
+ */
+export function pathWordsOf(
+  call: NormalCall,
+  withRedirects: boolean,
+  roots: VariableRoots,
+): PathWord[] {
+  const raws: { raw: string; computed: boolean; glob: boolean }[] = [];
+  call.args.forEach((arg, i) => {
+    if (arg === '') return;
+    const computed = call.wild[i] != null;
+    const glob = call.globs[i] === true;
+    raws.push({ raw: arg, computed, glob });
+    if (arg.startsWith('-')) {
+      const eq = arg.indexOf('=');
+      if (eq > 0) raws.push({ raw: arg.slice(eq + 1), computed, glob });
+      const colon = arg.indexOf(':');
+      if (call.shell === 'pwsh' && colon > 1)
+        raws.push({ raw: arg.slice(colon + 1), computed, glob });
+    }
+    const rev = call.program === 'git' ? gitRevPath(arg) : null;
+    if (rev !== null && rev !== '') raws.push({ raw: rev, computed, glob });
+  });
+  if (withRedirects) {
+    for (const r of call.redirects) {
+      if (r.target !== '') raws.push({ raw: r.target, computed: r.wild, glob: false });
+    }
+  }
+  return raws
+    .filter((w) => !/^\d+$/.test(w.raw))
+    .map((w) => candidate(w.raw, w.computed, w.glob, roots));
+}
+
+/** The redirect targets a call writes to (no `<`, no `n>&m`). */
+export function writeRedirectsOf(call: NormalCall, roots: VariableRoots): PathWord[] {
+  return call.redirects
+    .filter((r) => r.target !== '' && !r.op.includes('<') && !/&\d*$/.test(r.op))
+    .map((r) => candidate(r.target, r.wild, false, roots));
+}
+
+/** The last part of a normalised word. */
+export function lastPartOf(text: string): string {
+  return text.replace(/\\+$/, '').split('\\').pop() ?? '';
+}
+
+/** The parts of a normalised word, lower case. */
+export function partsOf(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split('\\')
+    .filter((p) => p !== '');
+}
+
+/** A glob in the last part that can match a dot name such as `.env` (`.e*`, `.env*`, `.*`). */
+export function dotGlobMatches(text: string, names: readonly string[]): boolean {
+  const last = lastPartOf(text);
+  if (!last.startsWith('.')) return false;
+  const pattern = last
+    .split('')
+    .map((ch) => (ch === '*' ? '.*' : ch === '?' ? '.' : ch.replace(/[.+^${}()|[\]\\]/g, '\\$&')))
+    .join('');
+  const re = new RegExp(`^${pattern}$`, 'i');
+  return names.some((n) => re.test(n));
+}
+
+/** The default AppData folders under a home folder. */
+export function rootsOf(home: string): VariableRoots {
+  return {
+    home,
+    appData: win32.join(home, 'AppData', 'Roaming'),
+    localAppData: win32.join(home, 'AppData', 'Local'),
+  };
+}

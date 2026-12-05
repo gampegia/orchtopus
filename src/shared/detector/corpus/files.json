@@ -1248,5 +1248,15 @@
     "settings": {
       "exemptRegenerable": false
     }
+  },
+  {
+    "id": "files-117",
+    "tool": "Bash",
+    "cmd": "cmd /c \"rd /s /q dist 2>nul\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review",
+    "note": "I1: a redirect is no delete target"
   }
 ]
