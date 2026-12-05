@@ -30,8 +30,10 @@ const EXPECTED_FUSES = {
 };
 
 let failed = 0;
+let passed = 0;
 
 function pass(name, detail) {
+  passed += 1;
   console.log(`PASS ${name}: ${detail}`);
 }
 
@@ -131,6 +133,8 @@ function start(file, args, { env, input, verbatim = false } = {}) {
     });
   });
   run.stop = async () => {
+    // An exited process may have a reused pid: never kill it.
+    if (run.exited) return;
     await killTree(child.pid);
     await Promise.race([run.done, sleep(5000)]);
   };
@@ -185,7 +189,7 @@ async function checkLauncher(name, paths) {
   }
   const stopEvent = JSON.stringify({ hook_event_name: 'Stop', session_id: 'fake-session' });
   // ORCHTOPUS_STATE only: the app is down and no session is named, so the helper spools.
-  const run = start('cmd.exe', ['/d', '/s', '/c', `"${paths.launcher}" state`], {
+  const run = start('cmd.exe', ['/d', '/s', '/c', `""${paths.launcher}" state"`], {
     env: childEnv({ ORCHTOPUS_STATE: paths.stateRoot }),
     input: stopEvent,
     verbatim: true,
@@ -233,28 +237,41 @@ async function runAsNode(file, args, extraEnv) {
 
 async function checkNodeOptions(name, work) {
   const marker = join(work, 'node-options-marker.txt');
+  const reached = join(work, 'noop-reached.txt');
   const script = join(work, 'node-options-marker.js');
   const noop = join(work, 'noop.js');
-  writeFileSync(script, `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran');\n`);
-  writeFileSync(noop, '');
+  writeFileSync(
+    script,
+    `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran');
+`,
+  );
+  // The reached marker proves the binary ran the script in Node mode and did not crash first.
+  writeFileSync(
+    noop,
+    `require('node:fs').writeFileSync(${JSON.stringify(reached)}, 'ran');
+`,
+  );
   const env = { NODE_OPTIONS: `--require=${JSON.stringify(script)}` };
 
-  // Control first: the unfused binary must run the script, or the check proves nothing.
+  // Control first: the unfused binary must run both scripts, or the check proves nothing.
   const control = await runAsNode(controlExe, [noop], env);
-  const controlRan = existsSync(marker);
-  if (!controlRan) {
+  if (!existsSync(marker) || !existsSync(reached) || control.exitCode !== 0) {
     fail(
       name,
-      `control did not run NODE_OPTIONS (exit ${String(control.exitCode)}): the check is blind`,
+      `control did not run NODE_OPTIONS and noop.js (exit ${String(control.exitCode)}): the check is blind`,
     );
     return;
   }
   rmSync(marker, { force: true });
+  rmSync(reached, { force: true });
   const packaged = await runAsNode(exe, [noop], env);
   if (packaged.timedOut)
     fail(name, `packaged exe did not finish in ${String(TIMEOUT_MS / 1000)} s`);
-  else if (existsSync(marker)) fail(name, 'the packaged exe ran the NODE_OPTIONS --require script');
-  else pass(name, `exit ${String(packaged.exitCode)}, --require script not run (control ran it)`);
+  else if (!existsSync(reached) || packaged.exitCode !== 0) {
+    fail(name, `packaged exe did not run noop.js in Node mode (exit ${String(packaged.exitCode)})`);
+  } else if (existsSync(marker))
+    fail(name, 'the packaged exe ran the NODE_OPTIONS --require script');
+  else pass(name, 'noop.js ran, exit 0, --require script not run (control ran it)');
 }
 
 // The fuse stops --inspect only when Electron starts as an app, not in Node mode (observed:
@@ -311,7 +328,7 @@ async function main() {
   const work = mkdtempSync(join(tmpdir(), 'orchtopus-smoke-'));
   try {
     // The state folder follows ORCHTOPUS_DATA_DIR (src/main/data-folder.ts).
-    const stateRoot = join(work, 'data');
+    const stateRoot = join(work, 'sp ace', 'data'); // a space in the path, as in a real profile
     mkdirSync(stateRoot, { recursive: true });
     const paths = {
       stateRoot,
@@ -326,7 +343,11 @@ async function main() {
     await guarded('NODE_OPTIONS ignored', () => checkNodeOptions('NODE_OPTIONS ignored', work));
     await guarded('--inspect ignored', () => checkInspect('--inspect ignored', work, appEnv));
   } finally {
-    rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    try {
+      rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch {
+      console.log(`INFO cleanup: could not remove ${work}`);
+    }
   }
 }
 
@@ -335,9 +356,11 @@ try {
 } catch (error) {
   fail('unexpected', errorMessage(error));
 }
+const CHECKS = 5;
+const ok = failed === 0 && passed === CHECKS;
 console.log(
-  failed === 0
+  ok
     ? 'packaged smoke: all checks passed'
-    : `packaged smoke: ${String(failed)} check(s) failed`,
+    : `packaged smoke: ${String(failed)} check(s) failed, ${String(passed)} of ${String(CHECKS)} passed`,
 );
-process.exit(failed === 0 ? 0 : 1);
+process.exit(ok ? 0 : 1);
