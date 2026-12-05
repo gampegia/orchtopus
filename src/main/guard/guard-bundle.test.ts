@@ -25,18 +25,21 @@ describe('the built register.mjs', () => {
     expect(code).toMatch(/export \{[^}]*\bregister\b[^}]*\};/);
   });
 
-  it('a temp source that imports node:fs fails the same check', async () => {
+  it('a temp source that imports node:fs fails the build, naming the module', async () => {
     const entry = join(temp.dir, 'planted.ts');
     writeFileSync(
       entry,
       "import { readFileSync } from 'node:fs';\nexport function register(): string {\n" +
         "  return readFileSync('x', 'utf8');\n}\n",
     );
-    const planted = await buildGuard(join(temp.dir, 'planted'), entry).then(
-      (file) => readFileSync(file, 'utf8'),
-      () => null,
-    );
-    // Either the build refuses the import, or the check finds it.
-    if (planted !== null) expect(bundleProblems(planted)).not.toEqual([]);
+    // Vite would swap node:fs for an empty stub; the build script refuses it instead.
+    await expect(buildGuard(join(temp.dir, 'planted'), entry)).rejects.toThrow('node:fs');
+  });
+
+  it('the bundle check finds an import and "node:" text', () => {
+    expect(bundleProblems("import { readFileSync } from 'node:fs';")).toEqual([
+      'an import statement',
+      '"node:" text',
+    ]);
   });
 });
