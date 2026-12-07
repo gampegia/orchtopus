@@ -29,7 +29,7 @@ Windows desktop app (Electron, TypeScript) that runs and supervises several Clau
 ## Where superpowers differs, this file wins
 - Dispatch the named agent from `.claude/agents/` when one fits; its file sets model and effort. Work no agent covers gets a per-call model and an explicit effort from the table below.
 - Two separate reviewers, spec first, then code. Not one combined review. [text]
-- 2 fix rounds, then the case goes back to the lead. [text]
+- 2 fix rounds, then the top lead decides; a third round only for a security miss [EV-H1]. [text]
 - Parallel lanes as marked in the plan are allowed.
 - Record the superpowers version per milestone in `docs/progress.md`.
 
@@ -42,24 +42,32 @@ Every model, effort, limit or number in this section rests on `docs/evidence/cla
 |---|---|---|
 | Lead (plans, reviews, decides) | Opus 5.5 | high [EV-M1] |
 | Lead for a phase with long, open-ended work (architecture, root-cause hunts) | Fable 5.2, chosen per phase | high [EV-M2] |
-| Implementation (`implementer`) | Opus | medium; high for hard or long tasks [EV-M4] |
-| Critical reviews (`code-reviewer`, `security-reviewer`) | Opus | high [EV-M5] |
+| Implementation (`implementer`) | Opus | medium; high only for a named hard part [EV-M4] |
+| Critical reviews (`code-reviewer`, `security-reviewer`) | Opus | high (agent file default); the lead passes `effort: medium` per call for small, non-risky diffs [EV-M5] |
 | Checklist reviews (`spec-reviewer`, `ui-reviewer`, `privacy-reviewer`) | Sonnet | medium; high for long or judgement-heavy checklists [EV-M6] |
+| Spec and plan drafting | Sonnet | medium; high for judgement-heavy sections [EV-M6] |
 | Mechanical work (rename, move, format) and summaries of logs | Sonnet | medium [EV-M7] |
-| Classification, extraction, routing only | Haiku | medium, never low [EV-M7] |
+| Pure classification only | Haiku | medium, never low [EV-M7] |
 
-Agent files set `model` and `effort` explicitly [EV-M8]. Note at each milestone which agents ran with which model and effort.
+Agent files set `model` and `effort` explicitly [EV-M8]; that effort is the default, and the lead passes a different `effort` per call only where the table says so. Note at each milestone which agents ran with which model and effort.
 
 ## Sessions and context
-Quality comes first; usage optimisation is a later step.
-- One lead session per phase: brainstorming, spec and plan in one; implementation in a fresh one [EV-C1]. At the boundary the lead brings `docs/progress.md` up to date as a handoff brief (goal, constraints, files, ruled-out approaches, open decisions) [EV-C2], then starts the next lead session itself with a one-line brief. No `/clear` request to the user. The lead runs unattended until a user gate.
+Quality comes first; the rules below keep sessions lean without lowering it (user decision 2026-12-05).
+- One lead session per phase: brainstorming, spec and plan in one; implementation in a fresh one [EV-C1]. The lead runs unattended until a user gate; no `/clear` request to the user.
+- Handoff, never compaction as the fix [EV-C5]. A session hands off at a phase boundary, or mid-phase at 50 % context fill or more (40 % at a natural break):
+  1. Write a facts-only brief (goal, task, constraints, files, check line, branch and sha, ruled-out approaches, next step, open decisions): at a phase boundary into `docs/progress.md` [EV-C2], mid-phase into a file in the git-ignored lead notes.
+  2. Send GO plus the brief's path to the standby successor, pre-started in a user-driven turn, and tell the top lead in one line [EV-C7].
+  3. Detach its children, which then report by message to the new lead id in the lead notes, and stop.
+  4. The successor archives the old lead; for a task lead, the top lead archives it.
 - Rules the user gives in chat go into `CLAUDE.md` or auto memory the same day, never only into the conversation [EV-C3].
-- No `/compact` in the middle of work; if a phase must continue, compact at a natural break with a focus hint [EV-C5]. No context-fill threshold [EV-C4].
 - Never switch the model of a running session [EV-M9]. [text]
-- Agents reply with a short summary; large output goes into a file and the reply names the path [EV-C6].
+- Task leads orchestrate only; subagents do the work. Agents reply in 10 lines or fewer; large output goes into a file and the reply names the path [EV-C6, EV-C8].
+- No timers or CI polling in task sessions; the top lead watches CI with one background `gh pr checks <n> --watch` and tells the task session [EV-H20].
+- Targeted tests while iterating; one full `npm run check` before push; e2e only when UI or startup changed [EV-H21].
+- Check plan usage when woken. From about 60 % of the 5-hour window, running steps finish and no new task starts until the reset; the user may lift this for a given day [EV-P4].
 - Fan-outs follow the plan's independent lanes, within Claude Code's defaults; there is no fixed cap on parallel agents [EV-P1]. Plans mark from the start which tasks can run in parallel.
 - A follow-up to an agent that just finished (re-review, small fix) goes to the same agent, not to a new one.
-- Briefs tell agents how much checking is enough. No open-ended screenshot or retry loops. Fix rounds after a review: 2, then the case comes back to the lead [EV-H1].
+- Briefs tell agents how much checking is enough. No open-ended screenshot or retry loops. Fix rounds after a review: 2, then the top lead decides; a third round only for a security miss [EV-H1].
 - Fan-outs of several similar agents run as one workflow when the user has allowed workflows, so the lead is not woken for each agent.
 
 ## Architecture rules

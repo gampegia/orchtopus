@@ -2,7 +2,7 @@
 
 The current plan's task status outranks this file.
 
-Last update: 2026-12-01 (M2 spec and plan merged with PR 29; next is the M2 implementation lead session; lead: Opus 5.5 high)
+Last update: 2026-12-07 (M2 implementation in progress on `feat/m2-needs-you`; lean session and handoff rules in `CLAUDE.md`)
 
 ## Goal
 
@@ -12,12 +12,18 @@ Orchtopus: a Windows desktop app (Electron, TypeScript) that runs and supervises
 
 - M0 tooling and M1 walking skeleton are merged. Their history is in [`progress-archive.md`](progress-archive.md): what was built, versions, the M1 spike and the Claude Code internals findings.
 - M2 preparation is merged (below).
-- M2 brainstorming, spec and plan are merged (PR 29, below). The user approved spec and plan on 2026-12-01. Implementation has not started.
+- M2 brainstorming, spec and plan are merged (PR 29, below). The user approved spec and plan on 2026-12-01. Implementation is in progress (below).
 - The M1 fix wave is merged (below): every item of its spec is fixed with a test or moved to `docs/backlog.md` ("M1 fix wave leftovers") with a reason.
 
 ## Milestone history
 
 M0 and M1: see [`progress-archive.md`](progress-archive.md).
+
+### M2 implementation (2026-12-07, in progress on `feat/m2-needs-you`, head f01f9fc)
+- Merged into the feature branch: Tasks 2, 3, 4, 5a, 5b, 7, 8, 9, 10+11, 12, 13 to 18, the tar fix, test windows off screen, and the inputs for Tasks 20 to 23.
+- Open, in this order: 5c → 6 → 20a → 20b → 20c → 20d → 21 → 22 → 23 (23 is the contract run with the user).
+- One Claude session per task, supervised by a top lead that hands off at 50 % context to a pre-started standby (rules in `CLAUDE.md`, "Sessions and context").
+- Gotcha: a turn started by another session's message cannot start new sessions, so successors are pre-started in a user-driven turn.
 
 ### M2 preparation (2026-11-29 to 2026-11-30, merged: PRs 20 to 26)
 Handoff: `docs/specs/2026-11-30-m2-prep-decisions.md` (scope, inputs, approach, decisions). Evidence: `docs/evidence/claude-code-setup.md` (EV-H9 to H19, EV-I3/I4, EV-I9 to I19, EV-N1 to N7).
