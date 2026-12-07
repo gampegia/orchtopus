@@ -1,12 +1,11 @@
 // The detector's git facts (Task 8's DetectorGit) on the one git runner. Read-only calls only:
 // `ls-files`, `symbolic-ref`, `config --get` and `config --get-regexp`. Any failure (not a
 // repository, a timeout) is null, which the detector reads as "not known" and holds.
-import { BLAST_BUDGETS } from '../danger/budgets';
 import type { DetectorGit } from '../../shared/detector/types';
 import type { GitRunner } from './runner';
 
-// One git call per fact; the per-call budget of spec 3.4 also bounds the detector's calls.
-const TIMEOUT_MS = BLAST_BUDGETS.gitCallMs;
+/** O: one git call, research section 7 "1.5 s per git call". */
+const TIMEOUT_MS = 1500;
 
 export function createDetectorGit(runner: GitRunner): DetectorGit {
   const run = (cwd: string, args: readonly string[], what: string) =>
@@ -36,13 +35,16 @@ export function createDetectorGit(runner: GitRunner): DetectorGit {
     async upstreamBranch(cwd, branch) {
       const remote = await configValue(cwd, `branch.${branch}.remote`);
       const merge = await configValue(cwd, `branch.${branch}.merge`);
-      if (remote == null || merge == null) return null;
+      if (remote === undefined || merge === undefined) return null;
+      if (remote === null || merge === null) return '';
       const name = merge.replace(/^refs\/heads\//, '');
       return remote === '.' ? name : `${remote}/${name}`;
     },
 
     async pushDefault(cwd) {
-      return (await configValue(cwd, 'push.default')) ?? null;
+      const val = await configValue(cwd, 'push.default');
+      if (val === undefined) return null;
+      return val ?? 'simple';
     },
 
     async aliases(cwd) {

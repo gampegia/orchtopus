@@ -67,7 +67,7 @@ describe('createDetectorGit on a temp repository', () => {
     expect(await detector.currentBranch(repo.root)).toEqual({ kind: 'branch', name: 'upload-fix' });
     expect(await detector.upstreamBranch(repo.root, 'upload-fix')).toBe('origin/upload-fix');
     expect(await detector.upstreamBranch(repo.root, 'main')).toBe('origin/main');
-    expect(await detector.upstreamBranch(repo.root, 'image-resize')).toBeNull();
+    expect(await detector.upstreamBranch(repo.root, 'image-resize')).toBe('');
     expect(await detector.pushDefault(repo.root)).toBe('current');
     expect(await detector.aliases(repo.root)).toEqual({
       nuke: 'reset --hard',
@@ -85,37 +85,50 @@ describe('createDetectorGit on a temp repository', () => {
     }
   });
 
-  it('push.default unset is null and no alias is an empty map', async () => {
+  it('push.default unset is simple and no alias is an empty map', async () => {
     const plain = await createTempRepo();
     try {
-      expect(await detector.pushDefault(plain.root)).toBeNull();
+      expect(await detector.pushDefault(plain.root)).toBe('simple');
       expect(await detector.aliases(plain.root)).toEqual({});
     } finally {
       await plain.cleanup();
     }
   });
 
-  it('gives null on a folder that is not a repository', async () => {
+  it('gives null on a folder that is not a repository and on git failures', async () => {
     const none = mkdtempSync(join(tmpdir(), 'orchtopus-norepo-'));
     try {
       expect(await detector.hasTrackedBelow(none, 'dist')).toBeNull();
       expect(await detector.currentBranch(none)).toBeNull();
-      expect(await detector.upstreamBranch(none, 'main')).toBeNull();
-      expect(await detector.pushDefault(none)).toBeNull();
+      expect(await detector.upstreamBranch(none, 'main')).toBe('');
+      expect(await detector.pushDefault(none)).toBe('simple');
       // Deviation 3: git applies the user's global aliases outside a repository too; the
       // test's own global config has none, so the map is empty rather than null.
       expect(await detector.aliases(none)).toEqual({});
     } finally {
       await removeDir(none);
     }
+
+    const failing = createDetectorGit({
+      exe: 'git.exe',
+      run: () =>
+        Promise.resolve({ code: 128, stdout: '', stderr: 'fatal: failed', timedOut: false }),
+    });
+    expect(await failing.hasTrackedBelow(repo.root, 'dist')).toBeNull();
+    expect(await failing.currentBranch(repo.root)).toBeNull();
+    expect(await failing.upstreamBranch(repo.root, 'main')).toBeNull();
+    expect(await failing.pushDefault(repo.root)).toBeNull();
+    expect(await failing.aliases(repo.root)).toBeNull();
   });
 
   it('makes read-only git calls only', () => {
     expect(exec.calls.length).toBeGreaterThan(0);
     for (const call of exec.calls) {
       const sub = call.args.slice(call.args.indexOf('--no-optional-locks') + 1);
-      // The runner's filter-driver probe is a config read too.
-      const own = sub.filter((a) => !a.startsWith('-c') && !a.startsWith('filter.'));
+      // The runner's config probe is a config read too.
+      const own = sub.filter(
+        (a) => !a.startsWith('-c') && !a.startsWith('filter.') && !a.startsWith('hook.'),
+      );
       const ok =
         READ_ONLY.some((prefix) => prefix.every((p, i) => own[i] === p)) ||
         (own[0] === 'config' && own.includes('--show-scope'));
