@@ -41,13 +41,21 @@ export function realGit(): RecordingGit {
     },
     upstreamBranch(cwd, branch) {
       calls.push('upstreamBranch');
-      const run = git(cwd, ['rev-parse', '--abbrev-ref', `${branch}@{upstream}`]);
-      return Promise.resolve(run.code === 0 ? run.stdout.trim() : null);
+      const remote = git(cwd, ['config', '--get', `branch.${branch}.remote`]);
+      const merge = git(cwd, ['config', '--get', `branch.${branch}.merge`]);
+      if (remote.code !== 0 && remote.code !== 1) return Promise.resolve(null);
+      if (merge.code !== 0 && merge.code !== 1) return Promise.resolve(null);
+      if (remote.code === 1 || merge.code === 1) return Promise.resolve('');
+      const name = merge.stdout.trim().replace(/^refs\/heads\//, '');
+      const r = remote.stdout.trim();
+      return Promise.resolve(r === '.' ? name : `${r}/${name}`);
     },
     pushDefault(cwd) {
       calls.push('pushDefault');
       const run = git(cwd, ['config', '--get', 'push.default']);
-      return Promise.resolve(run.code === 0 ? run.stdout.trim() : null);
+      if (run.code === 0) return Promise.resolve(run.stdout.trim());
+      if (run.code === 1) return Promise.resolve('simple');
+      return Promise.resolve(null);
     },
     aliases(cwd) {
       calls.push('aliases');
