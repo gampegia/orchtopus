@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InboxView, OpenCaseRequest } from '../../../shared/api-types';
 import { verifyAnswer, verifyVerdict } from '../../../shared/decision-signing';
 import { hashToolInput } from '../../../shared/hash';
@@ -26,6 +26,12 @@ let api: TestApi;
 let ms: number;
 let keys: ReturnType<typeof memoryKeys>;
 let cases: ReturnType<typeof createCaseService>;
+/** Each poll the answer route starts: its query, its abort signal and when it settled. */
+let polls: {
+  q: { waitSeconds: number };
+  signal: AbortSignal;
+  settledAt: number | null;
+}[];
 let observedState: { state: string; status: string; waitingFor: string | null } | 'unknown';
 
 const clock = () => new Date(ms);
@@ -114,10 +120,21 @@ beforeEach(async () => {
     publish: () => undefined,
     audit,
   });
+  polls = [];
+  const watched: typeof cases = {
+    ...cases,
+    poll: (id, q, signal) => {
+      const entry = { q, signal, settledAt: null as number | null };
+      polls.push(entry);
+      return cases.poll(id, q, signal).finally(() => {
+        entry.settledAt = Date.now();
+      });
+    },
+  };
   api = await startTestApi({
     audit,
     routes: createCaseRoutes({
-      cases,
+      cases: watched,
       store,
       keys,
       classify,
@@ -218,17 +235,52 @@ describe('case routes', () => {
     );
     expect(missing.status).toBe(404);
 
-    // Abort while long-polling.
+    // Abort while long-polling: the poll gets the request's signal and stops long before 10 s.
     const abort = new AbortController();
     const waitPromise = api.hookRequest(
       SESSION,
       `/v1/cases/${caseId}/answer?nonce=${req.askerNonce}&waitSeconds=10`,
       { signal: abort.signal },
     );
-    setTimeout(() => {
-      abort.abort();
-    }, 30);
+    await vi.waitFor(() => {
+      expect(polls.at(-1)?.q.waitSeconds).toBe(10);
+    });
+    const abortedAt = Date.now();
+    abort.abort();
     await expect(waitPromise).rejects.toThrow();
+    const poll = polls.at(-1);
+    await vi.waitFor(() => {
+      expect(poll?.settledAt).not.toBeNull();
+    });
+    expect(poll?.signal.aborted).toBe(true);
+    expect((poll?.settledAt ?? Infinity) - abortedAt).toBeLessThan(2000);
+    // Nothing was claimed or delivered for the gone client, and the asker can poll again.
+    const types = readEvents(store.db).map((e) => e.type);
+    expect(types).not.toContain('case.delivered');
+    expect(types).not.toContain('release.used');
+    const again = await api.hookRequest(
+      SESSION,
+      `/v1/cases/${caseId}/answer?nonce=${req.askerNonce}&waitSeconds=0`,
+    );
+    expect(await again.json()).toEqual({ status: 'pending' });
+  });
+
+  it('the answer route reads waitSeconds from the query and answers pending after it', async () => {
+    const req = openRequest('permission', { command: 'npm test' });
+    const openRes = await api.hookRequest(SESSION, '/v1/cases', {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify(req),
+    });
+    const { caseId } = (await openRes.json()) as { caseId: string };
+    const started = Date.now();
+    const res = await api.hookRequest(
+      SESSION,
+      `/v1/cases/${caseId}/answer?nonce=${req.askerNonce}&waitSeconds=1`,
+    );
+    expect(await res.json()).toEqual({ status: 'pending' });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(900);
+    expect(polls.at(-1)?.q.waitSeconds).toBe(1);
   });
 
   it('POST /v1/cases/:id/decision enforces holdMs on danger and supports allow-always', async () => {
