@@ -1,13 +1,12 @@
 // Runs git with an argument array (never a shell), the spawn registry's clean child
 // environment and the hardened git runner posture. A non-zero exit is a result, not an
 // error; only a missing git or a missing working folder rejects.
-import { existsSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { findExeOnPath } from '../exe-on-path';
 import { spawnFile } from '../process/spawn';
 import { DEFAULT_GIT_TIMEOUT_MS, GitMissingError } from './git-constants';
-import { createGitRunner, ensureEmptyDir, type GitExec, type GitRunner } from './runner';
+import { createGitRunner, type GitExec, type GitRunner } from './runner';
 
 export {
   DEFAULT_GIT_TIMEOUT_MS,
@@ -102,20 +101,19 @@ function spawnGitExec(): GitExec {
   };
 }
 
-let fallbackHooksDir: string | null = null;
-let cachedRunner: { exe: string; hooksDir: string; runner: GitRunner } | null = null;
+/**
+ * The hooks folder of every own git call: a child of the app's executable file. A file cannot
+ * have children, so the folder never exists and no process can put a hook there.
+ */
+const HOOKS_DIR = join(process.execPath, 'nohooks');
 
-async function gitRunner(exe: string): Promise<GitRunner> {
-  if (fallbackHooksDir === null || !existsSync(fallbackHooksDir)) {
-    fallbackHooksDir = mkdtempSync(join(tmpdir(), 'orchtopus-nohooks-'));
-  }
-  const hooksDir = fallbackHooksDir;
-  if (cachedRunner === null || cachedRunner.exe !== exe || cachedRunner.hooksDir !== hooksDir) {
-    await ensureEmptyDir(hooksDir);
+let cachedRunner: { exe: string; runner: GitRunner } | null = null;
+
+function gitRunner(exe: string): GitRunner {
+  if (cachedRunner?.exe !== exe) {
     cachedRunner = {
       exe,
-      hooksDir,
-      runner: createGitRunner({ exe, hooksDir, exec: spawnGitExec() }),
+      runner: createGitRunner({ exe, hooksDir: HOOKS_DIR, exec: spawnGitExec() }),
     };
   }
   return cachedRunner.runner;
@@ -127,7 +125,8 @@ export async function runGit(
 ): Promise<GitResult> {
   const exe = gitExecutable();
   if (exe === null) throw new GitMissingError();
-  const runner = await gitRunner(exe);
+  const runner = gitRunner(exe);
+
   const res = await runner.run(args, {
     cwd: opts.cwd,
     timeoutMs: opts.timeoutMs ?? DEFAULT_GIT_TIMEOUT_MS,

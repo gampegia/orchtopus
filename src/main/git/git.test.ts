@@ -1,4 +1,13 @@
-import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -144,6 +153,43 @@ describe('git posture', () => {
   });
 });
 
+describe('the hooks folder of runGit', () => {
+  it('is a path under the app executable that cannot be created, and no temp folder is made', () => {
+    const hooksDir = join(process.execPath, 'nohooks');
+    expect(existsSync(hooksDir)).toBe(false);
+    expect(() => mkdirSync(hooksDir, { recursive: true })).toThrow(/ENOTDIR|EEXIST|ENOENT/);
+    const source = readFileSync(join(import.meta.dirname, 'git.ts'), 'utf8');
+    expect(source).not.toMatch(/mkdtemp|tmpdir/);
+  });
+
+  it('a planted hook in the repository does not run on worktree add', async () => {
+    const root = tempDir();
+    const markers = tempDir();
+    const marker = join(markers, 'hook-ran').replaceAll('\\', '/');
+    expect((await runGit(['init', '--quiet', '-b', 'main'], { cwd: root })).code).toBe(0);
+    expect(
+      (
+        await runGit(['commit', '--quiet', '--allow-empty', '-m', 'init'], {
+          cwd: root,
+        })
+      ).code,
+    ).toBe(0);
+    mkdirSync(join(root, '.git', 'hooks'), { recursive: true });
+    writeFileSync(
+      join(root, '.git', 'hooks', 'post-checkout'),
+      `#!/bin/sh\necho ran > "${marker}"\n`,
+    );
+    const res = await runGit(
+      ['worktree', 'add', '--quiet', '-b', 'upload-fix', join(markers, 'wt')],
+      {
+        cwd: root,
+      },
+    );
+    expect(res.code).toBe(0);
+    expect(existsSync(join(markers, 'hook-ran'))).toBe(false);
+  });
+});
+
 describe('runGit maps spawn outcomes', () => {
   const spawn = vi.mocked(spawnFile);
 
@@ -154,10 +200,8 @@ describe('runGit maps spawn outcomes', () => {
     expect(res).toEqual({ code: 0, stdout: 'ok', stderr: '' });
     const [id, request] = spawn.mock.lastCall ?? [];
     expect(id).toBe('git');
-    const hooksArg = request?.args.find((a) => a.startsWith('core.hooksPath='));
-    expect(hooksArg).toBeDefined();
-    const hooksDir = (hooksArg ?? '').slice('core.hooksPath='.length);
-    expect(hooksDir.length).toBeGreaterThan(0);
+    // The hooks folder is a child of a file, so it can never exist and nothing can be put there.
+    const hooksDir = join(process.execPath, 'nohooks');
     expect(request).toMatchObject({
       args: [...gitPosture({ hooksDir }).prefix, 'status', '--ignore-submodules=all'],
       cwd,
