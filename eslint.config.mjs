@@ -21,14 +21,6 @@ const NODE_PTY_PATHS = [
 const TEST_FILES = ['**/*.test.ts', 'src/**/test-helpers/**'];
 const SPAWN_MODULE = 'src/main/process/spawn.ts';
 const PTY_MODULE = 'src/main/adapter/attach-terminal.ts';
-// Legacy callers of node:child_process, removed from this list by Task 20b: token-file.ts (M1),
-// acl.ts (Task 4 moves the icacls call there) and registration.ts (Task 15's reg.exe call).
-// runner.ts takes an injected exec and needs no entry.
-const LEGACY_CHILD_PROCESS = [
-  'src/main/api/token-file.ts',
-  'src/main/api/acl.ts',
-  'src/main/notify/registration.ts',
-];
 
 export default defineConfig([
   globalIgnores([
@@ -73,7 +65,7 @@ export default defineConfig([
   // block replaces the options of the earlier ones.
   {
     files: ['src/**/*.{ts,tsx}'],
-    ignores: [...TEST_FILES, SPAWN_MODULE, PTY_MODULE, ...LEGACY_CHILD_PROCESS],
+    ignores: [...TEST_FILES, SPAWN_MODULE, PTY_MODULE],
     rules: {
       'no-restricted-imports': ['error', { paths: [...CHILD_PROCESS_PATHS, ...NODE_PTY_PATHS] }],
     },
@@ -83,7 +75,7 @@ export default defineConfig([
     rules: { 'no-restricted-imports': ['error', { paths: CHILD_PROCESS_PATHS }] },
   },
   {
-    files: [SPAWN_MODULE, ...LEGACY_CHILD_PROCESS],
+    files: [SPAWN_MODULE],
     rules: { 'no-restricted-imports': ['error', { paths: NODE_PTY_PATHS }] },
   },
   prettier,

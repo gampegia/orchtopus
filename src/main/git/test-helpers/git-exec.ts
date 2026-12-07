@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { gitEnv } from '../git';
+import { gitEnv } from '../../child-env';
 import type { GitExec } from '../runner';
 
 /** A fresh global git config file in its own temp folder. */

@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { systemRootDir } from '../system-root';
 import { DEV_AUMID, DEV_CLSID, PROD_AUMID, PROD_CLSID } from './identity';
 import {
   defaultRunTool,
@@ -193,12 +194,19 @@ describe('systemRoot', () => {
 });
 
 describe('defaultRunTool', () => {
-  it('rejects when the program cannot start, so a reset that never ran is not reported as ok', async () => {
-    await expect(defaultRunTool(join(root, 'no-such-tool.exe'), [])).rejects.toThrow();
+  it('refuses a program outside System32, so a reset that never ran is not reported as ok', async () => {
+    const reg = win32.join(systemRootDir(), 'System32', 'reg.exe');
+    await expect(defaultRunTool(join(root, 'reg.exe'), [])).rejects.toThrow(
+      `spawnFile: the file of "reg" must be ${reg}.`,
+    );
   });
 
-  it('resolves with the exit code of a program that ran and failed', async () => {
-    const result = await defaultRunTool(process.execPath, ['-e', 'process.exit(3)']);
-    expect(result.code).toBe(3);
-  });
+  it.runIf(process.platform === 'win32')(
+    'resolves with the exit code of the real reg.exe that ran and failed',
+    async () => {
+      const reg = win32.join(systemRootDir(), 'System32', 'reg.exe');
+      const result = await defaultRunTool(reg, ['query', 'HKCU\\Software\\acme-app-no-such-key']);
+      expect(result.code).toBe(1);
+    },
+  );
 });

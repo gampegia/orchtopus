@@ -29,13 +29,6 @@ const read = (file: string): string => readFileSync(join(root, file), 'utf8');
 const CHILD_PROCESS_IMPORT = /(?:from|import\(|require\()\s*['"](?:node:)?child_process['"]/;
 const NODE_PTY_IMPORT = /(?:from|import\(|require\()\s*['"]node-pty['"]/;
 
-/** Files that still start processes themselves; Task 20 removes them from the lint rule. */
-const LEGACY_CHILD_PROCESS = [
-  'src/main/api/acl.ts',
-  'src/main/api/token-file.ts',
-  'src/main/notify/registration.ts',
-];
-
 describe('spawn table', () => {
   it('the table names every call site', () => {
     const found = new Set<string>();
@@ -46,8 +39,8 @@ describe('spawn table', () => {
       .filter(([, entry]) => entry.internal !== true)
       .map(([id]) => id)
       .sort();
-    expect([...found].sort()).toEqual(['claude', 'git', 'where-code']);
-    expect(external).toEqual(['claude', 'git', 'where-code']);
+    expect([...found].sort()).toEqual(['claude', 'git', 'icacls', 'reg', 'where-code', 'whoami']);
+    expect(external).toEqual(['claude', 'git', 'icacls', 'reg', 'where-code', 'whoami']);
     expect(SPAWN_TABLE.taskkill.internal).toBe(true);
   });
 
@@ -76,6 +69,21 @@ describe('spawn table', () => {
         envBuilder: 'cleanEnv',
         cwd: /home/i,
       },
+      icacls: {
+        executable: /icacls\.exe.*absolute system path/i,
+        envBuilder: 'cleanEnv',
+        cwd: /system folder/i,
+      },
+      whoami: {
+        executable: /whoami\.exe.*absolute system path/i,
+        envBuilder: 'cleanEnv',
+        cwd: /system folder/i,
+      },
+      reg: {
+        executable: /reg\.exe.*absolute system path/i,
+        envBuilder: 'cleanEnv',
+        cwd: /system folder/i,
+      },
       taskkill: {
         executable: /%SystemRoot%\\System32\\taskkill\.exe/,
         envBuilder: 'cleanEnv',
@@ -91,11 +99,9 @@ describe('spawn table', () => {
     }
   });
 
-  it('node:child_process is imported only by spawn.ts and the legacy files of the lint rule', () => {
+  it('node:child_process is imported only by spawn.ts', () => {
     const importing = sources.filter((f) => CHILD_PROCESS_IMPORT.test(read(f)));
-    const allowed = ['src/main/process/spawn.ts', ...LEGACY_CHILD_PROCESS];
-    expect(importing.filter((f) => !allowed.includes(f))).toEqual([]);
-    expect(importing).toContain('src/main/process/spawn.ts');
+    expect(importing).toEqual(['src/main/process/spawn.ts']);
   });
 
   it('the scan sees static, dynamic and require forms (planted twin)', () => {
@@ -153,15 +159,21 @@ describe('lint rule', () => {
     expect(await restricted(bare, 'src/main/exe-on-path.ts')).toHaveLength(1);
   }, 60_000);
 
-  it('the same line passes in spawn.ts, in tests, in test helpers and in the legacy files', async () => {
+  it('the same line passes in spawn.ts, in tests and in test helpers, and rejects in former legacy files', async () => {
     const text = lines(exeOnPath, "import { spawn } from 'node:child_process';");
     for (const file of [
       'src/main/process/spawn.ts',
       'src/main/test-helpers/temp-repo.ts',
       'src/main/exe-on-path.test.ts',
-      'src/main/api/token-file.ts',
     ]) {
       expect(await restricted(text, file), file).toEqual([]);
+    }
+    for (const file of [
+      'src/main/api/token-file.ts',
+      'src/main/api/acl.ts',
+      'src/main/notify/registration.ts',
+    ]) {
+      expect(await restricted(text, file), file).toHaveLength(1);
     }
   }, 60_000);
 

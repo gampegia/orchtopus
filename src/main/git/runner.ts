@@ -1,24 +1,26 @@
 // The one git runner (spec 5.3): every own git call of the app and the hook helper goes through
-// it. The posture covers local reads and checkouts only (no repository file or config hooks, no
+// it. The posture covers local reads and checkouts (no repository file or config hooks, no
 // fsmonitor, no untracked cache, no ext:: transport, no signature checks, no lazy fetch, no
 // optional locks, no prompts), turns off external diff, textconv and submodule checks where
 // supported, and empties every filter driver and disables every hook in local/worktree config.
-// Network calls in Task 20 must probe `core.sshCommand`, `remote.<r>.uploadpack|receivepack`,
-// `credential.helper`, `core.gitProxy`, `remote.<r>.vcs` and `url.<x>.insteadOf` and opt out of
-// `--no-lazy-fetch`. It starts no process itself: the injected GitExec does (Task 20 builds it
-// from the spawn registry, which also builds the environment with gitEnv; the runner passes only
-// extraEnv).
+// `fetch` is the one network call: before it runs, local/worktree config is probed for
+// `core.sshCommand`, `core.gitProxy`, `credential.helper`, `remote.<r>.uploadpack|receivepack|vcs`
+// and `url.<x>.insteadOf|pushInsteadOf`; any of them refuses the fetch. A clean fetch opts out of
+// `--no-lazy-fetch`. Global and system config are the user's own and stay allowed. It starts no
+// process itself: the injected GitExec does (git.ts builds it from the spawn registry, which also
+// builds the environment with gitEnv; the runner passes only extraEnv).
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { lstat, mkdir, readdir, rm } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { isNetworkPath } from '../../shared/detector/paths';
 import { findExeOnPath } from '../exe-on-path';
+import { GITHOOK_EVENTS } from '../process/spawn';
 import {
   DEFAULT_GIT_TIMEOUT_MS,
   FolderMissingError,
   GIT_CONFIG_ARGS,
   GitMissingError,
-} from './git';
+} from './git-constants';
 
 export interface GitExecRequest {
   file: string;
@@ -28,6 +30,8 @@ export interface GitExecRequest {
   timeoutMs: number;
   maxBuffer: number;
   label: string;
+  /** When true, `--no-lazy-fetch` was omitted for an allowed network call. */
+  allowLazyFetch?: boolean;
 }
 
 export interface GitExecResult {
@@ -67,37 +71,88 @@ const GIT_MAX_BUFFER = 64 * 1024 * 1024;
 /** Subcommands that take `--no-ext-diff --no-textconv --ignore-submodules=all`. */
 const DIFF_COMMANDS: ReadonlySet<string> = new Set(['diff', 'log', 'show']);
 
-/** Every hook event in githooks(5), disabled in config so `hook.<name>.command` cannot fire. */
-const GITHOOK_EVENTS: readonly string[] = [
-  'applypatch-msg',
-  'pre-applypatch',
-  'post-applypatch',
-  'pre-commit',
-  'pre-merge-commit',
-  'prepare-commit-msg',
-  'commit-msg',
-  'post-commit',
-  'pre-rebase',
-  'post-checkout',
-  'post-merge',
-  'pre-push',
-  'pre-receive',
-  'update',
-  'proc-receive',
-  'post-receive',
-  'post-update',
-  'reference-transaction',
-  'push-to-checkout',
-  'pre-auto-gc',
-  'post-rewrite',
-  'sendemail-validate',
-  'fsmonitor-watchman',
-  'post-index-change',
-  'p4-changelist',
-  'p4-prepare-changelist',
-  'p4-post-changelist',
-  'p4-pre-submit',
+/** The one network subcommand the app runs (resolveBase); it gets the network-config probe. */
+const NETWORK_COMMANDS: ReadonlySet<string> = new Set(['fetch']);
+
+/**
+ * The subcommands the app's callers use (git.ts, repo-info, worktrees, projects, detector-git,
+ * blast) and the tests' real callers. `true`: any arguments. A set: the first non-option argument
+ * must be one of these actions (`''` allows none). Everything else is refused, so a new caller
+ * that needs another subcommand must add it here on purpose.
+ */
+const ALLOWED_SUBCOMMANDS: ReadonlyMap<string, true | ReadonlySet<string>> = new Map<
+  string,
+  true | ReadonlySet<string>
+>([
+  ['status', true],
+  ['diff', true],
+  ['log', true],
+  ['show', true],
+  ['rev-parse', true],
+  ['rev-list', true],
+  ['symbolic-ref', true],
+  ['show-ref', true],
+  ['for-each-ref', true],
+  ['check-ref-format', true],
+  ['check-ignore', true],
+  ['ls-files', true],
+  ['version', true],
+  ['fetch', true],
+  ['config', true],
+  ['clean', true],
+  ['stash', new Set(['list', 'show'])],
+  ['worktree', new Set(['list', 'add', 'remove', 'unlock'])],
+  ['remote', new Set(['', 'get-url'])],
+]);
+
+/** `git config` runs only with one of these read options. */
+const CONFIG_READ_OPTIONS: ReadonlySet<string> = new Set([
+  '--get',
+  '--get-all',
+  '--get-regexp',
+  '--list',
+  '-l',
+]);
+
+/** `-c` entries added to the fetch only. */
+const NETWORK_FETCH_CONFIG: readonly string[] = [
+  'fetch.recurseSubmodules=false',
+  'submodule.recurse=false',
+  'protocol.allow=never',
+  'protocol.https.allow=always',
+  'protocol.ssh.allow=always',
+  'protocol.file.allow=always',
 ];
+
+/** What `args` asks for when the allowlist does not cover it, or null when it does. */
+function refusedCommand(args: readonly string[], subIndex: number): string | null {
+  const sub = args[subIndex];
+  if (sub === undefined) return 'a call without a subcommand';
+  const allowed = ALLOWED_SUBCOMMANDS.get(sub);
+  if (allowed === undefined) return sub;
+  const rest = args.slice(subIndex + 1);
+  if (sub === 'config' && !rest.some((arg) => CONFIG_READ_OPTIONS.has(arg))) {
+    return 'config without a read option';
+  }
+  if (sub === 'clean' && !rest.some((arg) => arg === '-n' || arg === '--dry-run')) {
+    return 'clean without -n';
+  }
+  if (allowed === true) return null;
+  const action = rest.find((arg) => !arg.startsWith('-')) ?? '';
+  if (allowed.has(action)) return null;
+  return action === '' ? sub : `${sub} ${action}`;
+}
+
+// POSIX ERE (no `(?:...)`) passed to `git config --get-regexp`.
+// The network keys: commands git runs (ssh, proxy, alternate refs, credential helpers, upload-pack,
+// remote helpers), URL rewrites, and HTTP settings that could send a token elsewhere or turn off
+// TLS checks. Repo-local `protocol.*allow` keys are refused because they would override the
+// fetch's protocol allow list.
+const PROBE_PATTERN =
+  '^((filter|hook|include|includeif)\\.|core\\.(sshcommand|gitproxy|alternaterefscommand)$|credential\\.(.+\\.)?helper$|remote\\..+\\.(uploadpack|vcs|proxy)$|url\\..+\\.insteadof$|http\\.(.+\\.)?(proxy|sslverify|sslcainfo|sslcapath|curloptresolve|extraheader|cookiefile)$|protocol\\.(.+\\.)?allow$)';
+
+const DISALLOWED_NETWORK_KEY =
+  /^(?:core\.(?:sshcommand|gitproxy|alternaterefscommand)|credential\.(?:.+\.)?helper|remote\..+\.(?:uploadpack|vcs|proxy)|url\..+\.insteadof|http\.(?:.+\.)?(?:proxy|sslverify|sslcainfo|sslcapath|curloptresolve|extraheader|cookiefile)|protocol\.(?:.+\.)?allow)$/i;
 
 /**
  * The flags and environment of every own local git call (pure). The prefix starts with
@@ -185,20 +240,24 @@ export async function ensureEmptyDir(dir: string): Promise<void> {
 function parseLeadingOptions(
   args: readonly string[],
   cwd: string,
-): { effectiveDir: string; subIndex: number } {
+): { effectiveDir: string; hops: string[]; subIndex: number } {
   let dir = cwd;
+  const hops: string[] = [];
   let i = 0;
   while (i < args.length) {
     const arg = args[i] ?? '';
     if (!arg.startsWith('-')) break;
     if ((arg === '-c' || arg === '-C') && args[i + 1] !== undefined) {
-      if (arg === '-C') dir = resolve(dir, args[i + 1] ?? '');
+      if (arg === '-C') {
+        dir = resolve(dir, args[i + 1] ?? '');
+        hops.push(dir);
+      }
       i += 2;
       continue;
     }
     throw new Error(`disallowed git global option: ${arg}`);
   }
-  return { effectiveDir: dir, subIndex: i };
+  return { effectiveDir: dir, hops, subIndex: i };
 }
 
 /** Adds `--no-ext-diff --no-textconv --ignore-submodules=all` where supported by the subcommand. */
@@ -219,7 +278,8 @@ function withDiffFlags(args: readonly string[], subIndex: number): string[] {
   ];
 }
 
-type RepoConfigState = { kind: 'none' } | { kind: 'bare' } | { kind: 'files'; files: string[] };
+type RepoConfigState =
+  { kind: 'none' } | { kind: 'bare' } | { kind: 'network' } | { kind: 'files'; files: string[] };
 
 /**
  * The repository's config files a session can write: the common dir's `config` and `gitDir`'s
@@ -240,6 +300,8 @@ function repoConfigState(cwd: string): RepoConfigState {
       } catch {
         return { kind: 'none' };
       }
+      // Checked before any read inside it: a git dir or common dir on a share is never touched.
+      if (isNetworkPath(win32.resolve(gitDir))) return { kind: 'network' };
       let common = gitDir;
       try {
         const rel = readFileSync(join(gitDir, 'commondir'), 'utf8').trim();
@@ -247,6 +309,7 @@ function repoConfigState(cwd: string): RepoConfigState {
       } catch {
         // No commondir file: the git dir is the common dir.
       }
+      if (isNetworkPath(win32.resolve(common))) return { kind: 'network' };
       return {
         kind: 'files',
         files: [join(common, 'config'), join(gitDir, 'config.worktree')],
@@ -282,13 +345,20 @@ function mtimeKey(files: readonly string[]): string {
 const REPOSITORY_SCOPES: ReadonlySet<string> = new Set(['local', 'worktree']);
 
 type ParsedProbe =
-  | { kind: 'ok'; filters: string[]; hooks: string[]; hasInclude: boolean }
+  | {
+      kind: 'ok';
+      filters: string[];
+      hooks: string[];
+      hasInclude: boolean;
+      networkKeys: string[];
+    }
   | { kind: 'refused'; name: string };
 
-/** Parses `git config --show-scope -z --get-regexp ^(filter|hook|include|includeif)\.` output. */
+/** Parses `git config --show-scope -z --get-regexp <PROBE_PATTERN>` output. */
 function parseConfigProbe(stdout: string): ParsedProbe {
   const filters = new Set<string>();
   const hooks = new Set<string>();
+  const networkKeys = new Set<string>();
   let hasInclude = false;
   const tokens = stdout.split('\0');
   for (let i = 0; i + 1 < tokens.length; i += 2) {
@@ -308,8 +378,15 @@ function parseConfigProbe(stdout: string): ParsedProbe {
       if (hm[1].includes('=')) return { kind: 'refused', name: `hook.${hm[1]}` };
       hooks.add(hm[1]);
     }
+    if (DISALLOWED_NETWORK_KEY.test(key)) networkKeys.add(key);
   }
-  return { kind: 'ok', filters: [...filters].sort(), hooks: [...hooks].sort(), hasInclude };
+  return {
+    kind: 'ok',
+    filters: [...filters].sort(),
+    hooks: [...hooks].sort(),
+    hasInclude,
+    networkKeys: [...networkKeys].sort(),
+  };
 }
 
 function probeExtraArgs(filters: readonly string[], hooks: readonly string[]): string[] {
@@ -330,14 +407,30 @@ function probeExtraArgs(filters: readonly string[], hooks: readonly string[]): s
 
 export function createGitRunner(config: GitRunnerConfig): GitRunner {
   const posture = gitPosture({ hooksDir: config.hooksDir });
-  // Local/worktree filter drivers and hooks per config file set, valid while mtime:size match.
-  const drivers = new Map<string, { key: string; filters: string[]; hooks: string[] }>();
+  // The fetch keeps every local flag except --no-lazy-fetch, never recurses into submodules (their
+  // own config is not probed) and talks https, ssh or file (local folder remotes) only, unless the
+  // user's global config allows more (repo-local protocol keys are refused by the probe).
+  const networkPrefix = [
+    ...posture.prefix.filter((arg) => arg !== '--no-lazy-fetch'),
+    ...NETWORK_FETCH_CONFIG.flatMap((entry) => ['-c', entry]),
+  ];
+  // Local/worktree filter drivers, hooks, and network flags per config file set, valid while mtime:size match.
+  const drivers = new Map<
+    string,
+    {
+      key: string;
+      filters: string[];
+      hooks: string[];
+      networkKeys: string[];
+    }
+  >();
 
   async function execGit(
     args: readonly string[],
     cwd: string,
     timeoutMs: number,
     label: string,
+    allowLazyFetch = false,
   ): Promise<GitRunResult> {
     const res = await config.exec({
       file: config.exe,
@@ -347,6 +440,7 @@ export function createGitRunner(config: GitRunnerConfig): GitRunner {
       timeoutMs,
       maxBuffer: GIT_MAX_BUFFER,
       label,
+      ...(allowLazyFetch ? { allowLazyFetch: true } : {}),
     });
     if (res.notFound) throw existsSync(cwd) ? new GitMissingError() : new FolderMissingError(cwd);
     if (res.timedOut) {
@@ -363,35 +457,53 @@ export function createGitRunner(config: GitRunnerConfig): GitRunner {
 
   /**
    * The `-c` words that empty the repository's own filter drivers and disable local hooks for a
-   * call in `dir`, or a failed/refused result so the target command does not run.
+   * call in `dir`, plus local/worktree network posture flags, or a failed/refused result so the
+   * target command does not run.
    */
   async function driverArgs(
     dir: string,
     timeoutMs: number,
     label: string,
   ): Promise<
-    { ok: true; extra: string[]; elapsedMs: number } | { ok: false; result: GitRunResult }
+    | {
+        ok: true;
+        extra: string[];
+        networkKeys: string[];
+        elapsedMs: number;
+      }
+    | { ok: false; result: GitRunResult }
   > {
     const state = repoConfigState(dir);
-    if (state.kind === 'none') return { ok: true, extra: [], elapsedMs: 0 };
+    if (state.kind === 'network') {
+      return {
+        ok: false,
+        result: {
+          code: -1,
+          stdout: '',
+          stderr: 'git refused: the repository folder is on a network share',
+          timedOut: false,
+        },
+      };
+    }
+    if (state.kind === 'none') {
+      return { ok: true, extra: [], networkKeys: [], elapsedMs: 0 };
+    }
     const cacheKey = state.kind === 'files' ? state.files.join('|').toLowerCase() : null;
     const key = state.kind === 'files' ? mtimeKey(state.files) : null;
     if (cacheKey !== null && key !== null) {
       const cached = drivers.get(cacheKey);
       if (cached?.key === key) {
-        return { ok: true, extra: probeExtraArgs(cached.filters, cached.hooks), elapsedMs: 0 };
+        return {
+          ok: true,
+          extra: probeExtraArgs(cached.filters, cached.hooks),
+          networkKeys: cached.networkKeys,
+          elapsedMs: 0,
+        };
       }
     }
     const started = performance.now();
     const probe = await execGit(
-      [
-        ...posture.prefix,
-        'config',
-        '--show-scope',
-        '-z',
-        '--get-regexp',
-        '^(filter|hook|include|includeif)\\.',
-      ],
+      [...posture.prefix, 'config', '--show-scope', '-z', '--get-regexp', PROBE_PATTERN],
       dir,
       timeoutMs,
       `${label}:filter-probe`,
@@ -402,7 +514,13 @@ export function createGitRunner(config: GitRunnerConfig): GitRunner {
     const parsed: ParsedProbe =
       probe.code === 0
         ? parseConfigProbe(probe.stdout)
-        : { kind: 'ok', filters: [], hooks: [], hasInclude: false };
+        : {
+            kind: 'ok',
+            filters: [],
+            hooks: [],
+            hasInclude: false,
+            networkKeys: [],
+          };
     if (parsed.kind === 'refused') {
       return {
         ok: false,
@@ -416,16 +534,29 @@ export function createGitRunner(config: GitRunnerConfig): GitRunner {
     }
     if (cacheKey !== null && key !== null) {
       if (parsed.hasInclude) drivers.delete(cacheKey);
-      else drivers.set(cacheKey, { key, filters: parsed.filters, hooks: parsed.hooks });
+      else {
+        drivers.set(cacheKey, {
+          key,
+          filters: parsed.filters,
+          hooks: parsed.hooks,
+          networkKeys: parsed.networkKeys,
+        });
+      }
     }
-    return { ok: true, extra: probeExtraArgs(parsed.filters, parsed.hooks), elapsedMs };
+    return {
+      ok: true,
+      extra: probeExtraArgs(parsed.filters, parsed.hooks),
+      networkKeys: parsed.networkKeys,
+      elapsedMs,
+    };
   }
 
   return {
     exe: config.exe,
     async run(args, opts) {
-      const { effectiveDir, subIndex } = parseLeadingOptions(args, opts.cwd);
-      if (isNetworkPath(win32.resolve(opts.cwd)) || isNetworkPath(win32.resolve(effectiveDir))) {
+      const { effectiveDir, hops, subIndex } = parseLeadingOptions(args, opts.cwd);
+      // git changes into every -C folder in turn, so each hop is checked, not only the last.
+      if ([opts.cwd, ...hops].some((dir) => isNetworkPath(win32.resolve(dir)))) {
         return {
           code: -1,
           stdout: '',
@@ -433,9 +564,29 @@ export function createGitRunner(config: GitRunnerConfig): GitRunner {
           timedOut: false,
         };
       }
+      const refused = refusedCommand(args, subIndex);
+      if (refused !== null) {
+        return {
+          code: -1,
+          stdout: '',
+          stderr: `git refused: ${refused} is not allowed`,
+
+          timedOut: false,
+        };
+      }
       const timeoutMs = opts.timeoutMs ?? DEFAULT_GIT_TIMEOUT_MS;
       const probed = await driverArgs(effectiveDir, timeoutMs, opts.label);
       if (!probed.ok) return probed.result;
+      const sub = args[subIndex];
+      const needsNetwork = sub !== undefined && NETWORK_COMMANDS.has(sub);
+      if (needsNetwork && probed.networkKeys.length > 0) {
+        return {
+          code: -1,
+          stdout: '',
+          stderr: `git refused: local config sets disallowed network option ${probed.networkKeys[0] ?? ''}`,
+          timedOut: false,
+        };
+      }
       const remaining = timeoutMs - probed.elapsedMs;
       if (remaining <= 0) {
         const seconds = (timeoutMs / 1000).toFixed(1);
@@ -446,11 +597,13 @@ export function createGitRunner(config: GitRunnerConfig): GitRunner {
           timedOut: true,
         };
       }
+      const prefix = needsNetwork ? networkPrefix : posture.prefix;
       return execGit(
-        [...posture.prefix, ...probed.extra, ...withDiffFlags(args, subIndex)],
+        [...prefix, ...probed.extra, ...withDiffFlags(args, subIndex)],
         opts.cwd,
         remaining,
         opts.label,
+        needsNetwork,
       );
     },
   };
