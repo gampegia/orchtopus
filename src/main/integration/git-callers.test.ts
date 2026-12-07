@@ -66,8 +66,15 @@ function findChildProcessViolations(
   );
 }
 
-function assertMatchesRequiredArgs(args: readonly string[]): void {
+function assertMatchesRequiredArgs(
+  args: readonly string[],
+  options: { allowLazyFetch?: boolean } = {},
+): void {
   for (const required of GIT_REQUIRED_ARGS) {
+    if (options.allowLazyFetch === true && required === '--no-lazy-fetch') {
+      expect(args).not.toContain('--no-lazy-fetch');
+      continue;
+    }
     if (required.startsWith('--')) {
       expect(args, required).toContain(required);
     } else {
@@ -186,9 +193,8 @@ describe('Task 20b: every child process through the registry', () => {
     });
   });
 
-  // resolveBase is the one network call among the moved callers. It runs with the full local
-  // posture; a network-config probe is not part of Task 20b.
-  describe('resolveBase (fetch)', () => {
+  // resolveBase is the one network call among the moved callers: probe, then lazy fetch allowed.
+  describe('resolveBase (fetch) network posture', () => {
     let repo: TempRepo;
 
     beforeAll(async () => {
@@ -199,16 +205,48 @@ describe('Task 20b: every child process through the registry', () => {
       await repo.cleanup();
     });
 
-    it('the fetch carries every runner flag', async () => {
+    it('probes network config and opts out of --no-lazy-fetch while keeping all other flags', async () => {
       const res = await resolveBase(repo.root, 'origin', 'main', false);
       expect(res).toEqual({ base: 'origin/main', fetchFailed: false });
 
       const fetchCall = spawn.mock.calls.find(([, req]) => req.args.includes('fetch'));
-      if (fetchCall === undefined) throw new Error('expected a fetch call');
+      expect(fetchCall).toBeDefined();
+      if (fetchCall === undefined) throw new Error('expected fetch call');
       const [id, req] = fetchCall;
       expect(id).toBe('git');
-      assertMatchesRequiredArgs(req.args);
+      expect((req as { allowLazyFetch?: boolean }).allowLazyFetch).toBe(true);
+      assertMatchesRequiredArgs(req.args, { allowLazyFetch: true });
       expect(req.extraEnv).toEqual({ GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' });
+
+      const probeCalls = spawn.mock.calls.filter(([, r]) => r.args.includes('--get-regexp'));
+      expect(probeCalls.length).toBeGreaterThan(0);
+      for (const [probeId, probeReq] of probeCalls) {
+        expect(probeId).toBe('git');
+        expect((probeReq as { allowLazyFetch?: boolean }).allowLazyFetch).not.toBe(true);
+        assertMatchesRequiredArgs(probeReq.args, { allowLazyFetch: false });
+      }
+    });
+
+    it.each([
+      ['core.sshCommand', 'echo ssh-ran'],
+      ['remote.origin.uploadpack', 'echo uploadpack-ran'],
+      ['credential.helper', 'echo cred-ran'],
+      ['core.gitProxy', 'echo proxy-ran'],
+      ['remote.origin.vcs', 'evil'],
+      ['url.https://example.test/.insteadOf', 'https://other.test/'],
+    ])('refuses without running fetch when repo-local config sets %s', async (key, value) => {
+      git(repo.root, ['config', key, value]);
+      try {
+        spawn.mockClear();
+        const res = await resolveBase(repo.root, 'origin', 'main', false);
+        expect(res.fetchFailed).toBe(true);
+        expect(res.base).toBe('');
+        expect(res.message).toMatch(/git refused/i);
+        const fetchCalls = spawn.mock.calls.filter(([, req]) => req.args.includes('fetch'));
+        expect(fetchCalls).toEqual([]);
+      } finally {
+        git(repo.root, ['config', '--unset-all', key]);
+      }
     });
   });
 

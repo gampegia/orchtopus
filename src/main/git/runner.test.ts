@@ -67,9 +67,9 @@ const HOOK_EVENTS = [
 
 /** A fake exec that records every request and answers with `answer`. */
 function fakeExec(answer: Partial<Awaited<ReturnType<GitExec>>> = {}): GitExec & {
-  calls: RecordedCall[];
+  calls: (RecordedCall & { allowLazyFetch?: boolean })[];
 } {
-  const calls: RecordedCall[] = [];
+  const calls: (RecordedCall & { allowLazyFetch?: boolean })[] = [];
   const exec: GitExec = (req) => {
     calls.push({
       args: req.args,
@@ -77,6 +77,7 @@ function fakeExec(answer: Partial<Awaited<ReturnType<GitExec>>> = {}): GitExec &
       extraEnv: req.extraEnv,
       timeoutMs: req.timeoutMs,
       label: req.label,
+      allowLazyFetch: req.allowLazyFetch,
     });
     return Promise.resolve({
       code: 0,
@@ -407,6 +408,108 @@ describe('createGitRunner with a fake exec', () => {
     await expect(runner.run(['status'], { cwd: missingDir, label: 'test' })).rejects.toThrow(
       FolderMissingError,
     );
+  });
+
+  it('fetch opts out of --no-lazy-fetch while every other call keeps it', async () => {
+    const repoDir = mkdtempSync(join(tmpdir(), 'orchtopus-net-'));
+    mkdirSync(join(repoDir, '.git'));
+    writeFileSync(join(repoDir, '.git', 'config'), '[core]\n');
+    try {
+      const exec = fakeExec({ stdout: 'system\0credential.helper\nmanager\0' });
+      const runner = createGitRunner({ exe: 'git.exe', hooksDir: HOOKS, exec });
+      await runner.run(['fetch', 'origin', 'main'], { cwd: repoDir, label: 'fetch' });
+      await runner.run(['push', 'origin', 'main'], { cwd: repoDir, label: 'push' });
+      await runner.run(['ls-remote', 'origin'], { cwd: repoDir, label: 'ls-remote' });
+      await runner.run(['diff', 'HEAD'], { cwd: repoDir, label: 'diff' });
+      await runner.run(['worktree', 'add', 'wt'], { cwd: repoDir, label: 'wt' });
+
+      const byLabel = new Map(exec.calls.map((c) => [c.label, c]));
+      expect(byLabel.get('fetch:filter-probe')?.allowLazyFetch).toBeUndefined();
+      expect(byLabel.get('fetch:filter-probe')?.args).toContain('--no-lazy-fetch');
+      expect(byLabel.get('fetch')?.allowLazyFetch).toBe(true);
+      expect(byLabel.get('fetch')?.args).not.toContain('--no-lazy-fetch');
+      for (const label of ['push', 'ls-remote']) {
+        expect(byLabel.get(label)?.allowLazyFetch).toBeUndefined();
+        expect(byLabel.get(label)?.args).toContain('--no-lazy-fetch');
+      }
+      expect(byLabel.get('diff')?.allowLazyFetch).toBeUndefined();
+      expect(byLabel.get('diff')?.args).toContain('--no-lazy-fetch');
+      expect(byLabel.get('wt')?.allowLazyFetch).toBeUndefined();
+      expect(byLabel.get('wt')?.args).toContain('--no-lazy-fetch');
+    } finally {
+      await removeDir(repoDir);
+    }
+  });
+
+  it.each([
+    ['core.sshCommand', 'ssh -i key'],
+    ['remote.origin.uploadpack', 'evil-upload'],
+    ['remote.origin.receivepack', 'evil-receive'],
+    ['credential.helper', 'store'],
+    ['core.gitProxy', 'proxy-cmd'],
+    ['remote.origin.vcs', 'hg'],
+    ['url.https://example.test/.insteadOf', 'https://other.test/'],
+    ['url.https://example.test/.pushInsteadOf', 'https://other.test/'],
+  ])(
+    'refuses fetch when local or worktree config sets %s, while allowing diff',
+    async (key, val) => {
+      const repoDir = mkdtempSync(join(tmpdir(), 'orchtopus-netrefuse-'));
+      mkdirSync(join(repoDir, '.git'));
+      writeFileSync(join(repoDir, '.git', 'config'), '[core]\n');
+      try {
+        const exec = fakeExec({ stdout: `local\0${key}\n${val}\0` });
+        const runner = createGitRunner({ exe: 'git.exe', hooksDir: HOOKS, exec });
+
+        const fetchRes = await runner.run(['fetch', 'origin', 'main'], {
+          cwd: repoDir,
+          label: 'fetch',
+        });
+        expect(fetchRes.code).toBe(-1);
+        expect(fetchRes.timedOut).toBe(false);
+        expect(fetchRes.stderr).toMatch(/git refused/i);
+        expect(exec.calls.filter((c) => c.args.includes('fetch'))).toEqual([]);
+
+        const diffRes = await runner.run(['diff', 'HEAD'], { cwd: repoDir, label: 'diff' });
+        expect(diffRes.code).toBe(0);
+        const diffCall = exec.calls.find((c) => c.label === 'diff');
+        expect(diffCall?.args).toContain('--no-lazy-fetch');
+        expect(diffCall?.allowLazyFetch).toBeUndefined();
+      } finally {
+        await removeDir(repoDir);
+      }
+    },
+  );
+
+  it('global and system network config stay allowed for fetch', async () => {
+    const repoDir = mkdtempSync(join(tmpdir(), 'orchtopus-netglobal-'));
+    mkdirSync(join(repoDir, '.git'));
+    writeFileSync(join(repoDir, '.git', 'config'), '[core]\n');
+    try {
+      const exec = fakeExec({
+        stdout: 'global\0core.sshcommand\nssh -i key\0system\0credential.helper\nmanager\0',
+      });
+      const runner = createGitRunner({ exe: 'git.exe', hooksDir: HOOKS, exec });
+      const res = await runner.run(['fetch', 'origin'], { cwd: repoDir, label: 'fetch' });
+      expect(res.code).toBe(0);
+      expect(exec.calls.find((c) => c.label === 'fetch')?.allowLazyFetch).toBe(true);
+    } finally {
+      await removeDir(repoDir);
+    }
+  });
+
+  it('a worktree-scope network key refuses fetch', async () => {
+    const repoDir = mkdtempSync(join(tmpdir(), 'orchtopus-netwt-'));
+    mkdirSync(join(repoDir, '.git'));
+    writeFileSync(join(repoDir, '.git', 'config'), '[core]\n');
+    try {
+      const exec = fakeExec({ stdout: 'worktree\0core.sshcommand\nssh -i key\0' });
+      const runner = createGitRunner({ exe: 'git.exe', hooksDir: HOOKS, exec });
+      const res = await runner.run(['fetch', 'origin'], { cwd: repoDir, label: 'fetch' });
+      expect(res.stderr).toMatch(/git refused/i);
+      expect(exec.calls.filter((c) => c.label === 'fetch')).toEqual([]);
+    } finally {
+      await removeDir(repoDir);
+    }
   });
 });
 

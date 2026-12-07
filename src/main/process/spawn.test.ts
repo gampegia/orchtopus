@@ -506,6 +506,30 @@ describe('spawnFile', () => {
       ).resolves.toMatchObject({ kind: 'exit' });
     });
 
+    it('allowLazyFetch skips only --no-lazy-fetch while still enforcing all other required args', async () => {
+      const fake = fakeExec((call) => {
+        call.done(null, '', '');
+      });
+      const spawn = createSpawner({
+        execFile: fake.exec,
+        baseEnv: BASE,
+        platform: 'win32',
+        enforceGitPosture: true,
+      });
+      const withoutLazyFetch = full.filter((a) => a !== '--no-lazy-fetch');
+      await expect(spawn('git', gitRequest({ args: withoutLazyFetch }))).rejects.toThrow(
+        /--no-lazy-fetch/,
+      );
+      await expect(
+        spawn('git', gitRequest({ args: withoutLazyFetch, allowLazyFetch: true })),
+      ).resolves.toMatchObject({ kind: 'exit' });
+
+      const missingFsmonitor = withoutLazyFetch.filter((a) => a !== 'core.fsmonitor=false');
+      await expect(
+        spawn('git', gitRequest({ args: missingFsmonitor, allowLazyFetch: true })),
+      ).rejects.toThrow(/core\.fsmonitor=false/);
+    });
+
     it('spawnFile itself enforces git posture', async () => {
       await expect(spawnFile('git', gitRequest({ args: ['status'] }))).rejects.toThrow(
         /lacks required arguments/,
