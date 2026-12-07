@@ -932,6 +932,34 @@ export function listCases(db: Db, filter: CaseFilter = {}): CaseRow[] {
     .map(toCaseRow);
 }
 
+/** True when the session has an open case of one of these kinds (one indexed lookup). */
+export function hasOpenCase(db: Db, sessionId: string, kinds: readonly CaseKind[]): boolean {
+  if (kinds.length === 0) return false;
+  const row = db
+    .prepare<string[], { one: number }>(
+      `SELECT 1 AS one FROM cases WHERE session_id = ? AND state = 'open'
+         AND kind IN (${kinds.map(() => '?').join(', ')}) LIMIT 1`,
+    )
+    .get(sessionId, ...kinds);
+  return row !== undefined;
+}
+
+/** When a case of these kinds of the session last changed while not open, or null. */
+export function lastLeftOpenAt(
+  db: Db,
+  sessionId: string,
+  kinds: readonly CaseKind[],
+): string | null {
+  if (kinds.length === 0) return null;
+  const row = db
+    .prepare<string[], { at: string | null }>(
+      `SELECT MAX(updated_at) AS at FROM cases WHERE session_id = ? AND state <> 'open'
+         AND kind IN (${kinds.map(() => '?').join(', ')})`,
+    )
+    .get(sessionId, ...kinds);
+  return row?.at ?? null;
+}
+
 interface ReleaseDbRow {
   id: string;
   case_id: string;

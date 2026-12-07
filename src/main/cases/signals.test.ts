@@ -18,6 +18,7 @@ beforeEach(() => {
   ms = h.now().getTime();
   signals = createCaseSignals({
     cases: h.service,
+    db: h.store.db,
     now: () => ms,
   });
 });
@@ -29,6 +30,11 @@ afterEach(() => {
 function advance(seconds: number): void {
   ms += seconds * 1000;
   h.advance(seconds);
+}
+
+/** Lets fire-and-forget `openDerived` calls finish. */
+async function settled(): Promise<void> {
+  await new Promise((resolve) => setImmediate(resolve));
 }
 
 function envelope(
@@ -247,6 +253,26 @@ describe('createCaseSignals', () => {
     });
   });
 
+  it('a stale blocked/waiting replay after the user decided the hook case opens no terminal-only card (C4)', async () => {
+    const perm = await h.service.open(h.permission(), hookCaller(SESSION));
+    if (perm.status !== 'open') throw new Error('not open');
+    const blocked = { state: 'blocked', status: 'waiting', waitingFor: 'permission' } as const;
+    signals.onObserved(SESSION, blocked);
+    advance(TERMINAL_ONLY_AFTER_S + 3);
+    await h.service.decide(perm.caseId, { decision: { kind: 'allow' }, holdMs: null });
+    // The tracker replays its cached blocked/waiting entry; the timer restarted at the decision.
+    signals.onObserved(SESSION, blocked);
+    signals.tick();
+    await settled();
+    expect(h.service.count()).toEqual({ known: true, count: 0 });
+    expect(h.events('case.opened')).toHaveLength(1);
+    // Still blocked/waiting a full TERMINAL_ONLY_AFTER_S after the decision: the card opens.
+    advance(TERMINAL_ONLY_AFTER_S);
+    signals.tick();
+    await settled();
+    expect(h.service.inbox().needsYou).toMatchObject([{ kind: 'permission', terminalOnly: true }]);
+  });
+
   it('missing after previous observation emits session-gone', async () => {
     const opened = await h.service.open(h.danger(), hookCaller(SESSION));
     if (opened.status !== 'open') throw new Error('not open');
@@ -273,7 +299,7 @@ describe('createCaseSignals', () => {
       terminalOnly: true,
     });
     h.restart();
-    signals = createCaseSignals({ cases: h.service, now: () => ms });
+    signals = createCaseSignals({ cases: h.service, db: h.store.db, now: () => ms });
     signals.onObserved(SESSION, 'missing');
     expect(h.service.get(opened?.id ?? '')?.state).toBe('closed-elsewhere');
     expect(h.service.count()).toEqual({ known: true, count: 0 });
@@ -291,7 +317,7 @@ describe('createCaseSignals', () => {
       terminalOnly: true,
     });
     h.restart();
-    signals = createCaseSignals({ cases: h.service, now: () => ms });
+    signals = createCaseSignals({ cases: h.service, db: h.store.db, now: () => ms });
     signals.onObserved(SESSION, { state: 'blocked', status: 'waiting', waitingFor: 'permission' });
     expect(h.service.get(opened?.id ?? '')?.state).toBe('open');
   });

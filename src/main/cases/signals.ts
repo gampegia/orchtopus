@@ -2,11 +2,15 @@
 // (spec 4.1, 4.2, K11). Memory-only fields such as `Stop.last_assistant_message` stay in memory.
 import type { HookEnvelope, MemoryOnlyFields } from '../../shared/hook-envelope';
 import type { ObservedTriple } from '../sessions/state-rules';
+import type { Db } from '../store/db';
+import { lastLeftOpenAt } from '../store/projections';
 import { TERMINAL_ONLY_AFTER_S } from '../timings';
 import type { CaseService } from './types';
 
 export interface CaseSignalsDeps {
   cases: Pick<CaseService, 'signal' | 'confirmDelivery' | 'openDerived' | 'inbox'>;
+  /** The case projections, read with narrow per-session queries. */
+  db: Db;
   now?: () => number;
 }
 
@@ -25,6 +29,9 @@ interface SessionState {
   hadStopFailureInTurn: boolean;
   textQuestionOpenedForStopId: string | null;
 }
+
+/** Case kinds that wait for the user in a session. */
+const WAITING_KINDS = ['permission', 'question', 'danger'] as const;
 
 const CATEGORY_PATTERN = /^\[([^\]]+)\]/;
 
@@ -74,7 +81,11 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
 
   const checkDerivedFromObserved = (sessionId: string, s: SessionState): void => {
     if (isBlockedWaiting(s.observed) && s.blockedWaitingSince !== null) {
-      const elapsed = now() - s.blockedWaitingSince;
+      // The wait counts from when the session's last hook case left open (C4): a cached
+      // blocked/waiting entry replayed after the user decided must not open a card.
+      const left = lastLeftOpenAt(deps.db, sessionId, WAITING_KINDS);
+      const since = Math.max(s.blockedWaitingSince, left === null ? 0 : Date.parse(left));
+      const elapsed = now() - since;
       if (
         elapsed >= TERMINAL_ONLY_AFTER_S * 1000 &&
         !s.terminalOnlyOpenedForHold &&
