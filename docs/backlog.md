@@ -409,3 +409,11 @@ Added 2026-12-01. Status: found in the reviews of the M1 fix wave (PRs 30, 31, 3
 - Put the hook launcher on a version-independent path, so an app update cannot leave session settings pointing at a moved exe (the launcher then fails closed with its "update: retry" message).
 - Not listed: the setup-check hint for `disableAllHooks: true`. Lane C built it (the `hooks-disabled` item and the start hint).
 - Two copies of temp-plus-rename are left after `writeFileAtomic` (C3 moved `api.json`, settings and install writes); move them too.
+
+## Dependency follow-ups
+
+Added 2026-12-07. Status: watch items, no work planned.
+
+- **cross-spawn 7.1.2** (PR 35, 2026-12-01). It had three releases within 9 hours on 2026-11-28 and 2026-11-29. Recheck around 2026-12-08 for a follow-up release or a yank.
+- **tar override** `"tar": "^8.1.3"` in `package.json` (PR 52 on `main`, PR 54 on the feature branch, 2026-12-05). Open nits: pin the version exactly, or scope the override to `app-builder-lib` and `node-gyp`. node-gyp's streamed `tar.extract` breaks on tar 8; unreachable today, because `npmRebuild` is false and install scripts are blocked.
+- **glob 7.2.3.** Only a moderate advisory. A clean glob needs a breaking jump to 14.x. No action unless the advisory turns high.
