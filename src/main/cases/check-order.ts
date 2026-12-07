@@ -57,14 +57,19 @@ export function denyEventId(caseId: string): string {
   return `case.decided:${caseId}:deny`;
 }
 
-/** The decision of a case whose memory a restart dropped; a deny note is lost. */
+/**
+ * The decision of a case whose memory a restart dropped; a deny note is lost. A removed rule
+ * is not sent again: the asker gets a plain allow (S5).
+ */
 export function decisionOfRow(row: CaseRow, db?: Db): Decision | null {
   if (row.decision?.kind === 'allow') return { kind: 'allow' };
   if (row.decision?.kind === 'allow-always') {
     const ruleId = row.decision.ruleId;
     if (db !== undefined && ruleId !== undefined) {
       const found = db
-        .prepare<[string], { rule_text: string }>('SELECT rule_text FROM rules WHERE id = ?')
+        .prepare<[string], { rule_text: string }>(
+          'SELECT rule_text FROM rules WHERE id = ? AND removed = 0',
+        )
         .get(ruleId);
       if (found) return { kind: 'allow-always', rule: found.rule_text };
     }
