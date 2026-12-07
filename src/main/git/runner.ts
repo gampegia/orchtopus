@@ -121,6 +121,7 @@ const NETWORK_FETCH_CONFIG: readonly string[] = [
   'protocol.allow=never',
   'protocol.https.allow=always',
   'protocol.ssh.allow=always',
+  'protocol.file.allow=always',
 ];
 
 /** What `args` asks for when the allowlist does not cover it, or null when it does. */
@@ -407,8 +408,8 @@ function probeExtraArgs(filters: readonly string[], hooks: readonly string[]): s
 export function createGitRunner(config: GitRunnerConfig): GitRunner {
   const posture = gitPosture({ hooksDir: config.hooksDir });
   // The fetch keeps every local flag except --no-lazy-fetch, never recurses into submodules (their
-  // own config is not probed) and talks https or ssh only, unless the user's global config allows
-  // more (repo-local protocol keys are refused by the probe).
+  // own config is not probed) and talks https, ssh or file (local folder remotes) only, unless the
+  // user's global config allows more (repo-local protocol keys are refused by the probe).
   const networkPrefix = [
     ...posture.prefix.filter((arg) => arg !== '--no-lazy-fetch'),
     ...NETWORK_FETCH_CONFIG.flatMap((entry) => ['-c', entry]),

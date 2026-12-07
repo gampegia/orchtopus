@@ -433,6 +433,7 @@ describe('createGitRunner with a fake exec', () => {
         'protocol.allow=never',
         'protocol.https.allow=always',
         'protocol.ssh.allow=always',
+        'protocol.file.allow=always',
       ];
       for (const flag of network) {
         const at = fetchCall?.args.indexOf(flag) ?? -1;
@@ -740,10 +741,7 @@ describe('the posture on a real repository', () => {
     hooksDir = join(hooksBase, 'no-hooks');
     await ensureEmptyDir(hooksDir);
     markers = mkdtempSync(join(tmpdir(), 'orchtopus-markers-'));
-    // Test remotes are local folders: the fetch posture allows only https and ssh by default.
-    global = ownGlobalConfig(
-      '[user]\n\tname = Demo\n\temail = demo@example.test\n[protocol "file"]\n\tallow = always\n',
-    );
+    global = ownGlobalConfig();
     runner = createGitRunner({ exe: gitExe, hooksDir, exec: realGitExec(global.file) });
   });
 
@@ -799,7 +797,7 @@ describe('the posture on a real repository', () => {
     git(repo.root, ['config', 'filter.demo.required', 'true']);
     writeFileSync(
       global.file,
-      `[user]\n\tname = Demo\n\temail = demo@example.test\n[protocol "file"]\n\tallow = always\n[filter "globaldemo"]\n\tclean = ${script('global.sh', 'global-clean-ran')}\n`,
+      `[user]\n\tname = Demo\n\temail = demo@example.test\n[filter "globaldemo"]\n\tclean = ${script('global.sh', 'global-clean-ran')}\n`,
     );
     touch(join(repo.root, 'notes.txt'));
     touch(join(repo.root, 'guide.md'));
@@ -992,6 +990,22 @@ describe('the posture on a real repository', () => {
     }
   });
 
+  it.each([
+    ['http://127.0.0.1:9/acme-app.git', 'http'],
+    ['ext::sh -c echo% ext-ran', 'ext'],
+    ['foo::https://example.test/acme-app.git', 'foo'],
+  ])('the fetch refuses the remote %s', async (url, transport) => {
+    const net = await createTempRepo();
+    try {
+      git(net.root, ['remote', 'add', 'origin', url]);
+      const res = await runner.run(['fetch', 'origin'], { cwd: net.root, label: 'test' });
+      expect(res.code).toBe(128);
+      expect(res.stderr.trim()).toBe(`fatal: transport '${transport}' not allowed`);
+    } finally {
+      await net.cleanup();
+    }
+  });
+
   it('a clean repository fetches through the runner', async () => {
     const net = await createTempRepo({ withRemote: true });
     try {
@@ -1056,7 +1070,7 @@ describe('the posture on a real repository', () => {
 
       // Control: the same fetch without the runner recurses and runs the submodule's uploadpack.
       try {
-        controlIn(sup.root, ['fetch', 'origin']);
+        controlIn(sup.root, ['-c', 'protocol.file.allow=always', 'fetch', 'origin']);
       } catch {
         // The dummy uploadpack sends no refs; the marker is what counts.
       }

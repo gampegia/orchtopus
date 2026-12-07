@@ -415,7 +415,7 @@ describe('resolveBase', () => {
       const { port } = server.address() as AddressInfo;
       const r = await repo();
       git(r.root, ['remote', 'add', 'origin', `http://127.0.0.1:${String(port)}/acme-app.git`]);
-      // Plain http needs the user's own global allowance; the app's fetch allows https and ssh.
+      // Plain http needs the user's own global allowance; the app's fetch allows https, ssh and file.
       const refused = await resolveBase(r.root, 'origin', 'main', false);
       expect(refused).toEqual({
         base: '',
