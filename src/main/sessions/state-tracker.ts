@@ -57,6 +57,8 @@ export interface StateTrackerDeps {
   setStatus?: (change: Partial<AppStatus>) => void;
   /** The view to publish; defaults to one without terminal state (AppContext.sessionView). */
   sessionView?: (sessionId: string) => SessionView | undefined;
+  /** Called in `evaluate` whenever `observed !== 'unknown'`. */
+  onObserved?: (sessionId: string, observed: ObservedTriple | 'missing') => void;
 }
 
 /** Hooks that mean the session works; Stop, SessionEnd and Notification do not. */
@@ -236,6 +238,13 @@ export function createStateTracker(deps: StateTrackerDeps): StateTracker {
     if (derived.word !== null && (derived.word !== state.word || derived.reason !== state.reason)) {
       append('session.state', row.id, { word: derived.word, reason: derived.reason });
       changed = true;
+    }
+    if (observed !== 'unknown') {
+      try {
+        deps.onObserved?.(row.id, observed);
+      } catch {
+        // A failing observer must not stop publishing the session or evaluating the rest.
+      }
     }
     return changed;
   };
