@@ -44,6 +44,11 @@ export function ranFile(home, id) {
   return path.join(sessionsDir(home), `${id}.ran.jsonl`);
 }
 
+/** JSON lines of each non-empty stdout printed by a hook of this session. */
+export function hookOutFile(home, id) {
+  return path.join(sessionsDir(home), `${id}.hookout.jsonl`);
+}
+
 /** The file that releases a `gate` step of the session with this name (`--fake-release`). */
 export function gateFile(home, name, gate) {
   for (const part of [name, gate]) {

@@ -28,6 +28,7 @@ import {
   fakeHome,
   findSession,
   gateFile,
+  hookOutFile,
   isAlive,
   isTrusted,
   listSessions,
@@ -56,6 +57,7 @@ const BG_FLAGS = {
   '--model': 'model',
   '--effort': 'effort',
   '--resume': 'resume',
+  '--debug-file': 'debugFile',
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -66,10 +68,18 @@ function out(text) {
 
 function parseBgArgs(args) {
   const flags = {};
+  const pluginDirs = [];
   const prompt = [];
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
     if (arg === '--bg') continue;
+    if (arg === '--plugin-dir') {
+      const value = args[i + 1];
+      if (value === undefined) throw new FakeError(`error: option '${arg}' needs a value`);
+      pluginDirs.push(value);
+      i += 1;
+      continue;
+    }
     if (arg.startsWith('--')) {
       const key = BG_FLAGS[arg];
       if (key === undefined) throw new FakeError(`error: unknown option '${arg}'`);
@@ -81,6 +91,7 @@ function parseBgArgs(args) {
       prompt.push(arg);
     }
   }
+  if (pluginDirs.length > 0) flags.pluginDirs = pluginDirs;
   return { flags, prompt: prompt.join(' ') };
 }
 
@@ -310,6 +321,7 @@ async function rm(id) {
   fs.rmSync(sessionFile(home, record.id), { force: true });
   fs.rmSync(logFile(home, record.id), { force: true });
   fs.rmSync(ranFile(home, record.id), { force: true });
+  fs.rmSync(hookOutFile(home, record.id), { force: true });
   await out(`removed · ${record.id}\n`);
 }
 

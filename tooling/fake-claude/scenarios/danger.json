@@ -1,0 +1,30 @@
+{
+  "description": "PreToolUse for a dangerous git push --force command; PreToolUse hooks decide before running.",
+  "steps": [
+    { "at": 0, "state": "working", "status": "busy", "output": "● Force pushing branch\r\n" },
+    {
+      "at": 100,
+      "ask": {
+        "event": "PreToolUse",
+        "fixture": "PreToolUse.bash",
+        "toolCall": {
+          "tool_name": "Bash",
+          "tool_input": {
+            "command": "git push --force origin upload-fix",
+            "description": "Force push upload-fix branch"
+          }
+        }
+      }
+    },
+    {
+      "at": 150,
+      "state": "done",
+      "status": "idle",
+      "output": "● Done.\r\n",
+      "hook": {
+        "event": "Stop",
+        "payload": { "stop_hook_active": false, "last_assistant_message": "Done." }
+      }
+    }
+  ]
+}
