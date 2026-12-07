@@ -299,6 +299,36 @@ describe('createCaseSignals', () => {
     expect(h.service.inbox().needsYou).toMatchObject([{ kind: 'permission', terminalOnly: true }]);
   });
 
+  it('a hook case that replaced the terminal-only card and fell through to the terminal gets a new terminal-only card', async () => {
+    const blocked = { state: 'blocked', status: 'waiting', waitingFor: 'permission' } as const;
+    signals.onObserved(SESSION, blocked);
+    advance(TERMINAL_ONLY_AFTER_S + 1);
+    signals.tick();
+    await settled();
+    const first = h.service.inbox().needsYou;
+    expect(first).toMatchObject([{ kind: 'permission', terminalOnly: true }]);
+
+    const req = h.permission();
+    const hook = await h.service.open(req, hookCaller(SESSION));
+    if (hook.status !== 'open') throw new Error('not open');
+    expect(h.service.get(first[0]?.id ?? '')?.state).toBe('closed-elsewhere');
+    // The hook request ends; the prompt waits in the terminal.
+    h.service.signal({
+      origin: 'hook',
+      sessionId: SESSION,
+      kind: 'request-closed',
+      inputHash: req.inputHash,
+      cwd: req.cwd,
+    });
+    advance(TERMINAL_ONLY_AFTER_S);
+    signals.onObserved(SESSION, blocked);
+    signals.tick();
+    await settled();
+    const second = h.service.inbox().needsYou;
+    expect(second).toMatchObject([{ kind: 'permission', terminalOnly: true }]);
+    expect(second[0]?.id).not.toBe(first[0]?.id);
+  });
+
   it('missing after previous observation emits session-gone', async () => {
     const opened = await h.service.open(h.danger(), hookCaller(SESSION));
     if (opened.status !== 'open') throw new Error('not open');

@@ -80,7 +80,8 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
       const since = Math.max(s.blockedWaitingSince, left === null ? 0 : Date.parse(left));
       const elapsed = now() - since;
       if (elapsed >= TERMINAL_ONLY_AFTER_S * 1000 && !hasOpenWaitingCase(sessionId)) {
-        const observedAt = new Date(s.blockedWaitingSince).toISOString();
+        // Keyed by the restarted wait start: a later card in the same hold gets its own key.
+        const observedAt = new Date(since).toISOString();
         void deps.cases
           .openDerived({
             sessionId,
