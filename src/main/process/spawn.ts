@@ -29,8 +29,6 @@ export interface SpawnRequest {
   maxBuffer?: number;
   /** Written to the child's stdin, which is then closed. */
   input?: string;
-  /** When true for `'git'`, skips the `--no-lazy-fetch` posture requirement (network calls only). */
-  allowLazyFetch?: boolean;
 }
 
 export interface SpawnTableEntry {
@@ -126,8 +124,7 @@ export const GITHOOK_EVENTS: readonly string[] = [
 /**
  * The flags every own git call carries (spec 5.3, Task 9 & Task 20b). `-c` entries require the
  * preceding `-c` flag; `core.hooksPath=` takes any non-empty value (the app's empty hooks folder),
- * `core.askPass=` must stay empty, and `--no-lazy-fetch` may be omitted only when
- * `allowLazyFetch: true` is set.
+ * and `core.askPass=` must stay empty.
  */
 export const GIT_REQUIRED_ARGS: readonly string[] = [
   'core.longpaths=true',
@@ -160,9 +157,8 @@ interface SpawnDeps {
   enforceGitPosture?: boolean;
 }
 
-function missingGitArgs(args: readonly string[], allowLazyFetch: boolean): string[] {
+function missingGitArgs(args: readonly string[]): string[] {
   return GIT_REQUIRED_ARGS.filter((required) => {
-    if (allowLazyFetch && required === '--no-lazy-fetch') return false;
     if (required.startsWith('--')) return !args.includes(required);
     return !args.some(
       (arg, i) =>
@@ -212,7 +208,7 @@ function checkRequest(
     }
   }
   if (id === 'git' && deps.enforceGitPosture) {
-    const missing = missingGitArgs(request.args, request.allowLazyFetch === true);
+    const missing = missingGitArgs(request.args);
     if (missing.length > 0) {
       throw new Error(`spawnFile: the git call lacks required arguments: ${missing.join(', ')}.`);
     }

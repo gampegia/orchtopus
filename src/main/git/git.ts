@@ -75,7 +75,6 @@ function spawnGitExec(): GitExec {
       timeoutMs: req.timeoutMs,
       maxBuffer: req.maxBuffer,
       extraEnv: req.extraEnv,
-      ...(req.allowLazyFetch === true ? { allowLazyFetch: true } : {}),
     });
     switch (outcome.kind) {
       case 'exit':

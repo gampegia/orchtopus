@@ -39,7 +39,7 @@ describe.runIf(process.platform === 'win32')('runGit on Windows', () => {
     const repo = tempDir();
     const systemRoot = process.env['SystemRoot'] ?? 'C:\\Windows';
     copyFileSync(join(systemRoot, 'System32', 'hostname.exe'), join(repo, 'git.exe'));
-    const result = await runGit(['--version'], { cwd: repo });
+    const result = await runGit(['version'], { cwd: repo });
     expect(result.code).toBe(0);
     expect(result.stdout).toMatch(/^git version /);
   });

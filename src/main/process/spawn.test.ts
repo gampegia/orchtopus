@@ -139,9 +139,9 @@ describe('spawnFile', () => {
     );
     await expect(spawn('where-code', gitRequest({ file: 'where' }))).rejects.toThrow(/absolute/);
     for (const id of ['icacls', 'whoami', 'reg'] as const) {
-      await expect(spawn(id, { file: `${id}.exe`, args: [], cwd: ROOT, timeoutMs: 1000 })).rejects.toThrow(
-        /absolute/,
-      );
+      await expect(
+        spawn(id, { file: `${id}.exe`, args: [], cwd: ROOT, timeoutMs: 1000 }),
+      ).rejects.toThrow(/absolute/);
       await expect(
         spawn(id, { file: `\\\\host\\share\\${id}.exe`, args: [], cwd: ROOT, timeoutMs: 1000 }),
       ).rejects.toThrow(/absolute/);
@@ -506,34 +506,10 @@ describe('spawnFile', () => {
       ).resolves.toMatchObject({ kind: 'exit' });
     });
 
-    it('allowLazyFetch skips only --no-lazy-fetch while still enforcing all other required args', async () => {
-      const fake = fakeExec((call) => {
-        call.done(null, '', '');
-      });
-      const spawn = createSpawner({
-        execFile: fake.exec,
-        baseEnv: BASE,
-        platform: 'win32',
-        enforceGitPosture: true,
-      });
-      const withoutLazyFetch = full.filter((a) => a !== '--no-lazy-fetch');
-      await expect(
-        spawn('git', gitRequest({ args: withoutLazyFetch })),
-      ).rejects.toThrow(/--no-lazy-fetch/);
-      await expect(
-        spawn('git', gitRequest({ args: withoutLazyFetch, allowLazyFetch: true })),
-      ).resolves.toMatchObject({ kind: 'exit' });
-
-      const missingFsmonitor = withoutLazyFetch.filter((a) => a !== 'core.fsmonitor=false');
-      await expect(
-        spawn('git', gitRequest({ args: missingFsmonitor, allowLazyFetch: true })),
-      ).rejects.toThrow(/core\.fsmonitor=false/);
-    });
-
     it('spawnFile itself enforces git posture', async () => {
-      await expect(
-        spawnFile('git', gitRequest({ args: ['status'] })),
-      ).rejects.toThrow(/lacks required arguments/);
+      await expect(spawnFile('git', gitRequest({ args: ['status'] }))).rejects.toThrow(
+        /lacks required arguments/,
+      );
     });
 
     it('without enforceGitPosture a bare git call passes', async () => {

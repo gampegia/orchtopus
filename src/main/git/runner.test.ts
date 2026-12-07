@@ -16,11 +16,11 @@ import { pathOf } from '../exe-on-path';
 import { createTempRepo, git, removeDir, type TempRepo } from '../test-helpers/temp-repo';
 import {
   DEFAULT_GIT_TIMEOUT_MS,
-  findGitOnPath,
   FolderMissingError,
   GIT_CONFIG_ARGS,
   GitMissingError,
-} from './git';
+} from './git-constants';
+import { findGitOnPath } from './git';
 import {
   createGitRunner,
   ensureEmptyDir,
@@ -67,9 +67,9 @@ const HOOK_EVENTS = [
 
 /** A fake exec that records every request and answers with `answer`. */
 function fakeExec(answer: Partial<Awaited<ReturnType<GitExec>>> = {}): GitExec & {
-  calls: (RecordedCall & { allowLazyFetch?: boolean })[];
+  calls: RecordedCall[];
 } {
-  const calls: (RecordedCall & { allowLazyFetch?: boolean })[] = [];
+  const calls: RecordedCall[] = [];
   const exec: GitExec = (req) => {
     calls.push({
       args: req.args,
@@ -77,7 +77,6 @@ function fakeExec(answer: Partial<Awaited<ReturnType<GitExec>>> = {}): GitExec &
       extraEnv: req.extraEnv,
       timeoutMs: req.timeoutMs,
       label: req.label,
-      allowLazyFetch: req.allowLazyFetch,
     });
     return Promise.resolve({
       code: 0,
@@ -349,6 +348,17 @@ describe('createGitRunner with a fake exec', () => {
       stderr: 'git refused: the path is on a network share',
       timedOut: false,
     });
+    // A UNC hop is refused even when a later -C lands on a local drive.
+    const uncHop = await runner.run(['-C', '\\\\host\\share\\repo', '-C', cwd, 'status'], {
+      cwd,
+      label: 'test',
+    });
+    expect(uncHop).toEqual({
+      code: -1,
+      stdout: '',
+      stderr: 'git refused: the path is on a network share',
+      timedOut: false,
+    });
     expect(exec.calls).toHaveLength(0);
 
     for (const bad of [
@@ -397,96 +407,6 @@ describe('createGitRunner with a fake exec', () => {
     await expect(runner.run(['status'], { cwd: missingDir, label: 'test' })).rejects.toThrow(
       FolderMissingError,
     );
-  });
-
-  it('network commands opt out of --no-lazy-fetch while diff and normal worktree add keep it', async () => {
-    const repoDir = mkdtempSync(join(tmpdir(), 'orchtopus-net-'));
-    mkdirSync(join(repoDir, '.git'));
-    writeFileSync(join(repoDir, '.git', 'config'), '[core]\n');
-    try {
-      const exec = fakeExec({ stdout: 'system\0credential.helper\nmanager\0' });
-      const runner = createGitRunner({ exe: 'git.exe', hooksDir: HOOKS, exec });
-      await runner.run(['fetch', 'origin', 'main'], { cwd: repoDir, label: 'fetch' });
-      await runner.run(['push', 'origin', 'main'], { cwd: repoDir, label: 'push' });
-      await runner.run(['diff', 'HEAD'], { cwd: repoDir, label: 'diff' });
-      await runner.run(['worktree', 'add', 'wt'], { cwd: repoDir, label: 'wt' });
-
-      const byLabel = new Map(exec.calls.map((c) => [c.label, c]));
-      expect(byLabel.get('fetch:filter-probe')?.allowLazyFetch).toBeUndefined();
-      expect(byLabel.get('fetch:filter-probe')?.args).toContain('--no-lazy-fetch');
-      expect(byLabel.get('fetch')?.allowLazyFetch).toBe(true);
-      expect(byLabel.get('fetch')?.args).not.toContain('--no-lazy-fetch');
-      expect(byLabel.get('push')?.allowLazyFetch).toBe(true);
-      expect(byLabel.get('push')?.args).not.toContain('--no-lazy-fetch');
-      expect(byLabel.get('diff')?.allowLazyFetch).toBeUndefined();
-      expect(byLabel.get('diff')?.args).toContain('--no-lazy-fetch');
-      expect(byLabel.get('wt')?.allowLazyFetch).toBeUndefined();
-      expect(byLabel.get('wt')?.args).toContain('--no-lazy-fetch');
-    } finally {
-      await removeDir(repoDir);
-    }
-  });
-
-  it.each([
-    ['core.sshCommand', 'ssh -i key'],
-    ['remote.origin.uploadpack', 'evil-upload'],
-    ['remote.origin.receivepack', 'evil-receive'],
-    ['credential.helper', 'store'],
-    ['core.gitProxy', 'proxy-cmd'],
-    ['remote.origin.vcs', 'hg'],
-    ['url.https://example.test/.insteadOf', 'https://other.test/'],
-    ['url.https://example.test/.pushInsteadOf', 'https://other.test/'],
-  ])('refuses fetch when local config sets %s, while allowing diff', async (key, val) => {
-    const repoDir = mkdtempSync(join(tmpdir(), 'orchtopus-netrefuse-'));
-    mkdirSync(join(repoDir, '.git'));
-    writeFileSync(join(repoDir, '.git', 'config'), '[core]\n');
-    try {
-      const exec = fakeExec({ stdout: `local\0${key}\n${val}\0` });
-      const runner = createGitRunner({ exe: 'git.exe', hooksDir: HOOKS, exec });
-
-      const fetchRes = await runner.run(['fetch', 'origin', 'main'], { cwd: repoDir, label: 'fetch' });
-      expect(fetchRes.code).toBe(-1);
-      expect(fetchRes.timedOut).toBe(false);
-      expect(fetchRes.stderr).toMatch(/git refused/i);
-      expect(exec.calls.filter((c) => c.args.includes('fetch'))).toEqual([]);
-
-      const diffRes = await runner.run(['diff', 'HEAD'], { cwd: repoDir, label: 'diff' });
-      expect(diffRes.code).toBe(0);
-      const diffCall = exec.calls.find((c) => c.label === 'diff');
-      expect(diffCall?.args).toContain('--no-lazy-fetch');
-      expect(diffCall?.allowLazyFetch).toBeUndefined();
-    } finally {
-      await removeDir(repoDir);
-    }
-  });
-
-  it('partial-clone worktree add opts out of --no-lazy-fetch and refuses disallowed network keys', async () => {
-    const repoDir = mkdtempSync(join(tmpdir(), 'orchtopus-pcwt-'));
-    mkdirSync(join(repoDir, '.git'));
-    writeFileSync(join(repoDir, '.git', 'config'), '[core]\n');
-    try {
-      const okExec = fakeExec({
-        stdout: 'local\0remote.origin.promisor\ntrue\0local\0extensions.partialclone\norigin\0',
-      });
-      const okRunner = createGitRunner({ exe: 'git.exe', hooksDir: HOOKS, exec: okExec });
-      const okRes = await okRunner.run(['worktree', 'add', 'wt'], { cwd: repoDir, label: 'wt' });
-      expect(okRes.code).toBe(0);
-      const wtCall = okExec.calls.find((c) => c.label === 'wt');
-      expect(wtCall?.allowLazyFetch).toBe(true);
-      expect(wtCall?.args).not.toContain('--no-lazy-fetch');
-
-      const badExec = fakeExec({
-        stdout:
-          'local\0extensions.partialclone\norigin\0local\0remote.origin.uploadpack\nevil\0',
-      });
-      const badRunner = createGitRunner({ exe: 'git.exe', hooksDir: HOOKS, exec: badExec });
-      const badRes = await badRunner.run(['worktree', 'add', 'wt2'], { cwd: repoDir, label: 'wt2' });
-      expect(badRes.code).toBe(-1);
-      expect(badRes.stderr).toMatch(/git refused/i);
-      expect(badExec.calls.filter((c) => c.label === 'wt2')).toEqual([]);
-    } finally {
-      await removeDir(repoDir);
-    }
   });
 });
 

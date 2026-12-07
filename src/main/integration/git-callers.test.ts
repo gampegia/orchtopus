@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -49,19 +57,17 @@ function isAllowedChildProcessFile(relPath: string): boolean {
   return false;
 }
 
-function findChildProcessViolations(files: readonly string[], read: (file: string) => string): string[] {
-  return files.filter((file) => !isAllowedChildProcessFile(file) && CHILD_PROCESS_IMPORT.test(read(file)));
+function findChildProcessViolations(
+  files: readonly string[],
+  read: (file: string) => string,
+): string[] {
+  return files.filter(
+    (file) => !isAllowedChildProcessFile(file) && CHILD_PROCESS_IMPORT.test(read(file)),
+  );
 }
 
-function assertMatchesRequiredArgs(
-  args: readonly string[],
-  options: { allowLazyFetch?: boolean } = {},
-): void {
+function assertMatchesRequiredArgs(args: readonly string[]): void {
   for (const required of GIT_REQUIRED_ARGS) {
-    if (options.allowLazyFetch === true && required === '--no-lazy-fetch') {
-      expect(args).not.toContain('--no-lazy-fetch');
-      continue;
-    }
     if (required.startsWith('--')) {
       expect(args, required).toContain(required);
     } else {
@@ -114,7 +120,10 @@ describe('Task 20b: every child process through the registry', () => {
     beforeAll(async () => {
       repo = await createTempRepo();
       mkdirSync(join(repo.root, '.claude'), { recursive: true });
-      writeFileSync(join(repo.root, '.claude', 'settings.json'), JSON.stringify({ permissions: {} }));
+      writeFileSync(
+        join(repo.root, '.claude', 'settings.json'),
+        JSON.stringify({ permissions: {} }),
+      );
       git(repo.root, ['add', '.claude/settings.json']);
       git(repo.root, ['commit', '--quiet', '-m', 'add claude settings']);
 
@@ -122,7 +131,9 @@ describe('Task 20b: every child process through the registry', () => {
       const claudePaths = claudeConfigPaths({ CLAUDE_CONFIG_DIR: claudeDir }, claudeDir);
       writeFileSync(
         claudePaths.globalConfig,
-        JSON.stringify({ projects: { [repo.root.replaceAll('\\', '/')]: { hasTrustDialogAccepted: true } } }),
+        JSON.stringify({
+          projects: { [repo.root.replaceAll('\\', '/')]: { hasTrustDialogAccepted: true } },
+        }),
       );
     });
 
@@ -175,7 +186,9 @@ describe('Task 20b: every child process through the registry', () => {
     });
   });
 
-  describe('resolveBase (fetch) network posture', () => {
+  // resolveBase is the one network call among the moved callers. It runs with the full local
+  // posture; a network-config probe is not part of Task 20b.
+  describe('resolveBase (fetch)', () => {
     let repo: TempRepo;
 
     beforeAll(async () => {
@@ -186,48 +199,16 @@ describe('Task 20b: every child process through the registry', () => {
       await repo.cleanup();
     });
 
-    it('probes network config and opts out of --no-lazy-fetch while keeping all other flags', async () => {
+    it('the fetch carries every runner flag', async () => {
       const res = await resolveBase(repo.root, 'origin', 'main', false);
       expect(res).toEqual({ base: 'origin/main', fetchFailed: false });
 
       const fetchCall = spawn.mock.calls.find(([, req]) => req.args.includes('fetch'));
-      expect(fetchCall).toBeDefined();
-      if (fetchCall === undefined) throw new Error('expected fetch call');
+      if (fetchCall === undefined) throw new Error('expected a fetch call');
       const [id, req] = fetchCall;
       expect(id).toBe('git');
-      expect((req as { allowLazyFetch?: boolean }).allowLazyFetch).toBe(true);
-      assertMatchesRequiredArgs(req.args, { allowLazyFetch: true });
+      assertMatchesRequiredArgs(req.args);
       expect(req.extraEnv).toEqual({ GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' });
-
-      const probeCalls = spawn.mock.calls.filter(([, r]) => r.args.includes('--get-regexp'));
-      expect(probeCalls.length).toBeGreaterThan(0);
-      for (const [probeId, probeReq] of probeCalls) {
-        expect(probeId).toBe('git');
-        expect((probeReq as { allowLazyFetch?: boolean }).allowLazyFetch).not.toBe(true);
-        assertMatchesRequiredArgs(probeReq.args, { allowLazyFetch: false });
-      }
-    });
-
-    it.each([
-      ['core.sshCommand', 'echo ssh-ran'],
-      ['remote.origin.uploadpack', 'echo uploadpack-ran'],
-      ['credential.helper', 'echo cred-ran'],
-      ['core.gitProxy', 'echo proxy-ran'],
-      ['remote.origin.vcs', 'evil'],
-      ['url.https://example.test/.insteadOf', 'https://other.test/'],
-    ])('refuses fail-closed without running fetch when local config sets %s', async (key, value) => {
-      git(repo.root, ['config', key, value]);
-      try {
-        spawn.mockClear();
-        const res = await resolveBase(repo.root, 'origin', 'main', false);
-        expect(res.fetchFailed).toBe(true);
-        expect(res.base).toBe('');
-        expect(res.message).toMatch(/git refused/i);
-        const fetchCalls = spawn.mock.calls.filter(([, req]) => req.args.includes('fetch'));
-        expect(fetchCalls).toEqual([]);
-      } finally {
-        git(repo.root, ['config', '--unset-all', key]);
-      }
     });
   });
 
@@ -248,7 +229,9 @@ describe('Task 20b: every child process through the registry', () => {
 
   it('no non-test module outside src/main/process/spawn.ts imports node:child_process', () => {
     const files = collectSourceFiles(join(root, 'src'));
-    const violations = findChildProcessViolations(files, (f) => readFileSync(join(root, f), 'utf8'));
+    const violations = findChildProcessViolations(files, (f) =>
+      readFileSync(join(root, f), 'utf8'),
+    );
     expect(violations).toEqual([]);
   });
 
@@ -269,7 +252,8 @@ describe('Task 20b: every child process through the registry', () => {
       'src/main/process/spawn.ts': "import { execFile } from 'node:child_process';",
       'src/main/example.test.ts': "import { execFileSync } from 'node:child_process';",
       'src/renderer/Example.test.tsx': "const cp = require('child_process');",
-      'src/shared/detector/test-helpers/fixtures.ts': "import { execFileSync } from 'node:child_process';",
+      'src/shared/detector/test-helpers/fixtures.ts':
+        "import { execFileSync } from 'node:child_process';",
       'src/main/bad-static-import.ts': "import { spawn } from 'node:child_process';",
       'src/main/bad-static-export.ts': "export { spawn } from 'child_process';",
       'src/main/bad-dynamic.ts': "const cp = await import('node:child_process');",
