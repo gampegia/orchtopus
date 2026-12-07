@@ -3,12 +3,13 @@ import { sha256Hex } from '../../shared/hash';
 import { HttpError } from '../api/router';
 import { openStore, readEvents, type Store } from '../store/event-log';
 import { makeTempDir, type TempDir } from '../store/testing';
-import { createRuleStore } from './rules';
+import { createRuleStore, WHOLE_TOOL_REFUSAL } from './rules';
 
 let temp: TempDir;
 let store: Store;
 let ms: number;
 const clock = () => new Date(ms);
+const checkRule = () => Promise.resolve(null);
 
 const PROJECT = 'acme-app';
 const OTHER_PROJECT = 'acme-web';
@@ -31,8 +32,8 @@ afterEach(() => {
 
 describe('createRuleStore', () => {
   it('refusal rejects empty, whitespace, NUL, secret-shaped rules immediately without calling checkRule', async () => {
-    const checkRule = vi.fn(() => Promise.resolve(null));
-    const rules = createRuleStore({ store, clock, checkRule });
+    const check = vi.fn(() => Promise.resolve(null));
+    const rules = createRuleStore({ store, clock, checkRule: check });
     const secret = ['ghp', '_', 'a'.repeat(36)].join('');
 
     const cases = [
@@ -47,10 +48,22 @@ describe('createRuleStore', () => {
     for (const [bad, expected] of cases) {
       expect(await rules.refusal(bad, CTX)).toBe(expected);
     }
-    expect(checkRule).not.toHaveBeenCalled();
+    expect(check).not.toHaveBeenCalled();
 
     expect(await rules.refusal('Bash(npm test)', CTX)).toBeNull();
-    expect(checkRule).toHaveBeenCalledWith('Bash(npm test)', CTX);
+    expect(check).toHaveBeenCalledWith('Bash(npm test)', CTX);
+  });
+
+  it('refuses a whole tool: a bare tool name or a content of only * or :* (S1)', async () => {
+    const check = vi.fn(() => Promise.resolve(null));
+    const rules = createRuleStore({ store, clock, checkRule: check });
+    for (const bad of ['Bash', 'Edit', 'Bash(*)', 'Bash(:*)', 'Bash( * )', 'Bash()']) {
+      expect(await rules.refusal(bad, CTX)).toBe(WHOLE_TOOL_REFUSAL);
+      expect(() => rules.add(PROJECT, bad, 'case-1')).toThrow(WHOLE_TOOL_REFUSAL);
+    }
+    expect(check).not.toHaveBeenCalled();
+    expect(readEvents(store.db)).toHaveLength(0);
+    expect(await rules.refusal('Bash(npm test:*)', CTX)).toBeNull();
   });
 
   it('refusal delegates to checkRule and returns its reason', async () => {
@@ -65,7 +78,7 @@ describe('createRuleStore', () => {
   });
 
   it('add refuses invalid or secret-shaped rules with 422 and logs nothing', () => {
-    const rules = createRuleStore({ store, clock });
+    const rules = createRuleStore({ store, clock, checkRule });
     const secret = ['sk-ant', '-', 'x'.repeat(24)].join('');
     const cases = [
       ['', 'The rule cannot be empty.'],
@@ -87,7 +100,7 @@ describe('createRuleStore', () => {
   });
 
   it('add appends rule.added once per active (projectId, ruleText) and returns the existing active row on repeat', () => {
-    const rules = createRuleStore({ store, clock });
+    const rules = createRuleStore({ store, clock, checkRule });
     const first = rules.add(PROJECT, 'Bash(npm test)', 'case-1');
     expect(first).toMatchObject({
       projectId: PROJECT,
@@ -108,7 +121,7 @@ describe('createRuleStore', () => {
   });
 
   it('remove appends rule.removed if active and listForProject returns active rules only', () => {
-    const rules = createRuleStore({ store, clock });
+    const rules = createRuleStore({ store, clock, checkRule });
     const a = rules.add(PROJECT, 'Bash(npm test)', 'case-1');
     ms += 1000;
     const b = rules.add(PROJECT, 'Bash(npm run lint)', 'case-2');

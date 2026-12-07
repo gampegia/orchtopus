@@ -132,7 +132,11 @@ export function makeCaseHarness(over: Partial<CaseServiceDeps> = {}): CaseHarnes
     };
   };
   const pty = makePty();
-  const rules: RuleStore = createRuleStore({ store, clock: now });
+  const rules: RuleStore = createRuleStore({
+    store,
+    clock: now,
+    checkRule: () => Promise.resolve(null),
+  });
   const deps: CaseServiceDeps = {
     store,
     keys,

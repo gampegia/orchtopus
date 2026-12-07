@@ -11,7 +11,8 @@ import type { RuleStore } from './types';
 export interface RuleStoreDeps {
   store: Store;
   clock: () => Date;
-  checkRule?: (
+  /** The danger check of a rule (Task 9); required, so always-allow never fails open. */
+  checkRule: (
     ruleText: string,
     ctx: { cwd: string; worktree: string; projectId: string },
   ) => Promise<string | null>;
@@ -19,10 +20,23 @@ export interface RuleStoreDeps {
 
 const RULE_VERSION = 1;
 
+/** The refusal of a rule that would allow every call of a tool (spec 2.6, 2.7). */
+export const WHOLE_TOOL_REFUSAL = 'The rule must name a command, not a whole tool.';
+
+/** True for `Bash`, `Bash()`, `Bash(*)` and `Bash(:*)`: every call of the tool would pass. */
+function allowsWholeTool(ruleText: string): boolean {
+  const text = ruleText.trim();
+  const open = text.indexOf('(');
+  if (open === -1 || !text.endsWith(')')) return true;
+  const content = text.slice(open + 1, -1).trim();
+  return content === '' || content === '*' || content === ':*';
+}
+
 function basicRefusal(ruleText: string): string | null {
   if (ruleText.trim() === '') return 'The rule cannot be empty.';
   if (ruleText.includes('\0')) return 'The rule cannot contain a NUL character.';
   if (isSecretShaped(ruleText)) return 'The rule contains a secret-shaped value.';
+  if (allowsWholeTool(ruleText)) return WHOLE_TOOL_REFUSAL;
   return null;
 }
 
@@ -34,7 +48,7 @@ export function createRuleStore(deps: RuleStoreDeps): RuleStore {
     refusal: async (ruleText, ctx) => {
       const basic = basicRefusal(ruleText);
       if (basic !== null) return basic;
-      return (await checkRule?.(ruleText, ctx)) ?? null;
+      return await checkRule(ruleText, ctx);
     },
     add: (projectId, ruleText) => {
       const reason = basicRefusal(ruleText);

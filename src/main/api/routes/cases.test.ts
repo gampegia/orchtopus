@@ -107,7 +107,7 @@ beforeEach(async () => {
     lastKeystroke: () => null,
     write: () => Promise.resolve(),
   });
-  const rules = createRuleStore({ store, clock });
+  const rules = createRuleStore({ store, clock, checkRule: () => Promise.resolve(null) });
   const classify = () => Promise.resolve({ kind: 'hold' as const, ruleIds: ['git-force-push'] });
   cases = createCaseService({
     store,
