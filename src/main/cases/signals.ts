@@ -8,7 +8,7 @@ import { TERMINAL_ONLY_AFTER_S } from '../timings';
 import type { CaseService } from './types';
 
 export interface CaseSignalsDeps {
-  cases: Pick<CaseService, 'signal' | 'confirmDelivery' | 'openDerived'>;
+  cases: Pick<CaseService, 'signal' | 'confirmDelivery' | 'openDerived' | 'closeDerived'>;
   /** The case projections, read with narrow per-session queries. */
   db: Db;
   now?: () => number;
@@ -140,6 +140,11 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
           s.textQuestionOpenedForStopId = null;
           if (confirmed === null) {
             deps.cases.signal({ origin: 'hook', sessionId, kind: 'next-turn' });
+          } else {
+            // Our own turn starts a new turn too (C7): a text question or terminal-only card
+            // of the turn before is over. Hook cases keep waiting for their own signals.
+            deps.cases.closeDerived(sessionId, 'question', 'next-turn');
+            deps.cases.closeDerived(sessionId, 'permission', 'next-turn');
           }
           return;
         }

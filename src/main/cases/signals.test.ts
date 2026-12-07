@@ -29,6 +29,9 @@ function makeSignals(): CaseSignals {
       },
       confirmDelivery: (id, sha) => service.confirmDelivery(id, sha),
       openDerived: (r) => service.openDerived(r),
+      closeDerived: (id, kind, reason) => {
+        service.closeDerived(id, kind, reason);
+      },
     },
     db: h.store.db,
     now: () => ms,
@@ -421,6 +424,46 @@ describe('createCaseSignals', () => {
     expect(h.service.inbox().needsYou.filter((c) => c.kind === 'question')).toMatchObject([
       { kind: 'question', title: 'Question', lastAssistantMessage: msg },
     ]);
+  });
+
+  it('an own PTY prompt still closes the open text question and terminal-only case of the session (C7)', async () => {
+    signals.onEnvelope(envelope('Stop'), { last_assistant_message: 'Shall I go on?' }, SESSION);
+    signals.onObserved(SESSION, { state: 'blocked', status: 'idle', waitingFor: null });
+    await settled();
+    const question = h.service.inbox().needsYou.find((c) => c.kind === 'question');
+    expect(question).toBeDefined();
+    const hook = await h.service.open(
+      h.permission({ command: 'npm run lint' }),
+      hookCaller(SESSION),
+    );
+    if (hook.status !== 'open') throw new Error('not open');
+    // Logged after the hook case, which would otherwise close it.
+    const terminal = h.derived('permission', 'npm test', { terminalOnly: true });
+
+    h.setVerdict({ kind: 'pass' });
+    const ab = await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'auto-block',
+      derivedId: 'toolu_c7',
+      toolName: 'Bash',
+      input: { command: 'npm run build' },
+      facts: { title: 'Blocked by auto mode', category: 'Build' },
+      counted: false,
+    });
+    h.observe(SESSION, { state: 'working', status: 'idle', waitingFor: null });
+    await h.service.decide(ab?.id ?? '', { decision: { kind: 'allow' }, holdMs: null });
+    h.service.sweep();
+    const typed = h.writes[0]?.[1] ?? '';
+    signals.onEnvelope(
+      envelope('UserPromptSubmit', { prompt_sha256: sha256Hex(typed) }),
+      {},
+      SESSION,
+    );
+    expect(h.service.get(ab?.id ?? '')?.deliveryState).toBe('delivered');
+    expect(h.service.get(question?.id ?? '')?.state).toBe('closed-elsewhere');
+    expect(h.service.get(terminal.caseId)?.state).toBe('closed-elsewhere');
+    // A hook case is the asker's own: the own prompt leaves it to its close signals.
+    expect(h.service.get(hook.caseId)?.state).toBe('open');
   });
 
   it('twins: blocked/waiting with open waiting case opens no terminalOnly; blocked/idle with open danger emits no idle-without-stop; Stop after openedAt emits no idle-without-stop', async () => {
