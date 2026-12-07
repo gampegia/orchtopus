@@ -1320,6 +1320,18 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
       // The session is gone: its releases end with it (spec 1.4).
       if (s.kind === 'session-gone' && s.origin === 'app') {
         effects.touched.push(...releases.expireAll({ sessionId: s.sessionId }, 'session-gone'));
+        // Nothing reaches a gone session any more: its delivery marks are no longer needed
+        // (PR 59 C12). Runs after the marks above, so none of this session is left behind.
+        effects.after.push(() => {
+          for (const caseId of [...notDelivered.keys()]) {
+            if (getCase(db, caseId)?.sessionId === s.sessionId) notDelivered.delete(caseId);
+          }
+        });
+        effects.touched.push(
+          ...[...notDelivered.keys()].filter(
+            (caseId) => getCase(db, caseId)?.sessionId === s.sessionId,
+          ),
+        );
       }
     });
     settle(effects);

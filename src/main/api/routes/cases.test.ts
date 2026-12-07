@@ -285,6 +285,26 @@ describe('case routes', () => {
     ).toBe(true);
   });
 
+  it('an answers decision with more than 64 keys is 422', async () => {
+    const req = openRequest('question', { command: 'npm test' });
+    const openRes = await api.hookRequest(SESSION, '/v1/cases', {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify(req),
+    });
+    const { caseId } = (await openRes.json()) as { caseId: string };
+    const answers = Object.fromEntries(
+      Array.from({ length: 65 }, (_, i) => [`Question ${String(i)}`, 'yes']),
+    );
+    const tooMany = await api.request(`/v1/cases/${caseId}/decision`, {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({ decision: { kind: 'answer', answers }, holdMs: null }),
+    });
+    expect(tooMany.status).toBe(422);
+    expect(cases.get(caseId)?.state).toBe('open');
+  });
+
   it('POST /v1/cases/:id/redeliver enforces holdMs 999 -> 422 on danger and hook token -> 403 + audit', async () => {
     const dangerReq = openRequest('danger');
     const openRes = await api.hookRequest(SESSION, '/v1/cases', {

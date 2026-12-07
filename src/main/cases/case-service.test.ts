@@ -1628,3 +1628,67 @@ describe('allow-always (Task 5c Step 3)', () => {
     expect(h.events('case.decided')).toHaveLength(0);
   });
 });
+
+describe('call signals and delivery memory (Task 5c)', () => {
+  it('a PostToolUse without tool_use_id closes an open case matched by session, inputHash and cwd, and a different cwd does not', async () => {
+    const req = h.permission({ command: 'npm test' });
+    const caseId = await openCase(req);
+    h.service.signal({
+      origin: 'hook',
+      sessionId: SESSION,
+      kind: 'tool-finished',
+      inputHash: req.inputHash,
+      cwd: OTHER_WORKTREE,
+    });
+    expect(h.service.get(caseId)?.state).toBe('open');
+    h.service.signal({
+      origin: 'hook',
+      sessionId: OTHER_SESSION,
+      kind: 'tool-finished',
+      inputHash: req.inputHash,
+      cwd: WORKTREE,
+    });
+    expect(h.service.get(caseId)?.state).toBe('open');
+    h.service.signal({
+      origin: 'hook',
+      sessionId: SESSION,
+      kind: 'tool-finished',
+      inputHash: req.inputHash,
+      cwd: WORKTREE,
+    });
+    expect(getCase(h.store.db, caseId)).toMatchObject({
+      state: 'closed-elsewhere',
+      closeSignal: 'tool-finished',
+    });
+  });
+
+  it('notDelivered entries are dropped when the session ends', async () => {
+    const terminal = h.permission({ command: 'npm test' });
+    const terminalId = await openCase(terminal);
+    await h.service.decide(terminalId, { decision: { kind: 'allow' }, holdMs: null });
+    h.service.signal({
+      origin: 'hook',
+      sessionId: SESSION,
+      kind: 'request-closed',
+      inputHash: terminal.inputHash,
+      cwd: terminal.cwd,
+    });
+    expect(h.service.get(terminalId)?.deliveryState).toBe('not-delivered-terminal');
+    const other = h.permission({ sessionId: OTHER_SESSION, cwd: OTHER_WORKTREE, command: 'ls' });
+    const otherId = (await h.service.open(other, hookCaller(OTHER_SESSION))).caseId;
+    await h.service.decide(otherId, { decision: { kind: 'allow' }, holdMs: null });
+    h.service.signal({
+      origin: 'hook',
+      sessionId: OTHER_SESSION,
+      kind: 'request-closed',
+      inputHash: other.inputHash,
+      cwd: other.cwd,
+    });
+    expect(h.service.get(otherId)?.deliveryState).toBe('not-delivered-terminal');
+
+    h.service.signal({ origin: 'app', sessionId: SESSION, kind: 'session-gone' });
+    expect(h.service.get(terminalId)?.deliveryState).toBe('none');
+    // Another session's entries stay.
+    expect(h.service.get(otherId)?.deliveryState).toBe('not-delivered-terminal');
+  });
+});
