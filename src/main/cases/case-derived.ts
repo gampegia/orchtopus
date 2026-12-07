@@ -16,6 +16,7 @@ import {
   DESCRIPTION_MAX,
   CASE_RANK,
   asCloseSignal,
+  isDerivedRow,
   cmpText,
   noticeFromEvent,
   NO_VERDICT,
@@ -205,7 +206,7 @@ export function createCaseDerived(core: CaseCore) {
     const effects = newEffects();
     store.transaction(() => {
       for (const row of listCases(db, { sessionId, kinds: [kind], states: ['open'] })) {
-        close(row, signal, 'app', effects);
+        if (isDerivedRow(row)) close(row, signal, 'app', effects);
       }
     });
     settle(effects);

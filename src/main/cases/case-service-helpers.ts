@@ -139,6 +139,24 @@ export function isTextQuestion(row: CaseRow): boolean {
   return row.kind === 'question' && (row.facts as StoredFacts).questions === null;
 }
 
+/**
+ * True for a case the app derived itself (C11): a hook asker opened none of these, so a
+ * derived close never takes a hook case. Danger cases are hook cases unless an auto-block
+ * opened them parked.
+ */
+export function isDerivedRow(row: CaseRow): boolean {
+  switch (row.kind) {
+    case 'permission':
+      return isTerminalOnly(row);
+    case 'question':
+      return isTextQuestion(row) && (row.toolUseId?.startsWith('stop:') ?? false);
+    case 'danger':
+      return (row.facts as StoredFacts).openedParked === true;
+    default:
+      return true;
+  }
+}
+
 /** The decisions each case kind's card offers (spec 4.1). */
 export const OFFERED: Readonly<Record<CaseKind, ReadonlySet<Decision['kind']>>> = {
   permission: new Set(['allow', 'allow-always', 'deny']),

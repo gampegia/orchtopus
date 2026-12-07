@@ -1331,6 +1331,15 @@ describe('derived cases, count and inbox (Task 5c)', () => {
     });
   });
 
+  it('closeDerived closes only derived cases: a hook permission case stays open, a terminal-only one closes (C11)', async () => {
+    const hook = await openCase(h.permission());
+    // A terminal-only card is refused while a hook case waits, so log it directly.
+    const terminal = h.derived('permission', 'npm test', { terminalOnly: true });
+    h.service.closeDerived(SESSION, 'permission', 'next-turn');
+    expect(h.service.get(hook)?.state).toBe('open');
+    expect(h.service.get(terminal.caseId)?.state).toBe('closed-elsewhere');
+  });
+
   it('count excludes auto-paused and uncounted auto-block and is known: false while not ready', async () => {
     let ready = false;
     harness({ ready: () => ready });

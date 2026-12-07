@@ -23,7 +23,7 @@ import { createCaseService } from './case-service';
 import { createPtyDelivery } from './pty-delivery';
 import { createRuleStore } from './rules';
 import type { DecisionKeys } from './decision-keys';
-import type { CaseService, CaseServiceDeps, PtyDelivery, RuleStore } from './types';
+import type { CaseService, CaseServiceDeps, PtyDelivery, RuleStore, StoredFacts } from './types';
 
 export const SESSION = 'upload-fix';
 export const OTHER_SESSION = 'report-export';
@@ -96,7 +96,7 @@ export interface CaseHarness {
   /** A permission open request (no tool_use_id, as `PermissionRequest` sends it). */
   permission(over?: Partial<OpenCaseRequest> & { command?: string }): OpenCaseRequest;
   /** A derived case of the session, logged directly (Task 5c opens these). */
-  derived(kind: CaseKind, command?: string): DerivedCase;
+  derived(kind: CaseKind, command?: string, facts?: Partial<StoredFacts>): DerivedCase;
   verify(signed: SignedAnswer, req: OpenCaseRequest, caseId?: string): VerifyResult<AnswerBody>;
   close(): void;
 }
@@ -271,7 +271,7 @@ export function makeCaseHarness(over: Partial<CaseServiceDeps> = {}): CaseHarnes
     promptSubmitted,
     danger: (o = {}) => build('danger', o),
     permission: (o = {}) => build('permission', o),
-    derived: (kind, command = 'rm -rf build') => {
+    derived: (kind, command = 'rm -rf build', extraFacts = {}) => {
       const caseId = randomUUID();
       const toolUseId = `toolu_${nonce()}`;
       const inputHash = hashToolInput('Bash', { command });
@@ -297,6 +297,7 @@ export function makeCaseHarness(over: Partial<CaseServiceDeps> = {}): CaseHarnes
           suggestedRule: null,
           shellFlags: null,
           waitUntil: null,
+          ...extraFacts,
         },
         counted: true,
         state: 'open',
