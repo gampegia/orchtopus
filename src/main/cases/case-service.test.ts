@@ -1675,7 +1675,7 @@ describe('call signals and delivery memory (Task 5c)', () => {
     });
     expect(h.service.get(terminalId)?.deliveryState).toBe('not-delivered-terminal');
     const other = h.permission({ sessionId: OTHER_SESSION, cwd: OTHER_WORKTREE, command: 'ls' });
-    const otherId = (await h.service.open(other, hookCaller(OTHER_SESSION))).caseId;
+    const otherId = await openCase(other);
     await h.service.decide(otherId, { decision: { kind: 'allow' }, holdMs: null });
     h.service.signal({
       origin: 'hook',
