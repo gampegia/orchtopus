@@ -28,9 +28,16 @@ beforeEach(() => {
 });
 
 describe('resolveBase arguments', () => {
-  it('fetch is run as git fetch --no-tags -- <remote> <branch>', async () => {
+  it('fetch is run as git fetch --no-tags --no-recurse-submodules -- <remote> <branch>', async () => {
     const res = await resolveBase(ROOT, 'origin', 'main', false);
-    expect(run.mock.calls[0]?.[0]).toEqual(['fetch', '--no-tags', '--', 'origin', 'main']);
+    expect(run.mock.calls[0]?.[0]).toEqual([
+      'fetch',
+      '--no-tags',
+      '--no-recurse-submodules',
+      '--',
+      'origin',
+      'main',
+    ]);
     expect(res).toEqual({ base: 'origin/main', fetchFailed: false });
   });
 
