@@ -4,7 +4,7 @@
 // summary; each git call gets `min(gitCallMs, remaining)`; tree walks stop at `walkMs` or
 // `walkEntries`. A value that was not computed is never shown as 0: the line says why.
 import { homedir } from 'node:os';
-import { resolve } from 'node:path';
+import { resolve, win32 } from 'node:path';
 import { showHidden } from '../../shared/hidden-chars';
 import { describePath, isNetworkPath } from '../../shared/detector/paths';
 import type { Analysis, Finding, NormalCall } from '../../shared/detector/types';
@@ -22,6 +22,7 @@ import {
 import {
   gitCall,
   isOpen,
+  line,
   measureTree,
   outOfTime,
   shownCall,
@@ -30,6 +31,7 @@ import {
   walkDeadline,
   type BlastCtx,
   type BlastLine,
+  type TreeFs,
 } from './blast-tools';
 import { BLAST_BUDGETS, type BlastBudgets } from './budgets';
 import { countOf, formatBytes, formatCount } from './format';
@@ -48,16 +50,35 @@ export const HIDDEN_NOTE = 'This command contains hidden characters.';
 export const WHY_RESTART =
   'The full command is kept only in memory, so details are hidden after a restart.';
 const WHERE_UNKNOWN = 'Orchtopus could not tell which folder the command runs in';
-
-const line = (ruleId: string, text: string, unknown: string | null = null): BlastLine => ({
-  ruleId,
-  text,
-  atLeast: false,
-  unknown,
-});
+const WHERE_UNKNOWN_WHY = 'it is not known which folder the command runs in';
+const NETWORK_SHARE_WHY = 'the path is on a network share';
 
 /** PowerShell Remove-Item parameters that pick files by pattern. */
 const PS_PICKERS = ['filter', 'include', 'exclude'];
+/** PowerShell Remove-Item parameters whose next word is a parameter value, not a path. */
+const PS_VALUE_PARAMS = new Set([
+  'stream',
+  'credential',
+  'erroraction',
+  'ea',
+  'warningaction',
+  'wa',
+  'informationaction',
+  'infa',
+  'progressaction',
+  'errorvariable',
+  'ev',
+  'warningvariable',
+  'wv',
+  'informationvariable',
+  'iv',
+  'outvariable',
+  'ov',
+  'outbuffer',
+  'ob',
+  'pipelinevariable',
+  'pv',
+]);
 /** Programs whose arguments are the paths they delete. */
 const PATH_PROGRAMS = ['rm', 'unlink', 'rimraf', 'shred', 'wipe', 'srm', 'del-cli'];
 
@@ -77,7 +98,16 @@ function deleteTargets(call: NormalCall): number[] | string {
       PS_PICKERS.some((p) => a.toLowerCase().startsWith(`-${p}`)),
     );
     if (picked) return 'the files are picked by a filter';
-    return all.filter((i) => !(call.args[i] ?? '').startsWith('-'));
+    const out: number[] = [];
+    for (let i = 0; i < call.args.length; i++) {
+      const arg = call.args[i] ?? '';
+      if (arg.startsWith('-')) {
+        if (!arg.includes(':') && PS_VALUE_PARAMS.has(arg.slice(1).toLowerCase())) i++;
+        continue;
+      }
+      out.push(i);
+    }
+    return out;
   }
   if (['rd', 'rmdir', 'del', 'erase'].includes(call.program)) {
     return all.filter((i) => !(call.args[i] ?? '').startsWith('/'));
@@ -121,9 +151,11 @@ async function deleteTargetLine(ctx: BlastCtx, path: string): Promise<BlastLine>
   }
   const atLeast = !tree.complete;
   const size = formatBytes(tree.bytes);
-  const first = tree.isFile
-    ? `Deletes ${where} (${size}).`
-    : `Deletes ${atLeast ? 'at least ' : ''}${countOf(tree.files, 'file')} (${size}) in ${where}.`;
+  const first = tree.isLink
+    ? `Deletes ${where} (link).`
+    : tree.isFile
+      ? `Deletes ${where} (${size}).`
+      : `Deletes ${atLeast ? 'at least ' : ''}${countOf(tree.files, 'file')} (${size}) in ${where}.`;
 
   // How many are not committed: modified, untracked and ignored files on disk.
   const dir = tree.isFile ? resolve(path, '..') : path;
@@ -311,18 +343,38 @@ async function findingLines(ctx: BlastCtx, finding: Finding): Promise<BlastLine[
     return [line(id, `Orchtopus could not compute what this changes (${why}).`, why)];
   }
   if (call.cwd.kind === 'unknown') {
-    const why = WHERE_UNKNOWN.replace('Orchtopus could not tell', 'it is not known');
-    return [line(id, `${WHERE_UNKNOWN}, so it cannot count what this changes.`, why)];
+    return [line(id, `${WHERE_UNKNOWN}, so it cannot count what this changes.`, WHERE_UNKNOWN_WHY)];
   }
   const cwd = call.cwd.path;
   if (id === 'delete-recursive') return deleteLines(ctx, call, cwd);
-  if (id === 'database-migrate') return [await migrateLine(ctx, cwd)];
+  if (id === 'database-migrate') {
+    if (isNetworkPath(win32.resolve(cwd))) {
+      ctx.outside = true;
+      return [
+        line(
+          id,
+          `Orchtopus could not list the migration files (${NETWORK_SHARE_WHY}).`,
+          NETWORK_SHARE_WHY,
+        ),
+      ];
+    }
+    return [await migrateLine(ctx, cwd)];
+  }
   const g = gitWords(call, cwd);
   if (g === null) {
     const why = 'the command names its repository with a global option';
     return [line(id, `Orchtopus could not tell which repository this changes (${why}).`, why)];
   }
   if (!describePath(cwd, cwd, ctx.worktree, ctx.home).inside) ctx.outside = true;
+  if (isNetworkPath(win32.resolve(g.cwd))) {
+    return [
+      line(
+        id,
+        `Orchtopus could not inspect the repository (${NETWORK_SHARE_WHY}).`,
+        NETWORK_SHARE_WHY,
+      ),
+    ];
+  }
   switch (id) {
     case 'git-clean':
       return [await cleanLine(ctx, g)];
@@ -339,7 +391,12 @@ async function findingLines(ctx: BlastCtx, finding: Finding): Promise<BlastLine[
 
 export async function computeBlast(
   input: { analysis: Analysis; worktree: string; fullCommandAvailable: boolean },
-  deps: { git: GitRunner; now(): number; budgets?: Partial<typeof BLAST_BUDGETS> },
+  deps: {
+    git: GitRunner;
+    now(): number;
+    budgets?: Partial<typeof BLAST_BUDGETS>;
+    fs?: Partial<TreeFs>;
+  },
 ): Promise<BlastResult> {
   const { analysis } = input;
   const shown = showHidden(analysis.redacted);
@@ -361,6 +418,7 @@ export async function computeBlast(
     worktree: input.worktree,
     home: homedir(),
     outside: false,
+    fs: deps.fs,
   };
   const lines: BlastLine[] = [];
   const seen = new Set<string>();

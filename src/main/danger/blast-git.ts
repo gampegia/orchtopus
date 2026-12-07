@@ -3,11 +3,12 @@
 // config and stash show/list. Never fetch, never ls-remote, never anything that writes.
 import { stat } from 'node:fs/promises';
 import { resolve, win32 } from 'node:path';
-import { describePath } from '../../shared/detector/paths';
+import { describePath, isNetworkPath } from '../../shared/detector/paths';
 import { gitGlobalCount } from '../../shared/detector/triggers';
 import type { NormalCall } from '../../shared/detector/types';
 import {
   gitCall,
+  line,
   shownPath,
   shownWords,
   type BlastCtx,
@@ -41,13 +42,6 @@ export function gitWords(call: NormalCall, cwd: string): GitWords | null {
     cwd,
   };
 }
-
-const line = (ruleId: string, text: string, unknown: string | null = null): BlastLine => ({
-  ruleId,
-  text,
-  atLeast: false,
-  unknown,
-});
 
 /** Entries of `git status --porcelain=v1 -z` (renames carry a second path). */
 function porcelain(stdout: string): { xy: string; path: string }[] {
@@ -118,7 +112,7 @@ export async function resetHardLine(ctx: BlastCtx, g: GitWords): Promise<BlastLi
     parts.push(
       files === 0
         ? 'There are no uncommitted changes to throw away.'
-        : `Throws away uncommitted changes to ${countOf(files, 'file')} (${countOf(added, 'line')} added, ${String(removed)} removed).`,
+        : `Throws away uncommitted changes to ${countOf(files, 'file')} (${countOf(added, 'line')} added, ${formatCount(removed)} removed).`,
     );
   } else {
     unknown = whyOf(status.ok ? short : status);
@@ -253,6 +247,10 @@ export async function discardLine(ctx: BlastCtx, g: GitWords): Promise<BlastLine
       }
       const facts = describePath(path, g.cwd, ctx.worktree, ctx.home);
       if (!facts.inside) ctx.outside = true;
+      if (isNetworkPath(facts.resolved)) {
+        const why = 'the path is on a network share';
+        return line(id, `Orchtopus could not look at that worktree (${why}).`, why);
+      }
       const out = await gitCall(
         ctx,
         facts.resolved,
@@ -297,11 +295,13 @@ export async function branchDeleteLines(ctx: BlastCtx, g: GitWords): Promise<Bla
     const exists = await gitCall(
       ctx,
       g.cwd,
-      ['rev-parse', '--verify', '--quiet', ref],
+      ['rev-parse', '--verify', '--quiet', '--end-of-options', ref],
       'rev-parse',
     );
     if (!exists.ok) {
-      if (exists.why.includes('budget') || exists.why.includes('longer')) {
+      const missingRef =
+        exists.kind === 'error' && exists.code === 1 && exists.stderr.trim() === '';
+      if (!missingRef) {
         out.push(
           line(id, `Orchtopus could not look at branch ${name} (${exists.why}).`, exists.why),
         );
@@ -399,6 +399,7 @@ async function pushTargets(
     const remote = first ?? upstreamRemote ?? undefined;
     if (remote === undefined) return 'the push has no remote';
     const dst = remote === upstreamRemote && merge !== null ? merge : branch;
+    if (branch.startsWith('-') || dst.startsWith('-')) return 'a branch name starts with -';
     return { remote, pairs: [{ src: branch, dst }] };
   }
   for (const spec of refspecs) {
@@ -444,18 +445,22 @@ export async function pushLines(
     const exists = await gitCall(
       ctx,
       g.cwd,
-      ['rev-parse', '--verify', '--quiet', ref],
+      ['rev-parse', '--verify', '--quiet', '--end-of-options', ref],
       'rev-parse',
     );
+    const missingRemoteRef =
+      !exists.ok && exists.kind === 'error' && exists.code === 1 && exists.stderr.trim() === '';
+    if (!exists.ok && !missingRemoteRef) {
+      out.push(line(rule, `Orchtopus could not look at ${shown} (${exists.why}).`, exists.why));
+      continue;
+    }
     const fetched = exists.ok ? await fetchTime(ctx, g.cwd) : null;
     if (fetched === null) {
       out.push(
         line(
           rule,
           `Orchtopus has no copy of ${shown} from a fetch, so it cannot tell what ${what} would remove.`,
-          exists.ok || !/budget|longer/.test(exists.why)
-            ? 'no copy of the branch from a fetch'
-            : exists.why,
+          'no copy of the branch from a fetch',
         ),
       );
       continue;
@@ -463,7 +468,7 @@ export async function pushLines(
     const asOf = `as of the last fetch (${utcStamp(fetched)})`;
     const args = deletes
       ? ['rev-list', '--count', ref, '--not', '--branches', '--']
-      : ['rev-list', '--count', `${src}..${ref}`, '--'];
+      : ['rev-list', '--count', '--end-of-options', `${src}..${ref}`, '--'];
     const res = await gitCall(ctx, g.cwd, args, 'rev-list');
     const n = count(res);
     if (n === null) {
@@ -502,6 +507,10 @@ const MIGRATION_PATHSPECS = [
 
 export async function migrateLine(ctx: BlastCtx, cwd: string): Promise<BlastLine> {
   const id = 'database-migrate';
+  if (isNetworkPath(win32.resolve(cwd))) {
+    const why = 'the path is on a network share';
+    return line(id, `Orchtopus could not list the migration files (${why}).`, why);
+  }
   const head = await gitCall(
     ctx,
     cwd,
@@ -513,15 +522,34 @@ export async function migrateLine(ctx: BlastCtx, cwd: string): Promise<BlastLine
     return line(id, `Orchtopus could not tell which branch this one started from (${why}).`, why);
   }
   const base = head.stdout.trim();
+  if (base.startsWith('-')) {
+    const why = 'the default branch name starts with -';
+    return line(id, `Orchtopus could not list the migration files (${why}).`, why);
+  }
   const out = await gitCall(
     ctx,
     cwd,
-    ['diff', '--name-only', `${base}...`, '--', ...MIGRATION_PATHSPECS],
+    ['diff', '--name-only', '-z', '--end-of-options', `${base}...`, '--', ...MIGRATION_PATHSPECS],
     'diff',
   );
   if (!out.ok)
     return line(id, `Orchtopus could not list the migration files (${out.why}).`, out.why);
-  const n = out.stdout.split(/\r?\n/).filter((l) => l !== '').length;
+  const statusOut = await gitCall(
+    ctx,
+    cwd,
+    ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...MIGRATION_PATHSPECS],
+    'status',
+  );
+  if (!statusOut.ok) {
+    return line(
+      id,
+      `Orchtopus could not list the migration files (${statusOut.why}).`,
+      statusOut.why,
+    );
+  }
+  const paths = new Set<string>(out.stdout.split('\0').filter((p) => p !== ''));
+  for (const entry of porcelain(statusOut.stdout)) paths.add(entry.path);
+  const n = paths.size;
   return line(
     id,
     `This branch adds or changes ${n === 0 ? 'no migration files' : countOf(n, 'migration file')} compared with ${shownWords([base])}.`,

@@ -18,6 +18,10 @@ export function formatBytes(n: number): string {
     value /= 1024;
     unit++;
   }
+  if (unit > 0 && Math.round(value) >= 1024 && unit < UNITS.length - 1) {
+    value /= 1024;
+    unit++;
+  }
   const name = UNITS[unit] ?? 'B';
   if (unit === 0) return `${formatCount(value)} ${name}`;
   if (value < 10) {

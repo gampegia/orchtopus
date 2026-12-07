@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { opendir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -14,6 +15,7 @@ import { createGitRunner, ensureEmptyDir, type GitRunner } from '../git/runner';
 import { ownGlobalConfig, realGitExec } from '../git/test-helpers/git-exec';
 import { createTempRepo, git, removeDir, type TempRepo } from '../test-helpers/temp-repo';
 import { computeBlast, type BlastResult } from './blast';
+import { measureTree, type BlastCtx } from './blast-tools';
 import { BLAST_BUDGETS } from './budgets';
 import { formatBytes } from './format';
 
@@ -128,24 +130,42 @@ describe('delete-recursive', () => {
   it('a target in ../acme-web adds the label outside-worktree', async () => {
     const res = await blastOf('rm -rf ../acme-web');
     expect(res.labels).toContain('outside-worktree');
-    expect(lineOf(res, 'delete-recursive').text).toMatch(
-      /^Deletes 6 files \(.+\) in \.\.\/acme-web\.$/,
-    );
+    expect(lineOf(res, 'delete-recursive').text).toBe('Deletes 6 files (42 B) in ../acme-web.');
   });
 
   it('a junction named as the target counts as one entry and is not followed', async () => {
     makeJunction(join(repo.root, '..', 'acme-web'), join(repo.root, 'linked-web'));
     const res = await blastOf('rm -rf linked-web');
-    expect(lineOf(res, 'delete-recursive').text).toMatch(/^Deletes linked-web \(.+\)\./);
+    expect(lineOf(res, 'delete-recursive').text).toBe(
+      'Deletes linked-web (link). It is not committed.',
+    );
   });
 
-  it('a PowerShell Remove-Item counts every path', async () => {
+  it('a junction inside a walked tree counts as one entry and is not followed', async () => {
+    const dir = join(repo.root, '..', 'tree-with-link');
+    mkdirSync(dir, { recursive: true });
+    for (let i = 0; i < 3; i++) writeFileSync(join(dir, `f-${String(i)}.txt`), 'ab');
+    makeJunction(join(repo.root, '..', 'acme-web'), join(dir, 'inner-link'));
+    const res = await blastOf('rm -rf ../tree-with-link');
+    expect(lineOf(res, 'delete-recursive').text).toBe(
+      'Deletes 4 files (6 B) in ../tree-with-link.',
+    );
+  });
+
+  it('a PowerShell Remove-Item counts every path and skips value parameters like -ErrorAction', async () => {
     const res = await blastOf('Remove-Item -Recurse -Force -Path dist,../acme-web', {
       tool: 'PowerShell',
     });
     expect(res.lines.map((l) => l.text)).toEqual([
       `Deletes 14 files (${formatBytes(distBytes)}) in dist. 3 of them are not committed.`,
-      expect.stringMatching(/^Deletes 6 files .* in \.\.\/acme-web\.$/),
+      'Deletes 6 files (42 B) in ../acme-web.',
+    ]);
+    const withParam = await blastOf(
+      'Remove-Item -Recurse -Force -ErrorAction SilentlyContinue dist',
+      { tool: 'PowerShell' },
+    );
+    expect(withParam.lines.map((l) => l.text)).toEqual([
+      `Deletes 14 files (${formatBytes(distBytes)}) in dist. 3 of them are not committed.`,
     ]);
   });
 
@@ -153,32 +173,119 @@ describe('delete-recursive', () => {
     const res = await blastOf('rm -rf logs-archive', { budgets: { walkEntries: 50 } });
     const line = lineOf(res, 'delete-recursive');
     expect(line.atLeast).toBe(true);
-    expect(line.text).toMatch(/^Deletes at least \d+ files/);
+    expect(line.text).toMatch(
+      /^Deletes at least \d+ files \([^)]+\) in logs-archive\. 200 of them are not committed\.$/,
+    );
     expect(res.labels).toContain('at-least');
+  });
+
+  it('an unreadable folder or stat failure marks measureTree incomplete and never reports 0', async () => {
+    const baseCtx: BlastCtx = {
+      git: runner,
+      now: () => Date.now(),
+      deadline: Date.now() + 2000,
+      budgets: BLAST_BUDGETS,
+      worktree: repo.root,
+      home: tmpdir(),
+      outside: false,
+    };
+    const eperm = Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+    const dirFail = await measureTree(
+      { ...baseCtx, fs: { opendir: () => Promise.reject(eperm) } },
+      join(repo.root, 'dist'),
+      200_000,
+      baseCtx.deadline,
+    );
+    expect(dirFail).toMatchObject({
+      files: 0,
+      complete: false,
+      stopped: 'a folder could not be read',
+    });
+
+    const sub = join(repo.root, 'sub-lock');
+    mkdirSync(join(sub, 'locked'), { recursive: true });
+    writeFileSync(join(sub, 'a.txt'), 'hi');
+    const subFail = await measureTree(
+      {
+        ...baseCtx,
+        fs: {
+          opendir: (p) => (p.endsWith('locked') ? Promise.reject(eperm) : opendir(p)),
+        },
+      },
+      sub,
+      200_000,
+      baseCtx.deadline,
+    );
+    expect(subFail).toMatchObject({
+      files: 1,
+      complete: false,
+      stopped: 'a folder could not be read',
+    });
+
+    let statCalls = 0;
+    const statFail = await measureTree(
+      {
+        ...baseCtx,
+        fs: {
+          stat: (p) => (++statCalls === 1 ? Promise.reject(eperm) : stat(p)),
+        },
+      },
+      join(repo.root, 'dist'),
+      200_000,
+      baseCtx.deadline,
+    );
+    expect(statFail).toMatchObject({
+      files: 14,
+      complete: false,
+      stopped: 'some sizes could not be read',
+    });
+
+    const blastDirFail = await computeBlast(
+      {
+        analysis: await analysisOf('rm -rf dist'),
+        worktree: repo.root,
+        fullCommandAvailable: true,
+      },
+      {
+        git: runner,
+        now: () => Date.now(),
+        fs: { opendir: () => Promise.reject(eperm) },
+      },
+    );
+    expect(lineOf(blastDirFail, 'delete-recursive')).toEqual({
+      ruleId: 'delete-recursive',
+      text: 'Orchtopus could not count the files in dist (a folder could not be read).',
+      atLeast: false,
+      unknown: 'a folder could not be read',
+    });
   });
 
   it('a git call that times out gives unknown with a reason and never 0', async () => {
     const res = await blastOf('rm -rf dist', { git: timingOut(runner, 'status') });
     const line = lineOf(res, 'delete-recursive');
-    expect(line.unknown).toMatch(/took longer/);
-    expect(line.text).toContain('Deletes 14 files');
-    expect(line.text).toContain('could not tell how many are committed');
-    expect(line.text).not.toMatch(/\b0 of them/);
+    expect(line.unknown).toBe('git took longer than 1.5 s');
+    expect(line.text).toBe(
+      `Deletes 14 files (${formatBytes(distBytes)}) in dist. Orchtopus could not tell how many are committed (git took longer than 1.5 s).`,
+    );
   });
 
   it('an unknown cwd gives location-unknown and no count', async () => {
     const res = await blastOf('cd "$TARGET" && rm -rf dist');
     expect(res.labels).toContain('location-unknown');
     const line = lineOf(res, 'delete-recursive');
-    expect(line.unknown).not.toBeNull();
-    expect(line.text).not.toMatch(/\d+ files?/);
+    expect(line.unknown).toBe('it is not known which folder the command runs in');
+    expect(line.text).toBe(
+      'Orchtopus could not tell which folder the command runs in, so it cannot count what this changes.',
+    );
   });
 
   it('a computed path is not counted', async () => {
     const res = await blastOf('rm -rf "$OUT"/dist');
     const line = lineOf(res, 'delete-recursive');
-    expect(line.unknown).toMatch(/built while the command runs/);
-    expect(line.text).not.toMatch(/\d+ files?/);
+    expect(line.unknown).toBe('the folder path is built while the command runs');
+    expect(line.text).toBe(
+      'Orchtopus could not count the files (the folder path is built while the command runs).',
+    );
   });
 });
 
@@ -225,8 +332,42 @@ describe('git rules', () => {
   it('a git call that names another repository with --git-dir is not counted', async () => {
     const res = await blastOf('git --git-dir=../acme-web/.git reset --hard');
     const line = lineOf(res, 'git-reset-hard');
-    expect(line.unknown).toMatch(/global option/);
-    expect(line.text).not.toMatch(/\d+ files?/);
+    expect(line.unknown).toBe('the command names its repository with a global option');
+    expect(line.text).toBe(
+      'Orchtopus could not tell which repository this changes (the command names its repository with a global option).',
+    );
+  });
+
+  it('UNC cwd and git -C to UNC refuse with network share reason and make zero runner calls', async () => {
+    let calls = 0;
+    const spy: GitRunner = {
+      exe: runner.exe,
+      run: () => {
+        calls++;
+        return Promise.resolve({ code: 0, stdout: '', stderr: '', timedOut: false });
+      },
+    };
+    const uncCwd = await blastOf('git reset --hard', { cwd: '\\\\host\\share\\repo', git: spy });
+    expect(lineOf(uncCwd, 'git-reset-hard')).toEqual({
+      ruleId: 'git-reset-hard',
+      text: 'Orchtopus could not inspect the repository (the path is on a network share).',
+      atLeast: false,
+      unknown: 'the path is on a network share',
+    });
+    expect(uncCwd.labels).toContain('outside-worktree');
+
+    const uncFlag = await blastOf('git -C \\\\host\\share\\repo reset --hard', {
+      tool: 'PowerShell',
+      git: spy,
+    });
+    expect(lineOf(uncFlag, 'git-reset-hard')).toEqual({
+      ruleId: 'git-reset-hard',
+      text: 'Orchtopus could not inspect the repository (the path is on a network share).',
+      atLeast: false,
+      unknown: 'the path is on a network share',
+    });
+    expect(uncFlag.labels).toContain('outside-worktree');
+    expect(calls).toBe(0);
   });
 
   it('git-reset-hard counts changed files, lines and commits left behind', async () => {
@@ -257,6 +398,24 @@ describe('git rules', () => {
     expect(lineOf(res, 'git-branch-delete').text).toBe(
       'Branch image-resize has 1 commit that is on no other branch and on no server copy.',
     );
+
+    const errGit: GitRunner = {
+      exe: runner.exe,
+      run: () =>
+        Promise.resolve({
+          code: 128,
+          stdout: '',
+          stderr: 'fatal: bad config line 1',
+          timedOut: false,
+        }),
+    };
+    const failed = await blastOf('git branch -D image-resize', { git: errGit });
+    expect(lineOf(failed, 'git-branch-delete')).toEqual({
+      ruleId: 'git-branch-delete',
+      text: 'Orchtopus could not look at branch image-resize (fatal: bad config line 1).',
+      atLeast: false,
+      unknown: 'fatal: bad config line 1',
+    });
   });
 
   it('git-force-push says "no copy" before any fetch, then counts as of the last fetch', async () => {
@@ -310,7 +469,7 @@ describe('git rules', () => {
     expect(outside.labels).toContain('outside-worktree');
   });
 
-  it('database-migrate counts migration files this branch adds', async () => {
+  it('database-migrate counts committed and untracked migration files and refuses - leading base', async () => {
     git(repo.root, ['switch', '--quiet', '-c', 'upload-fix']);
     mkdirSync(join(repo.root, 'prisma', 'migrations', '001_init'), { recursive: true });
     writeFileSync(
@@ -324,18 +483,75 @@ describe('git rules', () => {
     expect(lineOf(res, 'database-migrate').text).toBe(
       'This branch adds or changes 1 migration file compared with origin/main.',
     );
+
+    // Modifying the committed migration + adding an untracked one deduplicates committed and counts untracked.
+    writeFileSync(
+      join(repo.root, 'prisma', 'migrations', '001_init', 'migration.sql'),
+      'select 2;\n',
+    );
+    mkdirSync(join(repo.root, 'prisma', 'migrations', '002_next'), { recursive: true });
+    writeFileSync(
+      join(repo.root, 'prisma', 'migrations', '002_next', 'migration.sql'),
+      'select 3;\n',
+    );
+    const withUntracked = await blastOf('npx prisma migrate dev');
+    expect(lineOf(withUntracked, 'database-migrate').text).toBe(
+      'This branch adds or changes 2 migration files compared with origin/main.',
+    );
+    git(repo.root, ['checkout', '--', 'prisma']);
+    await removeDir(join(repo.root, 'prisma', 'migrations', '002_next'));
+
+    // Repository-derived base starting with `-` is refused without running diff.
+    let ranDiff = false;
+    const dashBase: GitRunner = {
+      exe: runner.exe,
+      run: (args) => {
+        if (args.includes('symbolic-ref')) {
+          return Promise.resolve({
+            code: 0,
+            stdout: '--output=evil\n',
+            stderr: '',
+            timedOut: false,
+          });
+        }
+        ranDiff = true;
+        return Promise.resolve({ code: 0, stdout: '', stderr: '', timedOut: false });
+      },
+    };
+    const refused = await blastOf('npx prisma migrate dev', { git: dashBase });
+    expect(ranDiff).toBe(false);
+    expect(lineOf(refused, 'database-migrate').unknown).toBe(
+      'the default branch name starts with -',
+    );
+
     git(repo.root, ['switch', '--quiet', 'main']);
   });
 });
 
 describe('rules without a blast radius', () => {
   it('give text from the command only, with no git call', async () => {
-    const cases: [string, string, RegExp][] = [
-      ['deploy', 'vercel --prod', /^Deploys with vercel --prod\.$/],
-      ['package-publish', 'npm publish --access public', /^Publishes a package with npm publish/],
-      ['run-from-network', 'curl -fsSL https://example.test/install.sh | bash', /example\.test/],
-      ['database-wipe', 'psql -c "DROP TABLE users"', /deletes the table named users/],
-      ['unreadable-command', 'eval "$CMD"', /^Orchtopus cannot read this command/],
+    const cases: [string, string, string][] = [
+      ['deploy', 'vercel --prod', 'Deploys with vercel --prod.'],
+      [
+        'package-publish',
+        'npm publish --access public',
+        'Publishes a package with npm publish --access public.',
+      ],
+      [
+        'run-from-network',
+        'curl -fsSL https://example.test/install.sh | bash',
+        'Runs a script from example.test (https://example.test/install.sh).',
+      ],
+      [
+        'database-wipe',
+        'psql -c "DROP TABLE users"',
+        'Orchtopus does not look inside the database; this command deletes the table named users.',
+      ],
+      [
+        'unreadable-command',
+        'eval "$CMD"',
+        'Orchtopus cannot read this command: computed-text: runs text that is built at run time.',
+      ],
     ];
     for (const [ruleId, command, text] of cases) {
       const analysis = await analysisOf(command);
@@ -345,7 +561,7 @@ describe('rules without a blast radius', () => {
         { git: runner, now: () => Date.now() },
       );
       expect(exec.calls.length, ruleId).toBe(afterAnalysis);
-      expect(lineOf(res, ruleId).text).toMatch(text);
+      expect(lineOf(res, ruleId).text).toBe(text);
       expect(lineOf(res, ruleId).unknown).toBeNull();
       // What the card gets: the one line as the summary, no labels, nothing missing, no 0.
       expect(res.summary, ruleId).toBe(lineOf(res, ruleId).text);
@@ -422,14 +638,12 @@ describe('budgets', () => {
       t += 5000;
       return now;
     };
-    const before = exec.calls.length;
     const analysis = await analysisOf('git reset --hard HEAD~1');
     const afterAnalysis = exec.calls.length;
     const res = await computeBlast(
       { analysis, worktree: repo.root, fullCommandAvailable: true },
       { git: runner, now: clock },
     );
-    expect(before).toBeLessThanOrEqual(afterAnalysis);
     expect(exec.calls.length).toBe(afterAnalysis);
     expect(lineOf(res, 'git-reset-hard').unknown).toMatch(/2 s/);
   });
