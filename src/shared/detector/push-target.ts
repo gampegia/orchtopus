@@ -111,7 +111,13 @@ async function resolve(call: NormalCall, plan: PushPlan, git: DetectorGit): Prom
   if (call.cwd.kind !== 'known') return [...fixed, { kind: 'unknown', why: 'location unknown' }];
   const cwd = call.cwd.path;
   if (plan.implicit) {
-    const mode = plan.pushDefault ?? (await git.pushDefault(cwd))?.toLowerCase() ?? 'simple';
+    let mode = plan.pushDefault;
+    if (mode === null) {
+      const raw = await git.pushDefault(cwd);
+      if (raw === null)
+        return [...fixed, { kind: 'unknown', why: 'git could not read push.default' }];
+      mode = raw.toLowerCase();
+    }
     if (mode === 'nothing') return fixed;
     if (mode === 'matching') return [...fixed, { kind: 'unknown', why: 'push.default=matching' }];
   }
@@ -121,7 +127,12 @@ async function resolve(call: NormalCall, plan: PushPlan, git: DetectorGit): Prom
   const out: Target[] = [...fixed, { kind: 'branch', name: head.name }];
   if (plan.implicit) {
     const upstream = await git.upstreamBranch(cwd, head.name);
-    if (upstream !== null) for (const name of namesOf(upstream)) out.push({ kind: 'branch', name });
+    if (upstream === null) {
+      return [...fixed, { kind: 'unknown', why: 'git could not read the upstream branch' }];
+    }
+    if (upstream !== '') {
+      for (const name of namesOf(upstream)) out.push({ kind: 'branch', name });
+    }
   }
   return out;
 }

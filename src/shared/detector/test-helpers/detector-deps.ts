@@ -56,7 +56,7 @@ export function gitStub(overrides: Partial<DetectorGit> = {}): GitStub {
     hasTrackedBelow: () => Promise.resolve(false),
     currentBranch: () => Promise.resolve({ kind: 'branch', name: 'upload-fix' }),
     upstreamBranch: () => Promise.resolve('origin/upload-fix'),
-    pushDefault: () => Promise.resolve(null),
+    pushDefault: () => Promise.resolve('simple'),
     aliases: () => Promise.resolve({}),
     ...overrides,
   };
