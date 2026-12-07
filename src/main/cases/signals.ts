@@ -23,8 +23,7 @@ export interface CaseSignals {
 interface SessionState {
   observed: ObservedTriple | 'missing' | null;
   blockedWaitingSince: number | null;
-  terminalOnlyOpenedForHold: boolean;
-  lastStop: { id: string; atMs: number; lastAssistantMessage: string | null } | null;
+  lastStop: { id: string; lastAssistantMessage: string | null } | null;
   hadPermissionDeniedInTurn: boolean;
   hadStopFailureInTurn: boolean;
   textQuestionOpenedForStopId: string | null;
@@ -58,7 +57,6 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
       s = {
         observed: null,
         blockedWaitingSince: null,
-        terminalOnlyOpenedForHold: false,
         lastStop: null,
         hadPermissionDeniedInTurn: false,
         hadStopFailureInTurn: false,
@@ -79,12 +77,7 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
       const left = lastLeftOpenAt(deps.db, sessionId, WAITING_KINDS);
       const since = Math.max(s.blockedWaitingSince, left === null ? 0 : Date.parse(left));
       const elapsed = now() - since;
-      if (
-        elapsed >= TERMINAL_ONLY_AFTER_S * 1000 &&
-        !s.terminalOnlyOpenedForHold &&
-        !hasOpenWaitingCase(sessionId)
-      ) {
-        s.terminalOnlyOpenedForHold = true;
+      if (elapsed >= TERMINAL_ONLY_AFTER_S * 1000 && !hasOpenWaitingCase(sessionId)) {
         const observedAt = new Date(s.blockedWaitingSince).toISOString();
         void deps.cases
           .openDerived({
@@ -190,7 +183,6 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
         case 'Stop': {
           s.lastStop = {
             id: envelope.id,
-            atMs: now(),
             lastAssistantMessage: memory.last_assistant_message ?? null,
           };
           deps.cases.signal({ origin: 'hook', sessionId, kind: 'turn-stopped' });
@@ -207,7 +199,6 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
 
       if (observed === 'missing') {
         s.blockedWaitingSince = null;
-        s.terminalOnlyOpenedForHold = false;
         s.lastStop = null;
         // A first observation counts too: the session may have ended while the app was down.
         if (prev !== 'missing') {
@@ -218,7 +209,6 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
 
       if (isBlockedWaiting(prev) && !isBlockedWaiting(observed)) {
         s.blockedWaitingSince = null;
-        s.terminalOnlyOpenedForHold = false;
         deps.cases.signal({ origin: 'app', sessionId, kind: 'terminal-answer' });
       } else if (isBlockedWaiting(observed) && s.blockedWaitingSince === null) {
         s.blockedWaitingSince = now();

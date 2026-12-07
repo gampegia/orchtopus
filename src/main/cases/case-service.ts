@@ -3,10 +3,9 @@
 // table, logs it, then tells the asker. The full command text and tool input of a case live
 // only in app memory (case-memory.ts, spec 3.5); events carry SHA-256 and redacted text.
 //
-// Task 5a builds open, join, the check order, releases, import of parked records, views and the
-// minimum of decide and poll. Task 5b adds the decisions, close signals, restart rules and the
-// PTY delivery. Task 5c (derived cases, rule store, inbox) completes the methods that still
-// throw "not implemented".
+// This file composes the service from its modules: case-core (shared state, settle, delivery
+// marks, park and close), case-open, case-decide, case-lifecycle (signals, sweep, restart) and
+// case-derived (derived cases, inbox).
 import { createCaseCore } from './case-core';
 import { createCaseDecide } from './case-decide';
 import { createCaseDerived } from './case-derived';
