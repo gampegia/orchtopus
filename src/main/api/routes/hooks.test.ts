@@ -526,15 +526,20 @@ describe('POST /v1/hooks/events', () => {
       expect(finished).toEqual(['upload-fix']);
     });
 
-    it('answers 202 and logs without the content when a feed throws', async () => {
+    it('answers 202, appends, runs every other listener and logs without the content when a feed throws', async () => {
       const logs: string[] = [];
+      const signalled: string[] = [];
       addSession();
+      setEnvelopeListener(() => {
+        throw new Error('listener boom');
+      });
       await restartWith(
         createHookRoutes({
           store,
           audit,
           now: () => NOW0,
           log: (m) => logs.push(m),
+          signals: { onEnvelope: (env) => signalled.push(env.id) },
           stall: {
             onEnvelope: () => {
               throw new Error('stall boom');
@@ -551,10 +556,38 @@ describe('POST /v1/hooks/events', () => {
         }),
       );
       const denied = envelope({ hook: 'PermissionDenied', fields: { reason: '[x] y' } });
+      const finished = envelope({ hook: 'PostToolUse', fields: {} });
       expect((await post(denied)).status).toBe(202);
-      expect((await post(envelope({ hook: 'PostToolUse', fields: {} }))).status).toBe(202);
-      expect(logs.length).toBeGreaterThanOrEqual(3);
-      expect(logs.join('\n')).not.toContain('[x] y');
+      expect((await post(finished)).status).toBe(202);
+      expect(readEvents(store.db).map((e) => e.id)).toEqual(
+        expect.arrayContaining([denied.id, finished.id]),
+      );
+      expect(signalled).toEqual([denied.id, finished.id]);
+      expect(logs).toEqual([
+        'Stall tracker failed: stall boom',
+        'Pause counter failed: paused boom',
+        'Envelope listener failed: listener boom',
+        'Stall tracker failed: stall boom',
+        'Pause counter failed: paused boom',
+        'Envelope listener failed: listener boom',
+      ]);
+    });
+
+    it('a statusline envelope never moves the MessageDisplay sample timer', async () => {
+      await startFeeds(undefined, undefined);
+      await post(envelope({ mode: 'statusline', hook: 'statusline', fields: { contextPct: 3 } }));
+      await post(envelope({ hook: 'MessageDisplay', fields: {} }));
+      expect(logged('MessageDisplay')).toBe(1);
+    });
+
+    it('a SessionEnd envelope drops the sample timer of the session', async () => {
+      await startFeeds(undefined, undefined);
+      await post(envelope({ hook: 'MessageDisplay', fields: {} }));
+      await post(envelope({ hook: 'MessageDisplay', fields: {} }));
+      expect(logged('MessageDisplay')).toBe(1);
+      await post(envelope({ hook: 'SessionEnd', fields: {} }));
+      await post(envelope({ hook: 'MessageDisplay', fields: {} }));
+      expect(logged('MessageDisplay')).toBe(2);
     });
   });
 });

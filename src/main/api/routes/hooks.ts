@@ -148,6 +148,8 @@ export function createHookRoutes(deps: {
         if (isHook && envelope.hook === 'MessageDisplay') {
           lastHeartbeatLoggedAt.set(sessionId, now());
         }
+        // The session is over: its sample timer is not needed any more.
+        if (isHook && envelope.hook === 'SessionEnd') lastHeartbeatLoggedAt.delete(sessionId);
         if (isHook) {
           feed('Stall tracker', () => deps.stall?.onEnvelope(sessionId, envelope));
           feedPaused(envelope, sessionId);
