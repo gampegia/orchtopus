@@ -6,12 +6,12 @@ import { spawnFile } from '../process/spawn';
 import {
   describeExit,
   FolderMissingError,
-  GIT_CONFIG_ARGS,
   gitFailure,
   GitMissingError,
   isAuthFailure,
   runGit,
 } from './git';
+import { gitPosture } from './runner';
 
 // Real git by default; a test replaces one outcome to drive the mapping of runGit.
 vi.mock('../process/spawn', async (importOriginal) => {
@@ -154,13 +154,16 @@ describe('runGit maps spawn outcomes', () => {
     expect(res).toEqual({ code: 0, stdout: 'ok', stderr: '' });
     const [id, request] = spawn.mock.lastCall ?? [];
     expect(id).toBe('git');
+    const hooksArg = request?.args.find((a) => a.startsWith('core.hooksPath='));
+    expect(hooksArg).toBeDefined();
+    const hooksDir = (hooksArg ?? '').slice('core.hooksPath='.length);
+    expect(hooksDir.length).toBeGreaterThan(0);
     expect(request).toMatchObject({
-      args: [...GIT_CONFIG_ARGS, 'status'],
+      args: [...gitPosture({ hooksDir }).prefix, 'status', '--ignore-submodules=all'],
       cwd,
       timeoutMs: 1234,
+      extraEnv: { GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
     });
-    // The registry builds the environment; a caller never passes one.
-    expect(request).not.toHaveProperty('extraEnv');
   });
 
   it('a non-zero exit is a result', async () => {
@@ -177,13 +180,13 @@ describe('runGit maps spawn outcomes', () => {
     expect(await runGit(['status'], { cwd: tempDir(), timeoutMs: 20 })).toEqual({
       code: -1,
       stdout: '',
-      stderr: 'git timed out after 0 s',
+      stderr: 'git timed out after 0.0 s',
     });
     spawn.mockResolvedValueOnce({ kind: 'timeout', stdout: 'part', stderr: 'warn' });
     expect(await runGit(['status'], { cwd: tempDir(), timeoutMs: 90_000 })).toEqual({
       code: -1,
       stdout: 'part',
-      stderr: 'warn\ngit timed out after 90 s',
+      stderr: 'warn\ngit timed out after 90.0 s',
     });
   });
 

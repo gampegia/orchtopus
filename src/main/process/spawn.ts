@@ -1,8 +1,8 @@
 // The one place that starts child processes (spec 5.6). Every call names a registered id; the
 // table fixes the executable rule, the environment builder and the working-folder rule, and
-// ESLint forbids `node:child_process` everywhere else (legacy files are listed in
-// eslint.config.mjs until Task 20b). Callers pass arguments and `extraEnv` only, never a whole
-// environment. A timeout ends the whole process tree, not only the direct child.
+// ESLint forbids `node:child_process` everywhere else. Callers pass arguments and `extraEnv`
+// only, never a whole environment. A timeout ends the whole process tree, not only the direct
+// child.
 import {
   execFile as nodeExecFile,
   type ChildProcess,
@@ -12,7 +12,7 @@ import { win32 } from 'node:path';
 import { claudeEnv, cleanEnv, gitEnv } from '../child-env';
 import { systemRootDir } from '../system-root';
 
-export type SpawnId = 'git' | 'claude' | 'where-code' | 'taskkill';
+export type SpawnId = 'git' | 'claude' | 'where-code' | 'icacls' | 'whoami' | 'reg' | 'taskkill';
 
 export type SpawnOutcome =
   | { kind: 'exit'; code: number; stdout: string; stderr: string }
@@ -29,6 +29,8 @@ export interface SpawnRequest {
   maxBuffer?: number;
   /** Written to the child's stdin, which is then closed. */
   input?: string;
+  /** When true for `'git'`, skips the `--no-lazy-fetch` posture requirement (network calls only). */
+  allowLazyFetch?: boolean;
 }
 
 export interface SpawnTableEntry {
@@ -62,6 +64,24 @@ export const SPAWN_TABLE: Readonly<Record<SpawnId, SpawnTableEntry>> = {
     cwd: 'the home folder',
     calledFrom: 'src/main/sessions/session-service.ts',
   },
+  icacls: {
+    executable: 'icacls.exe by absolute system path (%SystemRoot%\\System32)',
+    envBuilder: 'cleanEnv',
+    cwd: 'the system folder (%SystemRoot%\\System32)',
+    calledFrom: 'src/main/api/acl.ts',
+  },
+  whoami: {
+    executable: 'whoami.exe by absolute system path (%SystemRoot%\\System32)',
+    envBuilder: 'cleanEnv',
+    cwd: 'the system folder (%SystemRoot%\\System32)',
+    calledFrom: 'src/main/api/acl.ts',
+  },
+  reg: {
+    executable: 'reg.exe by absolute system path (%SystemRoot%\\System32)',
+    envBuilder: 'cleanEnv',
+    cwd: 'the system folder (%SystemRoot%\\System32)',
+    calledFrom: 'src/main/notify/registration.ts',
+  },
   taskkill: {
     executable: '%SystemRoot%\\System32\\taskkill.exe',
     envBuilder: 'cleanEnv',
@@ -71,10 +91,43 @@ export const SPAWN_TABLE: Readonly<Record<SpawnId, SpawnTableEntry>> = {
   },
 };
 
+/** Every hook event in githooks(5), disabled in config so `hook.<name>.command` cannot fire. */
+export const GITHOOK_EVENTS: readonly string[] = [
+  'applypatch-msg',
+  'pre-applypatch',
+  'post-applypatch',
+  'pre-commit',
+  'pre-merge-commit',
+  'prepare-commit-msg',
+  'commit-msg',
+  'post-commit',
+  'pre-rebase',
+  'post-checkout',
+  'post-merge',
+  'pre-push',
+  'pre-receive',
+  'update',
+  'proc-receive',
+  'post-receive',
+  'post-update',
+  'reference-transaction',
+  'push-to-checkout',
+  'pre-auto-gc',
+  'post-rewrite',
+  'sendemail-validate',
+  'fsmonitor-watchman',
+  'post-index-change',
+  'p4-changelist',
+  'p4-prepare-changelist',
+  'p4-post-changelist',
+  'p4-pre-submit',
+];
+
 /**
- * The flags every own git call carries once `ENFORCE_GIT_POSTURE` is on (spec 5.3, fix wave A1).
- * The first six are `-c` config entries; `core.hooksPath=` takes any non-empty value (the app's
- * empty hooks folder), `core.askPass=` must stay empty.
+ * The flags every own git call carries (spec 5.3, Task 9 & Task 20b). `-c` entries require the
+ * preceding `-c` flag; `core.hooksPath=` takes any non-empty value (the app's empty hooks folder),
+ * `core.askPass=` must stay empty, and `--no-lazy-fetch` may be omitted only when
+ * `allowLazyFetch: true` is set.
  */
 export const GIT_REQUIRED_ARGS: readonly string[] = [
   'core.longpaths=true',
@@ -83,14 +136,14 @@ export const GIT_REQUIRED_ARGS: readonly string[] = [
   'core.fsmonitor=false',
   'core.untrackedCache=false',
   'protocol.ext.allow=never',
+  'log.showSignature=false',
+  ...GITHOOK_EVENTS.map((event) => `hook.${event}.enabled=false`),
+  '--no-lazy-fetch',
   '--no-optional-locks',
 ];
 
-/**
- * Off until Task 20 makes the git runner the only git caller; today's `runGit` passes two of the
- * seven. Tests build a spawner with `enforceGitPosture: true`.
- */
-export const ENFORCE_GIT_POSTURE = false;
+/** Enforces `GIT_REQUIRED_ARGS` on every `spawnFile('git', ...)` call. */
+export const ENFORCE_GIT_POSTURE = true;
 
 const TASKKILL_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_BUFFER = 64 * 1024 * 1024;
@@ -107,8 +160,9 @@ interface SpawnDeps {
   enforceGitPosture?: boolean;
 }
 
-function missingGitArgs(args: readonly string[]): string[] {
+function missingGitArgs(args: readonly string[], allowLazyFetch: boolean): string[] {
   return GIT_REQUIRED_ARGS.filter((required) => {
+    if (allowLazyFetch && required === '--no-lazy-fetch') return false;
     if (required.startsWith('--')) return !args.includes(required);
     return !args.some(
       (arg, i) =>
@@ -151,14 +205,14 @@ function checkRequest(
     if (!DRIVE_PATH.test(request.cwd)) {
       throw new Error(`spawnFile: the cwd of "${id}" must be a drive path such as C:\\Users.`);
     }
-    if ((id === 'git' || id === 'where-code') && !DRIVE_PATH.test(request.file)) {
+    if (id !== 'claude' && !DRIVE_PATH.test(request.file)) {
       throw new Error(
         `spawnFile: the file of "${id}" must be an absolute drive path, never a bare name.`,
       );
     }
   }
   if (id === 'git' && deps.enforceGitPosture) {
-    const missing = missingGitArgs(request.args);
+    const missing = missingGitArgs(request.args, request.allowLazyFetch === true);
     if (missing.length > 0) {
       throw new Error(`spawnFile: the git call lacks required arguments: ${missing.join(', ')}.`);
     }
@@ -297,4 +351,7 @@ function toOutcome(
  * Starts `request.file` with the environment and folder rules of table entry `id`. Resolves with
  * the outcome (a non-zero exit is a result); rejects for a request that breaks a rule of the table.
  */
-export const spawnFile: Spawner = createSpawner({ execFile: nodeExecFile });
+export const spawnFile: Spawner = createSpawner({
+  execFile: nodeExecFile,
+  enforceGitPosture: ENFORCE_GIT_POSTURE,
+});

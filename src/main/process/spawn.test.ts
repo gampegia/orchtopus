@@ -6,6 +6,7 @@ import {
   createSpawner,
   ENFORCE_GIT_POSTURE,
   GIT_REQUIRED_ARGS,
+  GITHOOK_EVENTS,
   spawnFile,
   type SpawnRequest,
 } from './spawn';
@@ -129,7 +130,7 @@ describe('spawnFile', () => {
     expect(fake.calls).toEqual([]);
   });
 
-  it('refuses a relative file for git and where-code', async () => {
+  it('refuses a relative or UNC file for non-claude ids', async () => {
     const fake = fakeExec();
     const spawn = createSpawner({ execFile: fake.exec, platform: 'win32' });
     await expect(spawn('git', gitRequest({ file: 'git' }))).rejects.toThrow(/absolute/);
@@ -137,6 +138,14 @@ describe('spawnFile', () => {
       /absolute/,
     );
     await expect(spawn('where-code', gitRequest({ file: 'where' }))).rejects.toThrow(/absolute/);
+    for (const id of ['icacls', 'whoami', 'reg'] as const) {
+      await expect(spawn(id, { file: `${id}.exe`, args: [], cwd: ROOT, timeoutMs: 1000 })).rejects.toThrow(
+        /absolute/,
+      );
+      await expect(
+        spawn(id, { file: `\\\\host\\share\\${id}.exe`, args: [], cwd: ROOT, timeoutMs: 1000 }),
+      ).rejects.toThrow(/absolute/);
+    }
     expect(fake.calls).toEqual([]);
   });
 
@@ -407,7 +416,7 @@ describe('spawnFile', () => {
   });
 
   describe('git posture', () => {
-    it('lists the seven required arguments and ships switched off', () => {
+    it('lists the hardened Task 9 required arguments and ships switched on', () => {
       expect(GIT_REQUIRED_ARGS).toEqual([
         'core.longpaths=true',
         'core.askPass=',
@@ -415,9 +424,12 @@ describe('spawnFile', () => {
         'core.fsmonitor=false',
         'core.untrackedCache=false',
         'protocol.ext.allow=never',
+        'log.showSignature=false',
+        ...GITHOOK_EVENTS.map((event) => `hook.${event}.enabled=false`),
+        '--no-lazy-fetch',
         '--no-optional-locks',
       ]);
-      expect(ENFORCE_GIT_POSTURE).toBe(false);
+      expect(ENFORCE_GIT_POSTURE).toBe(true);
     });
 
     const full = [
@@ -433,6 +445,10 @@ describe('spawnFile', () => {
       'core.untrackedCache=false',
       '-c',
       'protocol.ext.allow=never',
+      '-c',
+      'log.showSignature=false',
+      ...GITHOOK_EVENTS.flatMap((event) => ['-c', `hook.${event}.enabled=false`]),
+      '--no-lazy-fetch',
       '--no-optional-locks',
       'status',
     ];
@@ -472,7 +488,7 @@ describe('spawnFile', () => {
       await expect(spawn('git', gitRequest({ args: askPass }))).rejects.toThrow(/core\.askPass=/);
     });
 
-    it('accepts a call with all seven, and other ids are not checked', async () => {
+    it('accepts a call with all required arguments, and other ids are not checked', async () => {
       const fake = fakeExec((call) => {
         call.done(null, '', '');
       });
@@ -488,6 +504,36 @@ describe('spawnFile', () => {
       await expect(
         spawn('where-code', { file: WHERE, args: ['code'], cwd: ROOT, timeoutMs: 1000 }),
       ).resolves.toMatchObject({ kind: 'exit' });
+    });
+
+    it('allowLazyFetch skips only --no-lazy-fetch while still enforcing all other required args', async () => {
+      const fake = fakeExec((call) => {
+        call.done(null, '', '');
+      });
+      const spawn = createSpawner({
+        execFile: fake.exec,
+        baseEnv: BASE,
+        platform: 'win32',
+        enforceGitPosture: true,
+      });
+      const withoutLazyFetch = full.filter((a) => a !== '--no-lazy-fetch');
+      await expect(
+        spawn('git', gitRequest({ args: withoutLazyFetch })),
+      ).rejects.toThrow(/--no-lazy-fetch/);
+      await expect(
+        spawn('git', gitRequest({ args: withoutLazyFetch, allowLazyFetch: true })),
+      ).resolves.toMatchObject({ kind: 'exit' });
+
+      const missingFsmonitor = withoutLazyFetch.filter((a) => a !== 'core.fsmonitor=false');
+      await expect(
+        spawn('git', gitRequest({ args: missingFsmonitor, allowLazyFetch: true })),
+      ).rejects.toThrow(/core\.fsmonitor=false/);
+    });
+
+    it('spawnFile itself enforces git posture', async () => {
+      await expect(
+        spawnFile('git', gitRequest({ args: ['status'] })),
+      ).rejects.toThrow(/lacks required arguments/);
     });
 
     it('without enforceGitPosture a bare git call passes', async () => {

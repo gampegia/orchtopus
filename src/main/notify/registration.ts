@@ -3,12 +3,10 @@
 // writes them again. It never touches `HKCU\...\Notifications\Settings\<aumid>`: that key holds
 // the user's own choices (banners, sounds, Do Not Disturb), not ours.
 //
-// The default `runTool` spawns `reg.exe`, so this file imports node:child_process. Task 17's
-// lint rule against direct child_process imports names this file as an exception until Task 20b
-// moves it onto the process registry.
-import { execFile } from 'node:child_process';
+// The default `runTool` spawns `reg.exe` through the spawn registry.
 import { readdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
+import { spawnFile } from '../process/spawn';
 import { requireSystemRoot, systemRootDir } from '../system-root';
 import { notificationIdentity } from './identity';
 
@@ -46,32 +44,27 @@ const TOOL_TIMEOUT_MS = 15_000;
 const REASON_LIMIT = 200;
 
 /**
- * Runs a program without a shell and without a window. A non-zero exit resolves; a program that
- * cannot start or is killed on the timeout rejects, so the caller never mistakes "never ran" for
- * a result.
+ * Runs a program without a shell and without a window through the spawn registry. A non-zero exit
+ * resolves; a program that cannot start or is killed on the timeout rejects, so the caller never
+ * mistakes "never ran" for a result.
  */
-export function defaultRunTool(file: string, args: string[]): Promise<ToolResult> {
-  return new Promise((resolve, reject) => {
-    execFile(
-      file,
-      args,
-      { windowsHide: true, timeout: TOOL_TIMEOUT_MS, encoding: 'utf8' },
-      (error, stdout, stderr) => {
-        const output = `${stdout}${stderr}`.trim();
-        if (error === null) {
-          resolve({ code: 0, output });
-          return;
-        }
-        const code = (error as { code?: unknown }).code;
-        // A string code (ENOENT) or none (killed) means the program did not finish on its own.
-        if (typeof code !== 'number') {
-          reject(new Error(error.message));
-          return;
-        }
-        resolve({ code, output });
-      },
-    );
+export async function defaultRunTool(file: string, args: string[]): Promise<ToolResult> {
+  const outcome = await spawnFile('reg', {
+    file,
+    args,
+    cwd: win32.join(systemRootDir(), 'System32'),
+    timeoutMs: TOOL_TIMEOUT_MS,
   });
+  switch (outcome.kind) {
+    case 'exit':
+      return { code: outcome.code, output: `${outcome.stdout}${outcome.stderr}`.trim() };
+    case 'timeout':
+      throw new Error(`reg.exe timed out after ${String(TOOL_TIMEOUT_MS)} ms`);
+    case 'not-found':
+      throw new Error(`Program not found: ${file}`);
+    case 'failed':
+      throw outcome.error;
+  }
 }
 
 function reasonOf(error: unknown): string {

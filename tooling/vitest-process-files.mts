@@ -25,6 +25,7 @@ export const processTestFiles: readonly string[] = [
   'src/main/guard/guard-parity.test.ts',
   'src/main/guard/register.test.ts',
   'src/main/hooks/launcher.test.ts',
+  'src/main/integration/git-callers.test.ts',
   'src/main/notify/registration.test.ts',
   'src/main/process/spawn-table.test.ts',
   'src/main/process/spawn.test.ts',
