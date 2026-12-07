@@ -52,7 +52,7 @@ export async function defaultRunTool(file: string, args: string[]): Promise<Tool
   const outcome = await spawnFile('reg', {
     file,
     args,
-    cwd: win32.join(systemRootDir(), 'System32'),
+    cwd: win32.dirname(file),
     timeoutMs: TOOL_TIMEOUT_MS,
   });
   switch (outcome.kind) {

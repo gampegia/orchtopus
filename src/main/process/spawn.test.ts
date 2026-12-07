@@ -130,6 +130,34 @@ describe('spawnFile', () => {
     expect(fake.calls).toEqual([]);
   });
 
+  it('icacls, whoami and reg run only from System32 of the checked system root', async () => {
+    const fake = fakeExec((call) => {
+      call.done(null, '', '');
+    });
+    const spawn = createSpawner({ execFile: fake.exec, baseEnv: BASE, platform: 'win32' });
+    for (const id of ['icacls', 'whoami', 'reg'] as const) {
+      const exe = `${id}.exe`;
+      await expect(
+        spawn(id, {
+          file: `D:\\Win\\System32\\${exe}`,
+          args: [],
+          cwd: 'D:\\Win\\System32',
+          timeoutMs: 1000,
+        }),
+      ).resolves.toMatchObject({ kind: 'exit' });
+      for (const file of [
+        `C:\\Tools\\${exe}`,
+        `D:\\Win\\System32\\other.exe`,
+        `D:\\Win\\SysWOW64\\${exe}`,
+      ]) {
+        await expect(
+          spawn(id, { file, args: [], cwd: 'D:\\Win\\System32', timeoutMs: 1000 }),
+        ).rejects.toThrow(`spawnFile: the file of "${id}" must be D:\\Win\\System32\\${exe}.`);
+      }
+    }
+    expect(fake.calls).toHaveLength(3);
+  });
+
   it('refuses a relative or UNC file for non-claude ids', async () => {
     const fake = fakeExec();
     const spawn = createSpawner({ execFile: fake.exec, platform: 'win32' });
@@ -516,7 +544,9 @@ describe('spawnFile', () => {
         platform: 'win32',
         enforceGitPosture: true,
       });
-      const withoutLazyFetch = full.filter((a) => a !== '--no-lazy-fetch');
+      const withoutLazyFetch = full
+        .filter((a) => a !== '--no-lazy-fetch')
+        .map((a) => (a === 'status' ? 'fetch' : a));
       await expect(spawn('git', gitRequest({ args: withoutLazyFetch }))).rejects.toThrow(
         /--no-lazy-fetch/,
       );
@@ -524,10 +554,39 @@ describe('spawnFile', () => {
         spawn('git', gitRequest({ args: withoutLazyFetch, allowLazyFetch: true })),
       ).resolves.toMatchObject({ kind: 'exit' });
 
-      const missingFsmonitor = withoutLazyFetch.filter((a) => a !== 'core.fsmonitor=false');
+      // Drops the `-c` with its value, so the subcommand stays `fetch`.
+      const missingFsmonitor = withoutLazyFetch.filter(
+        (a, i, all) => a !== 'core.fsmonitor=false' && all[i + 1] !== 'core.fsmonitor=false',
+      );
       await expect(
         spawn('git', gitRequest({ args: missingFsmonitor, allowLazyFetch: true })),
       ).rejects.toThrow(/core\.fsmonitor=false/);
+    });
+
+    it('allowLazyFetch is refused unless the subcommand is fetch', async () => {
+      const fake = fakeExec((call) => {
+        call.done(null, '', '');
+      });
+      const spawn = createSpawner({
+        execFile: fake.exec,
+        baseEnv: BASE,
+        platform: 'win32',
+        enforceGitPosture: true,
+      });
+      const status = full.filter((a) => a !== '--no-lazy-fetch');
+      await expect(
+        spawn('git', gitRequest({ args: status, allowLazyFetch: true })),
+      ).rejects.toThrow('spawnFile: allowLazyFetch is only allowed for git fetch.');
+      await expect(spawn('git', gitRequest({ args: full, allowLazyFetch: true }))).rejects.toThrow(
+        'spawnFile: allowLazyFetch is only allowed for git fetch.',
+      );
+      await expect(
+        spawn('where-code', {
+          ...gitRequest({ file: 'C:\\Windows\\System32\\where.exe' }),
+          allowLazyFetch: true,
+        }),
+      ).rejects.toThrow('spawnFile: allowLazyFetch is only allowed for git fetch.');
+      expect(fake.calls).toEqual([]);
     });
 
     it('spawnFile itself enforces git posture', async () => {

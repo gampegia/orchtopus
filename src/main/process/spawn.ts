@@ -189,10 +189,29 @@ function buildEnv(
   }
 }
 
+/** System tools that run only from System32 of the checked system root. */
+const SYSTEM32_TOOLS: Partial<Record<SpawnId, string>> = {
+  icacls: 'icacls.exe',
+  whoami: 'whoami.exe',
+  reg: 'reg.exe',
+};
+
+/** The git subcommand: the first argument after the global options (`-c <k=v>`, `-C <dir>`). */
+function gitSubcommand(args: readonly string[]): string | undefined {
+  let i = 0;
+  while (i < args.length) {
+    const arg = args[i] ?? '';
+    if (arg === '-c' || arg === '-C') i += 2;
+    else if (arg.startsWith('-')) i += 1;
+    else return arg;
+  }
+  return undefined;
+}
+
 function checkRequest(
   id: SpawnId,
   request: SpawnRequest,
-  deps: { platform: NodeJS.Platform; enforceGitPosture: boolean },
+  deps: { platform: NodeJS.Platform; enforceGitPosture: boolean; base: NodeJS.ProcessEnv },
 ): void {
   const entry = SPAWN_TABLE[id];
   if (entry.internal === true) {
@@ -210,6 +229,19 @@ function checkRequest(
         `spawnFile: the file of "${id}" must be an absolute drive path, never a bare name.`,
       );
     }
+    const tool = SYSTEM32_TOOLS[id];
+    if (tool !== undefined) {
+      const expected = win32.join(systemRootDir(deps.base), 'System32', tool);
+      if (request.file !== expected) {
+        throw new Error(`spawnFile: the file of "${id}" must be ${expected}.`);
+      }
+    }
+  }
+  if (
+    request.allowLazyFetch === true &&
+    (id !== 'git' || gitSubcommand(request.args) !== 'fetch')
+  ) {
+    throw new Error('spawnFile: allowLazyFetch is only allowed for git fetch.');
   }
   if (id === 'git' && deps.enforceGitPosture) {
     const missing = missingGitArgs(request.args, request.allowLazyFetch === true);
@@ -263,12 +295,17 @@ export type Spawner = (id: SpawnId, request: SpawnRequest) => Promise<SpawnOutco
 export function createSpawner(deps: SpawnDeps): Spawner {
   return (id, request) => {
     const platform = deps.platform ?? process.platform;
+    const base = deps.baseEnv ?? process.env;
     try {
-      checkRequest(id, request, { platform, enforceGitPosture: deps.enforceGitPosture ?? false });
+      checkRequest(id, request, {
+        platform,
+        enforceGitPosture: deps.enforceGitPosture ?? false,
+        base,
+      });
     } catch (error) {
       return Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
-    const base = deps.baseEnv ?? process.env;
+
     const env = buildEnv(SPAWN_TABLE[id], request.extraEnv, base);
     return new Promise<SpawnOutcome>((resolve) => {
       let timedOut = false;

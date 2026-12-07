@@ -22,8 +22,8 @@ export interface AclTools {
 }
 
 function system32Request(exe: string, args: readonly string[]) {
-  const cwd = win32.join(systemRootDir(), 'System32');
-  return { file: win32.join(cwd, exe), args, cwd, timeoutMs: ACL_TIMEOUT_MS };
+  const file = win32.join(systemRootDir(), 'System32', exe);
+  return { file, args, cwd: win32.dirname(file), timeoutMs: ACL_TIMEOUT_MS };
 }
 
 function unwrapOutcome(exe: string, outcome: SpawnOutcome): string {
