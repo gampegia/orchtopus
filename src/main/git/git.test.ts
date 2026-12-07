@@ -7,11 +7,11 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { spawnFile } from '../process/spawn';
+import { git } from '../test-helpers/temp-repo';
 import {
   describeExit,
   FolderMissingError,
@@ -75,7 +75,19 @@ describe('git posture', () => {
     vi.stubEnv('GIT_ASKPASS', 'C:/helper.exe');
     vi.stubEnv('SSH_ASKPASS', 'C:/helper.exe');
     vi.stubEnv('LC_ALL', 'de_CH.UTF-8');
-    const res = await runGit(['-c', 'alias.showenv=!env', 'showenv'], { cwd: tempDir() });
+    // The runner refuses aliases, so the request runGit builds is replayed with an env alias.
+    const spawn = vi.mocked(spawnFile);
+    spawn.mockClear();
+    expect((await runGit(['version'], { cwd: tempDir() })).code).toBe(0);
+    const request = spawn.mock.lastCall?.[1];
+    if (request === undefined) throw new Error('expected a git request');
+    const prefix = request.args.slice(0, request.args.indexOf('version'));
+    const outcome = await spawnFile('git', {
+      ...request,
+      args: [...prefix, '-c', 'alias.showenv=!env', 'showenv'],
+    });
+    if (outcome.kind !== 'exit') throw new Error(`git did not run: ${outcome.kind}`);
+    const res = outcome;
     expect(res.code).toBe(0);
     const seen = new Map<string, string>();
     for (const line of res.stdout.split(/\r?\n/)) {
@@ -93,7 +105,7 @@ describe('git posture', () => {
 
   it('a failure without stderr names the exit code', async () => {
     const repo = tempDir();
-    expect((await runGit(['init', '--quiet'], { cwd: repo })).code).toBe(0);
+    git(repo, ['init', '--quiet']);
     const res = await runGit(['rev-parse', '--verify', '--quiet', 'nope'], { cwd: repo });
     expect(res.code).toBe(1);
     expect(res.stderr).toBe('');
@@ -166,14 +178,8 @@ describe('the hooks folder of runGit', () => {
     const root = tempDir();
     const markers = tempDir();
     const marker = join(markers, 'hook-ran').replaceAll('\\', '/');
-    expect((await runGit(['init', '--quiet', '-b', 'main'], { cwd: root })).code).toBe(0);
-    expect(
-      (
-        await runGit(['commit', '--quiet', '--allow-empty', '-m', 'init'], {
-          cwd: root,
-        })
-      ).code,
-    ).toBe(0);
+    git(root, ['init', '--quiet', '-b', 'main']);
+    git(root, ['commit', '--quiet', '--allow-empty', '-m', 'init']);
     mkdirSync(join(root, '.git', 'hooks'), { recursive: true });
     writeFileSync(
       join(root, '.git', 'hooks', 'post-checkout'),

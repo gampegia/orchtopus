@@ -74,19 +74,45 @@ const DIFF_COMMANDS: ReadonlySet<string> = new Set(['diff', 'log', 'show']);
 /** The one network subcommand the app runs (resolveBase); it gets the network-config probe. */
 const NETWORK_COMMANDS: ReadonlySet<string> = new Set(['fetch']);
 
-/** Network subcommands without the probe: refused (fail closed). */
-const UNPROBED_NETWORK_COMMANDS: ReadonlySet<string> = new Set([
-  'push',
-  'pull',
-  'ls-remote',
-  'clone',
-  'submodule',
-  'fetch-pack',
-  'send-pack',
+/**
+ * The subcommands the app's callers use (git.ts, repo-info, worktrees, projects, detector-git,
+ * blast) and the tests' real callers. `true`: any arguments. A set: the first non-option argument
+ * must be one of these actions (`''` allows none). Everything else is refused, so a new caller
+ * that needs another subcommand must add it here on purpose.
+ */
+const ALLOWED_SUBCOMMANDS: ReadonlyMap<string, true | ReadonlySet<string>> = new Map<
+  string,
+  true | ReadonlySet<string>
+>([
+  ['status', true],
+  ['diff', true],
+  ['log', true],
+  ['show', true],
+  ['rev-parse', true],
+  ['rev-list', true],
+  ['symbolic-ref', true],
+  ['show-ref', true],
+  ['for-each-ref', true],
+  ['check-ref-format', true],
+  ['check-ignore', true],
+  ['ls-files', true],
+  ['version', true],
+  ['fetch', true],
+  ['config', true],
+  ['clean', true],
+  ['stash', new Set(['list', 'show'])],
+  ['worktree', new Set(['list', 'add', 'remove', 'unlock'])],
+  ['remote', new Set(['', 'get-url'])],
 ]);
 
-/** `git remote` subcommands that contact the remote. */
-const NETWORK_REMOTE_SUBCOMMANDS: ReadonlySet<string> = new Set(['update', 'prune', 'show']);
+/** `git config` runs only with one of these read options. */
+const CONFIG_READ_OPTIONS: ReadonlySet<string> = new Set([
+  '--get',
+  '--get-all',
+  '--get-regexp',
+  '--list',
+  '-l',
+]);
 
 /** `-c` entries added to the fetch only. */
 const NETWORK_FETCH_CONFIG: readonly string[] = [
@@ -97,22 +123,23 @@ const NETWORK_FETCH_CONFIG: readonly string[] = [
   'protocol.ssh.allow=always',
 ];
 
-/** The name of an unprobed network command in `args`, or null. */
-function unprobedNetworkCommand(args: readonly string[], subIndex: number): string | null {
+/** What `args` asks for when the allowlist does not cover it, or null when it does. */
+function refusedCommand(args: readonly string[], subIndex: number): string | null {
   const sub = args[subIndex];
-  if (sub === undefined) return null;
-  if (UNPROBED_NETWORK_COMMANDS.has(sub)) return sub;
+  if (sub === undefined) return 'a call without a subcommand';
+  const allowed = ALLOWED_SUBCOMMANDS.get(sub);
+  if (allowed === undefined) return sub;
   const rest = args.slice(subIndex + 1);
-  if (sub === 'remote') {
-    const action = rest.find((arg) => !arg.startsWith('-'));
-    return action !== undefined && NETWORK_REMOTE_SUBCOMMANDS.has(action)
-      ? `remote ${action}`
-      : null;
+  if (sub === 'config' && !rest.some((arg) => CONFIG_READ_OPTIONS.has(arg))) {
+    return 'config without a read option';
   }
-  if (sub === 'archive' && rest.some((arg) => arg === '--remote' || arg.startsWith('--remote='))) {
-    return 'archive --remote';
+  if (sub === 'clean' && !rest.some((arg) => arg === '-n' || arg === '--dry-run')) {
+    return 'clean without -n';
   }
-  return null;
+  if (allowed === true) return null;
+  const action = rest.find((arg) => !arg.startsWith('-')) ?? '';
+  if (allowed.has(action)) return null;
+  return action === '' ? sub : `${sub} ${action}`;
 }
 
 // POSIX ERE (no `(?:...)`) passed to `git config --get-regexp`.
@@ -536,12 +563,13 @@ export function createGitRunner(config: GitRunnerConfig): GitRunner {
           timedOut: false,
         };
       }
-      const unprobed = unprobedNetworkCommand(args, subIndex);
-      if (unprobed !== null) {
+      const refused = refusedCommand(args, subIndex);
+      if (refused !== null) {
         return {
           code: -1,
           stdout: '',
-          stderr: `git refused: ${unprobed} contacts a remote and is not allowed`,
+          stderr: `git refused: ${refused} is not allowed`,
+
           timedOut: false,
         };
       }

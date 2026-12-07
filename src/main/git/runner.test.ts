@@ -549,31 +549,68 @@ describe('createGitRunner with a fake exec', () => {
     [['remote', 'prune', 'origin'], 'remote prune'],
     [['remote', 'show', 'origin'], 'remote show'],
     [['remote', '-v', 'show', 'origin'], 'remote show'],
+    [['remote', 'set-head', 'origin', '--auto'], 'remote set-head'],
+    [['remote', 'add', '-f', 'upstream', 'https://example.test/acme-app.git'], 'remote add'],
     [['fetch-pack', 'https://example.test/acme-app.git'], 'fetch-pack'],
     [['send-pack', 'https://example.test/acme-app.git'], 'send-pack'],
-    [['archive', '--remote', 'origin', 'HEAD'], 'archive --remote'],
-    [['archive', '--format=zip', '--remote=origin', 'HEAD'], 'archive --remote'],
+    [['archive', '--remote', 'origin', 'HEAD'], 'archive'],
+    [['credential', 'fill'], 'credential'],
+    [['difftool', 'HEAD'], 'difftool'],
+    [['request-pull', 'origin/main', 'https://example.test/acme-app.git'], 'request-pull'],
+    [['frobnicate'], 'frobnicate'],
+    [['stash', 'drop'], 'stash drop'],
+    [['stash'], 'stash'],
+    [['worktree', 'prune'], 'worktree prune'],
+    [['config', 'core.sshCommand', 'ssh -i key'], 'config without a read option'],
+    [['clean', '-f'], 'clean without -n'],
     [['-C', '.', 'push'], 'push'],
-  ])('fails closed for the unprobed network command %j', async (args, name) => {
+    [[], 'a call without a subcommand'],
+  ])('refuses the subcommand outside the allowlist %j', async (args, name) => {
     const exec = fakeExec();
     const runner = createGitRunner({ exe: 'git.exe', hooksDir: HOOKS, exec });
     const res = await runner.run(args, { cwd, label: 'test' });
     expect(res).toEqual({
       code: -1,
       stdout: '',
-      stderr: `git refused: ${name} contacts a remote and is not allowed`,
+      stderr: `git refused: ${name} is not allowed`,
       timedOut: false,
     });
     expect(exec.calls).toEqual([]);
   });
 
-  it('local remote commands and a local archive still run', async () => {
+  it.each([
+    [['status', '--porcelain']],
+    [['diff', '--numstat', 'HEAD']],
+    [['log', '--oneline']],
+    [['show', 'HEAD']],
+    [['rev-parse', '--show-toplevel']],
+    [['rev-list', '--count', 'HEAD']],
+    [['symbolic-ref', '--quiet', '--short', 'HEAD']],
+    [['show-ref', '--verify', '--quiet', 'refs/heads/main']],
+    [['for-each-ref', '--format=%(refname)', 'refs/remotes']],
+    [['check-ref-format', '--branch', 'upload-fix']],
+    [['check-ignore', '-q', '.orchtopus/probe']],
+    [['ls-files', '--', '.claude/settings.json']],
+    [['config', '-z', '--get', 'user.name']],
+    [['config', '-z', '--get-regexp', '^alias\\.']],
+    [['config', '--show-origin', '--get', 'core.longpaths']],
+    [['stash', 'list']],
+    [['stash', 'show', '--numstat']],
+    [['clean', '-n', '-d']],
+    [['-c', 'core.quotePath=false', 'clean', '-n']],
+    [['worktree', 'list', '--porcelain']],
+    [['worktree', 'add', '--quiet', 'wt', 'upload-fix']],
+    [['worktree', 'remove', 'wt']],
+    [['worktree', 'unlock', 'wt']],
+    [['remote']],
+    [['remote', 'get-url', 'origin']],
+    [['fetch', '--no-tags', '--no-recurse-submodules', '--', 'origin', 'main']],
+    [['version']],
+  ])('runs the allowed subcommand %j', async (args) => {
     const exec = fakeExec();
     const runner = createGitRunner({ exe: 'git.exe', hooksDir: HOOKS, exec });
-    for (const args of [['remote'], ['remote', 'get-url', 'origin'], ['archive', 'HEAD']]) {
-      expect((await runner.run(args, { cwd, label: 'local' })).code).toBe(0);
-    }
-    expect(exec.calls.filter((c) => c.label === 'local')).toHaveLength(3);
+    expect((await runner.run(args, { cwd, label: 'allowed' })).code).toBe(0);
+    expect(exec.calls.filter((c) => c.label === 'allowed')).toHaveLength(1);
   });
 
   it('refuses a repository whose git dir or common dir is on a network share', async () => {
