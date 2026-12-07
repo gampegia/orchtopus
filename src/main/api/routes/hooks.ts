@@ -3,6 +3,8 @@
 // id answers 200 and changes nothing, so a helper that retries or also spooled is harmless.
 // The caller's hook token names its session (spec 1.2): the envelope is stored under that
 // session, and an envelope that matches another session is refused with 403 and an audit event.
+import type { HookReceivedPayload } from '../../../shared/events';
+import { sha256Hex } from '../../../shared/hash';
 import {
   isClaudeSessionId,
   isClearEnvelope,
@@ -44,6 +46,9 @@ export function createHookRoutes(deps: {
   audit: AuditSink;
   log?: (message: string) => void;
   now?: () => number;
+  signals?: {
+    onEnvelope(envelope: HookEnvelope, memory: MemoryOnlyFields, sessionId: string): void;
+  };
 }): RouteTable {
   const now = deps.now ?? Date.now;
   return {
@@ -74,13 +79,38 @@ export function createHookRoutes(deps: {
       }
       // The token's session wins over the match (which is that session or none).
       const own = getSession(deps.store.db, sessionId);
-      const event = envelopeToEvent(deps.store.db, envelope);
+      const memory = memoryOnlyFields(req.body);
+      let event = envelopeToEvent(deps.store.db, envelope);
+      if (memory.last_assistant_message !== undefined && event.type === 'hook.received') {
+        const msg = memory.last_assistant_message;
+        const payload = event.payload as HookReceivedPayload;
+        const data =
+          typeof payload.data === 'object' && payload.data !== null
+            ? (payload.data as Record<string, unknown>)
+            : {};
+        event = {
+          ...event,
+          payload: {
+            ...payload,
+            data: {
+              ...data,
+              assistantMessageSha256: sha256Hex(msg),
+              assistantMessageLength: msg.length,
+            },
+          },
+        };
+      }
       const { duplicate } = deps.store.append(
         own ? { ...event, sessionId: own.id, projectId: own.projectId } : event,
       );
       if (!duplicate) {
         try {
-          listener?.(envelope, memoryOnlyFields(req.body), sessionId);
+          deps.signals?.onEnvelope(envelope, memory, sessionId);
+        } catch (error) {
+          deps.log?.(`Signal listener failed: ${error instanceof Error ? error.message : 'error'}`);
+        }
+        try {
+          listener?.(envelope, memory, sessionId);
         } catch (error) {
           // The event is stored; a failing listener must not make the helper spool it again.
           deps.log?.(

@@ -3,16 +3,26 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { caseKeyString, type Verdict } from '../../shared/cases';
+import { FINAL_CASES_KEPT } from '../../shared/client-state';
 import type { CaseOpenedPayload } from '../../shared/events';
 import { hashToolInput, sha256Hex } from '../../shared/hash';
 import { PARK_COMMAND_MAX, PARK_REASON, type ParkRecord } from '../../shared/park-record';
+import { redact } from '../../shared/redact';
 import { TRUNCATED_MARKER } from '../../shared/wire-values';
 import { HttpError } from '../api/router';
 import { hookCaller, UI_CALLER } from '../api/testing';
 import { getCase } from '../store/projections';
-import { HOLD_MS } from '../timings';
-import { CHECK_FAILED_AUDIT, CHECK_FAILED_MESSAGE, CLASSIFY_TIMEOUT_MS } from './case-service';
-import { permissionDeny, preToolDeny } from './hook-output';
+import { HOLD_MS, REJOIN_S } from '../timings';
+import {
+  CHECK_FAILED_AUDIT,
+  CHECK_FAILED_MESSAGE,
+  CLASSIFY_TIMEOUT_MS,
+  RAN_WITHOUT_HOLD_TEXT,
+  RULE_UNVERIFIED,
+} from './case-service';
+import { permissionAllow, permissionDeny, preToolDeny } from './hook-output';
+import { ptyMessage } from './pty-message';
+import { createRuleStore } from './rules';
 import {
   makeCaseHarness,
   nonce,
@@ -936,19 +946,925 @@ describe('decide and poll (5a part)', () => {
     expect(h.service.get(other)).toMatchObject({ state: 'closed-elsewhere', closedAt });
   });
 
-  it('methods of Task 5c are not implemented yet (S4)', async () => {
-    await expect(
-      h.service.openDerived({
-        sessionId: SESSION,
-        kind: 'stalled',
-        derivedId: 'stall:x',
-        toolName: null,
-        input: null,
-        facts: {},
-        counted: true,
+  it('suggestedRule comes from the first addRules suggestion, else the exact rule, and is null in auto mode', async () => {
+    const suggested = await openCase(
+      h.permission({
+        permissionSuggestions: [
+          {
+            type: 'addRules',
+            rules: [{ toolName: 'Bash', ruleContent: 'npm run:*' }],
+            behavior: 'allow',
+            destination: 'localSettings',
+          },
+        ],
       }),
-    ).rejects.toThrow('not implemented: Task 5c');
-    expect(() => h.service.count()).toThrow('not implemented');
-    expect(() => h.service.inbox()).toThrow('not implemented');
+    );
+    expect(h.service.get(suggested)?.suggestedRule).toBe('Bash(npm run:*)');
+
+    const exact = await openCase(h.permission({ command: 'npm test' }));
+    expect(h.service.get(exact)?.suggestedRule).toBe('Bash(npm test)');
+
+    h.addSession('i18n-de', WORKTREE, 'auto');
+    const autoCase = await openCase(h.permission({ sessionId: 'i18n-de' }));
+    expect(h.service.get(autoCase)?.suggestedRule).toBeNull();
+  });
+});
+
+describe('derived cases, count and inbox (Task 5c)', () => {
+  it('returns null for an unknown session and returns the existing view for a duplicate key', async () => {
+    const missing = await h.service.openDerived({
+      sessionId: 'unknown-session',
+      kind: 'stalled',
+      derivedId: 'stall:x',
+      toolName: null,
+      input: null,
+      facts: {},
+      counted: true,
+    });
+    expect(missing).toBeNull();
+
+    const first = await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'stalled',
+      derivedId: 'stall:2026-12-01T09:00:00.000Z',
+      toolName: null,
+      input: null,
+      facts: {
+        title: 'Session stalled',
+        stall: { idleMinutes: 10, lastEvent: 'PostToolUse', openTool: null },
+      },
+      counted: true,
+    });
+    expect(first).toMatchObject({
+      kind: 'stalled',
+      state: 'open',
+      stall: { idleMinutes: 10, lastEvent: 'PostToolUse', openTool: null },
+    });
+    const duplicate = await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'stalled',
+      derivedId: 'stall:2026-12-01T09:00:00.000Z',
+      toolName: null,
+      input: null,
+      facts: {},
+      counted: true,
+    });
+    expect(duplicate?.id).toBe(first?.id);
+    expect(h.events('case.opened')).toHaveLength(1);
+  });
+
+  it('an auto-block opens uncounted and counts after the turn Stop', async () => {
+    h.setVerdict({ kind: 'pass' });
+    const view = await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'auto-block',
+      derivedId: 'toolu_ab1',
+      toolName: 'Bash',
+      input: { command: 'rm -rf tmp' },
+      facts: { title: 'Blocked by auto mode', category: 'Irreversible local deletion' },
+      counted: false,
+    });
+    expect(view).toMatchObject({ kind: 'auto-block', state: 'open', counted: false });
+    expect(h.service.count()).toEqual({ known: true, count: 0 });
+    expect(h.service.inbox().fyi.map((c) => c.id)).toEqual([view?.id]);
+    expect(h.service.inbox().needsYou).toEqual([]);
+
+    h.service.signal({ origin: 'hook', sessionId: SESSION, kind: 'turn-stopped' });
+    expect(h.service.get(view?.id ?? '')?.counted).toBe(true);
+    expect(h.service.count()).toEqual({ known: true, count: 1 });
+    expect(h.service.inbox().needsYou.map((c) => c.id)).toEqual([view?.id]);
+    expect(h.events('case.joined').map((e) => e.payload)).toEqual([
+      { caseId: view?.id, reason: 'turn-stop', via: 'app' },
+    ]);
+
+    // A second turn-stopped after it is already counted closes it as before.
+    h.service.signal({ origin: 'hook', sessionId: SESSION, kind: 'turn-stopped' });
+    expect(h.service.get(view?.id ?? '')?.state).toBe('closed-elsewhere');
+  });
+
+  it('an auto-block whose command the detector holds opens as a parked danger case and its hold creates a release plus the PTY message', async () => {
+    const secret = ['ghp', '_', 'b'.repeat(36)].join('');
+    const command = `git push --force https://${secret}@example.invalid/repo.git`;
+    h.setVerdict({ kind: 'hold', ruleIds: ['git-force-push'] });
+    const view = await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'auto-block',
+      derivedId: 'toolu_hold1',
+      toolName: 'Bash',
+      input: { command },
+      facts: { category: 'External side effect' },
+      counted: false,
+    });
+    expect(view).toMatchObject({
+      kind: 'danger',
+      state: 'parked',
+      counted: true,
+      title: 'Dangerous command',
+      description: null,
+      ruleIds: ['git-force-push'],
+      command,
+      commandIsRedacted: false,
+    });
+    expect(JSON.stringify(h.events())).not.toContain(secret);
+
+    h.observe(SESSION, { state: 'working', status: 'idle', waitingFor: null });
+    await h.service.decide(view?.id ?? '', { decision: { kind: 'allow' }, holdMs: HOLD_MS });
+    h.service.sweep();
+    expect(h.events('release.created')).toHaveLength(1);
+    expect(h.writes).toEqual([
+      [
+        SESSION,
+        ptyMessage({
+          kind: 'danger',
+          decision: { kind: 'allow' },
+          command: redact(command),
+          risk: ['git-force-push'],
+        }),
+      ],
+    ]);
+  });
+
+  it('denying an auto-block opened as parked danger and restarting marks deliveryState not-delivered-restart', async () => {
+    h.setVerdict({ kind: 'hold', ruleIds: ['git-force-push'] });
+    const view = await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'auto-block',
+      derivedId: 'toolu_hold_deny',
+      toolName: 'Bash',
+      input: { command: 'git push --force origin main' },
+      facts: { category: 'External side effect' },
+      counted: false,
+    });
+    await h.service.decide(view?.id ?? '', {
+      decision: { kind: 'deny', note: 'Use a feature branch.', stop: false },
+      holdMs: null,
+    });
+    expect(h.service.get(view?.id ?? '')?.deliveryState).toBe('waiting');
+    h.restart();
+    expect(h.service.get(view?.id ?? '')?.deliveryState).toBe('not-delivered-restart');
+  });
+
+  it('a hard-block verdict leaves the auto-block card with allow refused; dismiss still works', async () => {
+    const reason = 'Push your own branch instead.';
+    h.setVerdict({ kind: 'hard-block', ruleId: 'push-protected-branch', reason });
+    const view = await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'auto-block',
+      derivedId: 'toolu_hb1',
+      toolName: 'Bash',
+      input: { command: 'git push origin main' },
+      facts: { title: 'Blocked by auto mode', category: 'Protected branch' },
+      counted: false,
+    });
+    expect(view).toMatchObject({
+      kind: 'auto-block',
+      state: 'open',
+      ruleIds: ['push-protected-branch'],
+      description: reason,
+    });
+    const error = await refusal(() =>
+      h.service.decide(view?.id ?? '', { decision: { kind: 'allow' }, holdMs: null }),
+    );
+    expect(error).toMatchObject({ status: 422, message: reason, field: 'decision' });
+    const dismissed = await h.service.decide(view?.id ?? '', {
+      decision: { kind: 'dismiss' },
+      holdMs: null,
+    });
+    expect(dismissed.state).toBe('decided');
+  });
+
+  it('Allow once on a plain auto-block sends only the PTY message and creates no release', async () => {
+    h.setVerdict({ kind: 'pass' });
+    const view = await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'auto-block',
+      derivedId: 'toolu_pass1',
+      toolName: 'Bash',
+      input: { command: 'npm run build' },
+      facts: { title: 'Blocked by auto mode', category: 'Build' },
+      counted: false,
+    });
+    h.observe(SESSION, { state: 'working', status: 'idle', waitingFor: null });
+    await h.service.decide(view?.id ?? '', { decision: { kind: 'allow' }, holdMs: null });
+    h.service.sweep();
+    expect(h.events('release.created')).toHaveLength(0);
+    expect(h.writes).toEqual([
+      [
+        SESSION,
+        ptyMessage({
+          kind: 'auto-block',
+          decision: { kind: 'allow' },
+          command: 'npm run build',
+          risk: ['Build'],
+        }),
+      ],
+    ]);
+  });
+
+  it('an auto-block whose classify throws keeps NO_VERDICT and rechecks on allow (pass allows, hold or error is 409)', async () => {
+    let mode: 'throw' | 'hold' | 'pass' = 'throw';
+    harness({
+      classify: () => {
+        if (mode === 'throw') return Promise.reject(new Error('detector down'));
+        if (mode === 'hold') return Promise.resolve({ kind: 'hold', ruleIds: ['git-force-push'] });
+        return Promise.resolve({ kind: 'pass' });
+      },
+    });
+    const view = await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'auto-block',
+      derivedId: 'toolu_err1',
+      toolName: 'Bash',
+      input: { command: 'npm run build' },
+      facts: { title: 'Blocked by auto mode', category: 'Build' },
+      counted: false,
+    });
+    expect(view?.kind).toBe('auto-block');
+    await expect(
+      h.service.decide(view?.id ?? '', { decision: { kind: 'allow' }, holdMs: null }),
+    ).rejects.toMatchObject({ status: 409, message: CHECK_FAILED_MESSAGE });
+
+    mode = 'hold';
+    await expect(
+      h.service.decide(view?.id ?? '', { decision: { kind: 'allow' }, holdMs: null }),
+    ).rejects.toMatchObject({ status: 409, message: CHECK_FAILED_MESSAGE });
+
+    mode = 'pass';
+    const decided = await h.service.decide(view?.id ?? '', {
+      decision: { kind: 'allow' },
+      holdMs: null,
+    });
+    expect(decided.state).toBe('decided');
+  });
+
+  it('text question keeps lastAssistantMessage in memory only, enforces one waiting case per session, and refuses decide with 422', async () => {
+    const secret = ['sk-ant', '-', 'x'.repeat(24)].join('');
+    const msg = `Need input with token ${secret}`;
+    const q = await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'question',
+      derivedId: 'stop:ev-1',
+      toolName: null,
+      input: null,
+      facts: { title: 'Question', questions: null },
+      counted: true,
+      lastAssistantMessage: msg,
+    });
+    expect(q).toMatchObject({
+      kind: 'question',
+      questions: null,
+      lastAssistantMessage: `Need input with token [redacted]`,
+    });
+    expect(JSON.stringify(h.events())).not.toContain('Need input with token');
+    expect(JSON.stringify(h.events())).not.toContain(secret);
+
+    // Second waiting case in the same session is refused.
+    const second = await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'permission',
+      derivedId: 'terminal:2026-12-01T09:00:00.000Z',
+      toolName: null,
+      input: null,
+      facts: { title: 'Waiting in the terminal', terminalOnly: true },
+      counted: true,
+      terminalOnly: true,
+    });
+    expect(second).toBeNull();
+
+    // Decide on text question is refused with 422.
+    await expect(
+      h.service.decide(q?.id ?? '', { decision: { kind: 'answer', answers: {} }, holdMs: null }),
+    ).rejects.toMatchObject({
+      status: 422,
+      message: 'Answer this prompt in the terminal',
+      field: 'decision',
+    });
+  });
+
+  it('a hook case replaces an open terminalOnly permission case, and decide refuses terminalOnly with 422', async () => {
+    const term = await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'permission',
+      derivedId: 'terminal:2026-12-01T09:00:00.000Z',
+      toolName: null,
+      input: null,
+      facts: { title: 'Waiting in the terminal', terminalOnly: true },
+      counted: true,
+      terminalOnly: true,
+    });
+    expect(term).toMatchObject({ kind: 'permission', terminalOnly: true });
+    await expect(
+      h.service.decide(term?.id ?? '', { decision: { kind: 'allow' }, holdMs: null }),
+    ).rejects.toMatchObject({
+      status: 422,
+      message: 'Answer this prompt in the terminal',
+      field: 'decision',
+    });
+
+    const hookCaseId = await openCase(h.permission());
+    expect(h.service.get(term?.id ?? '')?.state).toBe('closed-elsewhere');
+    expect(h.events('case.closed').at(-1)?.payload).toEqual({
+      caseId: term?.id,
+      signal: 'request-closed',
+    });
+    expect(h.service.get(hookCaseId)?.state).toBe('open');
+  });
+
+  it('derived waiting cases (terminalOnly and stop text question) stay open past REJOIN_S after restart', async () => {
+    const term = await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'permission',
+      derivedId: 'terminal:2026-12-01T09:00:00.000Z',
+      toolName: null,
+      input: null,
+      facts: { title: 'Waiting in the terminal', terminalOnly: true },
+      counted: true,
+      terminalOnly: true,
+    });
+    const textQ = await h.service.openDerived({
+      sessionId: OTHER_SESSION,
+      kind: 'question',
+      derivedId: 'stop:ev-restart',
+      toolName: null,
+      input: null,
+      facts: { title: 'Question', questions: null },
+      counted: true,
+    });
+    h.restart();
+    h.advance(REJOIN_S + 5);
+    h.service.sweep();
+    expect(h.service.get(term?.id ?? '')?.state).toBe('open');
+    expect(h.service.get(textQ?.id ?? '')?.state).toBe('open');
+  });
+
+  it('closeDerived closes open derived cases with a valid CloseSignal and defaults unknown reasons to request-closed', async () => {
+    const s = await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'stalled',
+      derivedId: 'stall:t1',
+      toolName: null,
+      input: null,
+      facts: {
+        title: 'Session stalled',
+        stall: { idleMinutes: 10, lastEvent: 'MessageDisplay', openTool: null },
+      },
+      counted: true,
+    });
+    h.service.closeDerived(SESSION, 'stalled', 'activity');
+    expect(getCase(h.store.db, s?.id ?? '')).toMatchObject({
+      state: 'closed-elsewhere',
+      closeSignal: 'request-closed',
+    });
+    const s2 = await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'stalled',
+      derivedId: 'stall:t2',
+      toolName: null,
+      input: null,
+      facts: { title: 'Session stalled' },
+      counted: true,
+    });
+    h.service.closeDerived(SESSION, 'stalled', 'next-turn');
+    expect(getCase(h.store.db, s2?.id ?? '')).toMatchObject({
+      state: 'closed-elsewhere',
+      closeSignal: 'next-turn',
+    });
+  });
+
+  it('closeDerived closes only derived cases: a hook permission case stays open, a terminal-only one closes (C11)', async () => {
+    const hook = await openCase(h.permission());
+    // A terminal-only card is refused while a hook case waits, so log it directly.
+    const terminal = h.derived('permission', 'npm test', { terminalOnly: true });
+    h.service.closeDerived(SESSION, 'permission', 'next-turn');
+    expect(h.service.get(hook)?.state).toBe('open');
+    expect(h.service.get(terminal.caseId)?.state).toBe('closed-elsewhere');
+  });
+
+  it('count excludes auto-paused and uncounted auto-block and is known: false while not ready', async () => {
+    let ready = false;
+    harness({ ready: () => ready });
+    expect(h.service.count()).toEqual({ known: false, count: 0 });
+    expect(h.service.inbox().ready).toBe(false);
+    ready = true;
+    await openCase(h.permission());
+    await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'auto-paused',
+      derivedId: 'paused:1',
+      toolName: null,
+      input: null,
+      facts: { title: 'Auto mode may be paused', pauseLimits: { inARow: 3, total: 3 } },
+      counted: false,
+    });
+    await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'auto-block',
+      derivedId: 'toolu_u1',
+      toolName: null,
+      input: null,
+      facts: { title: 'Blocked', category: 'Risk' },
+      counted: false,
+    });
+    expect(h.service.count()).toEqual({ known: true, count: 1 });
+  });
+
+  it('inbox orders needsYou and fyi by rank then openedAt, keeps up to 50 recent, and includes integrity notices', async () => {
+    const stalled = await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'stalled',
+      derivedId: 'stall:rank',
+      toolName: null,
+      input: null,
+      facts: {
+        title: 'Session stalled',
+        stall: { idleMinutes: 10, lastEvent: 'PostToolUse', openTool: null },
+      },
+      counted: true,
+    });
+    h.advance(1);
+    const ab = await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'auto-block',
+      derivedId: 'toolu_ab_rank',
+      toolName: null,
+      input: null,
+      facts: { title: 'Blocked', category: 'Risk' },
+      counted: true,
+    });
+    h.advance(1);
+    const permFirst = await openCase(h.permission({ command: 'npm test' }));
+    h.advance(1);
+    const questionCase = await openCase(h.permission({ kind: 'question' }));
+    h.advance(1);
+    const permSecond = await openCase(h.permission({ command: 'npm run lint' }));
+    h.advance(1);
+    const danger = await openCase(h.danger());
+    h.advance(1);
+    const paused = await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'auto-paused',
+      derivedId: 'paused:rank',
+      toolName: null,
+      input: null,
+      facts: { title: 'Paused', pauseLimits: { inARow: 3, total: 3 } },
+      counted: false,
+    });
+    const inbox = h.service.inbox();
+    expect(inbox.needsYou.map((c) => c.id)).toEqual([
+      danger,
+      permFirst,
+      questionCase,
+      permSecond,
+      ab?.id,
+      stalled?.id,
+    ]);
+    expect(inbox.fyi.map((c) => c.id)).toEqual([paused?.id]);
+
+    // Integrity notice appears newest-first in notices.
+    const dangerOpened = h
+      .events('case.opened')
+      .map((e) => e.payload as CaseOpenedPayload)
+      .find((p) => p.caseId === danger);
+    h.service.signal({
+      origin: 'hook',
+      sessionId: SESSION,
+      kind: 'tool-finished',
+      toolUseId: dangerOpened?.toolUseId ?? '',
+    });
+    expect(h.service.inbox().notices).toMatchObject([
+      { kind: 'integrity', text: RAN_WITHOUT_HOLD_TEXT },
+    ]);
+
+    // Recent keeps up to 50 final cases ordered newest closedAt first, excluding the oldest.
+    const closedIds: string[] = [];
+    for (let i = 0; i < FINAL_CASES_KEPT + 5; i++) {
+      h.advance(1);
+      const id = await openCase(h.permission({ command: `echo recent-${String(i)}` }));
+      if (i % 2 === 0) {
+        await h.service.decide(id, { decision: { kind: 'allow' }, holdMs: null });
+      } else {
+        h.service.signal({
+          origin: 'hook',
+          sessionId: SESSION,
+          kind: 'request-closed',
+          inputHash: hashToolInput('Bash', {
+            command: `echo recent-${String(i)}`,
+            description: 'Push the branch',
+          }),
+          cwd: WORKTREE,
+        });
+      }
+      closedIds.push(id);
+    }
+    const recent = h.service.inbox().recent;
+    expect(recent).toHaveLength(FINAL_CASES_KEPT);
+    expect(recent.map((c) => c.id)).toEqual(closedIds.slice(5).reverse());
+    for (const oldest of closedIds.slice(0, 5)) {
+      expect(recent.some((c) => c.id === oldest)).toBe(false);
+    }
+  });
+
+  it('a rejoining asker of a decided permission case gets the stored decision signed again', async () => {
+    const req = h.permission();
+    const caseId = await openCase(req);
+    await h.service.decide(caseId, { decision: { kind: 'allow' }, holdMs: null });
+    const oldKeys = h.restart();
+    const rejoin = await h.service.open(req, caller);
+    expect(rejoin).toMatchObject({ status: 'answered', caseId });
+    if (rejoin.status !== 'answered') throw new Error('not answered');
+    expect(rejoin.signed.body.hookOutput).toEqual(permissionAllow());
+    expect(h.verify(rejoin.signed, req, caseId).ok).toBe(true);
+    expect(oldKeys.publicKeyPem).not.toBe(h.keys.publicKeyPem);
+    expect(h.service.get(caseId)?.deliveryState).toBe('delivered');
+  });
+
+  it('open stores alwaysAllowRefusal from rules.refusal in CaseView (null when allowed, null in auto mode, redacted on secret, fallback on throw)', async () => {
+    const secret = ['ghp', '_', 'c'.repeat(36)].join('');
+    let mode: 'refuse' | 'ok' | 'secret' | 'throw' = 'refuse';
+    harness({
+      rules: {
+        add: () => {
+          throw new Error('unused');
+        },
+        remove: () => undefined,
+        listForProject: () => [],
+        refusal: () => {
+          if (mode === 'throw') return Promise.reject(new Error('checkRule failed'));
+          if (mode === 'ok') return Promise.resolve(null);
+          if (mode === 'secret') return Promise.resolve(`Refused token ${secret}`);
+          return Promise.resolve('Matches a dangerous command.');
+        },
+      },
+    });
+    const refused = await openCase(h.permission());
+    expect(h.service.get(refused)?.alwaysAllowRefusal).toBe('Matches a dangerous command.');
+
+    mode = 'ok';
+    const allowed = await openCase(h.permission({ command: 'npm test' }));
+    expect(h.service.get(allowed)?.alwaysAllowRefusal).toBeNull();
+
+    mode = 'secret';
+    const redactedCase = await openCase(h.permission({ command: 'npm run lint' }));
+    expect(h.service.get(redactedCase)?.alwaysAllowRefusal).toBe('Refused token [redacted]');
+
+    mode = 'throw';
+    const fallbackCase = await openCase(h.permission({ command: 'npm run typecheck' }));
+    expect(h.service.get(fallbackCase)?.alwaysAllowRefusal).toBe(
+      'Unable to verify this rule right now.',
+    );
+
+    mode = 'refuse';
+    h.addSession('i18n-de', WORKTREE, 'auto');
+    const autoCase = await openCase(h.permission({ sessionId: 'i18n-de' }));
+    expect(h.service.get(autoCase)?.alwaysAllowRefusal).toBeNull();
+  });
+});
+
+describe('allow-always (Task 5c Step 3)', () => {
+  it('Always allow adds rule.added, answers with updatedPermissions addRules destination session, and rejoins after restart', async () => {
+    const req = h.permission({ command: 'npm test' });
+    const caseId = await openCase(req);
+    const poll = pollOf(caseId, req.askerNonce, 10);
+    const view = await h.service.decide(caseId, {
+      decision: { kind: 'allow-always', rule: 'Bash(npm test)' },
+      holdMs: null,
+    });
+    expect(view.state).toBe('decided');
+    expect(h.deps.rules.listForProject('acme-app')).toEqual(['Bash(npm test)']);
+    expect(h.events('rule.added')).toHaveLength(1);
+    const decidedPayload = h.events('case.decided')[0]?.payload as {
+      decision: { kind: string; ruleId?: string };
+    };
+    expect(decidedPayload.decision.kind).toBe('allow-always');
+    expect(typeof decidedPayload.decision.ruleId).toBe('string');
+
+    const answer = await poll;
+    if (answer === 'unknown' || answer.status !== 'answered') throw new Error('not answered');
+    expect(answer.signed.body.hookOutput).toEqual(
+      permissionAllow({
+        updatedPermissions: [
+          {
+            type: 'addRules',
+            rules: [{ toolName: 'Bash', ruleContent: 'npm test' }],
+            behavior: 'allow',
+            destination: 'session',
+          },
+        ],
+      }),
+    );
+
+    // Idempotent on repeat allow-always with the same rule.
+    const countBefore = h.events().length;
+    await h.service.decide(caseId, {
+      decision: { kind: 'allow-always', rule: 'Bash(npm test)' },
+      holdMs: null,
+    });
+    expect(h.events()).toHaveLength(countBefore);
+
+    // Different allow-always rule on an already-decided case is 409.
+    await expect(
+      h.service.decide(caseId, {
+        decision: { kind: 'allow-always', rule: 'Bash(npm run lint)' },
+        holdMs: null,
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(h.deps.rules.listForProject('acme-app')).toEqual(['Bash(npm test)']);
+
+    // Survives restart and re-signs with ruleText from rules table.
+    h.restart();
+    const rejoin = await h.service.open(req, caller);
+    expect(rejoin).toMatchObject({ status: 'answered', caseId });
+    if (rejoin.status !== 'answered') throw new Error('not answered');
+    expect(rejoin.signed.body.hookOutput).toEqual(answer.signed.body.hookOutput);
+  });
+
+  it('after a restart, a rejoining asker of a case whose rule was removed gets a plain allow (C9, S5)', async () => {
+    const req = h.permission({ command: 'npm test' });
+    const caseId = await openCase(req);
+    await h.service.decide(caseId, {
+      decision: { kind: 'allow-always', rule: 'Bash(npm test)' },
+      holdMs: null,
+    });
+    const ruleId = (h.events('rule.added')[0]?.payload as { ruleId: string }).ruleId;
+    h.deps.rules.remove(ruleId);
+    h.restart();
+    const rejoin = await h.service.open(req, caller);
+    if (rejoin.status !== 'answered') throw new Error('not answered');
+    expect(rejoin.signed.body.hookOutput).toEqual(permissionAllow());
+  });
+
+  it('allow-always is refused with 422 on a card that offers no rule or shows a refusal (S3)', async () => {
+    h.addSession('i18n-de', WORKTREE, 'auto');
+    const autoCase = await openCase(h.permission({ sessionId: 'i18n-de' }));
+    expect(h.service.get(autoCase)?.suggestedRule).toBeNull();
+    expect(
+      await refusal(() =>
+        h.service.decide(autoCase, {
+          decision: { kind: 'allow-always', rule: 'Bash(npm test)' },
+          holdMs: null,
+        }),
+      ),
+    ).toMatchObject({ status: 422, field: 'decision' });
+
+    let refuse = true;
+    h.deps.rules = createRuleStore({
+      store: h.store,
+      clock: h.now,
+      checkRule: () => Promise.resolve(refuse ? 'Matches a dangerous command.' : null),
+    });
+    h.restart();
+    const refusedCase = await openCase(h.permission({ command: 'npm run lint' }));
+    expect(h.service.get(refusedCase)?.alwaysAllowRefusal).toBe('Matches a dangerous command.');
+    refuse = false;
+    expect(
+      await refusal(() =>
+        h.service.decide(refusedCase, {
+          decision: { kind: 'allow-always', rule: 'Bash(npm run lint)' },
+          holdMs: null,
+        }),
+      ),
+    ).toMatchObject({ status: 422, field: 'decision' });
+    expect(h.events('rule.added')).toHaveLength(0);
+  });
+
+  it('a rule is never stored under an empty project id (C10)', async () => {
+    const caseId = randomUUID();
+    const inputHash = hashToolInput('Bash', { command: 'npm test' });
+    h.store.append({
+      id: randomUUID(),
+      type: 'case.opened',
+      at: h.now().toISOString(),
+      sessionId: 'docs-site',
+      payload: {
+        caseId,
+        sessionId: 'docs-site',
+        projectId: '',
+        kind: 'permission',
+        key: JSON.stringify(['docs-site', 'permission', caseId]),
+        toolName: 'Bash',
+        toolUseId: null,
+        inputHash,
+        cwd: WORKTREE,
+        redactedText: 'npm test',
+        facts: {
+          title: 'Run a command',
+          description: null,
+          ruleIds: [],
+          category: null,
+          outsideWorktree: false,
+          hiddenCharCount: 0,
+          questions: null,
+          suggestedRule: 'Bash(npm test)',
+          shellFlags: null,
+          waitUntil: null,
+        },
+        counted: true,
+        state: 'open',
+        origin: 'hook',
+      } satisfies CaseOpenedPayload,
+    });
+    expect(
+      await refusal(() =>
+        h.service.decide(caseId, {
+          decision: { kind: 'allow-always', rule: 'Bash(npm test)' },
+          holdMs: null,
+        }),
+      ),
+    ).toMatchObject({ status: 422 });
+    expect(h.events('rule.added')).toHaveLength(0);
+    expect(h.deps.rules.listForProject('')).toEqual([]);
+  });
+
+  it('allow-always refuses non-permission, terminalOnly, and rules rejected by rules.refusal with 422', async () => {
+    const dangerId = await openCase(h.danger());
+    await expect(
+      h.service.decide(dangerId, {
+        decision: { kind: 'allow-always', rule: 'Bash(git push:*)' },
+        holdMs: null,
+      }),
+    ).rejects.toMatchObject({ status: 422 });
+
+    const term = await h.service.openDerived({
+      sessionId: OTHER_SESSION,
+      kind: 'permission',
+      derivedId: 'terminal:2026-12-01T09:00:00.000Z',
+      toolName: null,
+      input: null,
+      facts: { title: 'Waiting in the terminal', terminalOnly: true },
+      counted: true,
+      terminalOnly: true,
+    });
+    expect(term).not.toBeNull();
+    await expect(
+      h.service.decide(term?.id ?? '', {
+        decision: { kind: 'allow-always', rule: 'Bash(npm test)' },
+        holdMs: null,
+      }),
+    ).rejects.toMatchObject({ status: 422 });
+
+    const secret = ['ghp', '_', 'a'.repeat(36)].join('');
+    const permId = await openCase(h.permission());
+    await expect(
+      h.service.decide(permId, {
+        decision: { kind: 'allow-always', rule: `Bash(curl -H "Bearer ${secret}")` },
+        holdMs: null,
+      }),
+    ).rejects.toMatchObject({ status: 422 });
+    expect(h.events('rule.added')).toHaveLength(0);
+    expect(h.events('case.decided')).toHaveLength(0);
+  });
+
+  it('allow-always rejects a non-secret rule refused by checkRule with 422 and logs nothing (planted-violation twin)', async () => {
+    const checkRule = (rule: string) =>
+      Promise.resolve(rule.includes('git push') ? 'Matches a dangerous command.' : null);
+    harness({
+      rules: createRuleStore({ store: h.store, clock: h.now, checkRule }),
+    });
+    const permId = await openCase(h.permission({ command: 'git push origin main' }));
+    await expect(
+      h.service.decide(permId, {
+        decision: { kind: 'allow-always', rule: 'Bash(git push:*)' },
+        holdMs: null,
+      }),
+    ).rejects.toMatchObject({
+      status: 422,
+      message: 'Matches a dangerous command.',
+      field: 'decision',
+    });
+    expect(h.events('rule.added')).toHaveLength(0);
+    expect(h.events('case.decided')).toHaveLength(0);
+  });
+});
+
+describe('rule check bounds (C6, S4)', () => {
+  /** A rule store whose `checkRule` hangs, throws or passes, switched per test step. */
+  function ruleHarness(): { set(mode: 'hang' | 'throw' | 'pass'): void } {
+    let mode: 'hang' | 'throw' | 'pass' = 'pass';
+    // A new app run on the same log picks up the rule store (restart rebuilds from `deps`).
+    h.deps.rules = createRuleStore({
+      store: h.store,
+      clock: h.now,
+      checkRule: () =>
+        mode === 'hang'
+          ? new Promise<string | null>(() => undefined)
+          : mode === 'throw'
+            ? Promise.reject(new Error('git failed on git push --force origin main'))
+            : Promise.resolve(null),
+    });
+    h.restart();
+    return {
+      set: (m) => {
+        mode = m;
+      },
+    };
+  }
+
+  it('a checkRule that hangs past CLASSIFY_TIMEOUT_MS refuses Always allow with 422 and opens the card with the unverified reason', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const rules = ruleHarness();
+    rules.set('hang');
+    const opening = h.service.open(h.permission({ command: 'npm test' }), caller);
+    await vi.advanceTimersByTimeAsync(CLASSIFY_TIMEOUT_MS);
+    const opened = await opening;
+    if (opened.status !== 'open') throw new Error('not open');
+    expect(h.service.get(opened.caseId)?.alwaysAllowRefusal).toBe(RULE_UNVERIFIED);
+
+    const deciding = h.service
+      .decide(opened.caseId, {
+        decision: { kind: 'allow-always', rule: 'Bash(npm test)' },
+        holdMs: null,
+      })
+      .catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(CLASSIFY_TIMEOUT_MS);
+    expect(await deciding).toMatchObject({ status: 422, message: RULE_UNVERIFIED });
+    expect(h.events('rule.added')).toHaveLength(0);
+  });
+
+  it('a checkRule that throws refuses Always allow with 422 and its message is in no event', async () => {
+    const rules = ruleHarness();
+    const caseId = await openCase(h.permission({ command: 'npm test' }));
+    rules.set('throw');
+    const error = await refusal(() =>
+      h.service.decide(caseId, {
+        decision: { kind: 'allow-always', rule: 'Bash(npm test)' },
+        holdMs: null,
+      }),
+    );
+    expect(error).toMatchObject({ status: 422, message: RULE_UNVERIFIED, field: 'decision' });
+    expect(JSON.stringify(h.events())).not.toContain('git failed');
+    expect(h.events('case.decided')).toHaveLength(0);
+  });
+});
+
+describe('call signals and delivery memory (Task 5c)', () => {
+  it('a PostToolUse without tool_use_id closes an open case matched by session, inputHash and cwd, and another cwd, session or inputHash does not', async () => {
+    const req = h.permission({ command: 'npm test' });
+    const caseId = await openCase(req);
+    h.service.signal({
+      origin: 'hook',
+      sessionId: SESSION,
+      kind: 'tool-finished',
+      inputHash: req.inputHash,
+      cwd: OTHER_WORKTREE,
+    });
+    expect(h.service.get(caseId)?.state).toBe('open');
+    // Another call in the same place: another input hash leaves it open.
+    h.service.signal({
+      origin: 'hook',
+      sessionId: SESSION,
+      kind: 'tool-finished',
+      inputHash: hashToolInput('Bash', { command: 'npm run lint' }),
+      cwd: WORKTREE,
+    });
+    expect(h.service.get(caseId)?.state).toBe('open');
+    h.service.signal({
+      origin: 'hook',
+      sessionId: OTHER_SESSION,
+      kind: 'tool-finished',
+      inputHash: req.inputHash,
+      cwd: WORKTREE,
+    });
+    expect(h.service.get(caseId)?.state).toBe('open');
+    h.service.signal({
+      origin: 'hook',
+      sessionId: SESSION,
+      kind: 'tool-finished',
+      inputHash: req.inputHash,
+      cwd: WORKTREE,
+    });
+    expect(getCase(h.store.db, caseId)).toMatchObject({
+      state: 'closed-elsewhere',
+      closeSignal: 'tool-finished',
+    });
+  });
+
+  it('notDelivered entries are dropped when the session ends', async () => {
+    const terminal = h.permission({ command: 'npm test' });
+    const terminalId = await openCase(terminal);
+    await h.service.decide(terminalId, { decision: { kind: 'allow' }, holdMs: null });
+    h.service.signal({
+      origin: 'hook',
+      sessionId: SESSION,
+      kind: 'request-closed',
+      inputHash: terminal.inputHash,
+      cwd: terminal.cwd,
+    });
+    expect(h.service.get(terminalId)?.deliveryState).toBe('not-delivered-terminal');
+    const other = h.permission({ sessionId: OTHER_SESSION, cwd: OTHER_WORKTREE, command: 'ls' });
+    const otherId = await openCase(other);
+    await h.service.decide(otherId, { decision: { kind: 'allow' }, holdMs: null });
+    h.service.signal({
+      origin: 'hook',
+      sessionId: OTHER_SESSION,
+      kind: 'request-closed',
+      inputHash: other.inputHash,
+      cwd: other.cwd,
+    });
+    expect(h.service.get(otherId)?.deliveryState).toBe('not-delivered-terminal');
+
+    h.service.signal({ origin: 'app', sessionId: SESSION, kind: 'session-gone' });
+    expect(h.service.get(terminalId)?.deliveryState).toBe('none');
+    // Another session's entries stay.
+    expect(h.service.get(otherId)?.deliveryState).toBe('not-delivered-terminal');
   });
 });

@@ -24,6 +24,8 @@ export interface CaseMemory {
   input: unknown;
   /** The decision with its free text (the deny note); the log keeps only its hash. */
   decision: Decision | null;
+  /** Memory-only `Stop.last_assistant_message` for text questions (never logged). */
+  lastAssistantMessage?: string | null;
   askers: Map<string, Asker>;
 }
 
@@ -72,6 +74,7 @@ export function createCaseMemories(): CaseMemories {
     if ([...mem.askers.values()].some((a) => a.answer === undefined)) return;
     mem.text = null;
     mem.input = undefined;
+    delete mem.lastAssistantMessage;
     // Only a decided case needs its decision again (the deny window).
     if (state === 'closed-elsewhere') mem.decision = null;
     if (mem.decision === null && mem.askers.size === 0) memory.delete(caseId);
