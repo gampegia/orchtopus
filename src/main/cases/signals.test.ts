@@ -300,13 +300,34 @@ describe('createCaseSignals', () => {
     const opened = await h.service.open(h.danger(), hookCaller(SESSION));
     if (opened.status !== 'open') throw new Error('not open');
 
-    // State stays working, status goes idle (Esc during hold, K11).
+    // State stays working, status goes from busy to idle (Esc during hold, K11).
+    signals.onObserved(SESSION, { state: 'working', status: 'busy', waitingFor: null });
+    expect(h.service.get(opened.caseId)?.state).toBe('open');
     signals.onObserved(SESSION, { state: 'working', status: 'idle', waitingFor: null });
     expect(h.service.get(opened.caseId)?.state).toBe('parked');
     expect(h.events('case.parked').at(-1)?.payload).toEqual({
       caseId: opened.caseId,
       reason: 'asker-gone',
     });
+  });
+
+  it('a replayed idle observation from before a danger case opened does not park it (C3 twin)', async () => {
+    signals.onObserved(SESSION, { state: 'working', status: 'busy', waitingFor: null });
+    signals.onObserved(SESSION, { state: 'working', status: 'idle', waitingFor: null });
+    const opened = await h.service.open(h.danger(), hookCaller(SESSION));
+    if (opened.status !== 'open') throw new Error('not open');
+    // The tracker replays its cached entry on every envelope: still idle, no change.
+    signals.onObserved(SESSION, { state: 'working', status: 'idle', waitingFor: null });
+    expect(h.service.get(opened.caseId)?.state).toBe('open');
+    // The first observation of a session is no change either.
+    h.addSession('docs-site', WORKTREE);
+    const other = await h.service.open(
+      h.danger({ sessionId: 'docs-site' }),
+      hookCaller('docs-site'),
+    );
+    if (other.status !== 'open') throw new Error('not open');
+    signals.onObserved('docs-site', { state: 'working', status: 'idle', waitingFor: null });
+    expect(h.service.get(other.caseId)?.state).toBe('open');
   });
 
   it('blocked/idle does not open a text question while an open waiting case exists', async () => {

@@ -21,7 +21,6 @@ interface SessionState {
   blockedWaitingSince: number | null;
   terminalOnlyOpenedForHold: boolean;
   lastStop: { id: string; atMs: number; lastAssistantMessage: string | null } | null;
-  lastStopAtMs: number | null;
   hadPermissionDeniedInTurn: boolean;
   hadStopFailureInTurn: boolean;
   textQuestionOpenedForStopId: string | null;
@@ -54,7 +53,6 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
         blockedWaitingSince: null,
         terminalOnlyOpenedForHold: false,
         lastStop: null,
-        lastStopAtMs: null,
         hadPermissionDeniedInTurn: false,
         hadStopFailureInTurn: false,
         textQuestionOpenedForStopId: null,
@@ -135,7 +133,6 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
           s.hadPermissionDeniedInTurn = false;
           s.hadStopFailureInTurn = false;
           s.lastStop = null;
-          s.lastStopAtMs = null;
           s.textQuestionOpenedForStopId = null;
           if (confirmed === null) {
             deps.cases.signal({ origin: 'hook', sessionId, kind: 'next-turn' });
@@ -182,11 +179,9 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
           return;
         }
         case 'Stop': {
-          const atMs = now();
-          s.lastStopAtMs = atMs;
           s.lastStop = {
             id: envelope.id,
-            atMs,
+            atMs: now(),
             lastAssistantMessage: memory.last_assistant_message ?? null,
           };
           deps.cases.signal({ origin: 'hook', sessionId, kind: 'turn-stopped' });
@@ -220,16 +215,18 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
         s.blockedWaitingSince = now();
       }
 
-      if (observed.status === 'idle' && observed.state !== 'blocked') {
+      // Only a change to idle counts (C3): the tracker replays its cached entry on every
+      // envelope, so an idle seen before a danger case opened must not park it. A Stop parks
+      // the case itself (turn-stopped), so no Stop check is needed here.
+      const becameIdle =
+        prev !== null && prev !== 'missing' && prev.status !== 'idle' && observed.status === 'idle';
+      if (becameIdle && observed.state !== 'blocked') {
         const openDanger = deps.cases
           .inbox()
-          .needsYou.find(
+          .needsYou.some(
             (c) => c.sessionId === sessionId && c.kind === 'danger' && c.state === 'open',
           );
-        if (
-          openDanger &&
-          (s.lastStopAtMs === null || s.lastStopAtMs <= Date.parse(openDanger.openedAt))
-        ) {
+        if (openDanger) {
           deps.cases.signal({ origin: 'app', sessionId, kind: 'idle-without-stop' });
         }
       }
