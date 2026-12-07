@@ -13,6 +13,9 @@ import { coalesceAudit, createAuditWriter, type AuditSink } from '../audit';
 import type { RouteTable } from '../router';
 import { HttpError } from '../router';
 import { routeRequest, startTestApi, type TestApi } from '../testing';
+import type { PausedCounter } from '../../sessions/paused-counter';
+import type { StallTracker } from '../../sessions/stall-tracker';
+import { HEARTBEAT_LOG_EVERY_S } from '../../timings';
 import { createHookRoutes, setEnvelopeListener } from './hooks';
 
 const CLAUDE_ID = 'c0ffee00-0000-4000-8000-000000000001';
@@ -377,5 +380,181 @@ describe('POST /v1/hooks/events', () => {
     });
     expect(JSON.stringify(stored)).not.toContain('last_assistant_message');
     expect(JSON.stringify(stored)).not.toContain(msg);
+  });
+
+  describe('stall tracker and pause counter feeds', () => {
+    type StallFeed = Pick<StallTracker, 'onEnvelope'>;
+    type PausedFeed = Pick<PausedCounter, 'onAutoBlock' | 'onToolFinished'>;
+
+    const NOW0 = Date.parse('2026-11-27T09:00:06.000Z');
+
+    async function startFeeds(
+      stall: StallFeed | undefined,
+      paused: PausedFeed | undefined,
+      now: () => number = () => NOW0,
+    ): Promise<void> {
+      addSession();
+      await restartWith(
+        createHookRoutes({
+          store,
+          audit,
+          now,
+          ...(stall ? { stall } : {}),
+          ...(paused ? { paused } : {}),
+        }),
+      );
+    }
+
+    function recorder(): {
+      stall: StallFeed;
+      seen: { sessionId: string; envelope: HookEnvelope }[];
+    } {
+      const seen: { sessionId: string; envelope: HookEnvelope }[] = [];
+      return {
+        seen,
+        stall: {
+          onEnvelope: (sessionId, env) => {
+            seen.push({ sessionId, envelope: env });
+          },
+        },
+      };
+    }
+
+    function logged(hook: string): number {
+      return readEvents(store.db).filter(
+        (e) =>
+          e.type === 'hook.received' &&
+          (e.payload as { hookEventName?: string }).hookEventName === hook,
+      ).length;
+    }
+
+    it('MessageDisplay reaches the stall tracker every time but the log keeps one per session per HEARTBEAT_LOG_EVERY_S', async () => {
+      const rec = recorder();
+      let time = NOW0;
+      await startFeeds(rec.stall, undefined, () => time);
+      const beat = (): HookEnvelope => envelope({ hook: 'MessageDisplay', fields: {} });
+      expect((await post(beat())).status).toBe(202);
+      time += 5_000;
+      expect((await post(beat())).status).toBeLessThan(300);
+      time += (HEARTBEAT_LOG_EVERY_S - 6) * 1000;
+      expect((await post(beat())).status).toBeLessThan(300);
+      expect(logged('MessageDisplay')).toBe(1);
+      time += 1_000;
+      expect((await post(beat())).status).toBe(202);
+      expect(logged('MessageDisplay')).toBe(2);
+      expect(rec.seen.map((s) => s.sessionId)).toEqual(Array<string>(4).fill('upload-fix'));
+    });
+
+    it('samples MessageDisplay per session, not across sessions', async () => {
+      addTwoSessions();
+      await restartWith(createHookRoutes({ store, audit, now: () => NOW0 }));
+      await post(envelope({ hook: 'MessageDisplay', fields: {} }), 'upload-fix');
+      await post(
+        envelope({ hook: 'MessageDisplay', fields: {}, sessionId: CLAUDE_B, cwd: WORKTREE_B }),
+        'report-export',
+      );
+      expect(logged('MessageDisplay')).toBe(2);
+    });
+
+    it('PreToolUse and PostToolUse envelopes reach the tracker with tool_use_id and timeout', async () => {
+      const rec = recorder();
+      await startFeeds(rec.stall, undefined);
+      await post(
+        envelope({
+          hook: 'PreToolUse',
+          fields: { tool_name: 'Bash', tool_use_id: 'toolu_01', tool_timeout_ms: 300_000 },
+        }),
+      );
+      await post(envelope({ hook: 'PostToolUse', fields: { tool_use_id: 'toolu_01' } }));
+      expect(rec.seen.map((s) => [s.sessionId, s.envelope.hook, s.envelope.fields])).toEqual([
+        [
+          'upload-fix',
+          'PreToolUse',
+          { tool_name: 'Bash', tool_use_id: 'toolu_01', tool_timeout_ms: 300_000 },
+        ],
+        ['upload-fix', 'PostToolUse', { tool_use_id: 'toolu_01' }],
+      ]);
+    });
+
+    it('Stop passes background_running', async () => {
+      const rec = recorder();
+      await startFeeds(rec.stall, undefined);
+      await post(envelope({ hook: 'Stop', fields: { background_running: 2 } }));
+      expect(rec.seen[0]?.envelope.fields['background_running']).toBe(2);
+    });
+
+    it('does not feed the tracker for a duplicate or a statusline envelope', async () => {
+      const rec = recorder();
+      await startFeeds(rec.stall, undefined);
+      const item = envelope();
+      await post(item);
+      await post(item);
+      await post(envelope({ mode: 'statusline', hook: 'statusline', fields: { contextPct: 12 } }));
+      expect(rec.seen.map((s) => s.envelope.id)).toEqual([item.id]);
+    });
+
+    it('a PermissionDenied case opening feeds the counter with the category of the reason', async () => {
+      const calls: [string, string | null][] = [];
+      await startFeeds(undefined, {
+        onAutoBlock: (sessionId, category) => calls.push([sessionId, category]),
+        onToolFinished: () => {},
+      });
+      await post(
+        envelope({
+          hook: 'PermissionDenied',
+          fields: { reason: '[Irreversible Local Destruction] Deleting files', tool_name: 'Bash' },
+        }),
+      );
+      await post(envelope({ hook: 'PermissionDenied', fields: { reason: 'no bracket' } }));
+      await post(envelope({ hook: 'PermissionDenied', fields: {} }));
+      expect(calls).toEqual([
+        ['upload-fix', 'Irreversible Local Destruction'],
+        ['upload-fix', null],
+        ['upload-fix', null],
+      ]);
+    });
+
+    it('PostToolUse feeds onToolFinished and nothing else does', async () => {
+      const finished: string[] = [];
+      await startFeeds(undefined, {
+        onAutoBlock: () => {},
+        onToolFinished: (sessionId) => finished.push(sessionId),
+      });
+      await post(envelope({ hook: 'PreToolUse', fields: { tool_use_id: 'a' } }));
+      await post(envelope({ hook: 'PostToolUse', fields: { tool_use_id: 'a' } }));
+      await post(envelope({ hook: 'Stop', fields: {} }));
+      expect(finished).toEqual(['upload-fix']);
+    });
+
+    it('answers 202 and logs without the content when a feed throws', async () => {
+      const logs: string[] = [];
+      addSession();
+      await restartWith(
+        createHookRoutes({
+          store,
+          audit,
+          now: () => NOW0,
+          log: (m) => logs.push(m),
+          stall: {
+            onEnvelope: () => {
+              throw new Error('stall boom');
+            },
+          },
+          paused: {
+            onAutoBlock: () => {
+              throw new Error('paused boom');
+            },
+            onToolFinished: () => {
+              throw new Error('paused boom');
+            },
+          },
+        }),
+      );
+      const denied = envelope({ hook: 'PermissionDenied', fields: { reason: '[x] y' } });
+      expect((await post(denied)).status).toBe(202);
+      expect((await post(envelope({ hook: 'PostToolUse', fields: {} }))).status).toBe(202);
+      expect(logs.length).toBeGreaterThanOrEqual(3);
+      expect(logs.join('\n')).not.toContain('[x] y');
+    });
   });
 });

@@ -16,7 +16,11 @@ import {
 } from '../../../shared/hook-envelope';
 import { envelopeToEvent, matchSessionRow } from '../../hooks/envelope-event';
 import type { Store } from '../../store/event-log';
+import type { PausedCounter } from '../../sessions/paused-counter';
+import { autoBlockCategory } from '../../sessions/paused-counter';
+import type { StallTracker } from '../../sessions/stall-tracker';
 import { getSession } from '../../store/projections';
+import { HEARTBEAT_LOG_EVERY_S } from '../../timings';
 import type { AuditSink } from '../audit';
 import { HttpError, type RouteTable } from '../router';
 
@@ -49,8 +53,34 @@ export function createHookRoutes(deps: {
   signals?: {
     onEnvelope(envelope: HookEnvelope, memory: MemoryOnlyFields, sessionId: string): void;
   };
+  /** Silence tracking (Task 6): sees every hook envelope, including sampled-out heartbeats. */
+  stall?: Pick<StallTracker, 'onEnvelope'>;
+  /** Auto-block and tool-finished counting (Task 6). */
+  paused?: Pick<PausedCounter, 'onAutoBlock' | 'onToolFinished'>;
 }): RouteTable {
   const now = deps.now ?? Date.now;
+  /** When the last `MessageDisplay` of a session was logged (sampling, O). */
+  const lastHeartbeatLoggedAt = new Map<string, number>();
+
+  /** Runs a feed; a failing one logs its name and never fails the request. */
+  function feed(name: string, fn: () => void): void {
+    try {
+      fn();
+    } catch (error) {
+      deps.log?.(`${name} failed: ${error instanceof Error ? error.message : 'error'}`);
+    }
+  }
+  function feedPaused(envelope: HookEnvelope, sessionId: string): void {
+    if (envelope.hook === 'PermissionDenied') {
+      // The category of the classifier block; a denial without one counts nothing.
+      feed('Pause counter', () =>
+        deps.paused?.onAutoBlock(sessionId, autoBlockCategory(envelope.fields['reason'])),
+      );
+    } else if (envelope.hook === 'PostToolUse') {
+      feed('Pause counter', () => deps.paused?.onToolFinished(sessionId));
+    }
+  }
+
   return {
     [ROUTE]: (req) => {
       // The route is `hook` only, so the server has set the token's session.
@@ -80,6 +110,17 @@ export function createHookRoutes(deps: {
       // The token's session wins over the match (which is that session or none).
       const own = getSession(deps.store.db, sessionId);
       const memory = memoryOnlyFields(req.body);
+      // The status line is not a hook event: it never resets stall silence or counts denials.
+      const isHook = envelope.mode === 'hook';
+      if (isHook && envelope.hook === 'MessageDisplay') {
+        // The heartbeat: the tracker sees every one, the log keeps one per session per
+        // HEARTBEAT_LOG_EVERY_S. A sampled-out one still answers 202 so the helper never spools it.
+        const last = lastHeartbeatLoggedAt.get(sessionId);
+        if (last !== undefined && now() - last < HEARTBEAT_LOG_EVERY_S * 1000) {
+          feed('Stall tracker', () => deps.stall?.onEnvelope(sessionId, envelope));
+          return Promise.resolve({ status: 202 });
+        }
+      }
       let event = envelopeToEvent(deps.store.db, envelope);
       if (memory.last_assistant_message !== undefined && event.type === 'hook.received') {
         const msg = memory.last_assistant_message;
@@ -104,6 +145,13 @@ export function createHookRoutes(deps: {
         own ? { ...event, sessionId: own.id, projectId: own.projectId } : event,
       );
       if (!duplicate) {
+        if (isHook && envelope.hook === 'MessageDisplay') {
+          lastHeartbeatLoggedAt.set(sessionId, now());
+        }
+        if (isHook) {
+          feed('Stall tracker', () => deps.stall?.onEnvelope(sessionId, envelope));
+          feedPaused(envelope, sessionId);
+        }
         try {
           deps.signals?.onEnvelope(envelope, memory, sessionId);
         } catch (error) {
