@@ -3,12 +3,12 @@
 import type { HookEnvelope, MemoryOnlyFields } from '../../shared/hook-envelope';
 import type { ObservedTriple } from '../sessions/state-rules';
 import type { Db } from '../store/db';
-import { lastLeftOpenAt } from '../store/projections';
+import { hasOpenCase, lastLeftOpenAt } from '../store/projections';
 import { TERMINAL_ONLY_AFTER_S } from '../timings';
 import type { CaseService } from './types';
 
 export interface CaseSignalsDeps {
-  cases: Pick<CaseService, 'signal' | 'confirmDelivery' | 'openDerived' | 'inbox'>;
+  cases: Pick<CaseService, 'signal' | 'confirmDelivery' | 'openDerived'>;
   /** The case projections, read with narrow per-session queries. */
   db: Db;
   now?: () => number;
@@ -70,14 +70,7 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
   };
 
   const hasOpenWaitingCase = (sessionId: string): boolean =>
-    deps.cases
-      .inbox()
-      .needsYou.some(
-        (c) =>
-          c.sessionId === sessionId &&
-          c.state === 'open' &&
-          (c.kind === 'permission' || c.kind === 'question' || c.kind === 'danger'),
-      );
+    hasOpenCase(deps.db, sessionId, WAITING_KINDS);
 
   const checkDerivedFromObserved = (sessionId: string, s: SessionState): void => {
     if (isBlockedWaiting(s.observed) && s.blockedWaitingSince !== null) {
@@ -232,12 +225,7 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
       const becameIdle =
         prev !== null && prev !== 'missing' && prev.status !== 'idle' && observed.status === 'idle';
       if (becameIdle && observed.state !== 'blocked') {
-        const openDanger = deps.cases
-          .inbox()
-          .needsYou.some(
-            (c) => c.sessionId === sessionId && c.kind === 'danger' && c.state === 'open',
-          );
-        if (openDanger) {
+        if (hasOpenCase(deps.db, sessionId, ['danger'])) {
           deps.cases.signal({ origin: 'app', sessionId, kind: 'idle-without-stop' });
         }
       }

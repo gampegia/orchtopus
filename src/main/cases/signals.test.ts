@@ -16,12 +16,24 @@ let ms: number;
 beforeEach(() => {
   h = makeCaseHarness();
   ms = h.now().getTime();
-  signals = createCaseSignals({
-    cases: h.service,
+  signals = makeSignals();
+});
+
+/** Signals on the current service; only the three methods signals may use (C5: no inbox). */
+function makeSignals(): CaseSignals {
+  const { service } = h;
+  return createCaseSignals({
+    cases: {
+      signal: (x) => {
+        service.signal(x);
+      },
+      confirmDelivery: (id, sha) => service.confirmDelivery(id, sha),
+      openDerived: (r) => service.openDerived(r),
+    },
     db: h.store.db,
     now: () => ms,
   });
-});
+}
 
 afterEach(() => {
   h.close();
@@ -299,7 +311,7 @@ describe('createCaseSignals', () => {
       terminalOnly: true,
     });
     h.restart();
-    signals = createCaseSignals({ cases: h.service, db: h.store.db, now: () => ms });
+    signals = makeSignals();
     signals.onObserved(SESSION, 'missing');
     expect(h.service.get(opened?.id ?? '')?.state).toBe('closed-elsewhere');
     expect(h.service.count()).toEqual({ known: true, count: 0 });
@@ -317,7 +329,7 @@ describe('createCaseSignals', () => {
       terminalOnly: true,
     });
     h.restart();
-    signals = createCaseSignals({ cases: h.service, db: h.store.db, now: () => ms });
+    signals = makeSignals();
     signals.onObserved(SESSION, { state: 'blocked', status: 'waiting', waitingFor: 'permission' });
     expect(h.service.get(opened?.id ?? '')?.state).toBe('open');
   });
