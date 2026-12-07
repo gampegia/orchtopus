@@ -1797,7 +1797,7 @@ describe('rule check bounds (C6, S4)', () => {
 });
 
 describe('call signals and delivery memory (Task 5c)', () => {
-  it('a PostToolUse without tool_use_id closes an open case matched by session, inputHash and cwd, and a different cwd does not', async () => {
+  it('a PostToolUse without tool_use_id closes an open case matched by session, inputHash and cwd, and another cwd, session or inputHash does not', async () => {
     const req = h.permission({ command: 'npm test' });
     const caseId = await openCase(req);
     h.service.signal({
@@ -1806,6 +1806,15 @@ describe('call signals and delivery memory (Task 5c)', () => {
       kind: 'tool-finished',
       inputHash: req.inputHash,
       cwd: OTHER_WORKTREE,
+    });
+    expect(h.service.get(caseId)?.state).toBe('open');
+    // Another call in the same place: another input hash leaves it open.
+    h.service.signal({
+      origin: 'hook',
+      sessionId: SESSION,
+      kind: 'tool-finished',
+      inputHash: hashToolInput('Bash', { command: 'npm run lint' }),
+      cwd: WORKTREE,
     });
     expect(h.service.get(caseId)?.state).toBe('open');
     h.service.signal({

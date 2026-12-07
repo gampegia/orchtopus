@@ -13,6 +13,8 @@ let h: CaseHarness;
 let signals: CaseSignals;
 /** The kinds of every signal the bridge sent. */
 let spy: string[];
+/** The `openDerived` calls the bridge started. */
+let opening: Promise<unknown>[];
 let ms: number;
 
 beforeEach(() => {
@@ -25,6 +27,7 @@ beforeEach(() => {
 function makeSignals(): CaseSignals {
   const { service } = h;
   spy = [];
+  opening = [];
   return createCaseSignals({
     cases: {
       signal: (x) => {
@@ -32,7 +35,11 @@ function makeSignals(): CaseSignals {
         service.signal(x);
       },
       confirmDelivery: (id, sha) => service.confirmDelivery(id, sha),
-      openDerived: (r) => service.openDerived(r),
+      openDerived: (r) => {
+        const p = service.openDerived(r);
+        opening.push(p);
+        return p;
+      },
       closeDerived: (id, kind, reason) => {
         service.closeDerived(id, kind, reason);
       },
@@ -51,9 +58,9 @@ function advance(seconds: number): void {
   h.advance(seconds);
 }
 
-/** Lets fire-and-forget `openDerived` calls finish. */
+/** Waits for every `openDerived` the bridge started (it does not await them itself). */
 async function settled(): Promise<void> {
-  await new Promise((resolve) => setImmediate(resolve));
+  await Promise.all(opening);
 }
 
 function envelope(
@@ -158,7 +165,7 @@ describe('createCaseSignals', () => {
       {},
       SESSION,
     );
-    await Promise.resolve();
+    await settled();
     const fyi = h.service.inbox().fyi;
     expect(fyi).toHaveLength(1);
     expect(fyi[0]).toMatchObject({
@@ -175,7 +182,7 @@ describe('createCaseSignals', () => {
     const memory: MemoryOnlyFields = { last_assistant_message: msg };
     signals.onEnvelope(stopEnv, memory, SESSION);
     signals.onObserved(SESSION, { state: 'blocked', status: 'idle', waitingFor: null });
-    await Promise.resolve();
+    await settled();
 
     const needsYou = h.service.inbox().needsYou;
     expect(needsYou).toHaveLength(1);
@@ -215,7 +222,7 @@ describe('createCaseSignals', () => {
     );
     signals.onEnvelope(envelope('Stop', { stop_hook_active: false }), memory, SESSION);
     signals.onObserved(SESSION, { state: 'blocked', status: 'idle', waitingFor: null });
-    await Promise.resolve();
+    await settled();
     expect(h.service.inbox().needsYou.filter((c) => c.kind === 'question')).toHaveLength(0);
 
     // Next turn with StopFailure also suppresses text question.
@@ -227,7 +234,7 @@ describe('createCaseSignals', () => {
     signals.onEnvelope(envelope('StopFailure', {}), {}, SESSION);
     signals.onEnvelope(envelope('Stop', { stop_hook_active: false }), memory, SESSION);
     signals.onObserved(SESSION, { state: 'blocked', status: 'idle', waitingFor: null });
-    await Promise.resolve();
+    await settled();
     expect(h.service.inbox().needsYou.filter((c) => c.kind === 'question')).toHaveLength(0);
   });
 
@@ -240,12 +247,12 @@ describe('createCaseSignals', () => {
     });
     advance(TERMINAL_ONLY_AFTER_S - 1);
     signals.tick();
-    await Promise.resolve();
+    await settled();
     expect(h.service.inbox().needsYou).toHaveLength(0);
 
     advance(1);
     signals.tick();
-    await Promise.resolve();
+    await settled();
     const needsYou = h.service.inbox().needsYou;
     expect(needsYou).toHaveLength(1);
     expect(needsYou[0]).toMatchObject({
@@ -389,7 +396,7 @@ describe('createCaseSignals', () => {
     });
     await h.service.open(req, hookCaller(SESSION));
     signals.onObserved(SESSION, { state: 'blocked', status: 'idle', waitingFor: null });
-    await Promise.resolve();
+    await settled();
     expect(h.service.inbox().needsYou.filter((c) => c.kind === 'question')).toHaveLength(0);
   });
 
@@ -430,7 +437,7 @@ describe('createCaseSignals', () => {
     const msg = 'Ready for your input?';
     signals.onEnvelope(envelope('Stop'), { last_assistant_message: msg }, SESSION);
     signals.onObserved(SESSION, { state: 'blocked', status: 'idle', waitingFor: null });
-    await Promise.resolve();
+    await settled();
     expect(h.service.inbox().needsYou.filter((c) => c.kind === 'question')).toMatchObject([
       { kind: 'question', title: 'Question', lastAssistantMessage: msg },
     ]);
@@ -486,7 +493,7 @@ describe('createCaseSignals', () => {
     });
     advance(TERMINAL_ONLY_AFTER_S);
     signals.tick();
-    await Promise.resolve();
+    await settled();
     expect(h.service.inbox().needsYou).toHaveLength(1);
     expect(h.service.inbox().needsYou[0]?.id).toBe(perm.caseId);
     h.service.signal({ origin: 'app', sessionId: SESSION, kind: 'terminal-answer' });
