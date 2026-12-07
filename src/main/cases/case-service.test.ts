@@ -1578,6 +1578,103 @@ describe('allow-always (Task 5c Step 3)', () => {
     expect(rejoin.signed.body.hookOutput).toEqual(answer.signed.body.hookOutput);
   });
 
+  it('after a restart, a rejoining asker of a case whose rule was removed gets a plain allow (C9, S5)', async () => {
+    const req = h.permission({ command: 'npm test' });
+    const caseId = await openCase(req);
+    await h.service.decide(caseId, {
+      decision: { kind: 'allow-always', rule: 'Bash(npm test)' },
+      holdMs: null,
+    });
+    const ruleId = (h.events('rule.added')[0]?.payload as { ruleId: string }).ruleId;
+    h.deps.rules.remove(ruleId);
+    h.restart();
+    const rejoin = await h.service.open(req, caller);
+    if (rejoin.status !== 'answered') throw new Error('not answered');
+    expect(rejoin.signed.body.hookOutput).toEqual(permissionAllow());
+  });
+
+  it('allow-always is refused with 422 on a card that offers no rule or shows a refusal (S3)', async () => {
+    h.addSession('i18n-de', WORKTREE, 'auto');
+    const autoCase = await openCase(h.permission({ sessionId: 'i18n-de' }));
+    expect(h.service.get(autoCase)?.suggestedRule).toBeNull();
+    expect(
+      await refusal(() =>
+        h.service.decide(autoCase, {
+          decision: { kind: 'allow-always', rule: 'Bash(npm test)' },
+          holdMs: null,
+        }),
+      ),
+    ).toMatchObject({ status: 422, field: 'decision' });
+
+    let refuse = true;
+    h.deps.rules = createRuleStore({
+      store: h.store,
+      clock: h.now,
+      checkRule: () => Promise.resolve(refuse ? 'Matches a dangerous command.' : null),
+    });
+    h.restart();
+    const refusedCase = await openCase(h.permission({ command: 'npm run lint' }));
+    expect(h.service.get(refusedCase)?.alwaysAllowRefusal).toBe('Matches a dangerous command.');
+    refuse = false;
+    expect(
+      await refusal(() =>
+        h.service.decide(refusedCase, {
+          decision: { kind: 'allow-always', rule: 'Bash(npm run lint)' },
+          holdMs: null,
+        }),
+      ),
+    ).toMatchObject({ status: 422, field: 'decision' });
+    expect(h.events('rule.added')).toHaveLength(0);
+  });
+
+  it('a rule is never stored under an empty project id (C10)', async () => {
+    const caseId = randomUUID();
+    const inputHash = hashToolInput('Bash', { command: 'npm test' });
+    h.store.append({
+      id: randomUUID(),
+      type: 'case.opened',
+      at: h.now().toISOString(),
+      sessionId: 'docs-site',
+      payload: {
+        caseId,
+        sessionId: 'docs-site',
+        projectId: '',
+        kind: 'permission',
+        key: JSON.stringify(['docs-site', 'permission', caseId]),
+        toolName: 'Bash',
+        toolUseId: null,
+        inputHash,
+        cwd: WORKTREE,
+        redactedText: 'npm test',
+        facts: {
+          title: 'Run a command',
+          description: null,
+          ruleIds: [],
+          category: null,
+          outsideWorktree: false,
+          hiddenCharCount: 0,
+          questions: null,
+          suggestedRule: 'Bash(npm test)',
+          shellFlags: null,
+          waitUntil: null,
+        },
+        counted: true,
+        state: 'open',
+        origin: 'hook',
+      } satisfies CaseOpenedPayload,
+    });
+    expect(
+      await refusal(() =>
+        h.service.decide(caseId, {
+          decision: { kind: 'allow-always', rule: 'Bash(npm test)' },
+          holdMs: null,
+        }),
+      ),
+    ).toMatchObject({ status: 422 });
+    expect(h.events('rule.added')).toHaveLength(0);
+    expect(h.deps.rules.listForProject('')).toEqual([]);
+  });
+
   it('allow-always refuses non-permission, terminalOnly, and rules rejected by rules.refusal with 422', async () => {
     const dangerId = await openCase(h.danger());
     await expect(

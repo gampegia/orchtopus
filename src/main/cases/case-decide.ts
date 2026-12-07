@@ -13,6 +13,7 @@ import type { StoredFacts } from './types';
 import {
   CHECK_FAILED_MESSAGE,
   HOLD_MESSAGE,
+  NO_RULE_MESSAGE,
   deliveredForLatest,
   decisionPayload,
   hasNoVerdict,
@@ -70,6 +71,15 @@ export function createCaseDecide(core: CaseCore) {
     return stored?.kind === 'allow-always' && stored.rule === decision.rule;
   }
 
+  /** The project a case's rule is kept in (C10); a case without one cannot keep a rule. */
+  function projectOf(row: CaseRow): string {
+    const projectId = row.projectId ?? getSession(db, row.sessionId)?.projectId ?? null;
+    if (projectId === null || projectId === '') {
+      throw new HttpError(422, 'This case has no project to keep the rule in', 'decision');
+    }
+    return projectId;
+  }
+
   async function decide(
     caseId: string,
     input: { decision: Decision; holdMs: number | null },
@@ -110,11 +120,19 @@ export function createCaseDecide(core: CaseCore) {
       if (!newHoldOf(before, decision)) return view(caseId);
     }
     if (decision.kind === 'allow-always') {
+      // The card offers Always allow only with a rule and without a refusal (S3, C11).
+      if (facts.suggestedRule === null) {
+        throw new HttpError(422, NO_RULE_MESSAGE, 'decision');
+      }
+      if (facts.alwaysAllowRefusal != null) {
+        throw new HttpError(422, facts.alwaysAllowRefusal, 'decision');
+      }
       const session = getSession(db, before.sessionId);
+      const projectId = projectOf(before);
       const reason = await ruleRefusal(decision.rule, {
         cwd: before.cwd,
         worktree: session?.worktreePath ?? before.cwd,
-        projectId: before.projectId ?? session?.projectId ?? '',
+        projectId,
       });
       if (reason !== null) throw new HttpError(422, reason, 'decision');
     }
@@ -180,8 +198,7 @@ export function createCaseDecide(core: CaseCore) {
     const where = { sessionId: row.sessionId, projectId: row.projectId };
     let ruleId: string | undefined;
     if (decision.kind === 'allow-always') {
-      const projectId = row.projectId ?? getSession(db, row.sessionId)?.projectId ?? '';
-      ruleId = deps.rules.add(projectId, decision.rule, caseId).id;
+      ruleId = deps.rules.add(projectOf(row), decision.rule, caseId).id;
     }
     append(
       'case.decided',

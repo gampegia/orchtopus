@@ -21,6 +21,8 @@ export const CHECK_FAILED_JOINED_AUDIT =
 export const CHECK_FAILED_RETRY_AUDIT =
   'The danger check failed; the call is a retry and was answered from its case';
 export const CHECK_FAILED_NO_CASE_AUDIT = 'The danger check failed; no case was opened';
+/** The 422 of Always allow on a card that offers no rule (auto mode, spec 4.1). */
+export const NO_RULE_MESSAGE = 'This card offers no rule to always allow';
 /** The refusal of an always-allow rule whose check failed or timed out. */
 export const RULE_UNVERIFIED = 'Unable to verify this rule right now.';
 /** The 422 of a danger allow or send again without a full hold. */
