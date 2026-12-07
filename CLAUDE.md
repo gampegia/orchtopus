@@ -43,20 +43,23 @@ Every model, effort, limit or number in this section rests on `docs/evidence/cla
 | Lead (plans, reviews, decides) | Opus 5.5 | high [EV-M1] |
 | Lead for a phase with long, open-ended work (architecture, root-cause hunts) | Fable 5.2, chosen per phase | high [EV-M2] |
 | Implementation (`implementer`) | Opus | medium; high only for a named hard part [EV-M4] |
-| Critical reviews (`code-reviewer`, `security-reviewer`) | Opus | high on risky diffs, otherwise medium [EV-M5] |
+| Critical reviews (`code-reviewer`, `security-reviewer`) | Opus | high (agent file default); the lead passes `effort: medium` per call for small, non-risky diffs [EV-M5] |
 | Checklist reviews (`spec-reviewer`, `ui-reviewer`, `privacy-reviewer`) | Sonnet | medium; high for long or judgement-heavy checklists [EV-M6] |
-| Spec work (drafting sections, fix rounds) | Sonnet | medium; high for judgement-heavy sections [EV-M6] |
+| Spec and plan drafting | Sonnet | medium; high for judgement-heavy sections [EV-M6] |
 | Mechanical work (rename, move, format) and summaries of logs | Sonnet | medium [EV-M7] |
 | Pure classification only | Haiku | medium, never low [EV-M7] |
 
-Agent files set `model` and `effort` explicitly [EV-M8]. Note at each milestone which agents ran with which model and effort.
+Agent files set `model` and `effort` explicitly [EV-M8]; that effort is the default, and the lead passes a different `effort` per call only where the table says so. Note at each milestone which agents ran with which model and effort.
 
 ## Sessions and context
 Quality comes first; the rules below keep sessions lean without lowering it (user decision 2026-12-05).
-- One lead session per phase: brainstorming, spec and plan in one; implementation in a fresh one [EV-C1]. At the boundary the lead brings `docs/progress.md` up to date as a handoff brief (goal, constraints, files, ruled-out approaches, open decisions) [EV-C2], then starts the next lead session itself with a one-line brief. No `/clear` request to the user. The lead runs unattended until a user gate.
+- One lead session per phase: brainstorming, spec and plan in one; implementation in a fresh one [EV-C1]. The lead runs unattended until a user gate; no `/clear` request to the user.
+- Handoff, never compaction as the fix [EV-C5]. A session hands off at a phase boundary, or mid-phase at 50 % context fill or more (40 % at a natural break):
+  1. Write a facts-only brief (goal, task, constraints, files, check line, branch and sha, ruled-out approaches, next step, open decisions): at a phase boundary into `docs/progress.md` [EV-C2], mid-phase into a file in the git-ignored lead notes.
+  2. Send GO plus the brief's path to the standby successor, pre-started in a user-driven turn, and tell the top lead in one line [EV-C7].
+  3. Detach its children, which then report by message to the new lead id in the lead notes, and stop.
+  4. The successor archives the old lead; for a task lead, the top lead archives it.
 - Rules the user gives in chat go into `CLAUDE.md` or auto memory the same day, never only into the conversation [EV-C3].
-- Handoff, never compaction as the fix: at 50 % context fill or more (40 % at a natural break) a session writes a facts-only brief (goal, task, check line, branch and sha, next step, open decisions) to a file, sends GO plus the path to its pre-started standby successor, tells the top lead in one line and stops; the top lead archives it [EV-C5].
-- Successors are pre-started in a user-driven turn. Before a lead archives itself it detaches its children; they then report by message to the lead id in the git-ignored lead notes [EV-C7].
 - Never switch the model of a running session [EV-M9]. [text]
 - Task leads orchestrate only; subagents do the work. Agents reply in 10 lines or fewer; large output goes into a file and the reply names the path [EV-C6, EV-C8].
 - No timers or CI polling in task sessions; the top lead watches CI with one background `gh pr checks <n> --watch` and tells the task session [EV-H20].
