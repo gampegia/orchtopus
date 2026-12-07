@@ -12,6 +12,7 @@ import { getSession, listProjects, type CaseRow, type SessionRow } from '../stor
 import type { CaseMemories } from './case-memory';
 import { ruleOfSuggestion } from './hook-output';
 import { isReleaseExpired, type Releases } from './releases';
+import type { StoredFacts } from './types';
 
 const EDIT_TOOLS: readonly string[] = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
 /** Caps of the question facts in `case.opened` (O: room for a real question, not a document). */
@@ -117,6 +118,7 @@ export interface ViewContext {
 
 export function caseView(ctx: ViewContext, row: CaseRow): CaseView {
   const mem = ctx.memory.get(row.id);
+  const facts = row.facts as StoredFacts;
   const session = getSession(ctx.db, row.sessionId);
   const projectId = row.projectId ?? session?.projectId ?? '';
   const project = listProjects(ctx.db).find((p) => p.id === projectId);
@@ -167,7 +169,7 @@ export function caseView(ctx: ViewContext, row: CaseRow): CaseView {
     openedAt: row.openedAt,
     waitUntil: row.state === 'open' ? (deadlines.at(-1) ?? row.facts.waitUntil) : null,
     answerInTerminal: false,
-    terminalOnly: false,
+    terminalOnly: facts.terminalOnly === true,
     counted: row.counted,
     release: release
       ? { state: releaseExpired ? 'expired' : release.state, expiresAt: release.expiresAt }
@@ -175,11 +177,14 @@ export function caseView(ctx: ViewContext, row: CaseRow): CaseView {
     deliveryState: ctx.deliveryState?.(row) ?? (row.deliveredAt === null ? 'none' : 'delivered'),
     blastRadius,
     questions: row.facts.questions,
-    lastAssistantMessage: null,
+    lastAssistantMessage:
+      mem?.lastAssistantMessage === undefined || mem.lastAssistantMessage === null
+        ? null
+        : redact(mem.lastAssistantMessage),
     suggestedRule: row.facts.suggestedRule,
-    alwaysAllowRefusal: null,
-    stall: null,
-    pauseLimits: null,
+    alwaysAllowRefusal: facts.alwaysAllowRefusal ?? null,
+    stall: facts.stall ?? null,
+    pauseLimits: facts.pauseLimits ?? null,
     closedText: null,
     closedAt:
       row.state === 'decided'

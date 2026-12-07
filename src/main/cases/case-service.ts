@@ -12,6 +12,8 @@ import type {
   AnswerPollResponse,
   CaseView,
   DeliveryState,
+  InboxView,
+  NeedsYouCount,
   NoticeView,
   OpenCaseRequest,
   OpenCaseResponse,
@@ -25,12 +27,14 @@ import {
   type Decision,
   type Verdict,
 } from '../../shared/cases';
+import { FINAL_CASES_KEPT } from '../../shared/client-state';
 import type {
   AuditEntry,
   CaseDecidedPayload,
   CaseFacts,
   CaseOpenedPayload,
   CaseParkedPayload,
+  IntegrityChangedPayload,
 } from '../../shared/events';
 import { hashToolInput, sha256Hex } from '../../shared/hash';
 import { showHidden } from '../../shared/hidden-chars';
@@ -75,7 +79,15 @@ import { answerOutput, parkOutput } from './hook-output';
 import { ptyMessage } from './pty-message';
 import { createReleases, isReleaseExpired } from './releases';
 import { assertTransition } from './transitions';
-import type { AppendEvent, CaseService, CaseServiceDeps, CaseSignal, SignAnswer } from './types';
+import type {
+  AppendEvent,
+  CaseService,
+  CaseServiceDeps,
+  CaseSignal,
+  DerivedCaseRequest,
+  SignAnswer,
+  StoredFacts,
+} from './types';
 
 const OPEN_ROUTE = 'POST /v1/cases';
 const DESCRIPTION_MAX = 1000;
@@ -129,7 +141,7 @@ function signalMatches(row: CaseRow, s: CaseSignal): boolean {
 }
 
 /** The decision as the log keeps it: no free text, a deny note as its SHA-256 only. */
-function decisionPayload(decision: Decision): CaseDecidedPayload['decision'] {
+function decisionPayload(decision: Decision, ruleId?: string): CaseDecidedPayload['decision'] {
   switch (decision.kind) {
     case 'deny':
       return {
@@ -138,7 +150,7 @@ function decisionPayload(decision: Decision): CaseDecidedPayload['decision'] {
         ...(decision.note === null ? {} : { noteSha256: sha256Hex(decision.note) }),
       };
     case 'allow-always':
-      return { kind: 'allow-always' };
+      return ruleId === undefined ? { kind: 'allow-always' } : { kind: 'allow-always', ruleId };
     case 'answer':
       return { kind: 'answer', answerCount: Object.keys(decision.answers).length };
     default:
@@ -146,28 +158,84 @@ function decisionPayload(decision: Decision): CaseDecidedPayload['decision'] {
   }
 }
 
-/**
- * Case facts as this service stores them. `noVerdict` marks a case whose danger check failed
- * (at open, or in the parked record); an allow on it checks again first (Z4). The shared
- * `CaseFacts` has no such field, and the projections keep facts as JSON, so it lives here.
- */
-type StoredFacts = CaseFacts & { noVerdict?: true };
+/** Case order rank in the inbox and above sessions (spec 4.3). */
+const CASE_RANK: Readonly<Record<CaseKind, number>> = {
+  danger: 0,
+  permission: 1,
+  question: 1,
+  'auto-block': 2,
+  stalled: 3,
+  'auto-paused': 4,
+};
+
+const VALID_CLOSE_SIGNALS: ReadonlySet<string> = new Set<CloseSignal>([
+  'request-closed',
+  'terminal-answer',
+  'idle-without-stop',
+  'tool-finished',
+  'next-turn',
+  'turn-stopped',
+  'session-gone',
+  'restart',
+]);
+
+function asCloseSignal(reason: string): CloseSignal {
+  return VALID_CLOSE_SIGNALS.has(reason) ? (reason as CloseSignal) : 'request-closed';
+}
+
+function cmpText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function noticeFromEvent(row: { id: string; at: string; payload: string }): NoticeView {
+  const payload = JSON.parse(row.payload) as IntegrityChangedPayload;
+  const text =
+    payload.kind === 'ran-without-hold'
+      ? RAN_WITHOUT_HOLD_TEXT
+      : payload.reverted
+        ? `Orchtopus file changed and was restored: ${redact(payload.path)}`
+        : `Orchtopus file changed: ${redact(payload.path)}`;
+  return { id: row.id, kind: 'integrity', at: row.at, text };
+}
+
 const NO_VERDICT = { noVerdict: true } as const;
 
 function hasNoVerdict(row: CaseRow): boolean {
   return (row.facts as StoredFacts).noVerdict === true;
 }
 
-function notImplemented(task: '5c'): never {
-  throw new Error(`not implemented: Task ${task}`);
+function isTerminalOnly(row: CaseRow): boolean {
+  return row.kind === 'permission' && (row.facts as StoredFacts).terminalOnly === true;
 }
 
-/** The decisions a kind's card offers; a kind not listed is checked by the rules above. */
-const OFFERED: Partial<Record<CaseKind, ReadonlySet<Decision['kind']>>> = {
+function isTextQuestion(row: CaseRow): boolean {
+  return row.kind === 'question' && (row.facts as StoredFacts).questions === null;
+}
+
+/** The decisions each case kind's card offers (spec 4.1). */
+const OFFERED: Readonly<Record<CaseKind, ReadonlySet<Decision['kind']>>> = {
+  permission: new Set(['allow', 'allow-always', 'deny']),
+  question: new Set(['answer', 'deny']),
+  danger: new Set(['allow', 'deny']),
   'auto-block': new Set(['allow', 'dismiss']),
   'auto-paused': new Set(['dismiss']),
   stalled: new Set(),
 };
+
+/** Bounds a `classify` call to `CLASSIFY_TIMEOUT_MS` so a hanging detector fails closed. */
+export async function withClassifyTimeout<T>(promise: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error('classify timed out'));
+    }, CLASSIFY_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function newEffects(): OpenEffects {
   return { touched: [], audits: [], after: [], claimed: [] };
@@ -252,6 +320,9 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
       }
       answerWait.wake(caseId);
     }
+    if (effects.touched.length > 0) {
+      publish({ v: 1, kind: 'count', count: count() });
+    }
   }
 
   function publish(message: StreamMessage): void {
@@ -293,7 +364,11 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
       return release !== undefined && release.expiresAt === null && release.usedBy === null;
     }
     if (row.decision?.kind === 'deny') {
-      return row.parkReason !== null || row.id.startsWith(SPOOL_CASE_PREFIX);
+      return (
+        row.parkReason !== null ||
+        row.id.startsWith(SPOOL_CASE_PREFIX) ||
+        (row.facts as StoredFacts).openedParked === true
+      );
     }
     return false;
   }
@@ -365,32 +440,21 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     throw new HttpError(status, reason);
   }
 
-  async function classifyCall(
+  function classifyCall(
     session: SessionRow,
     tool: string,
     input: unknown,
     cwd: string,
   ): Promise<Verdict> {
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
-        reject(new Error('classify timed out'));
-      }, CLASSIFY_TIMEOUT_MS);
-    });
-    try {
-      return await Promise.race([
-        deps.classify({
-          tool,
-          input,
-          cwd,
-          worktree: session.worktreePath,
-          projectId: session.projectId,
-        }),
-        timeout,
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
+    return withClassifyTimeout(
+      deps.classify({
+        tool,
+        input,
+        cwd,
+        worktree: session.worktreePath,
+        projectId: session.projectId,
+      }),
+    );
   }
 
   /** The asker's own deadline; an invalid or far-off one becomes the hold deadline from now. */
@@ -403,13 +467,21 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     return deadlineAt;
   }
 
+  /** Closes any open `terminalOnly` permission case of `sessionId` when a hook case opens. */
+  function closeTerminalOnly(sessionId: string, effects: OpenEffects): void {
+    for (const row of listCases(db, { sessionId, kinds: ['permission'], states: ['open'] })) {
+      if (isTerminalOnly(row)) close(row, 'request-closed', 'app', effects);
+    }
+  }
+
   function factsOf(
     req: OpenCaseRequest,
     session: SessionRow,
     text: string | null,
     ruleIds: string[],
     waitUntil: string | null,
-  ): CaseFacts {
+    alwaysAllowRefusal: string | null = null,
+  ): StoredFacts {
     const questions = req.kind === 'question' ? questionsOf(req.input) : null;
     // Claude writes a shell call's description and it is outside the hash: never on a danger card.
     const description =
@@ -426,6 +498,7 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
       suggestedRule: rule === null ? null : capParkCommand(redact(rule)),
       shellFlags: shellFlags(req.tool, req.input),
       waitUntil,
+      ...(alwaysAllowRefusal === null ? {} : { alwaysAllowRefusal: redact(alwaysAllowRefusal) }),
     };
   }
 
@@ -511,6 +584,7 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
       effects.touched.push(existing.id);
       return answer(existing.id);
     }
+    closeTerminalOnly(req.sessionId, effects);
     const caseId = randomUUID();
     const text = displayText(req.tool, req.input);
     const facts = { ...factsOf(req, session, text, [verdict.ruleId], null), description: reason };
@@ -537,6 +611,7 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     req: OpenCaseRequest,
     session: SessionRow,
     verdict: Verdict | null,
+    alwaysAllowRefusal: string | null,
     effects: OpenEffects,
   ): OpenCaseResponse {
     const text = displayText(req.tool, req.input);
@@ -547,6 +622,21 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     };
     const existing = findCaseByKey(db, caseKeyOf(req));
     if (existing) {
+      if (
+        existing.state === 'decided' &&
+        (existing.kind === 'permission' || existing.kind === 'question') &&
+        notDelivered.get(existing.id) !== 'not-delivered-terminal'
+      ) {
+        const decision = memory.get(existing.id)?.decision ?? decisionOfRow(existing, db);
+        if (decision !== null && decision.kind !== 'dismiss') {
+          const signed = sign(existing.id, req, answerOutput(existing.kind, req.input, decision));
+          deliveredToAsker(existing, effects);
+          return { status: 'answered', caseId: existing.id, signed };
+        }
+      }
+      if (existing.state === 'open' || existing.state === 'parked') {
+        closeTerminalOnly(req.sessionId, effects);
+      }
       const isNew = !(memory.get(existing.id)?.askers.has(req.askerNonce) ?? false);
       const where = { sessionId: existing.sessionId, projectId: existing.projectId };
       // A re-send inside the asker's own deadline reopens a parked case (spec 1.1); outside it,
@@ -570,9 +660,10 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
       const state = getCase(db, existing.id)?.state ?? existing.state;
       return { status: 'open', caseId: existing.id, state, joined: true };
     }
+    closeTerminalOnly(req.sessionId, effects);
     const caseId = randomUUID();
     const ruleIds = verdict?.kind === 'hold' ? verdict.ruleIds : [];
-    const facts = factsOf(req, session, text, ruleIds, asker.deadlineAt);
+    const facts = factsOf(req, session, text, ruleIds, asker.deadlineAt, alwaysAllowRefusal);
     const where = { sessionId: req.sessionId, projectId: session.projectId };
     append('case.opened', openedPayload(req, session, caseId, text, facts), where);
     effects.touched.push(caseId);
@@ -625,6 +716,7 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
         reason: CHECK_FAILED_JOINED_AUDIT,
       };
     }
+    closeTerminalOnly(req.sessionId, effects);
     const caseId = randomUUID();
     const facts: StoredFacts = { ...factsOf(req, session, text, [], null), ...NO_VERDICT };
     const where = { sessionId: req.sessionId, projectId: session.projectId };
@@ -670,6 +762,21 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
         checkFailed = true;
       }
     }
+    let alwaysAllowRefusal: string | null = null;
+    if (req.kind === 'permission' && !req.lookupOnly) {
+      const rule = suggestedRuleOf(req, session);
+      if (rule !== null) {
+        try {
+          alwaysAllowRefusal = await deps.rules.refusal(rule, {
+            cwd: req.cwd,
+            worktree: session.worktreePath,
+            projectId: session.projectId,
+          });
+        } catch {
+          alwaysAllowRefusal = 'Unable to verify this rule right now.';
+        }
+      }
+    }
     const effects = newEffects();
     const path = { reason: CHECK_FAILED_NO_CASE_AUDIT };
     const outcome = store.transaction((): OpenCaseResponse | { refused: string } => {
@@ -698,7 +805,7 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
         path.reason = result.reason;
         return result.response;
       }
-      return openOrJoin(req, session, verdict, effects);
+      return openOrJoin(req, session, verdict, alwaysAllowRefusal, effects);
     });
     if (checkFailed && !('refused' in outcome)) effects.audits.push(audit(caller, path.reason));
     settle(effects);
@@ -778,7 +885,16 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     } catch {
       throw new HttpError(409, CHECK_FAILED_MESSAGE);
     }
-    if (verdict.kind === 'hard-block') throw new HttpError(409, CHECK_FAILED_MESSAGE);
+    if (verdict.kind === 'hard-block' || (row.kind === 'auto-block' && verdict.kind === 'hold')) {
+      throw new HttpError(409, CHECK_FAILED_MESSAGE);
+    }
+  }
+
+  function isSameDecidedDecision(row: CaseRow, decision: Decision): boolean {
+    if (row.decision?.kind !== decision.kind) return false;
+    if (decision.kind !== 'allow-always') return true;
+    const stored = memory.get(row.id)?.decision ?? decisionOfRow(row, db);
+    return stored?.kind === 'allow-always' && stored.rule === decision.rule;
   }
 
   async function decide(
@@ -786,9 +902,18 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     input: { decision: Decision; holdMs: number | null },
   ): Promise<CaseView> {
     const { decision, holdMs } = input;
-    if (decision.kind === 'allow-always') notImplemented('5c');
     const before = getCase(db, caseId);
     if (!before) throw new HttpError(404, 'Unknown case');
+    const facts = before.facts as StoredFacts;
+    if (isTerminalOnly(before) || isTextQuestion(before)) {
+      throw new HttpError(422, 'Answer this prompt in the terminal', 'decision');
+    }
+    if (decision.kind === 'allow-always' && before.kind !== 'permission') {
+      throw new HttpError(422, 'Only a permission case can be always allowed', 'decision');
+    }
+    if (before.kind === 'auto-block' && decision.kind === 'allow' && facts.allowRefused != null) {
+      throw new HttpError(422, facts.allowRefused, 'decision');
+    }
     if (decision.kind === 'answer' && before.kind !== 'question') {
       throw new HttpError(422, 'Only a question takes an answer', 'decision');
     }
@@ -800,7 +925,7 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
       throw new HttpError(422, 'Only an auto mode card can be dismissed', 'decision');
     }
     // A card offers only what some path delivers (C11).
-    if (!(OFFERED[before.kind]?.has(decision.kind) ?? true)) {
+    if (!OFFERED[before.kind].has(decision.kind)) {
       throw new HttpError(422, 'This card does not offer that decision', 'decision');
     }
     const dangerAllow = before.kind === 'danger' && decision.kind === 'allow';
@@ -808,11 +933,25 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
       throw new HttpError(422, HOLD_MESSAGE, 'holdMs');
     }
     // The same decision again is a no-op: no second check either (C15).
-    if (before.state === 'decided' && before.decision?.kind === decision.kind) {
+    if (before.state === 'decided' && isSameDecidedDecision(before, decision)) {
       if (!newHoldOf(before, decision)) return view(caseId);
     }
+    if (decision.kind === 'allow-always') {
+      const session = getSession(db, before.sessionId);
+      const reason = await deps.rules.refusal(decision.rule, {
+        cwd: before.cwd,
+        worktree: session?.worktreePath ?? before.cwd,
+        projectId: before.projectId ?? session?.projectId ?? '',
+      });
+      if (reason !== null) throw new HttpError(422, reason, 'decision');
+    }
     // Whatever the case went through since, an allow without a verdict checks again (Z4).
-    if (dangerAllow && hasNoVerdict(before)) await recheck(before);
+    if (
+      (dangerAllow || (before.kind === 'auto-block' && decision.kind === 'allow')) &&
+      hasNoVerdict(before)
+    ) {
+      await recheck(before);
+    }
     const effects = newEffects();
     store.transaction(() => {
       decideNow(caseId, decision, holdMs, effects);
@@ -858,7 +997,7 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
       // A new hold after an expired, unused release is `decided → decided` (ruling C4). A
       // release that was used ran its command already: the same allow is a no-op then.
       if (!newHoldOf(row, decision)) {
-        if (row.decision?.kind === decision.kind) return;
+        if (isSameDecidedDecision(row, decision)) return;
         throw new HttpError(409, 'This case is already decided');
       }
     }
@@ -872,9 +1011,14 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
         ? decision.kind === 'allow'
         : row.kind === 'danger' && (row.state === 'parked' || !askerWaits(caseId));
     const where = { sessionId: row.sessionId, projectId: row.projectId };
+    let ruleId: string | undefined;
+    if (decision.kind === 'allow-always') {
+      const projectId = row.projectId ?? getSession(db, row.sessionId)?.projectId ?? '';
+      ruleId = deps.rules.add(projectId, decision.rule, caseId).id;
+    }
     append(
       'case.decided',
-      { caseId, decision: decisionPayload(decision), holdMs },
+      { caseId, decision: decisionPayload(decision, ruleId), holdMs },
       where,
       decision.kind === 'deny' ? denyEventId(caseId) : undefined,
     );
@@ -910,7 +1054,7 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     }
     // Only a delivery a restart dropped is sent again; anything else answers with the view.
     if (row.state === 'decided' && deliveryStateOf(row) === 'not-delivered-restart') {
-      const decision = memory.get(caseId)?.decision ?? decisionOfRow(row);
+      const decision = memory.get(caseId)?.decision ?? decisionOfRow(row, db);
       if (row.kind === 'danger' && decision?.kind === 'allow') {
         return decide(caseId, { decision, holdMs });
       }
@@ -989,7 +1133,7 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     if (row.state !== 'decided') return { status: 'closed' };
     // The terminal answered first: the request is gone, so the decision is not delivered.
     if (notDelivered.get(caseId) === 'not-delivered-terminal') return { status: 'closed' };
-    const decision = mem.decision ?? decisionOfRow(row);
+    const decision = mem.decision ?? decisionOfRow(row, db);
     if (decision === null || decision.kind === 'dismiss') return { status: 'closed' };
     if (row.kind === 'danger' && decision.kind === 'allow') {
       // Only a release passes a held call: this case's own, bound to this call's tool_use_id.
@@ -1082,7 +1226,7 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     else if (!askerWaits(row.id)) beaten = false;
     else if (row.kind === 'danger') {
       if (!gone && ASKER_GONE.has(s.kind)) {
-        const decision = memory.get(row.id)?.decision ?? decisionOfRow(row);
+        const decision = memory.get(row.id)?.decision ?? decisionOfRow(row, db);
         if (decision !== null) {
           effects.after.push(() => {
             // The asker is gone, as at a park: a Send again later goes through the PTY too.
@@ -1135,6 +1279,15 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     // `idle-without-stop` is the Esc of a danger hold; for other kinds `agents` leaving
     // `blocked / waiting` arrives as `terminal-answer`.
     if (row.state !== 'open' || s.kind === 'idle-without-stop') return;
+    if (row.kind === 'auto-block' && s.kind === 'turn-stopped' && !row.counted) {
+      append(
+        'case.joined',
+        { caseId: row.id, reason: 'turn-stop', via: 'app' },
+        { sessionId: row.sessionId, projectId: row.projectId },
+      );
+      effects.touched.push(row.id);
+      return;
+    }
     close(row, s.kind, s.origin, effects);
   }
 
@@ -1282,15 +1435,241 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
       effects.touched.push(row.id);
     }
     // Askers keep polling and re-send their request; the timer starts at ready (spec 1.1).
-    // Derived kinds have no asker; Tasks 5c and 6 own them.
+    // Derived waiting cases (terminal-only, text question) have no asker to rejoin.
     rejoin = {
       until: deps.clock().getTime() + REJOIN_S * 1000,
       caseIds: listCases(db, {
         kinds: ['danger', 'permission', 'question'],
         states: ['open'],
-      }).map((row) => row.id),
+      })
+        .filter(
+          (row) =>
+            !isTerminalOnly(row) &&
+            !(isTextQuestion(row) && (row.toolUseId?.startsWith('stop:') ?? false)),
+        )
+        .map((row) => row.id),
     };
     settle(effects);
+  }
+
+  function safeInputHash(toolName: string | null, input: unknown): string {
+    if (toolName !== null && input != null) {
+      try {
+        return hashToolInput(toolName, input);
+      } catch {
+        return sha256Hex(JSON.stringify(input));
+      }
+    }
+    return sha256Hex('');
+  }
+
+  async function openDerived(r: DerivedCaseRequest): Promise<CaseView | null> {
+    const session = getSession(db, r.sessionId);
+    if (!session) return null;
+    const cwd = r.cwd ?? session.worktreePath;
+    const inputHash = safeInputHash(r.toolName, r.input);
+    const keyOf = (kind: CaseKind) =>
+      caseKeyString({ sessionId: r.sessionId, kind, toolUseId: r.derivedId, inputHash, cwd });
+
+    const existing =
+      findCaseByKey(db, keyOf(r.kind)) ??
+      (r.kind === 'auto-block' ? findCaseByKey(db, keyOf('danger')) : undefined);
+    if (existing) return get(existing.id) ?? null;
+
+    let verdict: Verdict | null = null;
+    let classifyFailed = false;
+    if (r.kind === 'auto-block' && r.toolName !== null && r.input != null) {
+      try {
+        verdict = await classifyCall(session, r.toolName, r.input, cwd);
+      } catch {
+        classifyFailed = true;
+      }
+    }
+
+    const effects = newEffects();
+    const openedId = store.transaction((): string | null => {
+      const s = getSession(db, r.sessionId);
+      if (!s) return null;
+      const again =
+        findCaseByKey(db, keyOf(r.kind)) ??
+        (r.kind === 'auto-block' ? findCaseByKey(db, keyOf('danger')) : undefined);
+      if (again) return again.id;
+      const isWaitingDerived =
+        (r.kind === 'question' && (r.facts.questions ?? null) === null) ||
+        (r.kind === 'permission' && (r.terminalOnly === true || r.facts.terminalOnly === true));
+      if (
+        isWaitingDerived &&
+        listCases(db, {
+          sessionId: r.sessionId,
+          kinds: ['permission', 'question', 'danger'],
+          states: ['open'],
+        }).length > 0
+      ) {
+        return null;
+      }
+
+      const text = r.toolName !== null && r.input != null ? displayText(r.toolName, r.input) : null;
+      const redactedText = text === null ? null : capParkCommand(redact(text));
+      const hiddenCharCount = text === null ? 0 : showHidden(text).count;
+      const flags = r.toolName !== null && r.input != null ? shellFlags(r.toolName, r.input) : null;
+      const where = { sessionId: r.sessionId, projectId: s.projectId };
+      const caseId = randomUUID();
+
+      if (r.kind === 'auto-block' && verdict?.kind === 'hold' && r.toolName !== null) {
+        const facts: StoredFacts = {
+          title: titleOf('danger', r.toolName, null),
+          description: null,
+          ruleIds: [...verdict.ruleIds],
+          category: null,
+          outsideWorktree: r.facts.outsideWorktree ?? false,
+          hiddenCharCount,
+          questions: null,
+          suggestedRule: null,
+          shellFlags: flags,
+          waitUntil: null,
+          openedParked: true,
+        };
+        append(
+          'case.opened',
+          {
+            caseId,
+            sessionId: r.sessionId,
+            projectId: s.projectId,
+            kind: 'danger',
+            key: keyOf('danger'),
+            toolName: r.toolName,
+            toolUseId: r.derivedId,
+            inputHash,
+            cwd,
+            redactedText,
+            facts,
+            counted: true,
+            state: 'parked',
+            origin: 'derived',
+          },
+          where,
+        );
+        effects.after.push(() => {
+          memory.set(caseId, { text, input: undefined, decision: null, askers: new Map() });
+        });
+        effects.touched.push(caseId);
+        return caseId;
+      }
+
+      const hardBlockReason = verdict?.kind === 'hard-block' ? redact(verdict.reason) : null;
+      const terminalOnly = r.terminalOnly === true || r.facts.terminalOnly === true;
+      const rawTitle =
+        r.facts.title ??
+        (r.kind === 'question'
+          ? 'Question'
+          : terminalOnly
+            ? 'Waiting in the terminal'
+            : r.kind === 'auto-block'
+              ? 'Blocked by auto mode'
+              : r.kind);
+      const rawDescription = r.facts.description ?? hardBlockReason;
+      const rawCategory = r.facts.category ?? null;
+      const facts: StoredFacts = {
+        title: redact(rawTitle),
+        description:
+          rawDescription === null ? null : capText(redact(rawDescription), DESCRIPTION_MAX),
+        ruleIds: verdict?.kind === 'hard-block' ? [verdict.ruleId] : [...(r.facts.ruleIds ?? [])],
+        category: rawCategory === null ? null : redact(rawCategory),
+        outsideWorktree: r.facts.outsideWorktree ?? false,
+        hiddenCharCount,
+        questions: r.facts.questions ?? null,
+        suggestedRule: null,
+        shellFlags: flags,
+        waitUntil: null,
+        ...(terminalOnly ? { terminalOnly: true } : {}),
+        ...(r.facts.stall !== undefined ? { stall: r.facts.stall } : {}),
+        ...(r.facts.pauseLimits !== undefined ? { pauseLimits: r.facts.pauseLimits } : {}),
+        ...(hardBlockReason !== null ? { allowRefused: hardBlockReason } : {}),
+        ...(classifyFailed ? NO_VERDICT : {}),
+      };
+
+      append(
+        'case.opened',
+        {
+          caseId,
+          sessionId: r.sessionId,
+          projectId: s.projectId,
+          kind: r.kind,
+          key: keyOf(r.kind),
+          toolName: r.toolName,
+          toolUseId: r.derivedId,
+          inputHash,
+          cwd,
+          redactedText,
+          facts,
+          counted: r.counted,
+          state: 'open',
+          origin: 'derived',
+        },
+        where,
+      );
+      effects.after.push(() => {
+        memory.set(caseId, {
+          text,
+          input: classifyFailed ? r.input : undefined,
+          decision: null,
+          ...(r.lastAssistantMessage !== undefined
+            ? { lastAssistantMessage: r.lastAssistantMessage }
+            : {}),
+          askers: new Map(),
+        });
+      });
+      effects.touched.push(caseId);
+      return caseId;
+    });
+    settle(effects);
+    return openedId === null ? null : (get(openedId) ?? null);
+  }
+
+  function closeDerived(sessionId: string, kind: CaseKind, reason: string): void {
+    const signal = asCloseSignal(reason);
+    const effects = newEffects();
+    store.transaction(() => {
+      for (const row of listCases(db, { sessionId, kinds: [kind], states: ['open'] })) {
+        close(row, signal, 'app', effects);
+      }
+    });
+    settle(effects);
+  }
+
+  function count(): NeedsYouCount {
+    if (!deps.ready()) return { known: false, count: 0 };
+    const n = listCases(db, { states: ['open', 'parked'] }).filter(
+      (r) => r.kind !== 'auto-paused' && r.counted,
+    ).length;
+    return { known: true, count: n };
+  }
+
+  function inbox(): InboxView {
+    const live = listCases(db, { states: ['open', 'parked'] })
+      .map((r) => caseView(viewContext, r))
+      .sort(
+        (a, b) =>
+          CASE_RANK[a.kind] - CASE_RANK[b.kind] ||
+          cmpText(a.openedAt, b.openedAt) ||
+          cmpText(a.id, b.id),
+      );
+    const needsYou = live.filter((c) => c.kind !== 'auto-paused' && c.counted);
+    const fyi = live.filter((c) => c.kind === 'auto-paused' || !c.counted);
+    const closedAtOf = (r: CaseRow): string =>
+      (r.state === 'decided' ? r.decidedAt : r.updatedAt) ?? '';
+    const recent = listCases(db, { states: ['decided', 'closed-elsewhere'] })
+      .sort((a, b) => cmpText(closedAtOf(b), closedAtOf(a)) || cmpText(a.id, b.id))
+      .slice(0, FINAL_CASES_KEPT)
+      .map((r) => caseView(viewContext, r));
+    const notices = db
+      .prepare<[], { id: string; at: string; payload: string }>(
+        `SELECT id, at, payload FROM events WHERE type = 'integrity.changed'
+           ORDER BY seq DESC LIMIT 50`,
+      )
+      .all()
+      .map(noticeFromEvent);
+    return { ready: deps.ready(), count: count(), needsYou, fyi, recent, notices };
   }
 
   return {
@@ -1300,15 +1679,14 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
     sendAgain,
     signal,
     confirmDelivery,
-    openDerived: () => Promise.reject(new Error('not implemented: Task 5c')),
-    // Returns void, so a rejected promise would go unhandled; it throws until Task 5c.
-    closeDerived: () => notImplemented('5c'),
+    openDerived,
+    closeDerived,
     importParked,
     reopenAfterRestart,
     onSessionResumed,
     sweep,
-    count: () => notImplemented('5c'),
-    inbox: () => notImplemented('5c'),
+    count,
+    inbox,
     get,
     onChange: (fn) => {
       listeners.add(fn);

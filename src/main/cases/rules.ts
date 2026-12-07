@@ -1,0 +1,76 @@
+// "Always allow in this project" rule store (spec 2.6, 5.4): stable ids, schema version,
+// `rule.added` and `rule.removed` events, and refusal checks (empty, NUL, secret-shaped, or
+// matching a dangerous command).
+import { randomUUID } from 'node:crypto';
+import { isSecretShaped } from '../../shared/redact';
+import { HttpError } from '../api/router';
+import type { Store } from '../store/event-log';
+import { listRules } from '../store/projections';
+import type { RuleStore } from './types';
+
+export interface RuleStoreDeps {
+  store: Store;
+  clock: () => Date;
+  checkRule?: (
+    ruleText: string,
+    ctx: { cwd: string; worktree: string; projectId: string },
+  ) => Promise<string | null>;
+}
+
+const RULE_VERSION = 1;
+
+function basicRefusal(ruleText: string): string | null {
+  if (ruleText.trim() === '') return 'The rule cannot be empty.';
+  if (ruleText.includes('\0')) return 'The rule cannot contain a NUL character.';
+  if (isSecretShaped(ruleText)) return 'The rule contains a secret-shaped value.';
+  return null;
+}
+
+export function createRuleStore(deps: RuleStoreDeps): RuleStore {
+  const { store, clock, checkRule } = deps;
+  const db = store.db;
+
+  return {
+    refusal: async (ruleText, ctx) => {
+      const basic = basicRefusal(ruleText);
+      if (basic !== null) return basic;
+      return (await checkRule?.(ruleText, ctx)) ?? null;
+    },
+    add: (projectId, ruleText) => {
+      const reason = basicRefusal(ruleText);
+      if (reason !== null) throw new HttpError(422, reason, 'decision');
+      const existing = listRules(db, projectId).find((r) => !r.removed && r.ruleText === ruleText);
+      if (existing) return existing;
+      const ruleId = randomUUID();
+      store.append({
+        id: randomUUID(),
+        type: 'rule.added',
+        at: clock().toISOString(),
+        projectId,
+        payload: { ruleId, projectId, ruleText, version: RULE_VERSION },
+      });
+      const added = listRules(db, projectId).find((r) => r.id === ruleId);
+      if (!added) throw new Error(`rule ${ruleId} was not stored`);
+      return added;
+    },
+    remove: (ruleId) => {
+      const row = db
+        .prepare<[string], { id: string; project_id: string; removed: number }>(
+          'SELECT id, project_id, removed FROM rules WHERE id = ?',
+        )
+        .get(ruleId);
+      if (!row || row.removed !== 0) return;
+      store.append({
+        id: randomUUID(),
+        type: 'rule.removed',
+        at: clock().toISOString(),
+        projectId: row.project_id,
+        payload: { ruleId },
+      });
+    },
+    listForProject: (projectId) =>
+      listRules(db, projectId)
+        .filter((r) => !r.removed)
+        .map((r) => r.ruleText),
+  };
+}

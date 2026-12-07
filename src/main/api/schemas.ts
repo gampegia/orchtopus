@@ -193,7 +193,9 @@ export const decisionSchema = z.discriminatedUnion('kind', [
   }),
   z.strictObject({
     kind: z.literal('answer'),
-    answers: z.record(z.string().max(2000), z.string().max(2000)),
+    answers: z
+      .record(z.string().max(2000), z.string().max(2000))
+      .refine((a) => Object.keys(a).length <= 64, { error: 'Too many answers' }),
   }),
   z.strictObject({ kind: z.literal('dismiss') }),
 ]);

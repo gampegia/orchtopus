@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { sha256Hex } from '../../../shared/hash';
 import {
   MAX_ASSISTANT_MESSAGE_LENGTH,
   TRUNCATED_MARKER,
@@ -341,5 +342,40 @@ describe('POST /v1/hooks/events', () => {
     const call = Promise.resolve().then(() => route(routeRequest({ body: envelope() })));
     await expect(call).rejects.toThrow(new HttpError(403, 'A hook token is needed'));
     expect(readEvents(store.db)).toHaveLength(0);
+  });
+
+  it('calls signals.onEnvelope once per new envelope in try/catch and stores assistant message only as hash and length', async () => {
+    addSession();
+    const seen: { id: string; msg?: string; sessionId: string }[] = [];
+    await restartWith(
+      createHookRoutes({
+        store,
+        audit,
+        signals: {
+          onEnvelope: (env, memory, sessionId) => {
+            seen.push({ id: env.id, msg: memory.last_assistant_message, sessionId });
+            throw new Error('signal error');
+          },
+        },
+      }),
+    );
+    const msg = 'Which option do you prefer?';
+    const item = {
+      ...envelope(),
+      fields: { stop_hook_active: false, last_assistant_message: msg },
+    };
+    expect((await post(item)).status).toBe(202);
+    expect((await post(item)).status).toBe(200);
+    expect(seen).toEqual([{ id: item.id, msg, sessionId: 'upload-fix' }]);
+    const stored = readEvents(store.db).find((e) => e.id === item.id);
+    expect(stored?.payload).toMatchObject({
+      hookEventName: 'Stop',
+      data: {
+        assistantMessageSha256: sha256Hex(msg),
+        assistantMessageLength: msg.length,
+      },
+    });
+    expect(JSON.stringify(stored)).not.toContain('last_assistant_message');
+    expect(JSON.stringify(stored)).not.toContain(msg);
   });
 });

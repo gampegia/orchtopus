@@ -58,8 +58,18 @@ export function denyEventId(caseId: string): string {
 }
 
 /** The decision of a case whose memory a restart dropped; a deny note is lost. */
-export function decisionOfRow(row: CaseRow): Decision | null {
+export function decisionOfRow(row: CaseRow, db?: Db): Decision | null {
   if (row.decision?.kind === 'allow') return { kind: 'allow' };
+  if (row.decision?.kind === 'allow-always') {
+    const ruleId = row.decision.ruleId;
+    if (db !== undefined && ruleId !== undefined) {
+      const found = db
+        .prepare<[string], { rule_text: string }>('SELECT rule_text FROM rules WHERE id = ?')
+        .get(ruleId);
+      if (found) return { kind: 'allow-always', rule: found.rule_text };
+    }
+    return { kind: 'allow' };
+  }
   if (row.decision?.kind === 'deny') {
     return { kind: 'deny', note: null, stop: row.decision.stop ?? false };
   }

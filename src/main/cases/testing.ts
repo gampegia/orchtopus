@@ -21,6 +21,7 @@ import { openStore, readEvents, type StoredEvent, type Store } from '../store/ev
 import { makeTempDir, type TempDir } from '../store/testing';
 import { createCaseService } from './case-service';
 import { createPtyDelivery } from './pty-delivery';
+import { createRuleStore } from './rules';
 import type { DecisionKeys } from './decision-keys';
 import type { CaseService, CaseServiceDeps, PtyDelivery, RuleStore } from './types';
 
@@ -100,12 +101,6 @@ export interface CaseHarness {
   close(): void;
 }
 
-function notImplemented(name: string): () => never {
-  return () => {
-    throw new Error(`stub ${name} not used in this test`);
-  };
-}
-
 export function makeCaseHarness(over: Partial<CaseServiceDeps> = {}): CaseHarness {
   const temp = makeTempDir();
   const store = openStore(temp.file('state.db'));
@@ -137,12 +132,7 @@ export function makeCaseHarness(over: Partial<CaseServiceDeps> = {}): CaseHarnes
     };
   };
   const pty = makePty();
-  const rules: RuleStore = {
-    add: notImplemented('rules.add'),
-    remove: notImplemented('rules.remove'),
-    listForProject: () => [],
-    refusal: () => Promise.resolve(null),
-  };
+  const rules: RuleStore = createRuleStore({ store, clock: now });
   const deps: CaseServiceDeps = {
     store,
     keys,

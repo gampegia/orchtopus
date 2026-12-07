@@ -1,0 +1,359 @@
+import { randomUUID } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { caseKeyString } from '../../shared/cases';
+import type { CaseOpenedPayload } from '../../shared/events';
+import type { HookEnvelope, MemoryOnlyFields } from '../../shared/hook-envelope';
+import { hashToolInput, sha256Hex } from '../../shared/hash';
+import { hookCaller } from '../api/testing';
+import { TERMINAL_ONLY_AFTER_S } from '../timings';
+import { createCaseSignals, type CaseSignals } from './signals';
+import { makeCaseHarness, nonce, SESSION, WORKTREE, type CaseHarness } from './testing';
+
+let h: CaseHarness;
+let signals: CaseSignals;
+let ms: number;
+
+beforeEach(() => {
+  h = makeCaseHarness();
+  ms = h.now().getTime();
+  signals = createCaseSignals({
+    cases: h.service,
+    now: () => ms,
+  });
+});
+
+afterEach(() => {
+  h.close();
+});
+
+function advance(seconds: number): void {
+  ms += seconds * 1000;
+  h.advance(seconds);
+}
+
+function envelope(
+  hook: string,
+  fields: HookEnvelope['fields'] = {},
+  over: Partial<HookEnvelope> = {},
+): HookEnvelope {
+  return {
+    v: 1,
+    id: randomUUID(),
+    at: new Date(ms).toISOString(),
+    mode: 'hook',
+    hook,
+    sessionId: 'c-1',
+    cwd: WORKTREE,
+    fields,
+    ...over,
+  };
+}
+
+describe('createCaseSignals', () => {
+  it('UserPromptSubmit confirms own PTY delivery without emitting next-turn, and emits next-turn for user prompts', async () => {
+    h.setVerdict({ kind: 'pass' });
+    const ab = await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'auto-block',
+      derivedId: 'toolu_ab_sig',
+      toolName: 'Bash',
+      input: { command: 'npm run build' },
+      facts: { title: 'Blocked by auto mode', category: 'Build' },
+      counted: false,
+    });
+    h.observe(SESSION, { state: 'working', status: 'idle', waitingFor: null });
+    await h.service.decide(ab?.id ?? '', { decision: { kind: 'allow' }, holdMs: null });
+    h.service.sweep();
+    const typed = h.writes[0]?.[1] ?? '';
+
+    const perm = h.permission();
+    const opened = await h.service.open(perm, hookCaller(SESSION));
+    if (opened.status !== 'open') throw new Error('not open');
+
+    // Own PTY prompt confirms delivery and does NOT emit next-turn.
+    signals.onEnvelope(
+      envelope('UserPromptSubmit', { prompt_sha256: sha256Hex(typed) }),
+      {},
+      SESSION,
+    );
+    expect(h.service.get(ab?.id ?? '')?.deliveryState).toBe('delivered');
+    expect(h.service.get(opened.caseId)?.state).toBe('open');
+
+    // User's own prompt emits next-turn and closes open permission case.
+    signals.onEnvelope(
+      envelope('UserPromptSubmit', { prompt_sha256: sha256Hex('continue please') }),
+      {},
+      SESSION,
+    );
+    expect(h.service.get(opened.caseId)?.state).toBe('closed-elsewhere');
+  });
+
+  it('PostToolUse emits tool-finished with toolUseId, inputHash and cwd', async () => {
+    const req = h.permission();
+    const opened = await h.service.open(req, hookCaller(SESSION));
+    if (opened.status !== 'open') throw new Error('not open');
+
+    // Different cwd leaves the PermissionRequest case open.
+    signals.onEnvelope(
+      envelope(
+        'PostToolUse',
+        {
+          tool_use_id: `toolu_${nonce()}`,
+          input_hash: req.inputHash,
+        },
+        { cwd: 'C:\\work\\acme-web' },
+      ),
+      {},
+      SESSION,
+    );
+    expect(h.service.get(opened.caseId)?.state).toBe('open');
+
+    signals.onEnvelope(
+      envelope('PostToolUse', {
+        tool_use_id: `toolu_${nonce()}`,
+        input_hash: req.inputHash,
+      }),
+      {},
+      SESSION,
+    );
+    expect(h.service.get(opened.caseId)?.state).toBe('closed-elsewhere');
+    expect(h.events('case.closed').at(-1)?.payload).toEqual({
+      caseId: opened.caseId,
+      signal: 'tool-finished',
+    });
+  });
+
+  it('PermissionDenied extracts category and opens uncounted auto-block', async () => {
+    signals.onEnvelope(
+      envelope('PermissionDenied', {
+        tool_name: 'Bash',
+        tool_use_id: 'toolu_pd_1',
+        reason: '[Sensitive Information Leakage]',
+      }),
+      {},
+      SESSION,
+    );
+    await Promise.resolve();
+    const fyi = h.service.inbox().fyi;
+    expect(fyi).toHaveLength(1);
+    expect(fyi[0]).toMatchObject({
+      kind: 'auto-block',
+      title: 'Blocked by auto mode',
+      counted: false,
+      category: 'Sensitive Information Leakage',
+    });
+  });
+
+  it('Stop + blocked/idle opens text question with lastAssistantMessage in memory only, suppressed by StopFailure or PermissionDenied', async () => {
+    const msg = 'Do you want me to proceed with acme-web?';
+    const stopEnv = envelope('Stop', { stop_hook_active: false });
+    const memory: MemoryOnlyFields = { last_assistant_message: msg };
+    signals.onEnvelope(stopEnv, memory, SESSION);
+    signals.onObserved(SESSION, { state: 'blocked', status: 'idle', waitingFor: null });
+    await Promise.resolve();
+
+    const needsYou = h.service.inbox().needsYou;
+    expect(needsYou).toHaveLength(1);
+    expect(needsYou[0]).toMatchObject({
+      kind: 'question',
+      title: 'Question',
+      questions: null,
+      lastAssistantMessage: msg,
+    });
+    expect(h.events('case.opened').at(-1)?.payload).toMatchObject({
+      toolUseId: `stop:${stopEnv.id}`,
+      key: caseKeyString({
+        sessionId: SESSION,
+        kind: 'question',
+        toolUseId: `stop:${stopEnv.id}`,
+        inputHash: '',
+        cwd: '',
+      }),
+    } satisfies Partial<CaseOpenedPayload>);
+    expect(JSON.stringify(h.events())).not.toContain(msg);
+
+    // Close the text question and test suppression by PermissionDenied.
+    h.service.signal({ origin: 'app', sessionId: SESSION, kind: 'terminal-answer' });
+    signals.onEnvelope(
+      envelope('UserPromptSubmit', { prompt_sha256: sha256Hex('next') }),
+      {},
+      SESSION,
+    );
+    signals.onEnvelope(
+      envelope('PermissionDenied', {
+        tool_name: 'Bash',
+        tool_use_id: 'toolu_pd_2',
+        reason: '[Risk]',
+      }),
+      {},
+      SESSION,
+    );
+    signals.onEnvelope(envelope('Stop', { stop_hook_active: false }), memory, SESSION);
+    signals.onObserved(SESSION, { state: 'blocked', status: 'idle', waitingFor: null });
+    await Promise.resolve();
+    expect(h.service.inbox().needsYou.filter((c) => c.kind === 'question')).toHaveLength(0);
+
+    // Next turn with StopFailure also suppresses text question.
+    signals.onEnvelope(
+      envelope('UserPromptSubmit', { prompt_sha256: sha256Hex('next2') }),
+      {},
+      SESSION,
+    );
+    signals.onEnvelope(envelope('StopFailure', {}), {}, SESSION);
+    signals.onEnvelope(envelope('Stop', { stop_hook_active: false }), memory, SESSION);
+    signals.onObserved(SESSION, { state: 'blocked', status: 'idle', waitingFor: null });
+    await Promise.resolve();
+    expect(h.service.inbox().needsYou.filter((c) => c.kind === 'question')).toHaveLength(0);
+  });
+
+  it('blocked/waiting for TERMINAL_ONLY_AFTER_S opens terminalOnly permission case when no waiting case is open, and leaving blocked/waiting emits terminal-answer', async () => {
+    const observedAt = new Date(ms).toISOString();
+    signals.onObserved(SESSION, {
+      state: 'blocked',
+      status: 'waiting',
+      waitingFor: 'permission',
+    });
+    advance(TERMINAL_ONLY_AFTER_S - 1);
+    signals.tick();
+    await Promise.resolve();
+    expect(h.service.inbox().needsYou).toHaveLength(0);
+
+    advance(1);
+    signals.tick();
+    await Promise.resolve();
+    const needsYou = h.service.inbox().needsYou;
+    expect(needsYou).toHaveLength(1);
+    expect(needsYou[0]).toMatchObject({
+      kind: 'permission',
+      terminalOnly: true,
+      title: 'Waiting in the terminal',
+    });
+    expect(h.events('case.opened').at(-1)?.payload).toMatchObject({
+      toolUseId: `terminal:${observedAt}`,
+      key: caseKeyString({
+        sessionId: SESSION,
+        kind: 'permission',
+        toolUseId: `terminal:${observedAt}`,
+        inputHash: '',
+        cwd: '',
+      }),
+    });
+
+    signals.onObserved(SESSION, { state: 'working', status: 'busy', waitingFor: null });
+    expect(h.service.get(needsYou[0]?.id ?? '')?.state).toBe('closed-elsewhere');
+    expect(h.events('case.closed').at(-1)?.payload).toEqual({
+      caseId: needsYou[0]?.id,
+      signal: 'terminal-answer',
+    });
+  });
+
+  it('missing after previous observation emits session-gone', async () => {
+    const opened = await h.service.open(h.danger(), hookCaller(SESSION));
+    if (opened.status !== 'open') throw new Error('not open');
+
+    // Missing when never observed yet does not emit session-gone.
+    signals.onObserved(SESSION, 'missing');
+    expect(h.service.get(opened.caseId)?.state).toBe('open');
+
+    signals.onObserved(SESSION, { state: 'working', status: 'busy', waitingFor: null });
+    signals.onObserved(SESSION, 'missing');
+    expect(h.service.get(opened.caseId)?.state).toBe('closed-elsewhere');
+  });
+
+  it('status idle (state !== blocked) during an open danger case with no Stop since opened emits idle-without-stop (K11)', async () => {
+    const opened = await h.service.open(h.danger(), hookCaller(SESSION));
+    if (opened.status !== 'open') throw new Error('not open');
+
+    // State stays working, status goes idle (Esc during hold, K11).
+    signals.onObserved(SESSION, { state: 'working', status: 'idle', waitingFor: null });
+    expect(h.service.get(opened.caseId)?.state).toBe('parked');
+    expect(h.events('case.parked').at(-1)?.payload).toEqual({
+      caseId: opened.caseId,
+      reason: 'asker-gone',
+    });
+  });
+
+  it('blocked/idle does not open a text question while an open waiting case exists', async () => {
+    signals.onEnvelope(envelope('Stop'), { last_assistant_message: 'Done?' }, SESSION);
+    const req = h.permission({
+      inputHash: hashToolInput('Bash', { command: 'npm test' }),
+      input: { command: 'npm test' },
+    });
+    await h.service.open(req, hookCaller(SESSION));
+    signals.onObserved(SESSION, { state: 'blocked', status: 'idle', waitingFor: null });
+    await Promise.resolve();
+    expect(h.service.inbox().needsYou.filter((c) => c.kind === 'question')).toHaveLength(0);
+  });
+
+  it('text question opens after a PTY-confirmed turn following a PermissionDenied', async () => {
+    // Turn 1 had PermissionDenied, then an auto-block allow was typed and confirmed by UserPromptSubmit.
+    h.setVerdict({ kind: 'pass' });
+    const ab = await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'auto-block',
+      derivedId: 'toolu_pd_pty',
+      toolName: 'Bash',
+      input: { command: 'npm run build' },
+      facts: { title: 'Blocked by auto mode', category: 'Build' },
+      counted: false,
+    });
+    signals.onEnvelope(
+      envelope('PermissionDenied', {
+        tool_name: 'Bash',
+        tool_use_id: 'toolu_pd_pty',
+        reason: '[Build]',
+      }),
+      {},
+      SESSION,
+    );
+    h.observe(SESSION, { state: 'working', status: 'idle', waitingFor: null });
+    await h.service.decide(ab?.id ?? '', { decision: { kind: 'allow' }, holdMs: null });
+    h.service.sweep();
+    const typed = h.writes[0]?.[1] ?? '';
+
+    signals.onEnvelope(
+      envelope('UserPromptSubmit', { prompt_sha256: sha256Hex(typed) }),
+      {},
+      SESSION,
+    );
+    expect(h.service.get(ab?.id ?? '')?.deliveryState).toBe('delivered');
+
+    // In the PTY-confirmed turn, a plain Stop + blocked/idle opens the text question.
+    const msg = 'Ready for your input?';
+    signals.onEnvelope(envelope('Stop'), { last_assistant_message: msg }, SESSION);
+    signals.onObserved(SESSION, { state: 'blocked', status: 'idle', waitingFor: null });
+    await Promise.resolve();
+    expect(h.service.inbox().needsYou.filter((c) => c.kind === 'question')).toMatchObject([
+      { kind: 'question', title: 'Question', lastAssistantMessage: msg },
+    ]);
+  });
+
+  it('twins: blocked/waiting with open waiting case opens no terminalOnly; blocked/idle with open danger emits no idle-without-stop; Stop after openedAt emits no idle-without-stop', async () => {
+    const perm = await h.service.open(h.permission(), hookCaller(SESSION));
+    if (perm.status !== 'open') throw new Error('not open');
+    signals.onObserved(SESSION, {
+      state: 'blocked',
+      status: 'waiting',
+      waitingFor: 'permission',
+    });
+    advance(TERMINAL_ONLY_AFTER_S);
+    signals.tick();
+    await Promise.resolve();
+    expect(h.service.inbox().needsYou).toHaveLength(1);
+    expect(h.service.inbox().needsYou[0]?.id).toBe(perm.caseId);
+    h.service.signal({ origin: 'app', sessionId: SESSION, kind: 'terminal-answer' });
+
+    // blocked/idle with open danger does not emit idle-without-stop (state === 'blocked').
+    const danger = await h.service.open(h.danger(), hookCaller(SESSION));
+    if (danger.status !== 'open') throw new Error('not open');
+    signals.onObserved(SESSION, { state: 'blocked', status: 'idle', waitingFor: null });
+    expect(h.service.get(danger.caseId)?.state).toBe('open');
+
+    // Stop after openedAt already parks via turn-stopped and does not trigger idle-without-stop.
+    signals.onEnvelope(envelope('Stop'), {}, SESSION);
+    expect(h.service.get(danger.caseId)?.state).toBe('parked');
+    const parkedCount = h.events('case.parked').length;
+    signals.onObserved(SESSION, { state: 'working', status: 'idle', waitingFor: null });
+    expect(h.events('case.parked')).toHaveLength(parkedCount);
+  });
+});
