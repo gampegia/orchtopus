@@ -57,7 +57,17 @@ describe('createRuleStore', () => {
   it('refuses a whole tool: a bare tool name or a content of only * or :* (S1)', async () => {
     const check = vi.fn(() => Promise.resolve(null));
     const rules = createRuleStore({ store, clock, checkRule: check });
-    for (const bad of ['Bash', 'Edit', 'Bash(*)', 'Bash(:*)', 'Bash( * )', 'Bash()']) {
+    for (const bad of [
+      'Bash',
+      'Edit',
+      'Bash(*)',
+      'Bash(:*)',
+      'Bash( * )',
+      'Bash()',
+      'Bash(**)',
+      'Bash(* *)',
+      'Bash(*:*)',
+    ]) {
       expect(await rules.refusal(bad, CTX)).toBe(WHOLE_TOOL_REFUSAL);
       expect(() => rules.add(PROJECT, bad, 'case-1')).toThrow(WHOLE_TOOL_REFUSAL);
     }

@@ -23,13 +23,16 @@ const RULE_VERSION = 1;
 /** The refusal of a rule that would allow every call of a tool (spec 2.6, 2.7). */
 export const WHOLE_TOOL_REFUSAL = 'The rule must name a command, not a whole tool.';
 
-/** True for `Bash`, `Bash()`, `Bash(*)` and `Bash(:*)`: every call of the tool would pass. */
+/**
+ * True for `Bash`, or content made only of `*`, `:` and spaces (`Bash()`, `Bash(*)`, `Bash(:*)`,
+ * `Bash(**)`, `Bash(*:*)`): every call of the tool would pass.
+ */
 function allowsWholeTool(ruleText: string): boolean {
   const text = ruleText.trim();
   const open = text.indexOf('(');
   if (open === -1 || !text.endsWith(')')) return true;
   const content = text.slice(open + 1, -1).trim();
-  return content === '' || content === '*' || content === ':*';
+  return /^[*:\s]*$/.test(content);
 }
 
 function basicRefusal(ruleText: string): string | null {
