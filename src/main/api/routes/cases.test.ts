@@ -32,6 +32,8 @@ let polls: {
   signal: AbortSignal;
   settledAt: number | null;
 }[];
+/** When set, `classify` rejects with this error. */
+let classifyFails: Error | null;
 let observedState: { state: string; status: string; waitingFor: string | null } | 'unknown';
 
 const clock = () => new Date(ms);
@@ -108,7 +110,11 @@ beforeEach(async () => {
     write: () => Promise.resolve(),
   });
   const rules = createRuleStore({ store, clock, checkRule: () => Promise.resolve(null) });
-  const classify = () => Promise.resolve({ kind: 'hold' as const, ruleIds: ['git-force-push'] });
+  classifyFails = null;
+  const classify = () =>
+    classifyFails === null
+      ? Promise.resolve({ kind: 'hold' as const, ruleIds: ['git-force-push'] })
+      : Promise.reject(classifyFails);
   cases = createCaseService({
     store,
     keys,
@@ -422,6 +428,35 @@ describe('case routes', () => {
     expect(body.ready).toBe(true);
     expect(body.count).toEqual({ known: true, count: 1 });
     expect(body.needsYou).toHaveLength(1);
+  });
+
+  it('a failing classify is 503 with a static reason, audited, and its error text is in no answer or event (S2)', async () => {
+    const leaked = 'git push --force https://acme-web.example/repo.git';
+    classifyFails = new Error(`detector crashed on ${leaked}`);
+    const res = await api.hookRequest(SESSION, '/v1/danger/classify', {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        v: 1,
+        sessionId: SESSION,
+        tool: 'Bash',
+        input: { command: 'npm test' },
+        cwd: WORKTREE,
+        askerNonce: nonce(),
+      }),
+    });
+    expect(res.status).toBe(503);
+    const text = await res.text();
+    expect(text).not.toContain(leaked);
+    expect(JSON.parse(text)).toMatchObject({ error: 'The danger check failed' });
+    const events = readEvents(store.db);
+    expect(JSON.stringify(events)).not.toContain(leaked);
+    expect(events.filter((e) => e.type === 'audit.refused').map((e) => e.payload)).toContainEqual({
+      route: 'POST /v1/danger/classify',
+      presented: 'hook',
+      sessionId: SESSION,
+      reason: 'The danger check failed',
+    });
   });
 
   it('POST /v1/danger/classify returns a SignedVerdict accepted by verifyVerdict and enforces session/input checks', async () => {

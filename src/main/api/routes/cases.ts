@@ -1,6 +1,6 @@
 // Case and danger-classify routes (spec 1.2, 2.2, 2.3, 4.3, ruling C3).
 // Hook routes scope strictly to the caller's own session token; decision/redeliver/inbox are `ui` only.
-import type { Classify } from '../../../shared/cases';
+import type { Classify, Verdict } from '../../../shared/cases';
 import { hashToolInput } from '../../../shared/hash';
 import { SIGNATURE_TTL_S } from '../../../shared/signed-types';
 import { withClassifyTimeout } from '../../cases/case-service';
@@ -31,6 +31,7 @@ export interface CaseRoutesDeps {
 
 const ANSWER_ROUTE = 'GET /v1/cases/:id/answer';
 const CLASSIFY_ROUTE = 'POST /v1/danger/classify';
+const CLASSIFY_FAILED = 'The danger check failed';
 
 export function createCaseRoutes(deps: CaseRoutesDeps): RouteTable {
   return {
@@ -107,15 +108,27 @@ export function createCaseRoutes(deps: CaseRoutesDeps): RouteTable {
         });
         throw new HttpError(422, 'The tool input has no command text to bind');
       }
-      const verdict = await withClassifyTimeout(
-        deps.classify({
-          tool: body.tool,
-          input: body.input,
-          cwd: body.cwd,
-          worktree: session.worktreePath,
-          projectId: session.projectId,
-        }),
-      );
+      let verdict: Verdict;
+      try {
+        verdict = await withClassifyTimeout(
+          deps.classify({
+            tool: body.tool,
+            input: body.input,
+            cwd: body.cwd,
+            worktree: session.worktreePath,
+            projectId: session.projectId,
+          }),
+        );
+      } catch {
+        // Fail closed with a static reason: the error text may hold the command (spec 3.5).
+        deps.audit({
+          route: CLASSIFY_ROUTE,
+          presented: req.caller.capability,
+          sessionId: req.caller.sessionId,
+          reason: CLASSIFY_FAILED,
+        });
+        throw new HttpError(503, CLASSIFY_FAILED);
+      }
       const rulesVersion =
         typeof deps.rulesVersion === 'function'
           ? deps.rulesVersion(session.projectId)
