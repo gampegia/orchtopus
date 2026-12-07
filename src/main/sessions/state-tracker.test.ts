@@ -478,4 +478,30 @@ describe('state tracker', () => {
     tracker.onPoll({ ok: true, entries: [] });
     expect(word()).toBe('running');
   });
+
+  it('calls onObserved whenever observed !== unknown', () => {
+    const seen: [string, unknown][] = [];
+    const custom = createStateTracker({
+      store,
+      publish: (m) => messages.push(m),
+      now: () => clock,
+      onObserved: (sessionId, observed) => seen.push([sessionId, observed]),
+    });
+    custom.tick();
+    expect(seen).toEqual([]);
+    custom.onPoll({ ok: false, error: 'offline' });
+    expect(seen).toEqual([]);
+    custom.onPoll({
+      ok: true,
+      entries: [entry({ state: 'blocked', status: 'waiting', waitingFor: 'permission' })],
+    });
+    expect(seen).toEqual([
+      ['s1', { state: 'blocked', status: 'waiting', waitingFor: 'permission' }],
+    ]);
+    custom.onPoll({ ok: true, entries: [] });
+    expect(seen).toEqual([
+      ['s1', { state: 'blocked', status: 'waiting', waitingFor: 'permission' }],
+      ['s1', 'missing'],
+    ]);
+  });
 });

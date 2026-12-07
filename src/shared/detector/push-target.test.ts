@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTempRepo, git, removeDir, type TempRepo } from '../../main/test-helpers/temp-repo';
 import { analyze } from './analyze';
-import { detectorDeps, shellInput } from './test-helpers/detector-deps';
+import { detectorDeps, gitStub, shellInput } from './test-helpers/detector-deps';
 import { realGit } from './test-helpers/real-git';
 import type { Verdict } from '../cases';
 
@@ -164,5 +164,29 @@ describe('push-protected-branch', () => {
       kind: 'hold',
       ruleIds: ['git-force-push', 'unreadable-command'],
     });
+  });
+
+  it('git failure reading push.default or upstreamBranch yields unreadable-command', async () => {
+    const pushDefaultFailed = detectorDeps({
+      git: gitStub({ pushDefault: () => Promise.resolve(null) }),
+    });
+    expect(
+      (await analyze(shellInput('git push', { worktree: feature.root }), pushDefaultFailed))
+        .verdict,
+    ).toEqual(UNREADABLE);
+
+    const upstreamFailed = detectorDeps({
+      git: gitStub({ upstreamBranch: () => Promise.resolve(null) }),
+    });
+    expect(
+      (await analyze(shellInput('git push', { worktree: feature.root }), upstreamFailed)).verdict,
+    ).toEqual(UNREADABLE);
+
+    const upstreamUnset = detectorDeps({
+      git: gitStub({ upstreamBranch: () => Promise.resolve('') }),
+    });
+    expect(
+      (await analyze(shellInput('git push', { worktree: feature.root }), upstreamUnset)).verdict,
+    ).toEqual({ kind: 'pass' });
   });
 });

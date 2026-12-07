@@ -685,12 +685,15 @@ describe('fix round 1: delivery edges', () => {
 
   it('a danger decision whose asker leaves before pickup goes through the PTY (C6)', async () => {
     h.observe(SESSION, IDLE);
-    const caseId = await openCase();
+    const req = h.danger();
+    const caseId = await openCase(req);
     await h.service.decide(caseId, ALLOW);
     h.service.sweep();
     expect(h.writes).toEqual([]);
     h.service.signal({ origin: 'hook', sessionId: SESSION, kind: 'next-turn' });
     expect(h.service.get(caseId)?.deliveryState).toBe('waiting');
+    // The asker is gone: a late poll of it answers closed, it does not claim the release.
+    expect(await pollOf(caseId, req.askerNonce)).toEqual({ status: 'closed' });
     h.service.sweep();
     expect(h.writes).toEqual([
       [

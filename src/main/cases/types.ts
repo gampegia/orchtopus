@@ -78,6 +78,21 @@ export interface RuleStore {
 }
 
 /**
+ * Case facts as stored in SQLite JSON (`cases.facts`). Extends the shared `CaseFacts` with
+ * service-owned fields (`noVerdict`, `terminalOnly`, `stall`, `pauseLimits`, `alwaysAllowRefusal`,
+ * `allowRefused`).
+ */
+export type StoredFacts = CaseFacts & {
+  noVerdict?: true;
+  openedParked?: true;
+  terminalOnly?: boolean;
+  stall?: CaseView['stall'];
+  pauseLimits?: CaseView['pauseLimits'];
+  alwaysAllowRefusal?: string | null;
+  allowRefused?: string | null;
+};
+
+/**
  * A case the app derives from its own signals (auto-block, auto-paused, stalled, text question,
  * terminal-only; spec 4.1). Task 5c owns this shape and may extend it.
  */
@@ -88,8 +103,11 @@ export interface DerivedCaseRequest {
   derivedId: string;
   toolName: string | null;
   input: unknown;
-  facts: Partial<CaseFacts>;
+  facts: Partial<StoredFacts>;
   counted: boolean;
+  cwd?: string;
+  lastAssistantMessage?: string | null;
+  terminalOnly?: boolean;
 }
 
 export interface CaseServiceDeps {
