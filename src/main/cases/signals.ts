@@ -21,7 +21,7 @@ export interface CaseSignals {
 }
 
 interface SessionState {
-  observed: ObservedTriple | 'missing' | null;
+  observed: ObservedTriple | null;
   blockedWaitingSince: number | null;
   lastStop: { id: string; lastAssistantMessage: string | null } | null;
   hadPermissionDeniedInTurn: boolean;
@@ -39,17 +39,19 @@ function str(fields: HookEnvelope['fields'], key: string): string | undefined {
   return typeof v === 'string' ? v : undefined;
 }
 
-function isBlockedWaiting(o: ObservedTriple | 'missing' | null): boolean {
-  return o !== null && o !== 'missing' && o.state === 'blocked' && o.status === 'waiting';
+function isBlockedWaiting(o: ObservedTriple | null): boolean {
+  return o !== null && o.state === 'blocked' && o.status === 'waiting';
 }
 
-function isBlockedIdle(o: ObservedTriple | 'missing' | null): boolean {
-  return o !== null && o !== 'missing' && o.state === 'blocked' && o.status === 'idle';
+function isBlockedIdle(o: ObservedTriple | null): boolean {
+  return o !== null && o.state === 'blocked' && o.status === 'idle';
 }
 
 export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
   const now = deps.now ?? Date.now;
   const sessions = new Map<string, SessionState>();
+  /** Sessions last seen missing, so `session-gone` goes out once per disappearance. */
+  const gone = new Set<string>();
 
   const stateOf = (sessionId: string): SessionState => {
     let s = sessions.get(sessionId);
@@ -193,19 +195,21 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
       }
     },
     onObserved: (sessionId, observed) => {
-      const s = stateOf(sessionId);
-      const prev = s.observed;
-      s.observed = observed;
-
       if (observed === 'missing') {
-        s.blockedWaitingSince = null;
-        s.lastStop = null;
-        // A first observation counts too: the session may have ended while the app was down.
-        if (prev !== 'missing') {
+        // The state of a gone session is dropped (S9); only its id stays, so a repeated
+        // `missing` signals nothing. A first observation counts too: the session may have
+        // ended while the app was down (C1).
+        sessions.delete(sessionId);
+        if (!gone.has(sessionId)) {
+          gone.add(sessionId);
           deps.cases.signal({ origin: 'app', sessionId, kind: 'session-gone' });
         }
         return;
       }
+      gone.delete(sessionId);
+      const s = stateOf(sessionId);
+      const prev = s.observed;
+      s.observed = observed;
 
       if (isBlockedWaiting(prev) && !isBlockedWaiting(observed)) {
         s.blockedWaitingSince = null;
@@ -217,8 +221,7 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
       // Only a change to idle counts (C3): the tracker replays its cached entry on every
       // envelope, so an idle seen before a danger case opened must not park it. A Stop parks
       // the case itself (turn-stopped), so no Stop check is needed here.
-      const becameIdle =
-        prev !== null && prev !== 'missing' && prev.status !== 'idle' && observed.status === 'idle';
+      const becameIdle = prev !== null && prev.status !== 'idle' && observed.status === 'idle';
       if (becameIdle && observed.state !== 'blocked') {
         if (hasOpenCase(deps.db, sessionId, ['danger'])) {
           deps.cases.signal({ origin: 'app', sessionId, kind: 'idle-without-stop' });

@@ -11,6 +11,8 @@ import { makeCaseHarness, nonce, SESSION, WORKTREE, type CaseHarness } from './t
 
 let h: CaseHarness;
 let signals: CaseSignals;
+/** The kinds of every signal the bridge sent. */
+let spy: string[];
 let ms: number;
 
 beforeEach(() => {
@@ -22,9 +24,11 @@ beforeEach(() => {
 /** Signals on the current service; only the three methods signals may use (C5: no inbox). */
 function makeSignals(): CaseSignals {
   const { service } = h;
+  spy = [];
   return createCaseSignals({
     cases: {
       signal: (x) => {
+        spy.push(x.kind);
         service.signal(x);
       },
       confirmDelivery: (id, sha) => service.confirmDelivery(id, sha),
@@ -296,10 +300,16 @@ describe('createCaseSignals', () => {
     expect(h.service.get(opened.caseId)?.state).toBe('open');
     signals.onObserved(SESSION, 'missing');
     expect(h.service.get(opened.caseId)?.state).toBe('closed-elsewhere');
-    // A repeated missing appends nothing more.
+    // A repeated missing signals nothing more.
     const closed = h.events('case.closed').length;
+    const signalled = spy.length;
     signals.onObserved(SESSION, 'missing');
     expect(h.events('case.closed')).toHaveLength(closed);
+    expect(spy).toHaveLength(signalled);
+    // A session seen again and then missing again is gone again (S9: its state starts fresh).
+    signals.onObserved(SESSION, { state: 'working', status: 'busy', waitingFor: null });
+    signals.onObserved(SESSION, 'missing');
+    expect(spy.filter((k) => k === 'session-gone')).toHaveLength(2);
   });
 
   it('a session that ended while the app was down gets session-gone at its first observation (C1)', async () => {
