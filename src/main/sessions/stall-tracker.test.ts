@@ -28,13 +28,20 @@ function makeEnvelope(
   };
 }
 
-function makeHarness(startAt = T0) {
+interface HarnessOptions {
+  openDerived?: (req: DerivedCaseRequest) => Promise<null>;
+  closeDerived?: (sessionId: string, kind: CaseKind, reason: string) => void;
+}
+
+function makeHarness(startAt = T0, options: HarnessOptions = {}) {
   let time = startAt;
+  const logs: string[] = [];
   const opened: DerivedCaseRequest[] = [];
   const seenKeys = new Set<string>();
   const closed: Array<{ sessionId: string; kind: string; reason: string }> = [];
   const cases: Pick<CaseService, 'openDerived' | 'closeDerived'> = {
     openDerived: vi.fn((req: DerivedCaseRequest) => {
+      if (options.openDerived) return options.openDerived(req);
       const key = `${req.sessionId}\0${req.kind}\0${req.derivedId}`;
       if (!seenKeys.has(key)) {
         seenKeys.add(key);
@@ -43,12 +50,21 @@ function makeHarness(startAt = T0) {
       return Promise.resolve(null);
     }),
     closeDerived: vi.fn((sessionId: string, kind: CaseKind, reason: string) => {
+      options.closeDerived?.(sessionId, kind, reason);
       closed.push({ sessionId, kind, reason });
     }),
   };
-  const tracker = createStallTracker({ cases, now: () => time });
+  const tracker = createStallTracker({
+    cases,
+    now: () => time,
+    log: (message) => logs.push(message),
+  });
   return {
     tracker,
+    logs,
+    setTime: (ms: number) => {
+      time = ms;
+    },
     cases,
     opened,
     closed,
@@ -678,5 +694,123 @@ describe('createStallTracker', () => {
     // Idempotent second forget.
     h.tracker.forget(SESSION);
     expect(h.closed).toHaveLength(1);
+  });
+
+  it('a Stop with a running background task, then a PreToolUse, stalls 10 min after the PreToolUse', () => {
+    const h = makeHarness();
+    h.tracker.onObserved(SESSION, { state: 'working', status: 'busy', waitingFor: null });
+    h.tracker.onEnvelope(SESSION, makeEnvelope('Stop', { background_running: 1 }, h.now()));
+    h.advance(30 * MIN);
+    h.tracker.tick();
+    expect(h.opened).toHaveLength(0);
+
+    h.tracker.onEnvelope(
+      SESSION,
+      makeEnvelope('PreToolUse', { tool_name: 'Read', tool_use_id: 'tu-read' }, h.now()),
+    );
+    h.advance(10 * MIN - 1 * SEC);
+    h.tracker.tick();
+    expect(h.opened).toHaveLength(0);
+    h.advance(1 * SEC);
+    h.tracker.tick();
+    expect(h.opened).toHaveLength(1);
+  });
+
+  it('clamps tool_timeout_ms to the 10 min Bash maximum', () => {
+    const h = makeHarness();
+    h.tracker.onObserved(SESSION, { state: 'working', status: 'busy', waitingFor: null });
+    h.tracker.onEnvelope(
+      SESSION,
+      makeEnvelope(
+        'PreToolUse',
+        { tool_name: 'Bash', tool_use_id: 'tu-huge', tool_timeout_ms: 3_600_000 },
+        h.now(),
+      ),
+    );
+    h.advance(20 * MIN - 1 * SEC);
+    h.tracker.tick();
+    expect(h.opened).toHaveLength(0);
+    h.advance(1 * SEC);
+    h.tracker.tick();
+    expect(h.opened).toHaveLength(1);
+  });
+
+  it('a throwing closeDerived never reaches the caller and is logged', () => {
+    const h = makeHarness(T0, {
+      closeDerived: () => {
+        throw new Error('close boom');
+      },
+    });
+    h.tracker.onObserved(SESSION, { state: 'working', status: 'busy', waitingFor: null });
+    h.advance(10 * MIN);
+    h.tracker.tick();
+    expect(h.opened).toHaveLength(1);
+    expect(() => {
+      h.tracker.onEnvelope(SESSION, makeEnvelope('Notification', {}, h.now()));
+    }).not.toThrow();
+    expect(h.logs).toEqual(['Stall tracker: closing a stalled case failed: close boom']);
+    // The flag is reset: the next stall opens again.
+    h.advance(10 * MIN);
+    h.tracker.tick();
+    expect(h.opened).toHaveLength(2);
+  });
+
+  it('a throwing openDerived for one session does not stop the others and a later tick retries', () => {
+    let failFor: string | null = SESSION;
+    const h = makeHarness(T0, {
+      openDerived: (req) => {
+        if (req.sessionId === failFor) throw new Error('open boom');
+        return Promise.resolve(null);
+      },
+    });
+    h.tracker.onObserved(SESSION, { state: 'working', status: 'busy', waitingFor: null });
+    h.tracker.onObserved(SESSION_2, { state: 'working', status: 'busy', waitingFor: null });
+    h.advance(10 * MIN);
+    expect(() => {
+      h.tracker.tick();
+    }).not.toThrow();
+    expect(vi.mocked(h.cases.openDerived)).toHaveBeenCalledTimes(2);
+    expect(h.logs).toEqual(['Stall tracker: opening a stalled case failed: open boom']);
+
+    failFor = null;
+    h.tracker.tick();
+    expect(vi.mocked(h.cases.openDerived)).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(h.cases.openDerived).mock.calls[2]?.[0].sessionId).toBe(SESSION);
+  });
+
+  it('a rejected openDerived resets the open flag so a later tick retries', async () => {
+    let reject = true;
+    const h = makeHarness(T0, {
+      openDerived: () =>
+        reject ? Promise.reject(new Error('open rejected')) : Promise.resolve(null),
+    });
+    h.tracker.onObserved(SESSION, { state: 'working', status: 'busy', waitingFor: null });
+    h.advance(10 * MIN);
+    h.tracker.tick();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(h.logs).toEqual(['Stall tracker: opening a stalled case failed: open rejected']);
+    reject = false;
+    h.tracker.tick();
+    expect(vi.mocked(h.cases.openDerived)).toHaveBeenCalledTimes(2);
+  });
+
+  it('forget drops the emitted-key memory of the session', () => {
+    const h = makeHarness();
+    h.tracker.onEnvelope(SESSION, makeEnvelope('Notification', {}, h.now()));
+    h.tracker.onObserved(SESSION, { state: 'working', status: 'busy', waitingFor: null });
+    h.advance(10 * MIN);
+    h.tracker.tick();
+    const first = h.opened[0]?.derivedId;
+    expect(first).toBeDefined();
+
+    h.tracker.forget(SESSION);
+    h.setTime(T0);
+    h.tracker.onEnvelope(SESSION, makeEnvelope('Notification', {}, h.now()));
+    h.tracker.onObserved(SESSION, { state: 'working', status: 'busy', waitingFor: null });
+    h.advance(10 * MIN);
+    h.tracker.tick();
+    expect(vi.mocked(h.cases.openDerived)).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(h.cases.openDerived).mock.calls[1]?.[0].derivedId).toBe(first);
   });
 });

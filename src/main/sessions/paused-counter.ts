@@ -24,11 +24,18 @@ export interface PausedCounter {
   onToolFinished(sessionId: string): void;
   onPermissionAllowed(sessionId: string): void;
   onRestart(): void;
+  forget(sessionId: string): void;
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : 'error';
 }
 
 export interface PausedCounterDeps {
   cases: Pick<CaseService, 'openDerived' | 'closeDerived'>;
   now: () => number;
+  /** Failure lines; they never carry input text. */
+  log?: (message: string) => void;
 }
 
 interface SessionPauseState {
@@ -53,7 +60,11 @@ export function createPausedCounter(deps: PausedCounterDeps): PausedCounter {
   function closeOpen(sessionId: string, state: SessionPauseState, reason: string): void {
     if (!state.open) return;
     state.open = false;
-    deps.cases.closeDerived(sessionId, 'auto-paused', reason);
+    try {
+      deps.cases.closeDerived(sessionId, 'auto-paused', reason);
+    } catch (error) {
+      deps.log?.(`Pause counter: closing an auto-paused case failed: ${errorText(error)}`);
+    }
   }
 
   return {
@@ -71,20 +82,31 @@ export function createPausedCounter(deps: PausedCounterDeps): PausedCounter {
         state.total = 0;
         state.open = true;
         seq += 1;
-        void Promise.resolve(
-          deps.cases.openDerived({
-            sessionId,
-            kind: 'auto-paused',
-            derivedId: `paused:${String(deps.now())}:${String(seq)}`,
-            toolName: null,
-            input: limits,
-            facts: {
-              title: 'Auto mode may be paused',
-              description: 'Allowing one turns auto mode back on.',
-            },
-            counted: false,
-          }),
-        ).catch(() => {});
+        const failed = (error: unknown): void => {
+          // Keep the counts so the next denial opens the case again.
+          state.open = false;
+          state.inARow = Math.max(state.inARow, limits.inARow);
+          state.total = Math.max(state.total, limits.total);
+          deps.log?.(`Pause counter: opening an auto-paused case failed: ${errorText(error)}`);
+        };
+        try {
+          Promise.resolve(
+            deps.cases.openDerived({
+              sessionId,
+              kind: 'auto-paused',
+              derivedId: `paused:${String(deps.now())}:${String(seq)}`,
+              toolName: null,
+              input: limits,
+              facts: {
+                title: 'Auto mode may be paused',
+                description: 'Allowing one turns auto mode back on.',
+              },
+              counted: false,
+            }),
+          ).catch(failed);
+        } catch (error) {
+          failed(error);
+        }
       }
     },
 
@@ -98,6 +120,13 @@ export function createPausedCounter(deps: PausedCounterDeps): PausedCounter {
       const state = sessions.get(sessionId);
       if (!state) return;
       closeOpen(sessionId, state, 'permission-allowed');
+    },
+
+    forget(sessionId) {
+      const state = sessions.get(sessionId);
+      if (!state) return;
+      closeOpen(sessionId, state, 'forget');
+      sessions.delete(sessionId);
     },
 
     onRestart() {

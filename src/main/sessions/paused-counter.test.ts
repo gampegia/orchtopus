@@ -13,12 +13,14 @@ const SESSION = '11111111-1111-1111-1111-111111111111';
 const SESSION_2 = '22222222-2222-2222-2222-222222222222';
 const SESSION_3 = '33333333-3333-3333-3333-333333333333';
 
-function makeHarness() {
+function makeHarness(openDerived?: (req: DerivedCaseRequest) => Promise<null>) {
   const time = T0;
+  const logs: string[] = [];
   const opened: DerivedCaseRequest[] = [];
   const closed: Array<{ sessionId: string; kind: string; reason: string }> = [];
   const cases: Pick<CaseService, 'openDerived' | 'closeDerived'> = {
     openDerived: vi.fn((req: DerivedCaseRequest) => {
+      if (openDerived) return openDerived(req);
       opened.push(req);
       return Promise.resolve(null);
     }),
@@ -26,9 +28,14 @@ function makeHarness() {
       closed.push({ sessionId, kind, reason });
     }),
   };
-  const counter = createPausedCounter({ cases, now: () => time });
+  const counter = createPausedCounter({
+    cases,
+    now: () => time,
+    log: (message) => logs.push(message),
+  });
   return {
     counter,
+    logs,
     cases,
     opened,
     closed,
@@ -185,5 +192,48 @@ describe('createPausedCounter', () => {
     h.counter.onRestart();
     expect(h.opened).toHaveLength(0);
     expect(h.closed).toHaveLength(0);
+  });
+
+  it('forget closes the open case and drops the counts of the session', () => {
+    const h = makeHarness();
+    h.counter.onAutoBlock(SESSION, 'Cat');
+    h.counter.onAutoBlock(SESSION, 'Cat');
+    h.counter.forget(SESSION);
+    h.counter.onAutoBlock(SESSION, 'Cat');
+    expect(h.opened).toHaveLength(0);
+    for (let i = 0; i < 2; i += 1) h.counter.onAutoBlock(SESSION, 'Cat');
+    expect(h.opened).toHaveLength(1);
+
+    h.counter.forget(SESSION);
+    expect(h.closed).toEqual([{ sessionId: SESSION, kind: 'auto-paused', reason: 'forget' }]);
+    expect(() => {
+      h.counter.forget(SESSION);
+    }).not.toThrow();
+  });
+
+  it('a throwing or rejected openDerived is logged and the next denial retries', async () => {
+    let mode: 'throw' | 'reject' | 'ok' = 'throw';
+    const h = makeHarness(() => {
+      if (mode === 'throw') throw new Error('open boom');
+      if (mode === 'reject') return Promise.reject(new Error('open rejected'));
+      return Promise.resolve(null);
+    });
+    for (let i = 0; i < 3; i += 1) {
+      expect(() => {
+        h.counter.onAutoBlock(SESSION, 'Cat');
+      }).not.toThrow();
+    }
+    expect(h.logs).toEqual(['Pause counter: opening an auto-paused case failed: open boom']);
+
+    mode = 'reject';
+    h.counter.onAutoBlock(SESSION, 'Cat');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(h.logs).toHaveLength(2);
+    expect(h.logs[1]).toBe('Pause counter: opening an auto-paused case failed: open rejected');
+
+    mode = 'ok';
+    h.counter.onAutoBlock(SESSION, 'Cat');
+    expect(vi.mocked(h.cases.openDerived)).toHaveBeenCalledTimes(3);
   });
 });

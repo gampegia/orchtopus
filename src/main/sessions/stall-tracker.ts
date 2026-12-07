@@ -27,6 +27,15 @@ export interface StallTrackerDeps {
   cases: Pick<CaseService, 'openDerived' | 'closeDerived'>;
   now: () => number;
   stallAfterMs?: number;
+  /** Failure lines; they never carry input text. */
+  log?: (message: string) => void;
+}
+
+/** The longest limit a Bash call can have (10 min); a larger `tool_timeout_ms` is clamped. */
+const BASH_MAX_LIMIT_MS = 600_000;
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : 'error';
 }
 
 interface OpenCall {
@@ -78,7 +87,11 @@ export function createStallTracker(deps: StallTrackerDeps): StallTracker {
   function closeStalled(sessionId: string, state: SessionStallState, reason: string): void {
     if (!state.stalledOpen) return;
     state.stalledOpen = false;
-    deps.cases.closeDerived(sessionId, 'stalled', reason);
+    try {
+      deps.cases.closeDerived(sessionId, 'stalled', reason);
+    } catch (error) {
+      deps.log?.(`Stall tracker: closing a stalled case failed: ${errorText(error)}`);
+    }
   }
 
   function latestOpenTool(state: SessionStallState): string | null {
@@ -106,6 +119,49 @@ export function createStallTracker(deps: StallTrackerDeps): StallTracker {
     };
   }
 
+  function checkSession(sessionId: string, state: SessionStallState, now: number): void {
+    if (!state.busy || state.bgRunning || state.blockingCases > 0 || state.stalledOpen) return;
+    const since = clockStart(state);
+    let base = since;
+    for (const call of state.openCalls.values()) {
+      if (call.limitEndsAt !== null && call.limitEndsAt > base) base = call.limitEndsAt;
+    }
+    if (now < base + stallAfterMs) return;
+
+    const currentFacts = buildFacts(state, now);
+    const baseId = `stall:${new Date(since).toISOString()}`;
+    const key = `${sessionId}\0${baseId}`;
+    const count = (emittedKeys.get(key) ?? 0) + 1;
+    emittedKeys.set(key, count);
+    const derivedId = count === 1 ? baseId : `${baseId}:${String(count)}`;
+    state.stalledOpen = true;
+    const failed = (error: unknown): void => {
+      // Reset so a later tick can retry.
+      state.stalledOpen = false;
+      deps.log?.(`Stall tracker: opening a stalled case failed: ${errorText(error)}`);
+    };
+    try {
+      Promise.resolve(
+        deps.cases.openDerived({
+          sessionId,
+          kind: 'stalled',
+          derivedId,
+          toolName: currentFacts.openTool,
+          input: currentFacts,
+          facts: {
+            title: 'Session stalled',
+            description: currentFacts.openTool
+              ? `No hook event for ${String(currentFacts.idleMinutes)} min while ${currentFacts.openTool} is running.`
+              : `No hook event for ${String(currentFacts.idleMinutes)} min.`,
+          },
+          counted: true,
+        }),
+      ).catch(failed);
+    } catch (error) {
+      failed(error);
+    }
+  }
+
   return {
     onEnvelope(sessionId, envelope) {
       const state = getOrCreate(sessionId);
@@ -113,6 +169,9 @@ export function createStallTracker(deps: StallTrackerDeps): StallTracker {
       state.lastEventAt = now;
       state.lastEventName = envelope.hook;
       closeStalled(sessionId, state, `hook:${envelope.hook}`);
+
+      // A new tool call means work after a Stop; its own window covers it.
+      if (envelope.hook === 'PreToolUse') state.bgRunning = false;
 
       const toolUseId = envelope.fields['tool_use_id'];
       if (envelope.hook === 'PreToolUse' && typeof toolUseId === 'string') {
@@ -123,7 +182,7 @@ export function createStallTracker(deps: StallTrackerDeps): StallTracker {
           const rawTimeout = envelope.fields['tool_timeout_ms'];
           const limitMs =
             typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) && rawTimeout > 0
-              ? rawTimeout
+              ? Math.min(rawTimeout, BASH_MAX_LIMIT_MS)
               : bashDefaultLimitMs;
           limitEndsAt = now + limitMs;
         }
@@ -199,46 +258,21 @@ export function createStallTracker(deps: StallTrackerDeps): StallTracker {
       if (!state) return;
       closeStalled(sessionId, state, 'forget');
       sessions.delete(sessionId);
+      const prefix = `${sessionId}\0`;
+      for (const key of [...emittedKeys.keys()]) {
+        if (key.startsWith(prefix)) emittedKeys.delete(key);
+      }
     },
 
     tick() {
       const now = deps.now();
       for (const [sessionId, state] of sessions) {
-        if (!state.busy || state.bgRunning || state.blockingCases > 0 || state.stalledOpen) {
-          continue;
+        try {
+          checkSession(sessionId, state, now);
+        } catch (error) {
+          // One session's failure never stops the others or reaches the timer.
+          deps.log?.(`Stall tracker: checking a session failed: ${errorText(error)}`);
         }
-        const since = clockStart(state);
-        let base = since;
-        for (const call of state.openCalls.values()) {
-          if (call.limitEndsAt !== null && call.limitEndsAt > base) {
-            base = call.limitEndsAt;
-          }
-        }
-        if (now < base + stallAfterMs) continue;
-
-        const currentFacts = buildFacts(state, now);
-        const baseId = `stall:${new Date(since).toISOString()}`;
-        const key = `${sessionId}\0${baseId}`;
-        const count = (emittedKeys.get(key) ?? 0) + 1;
-        emittedKeys.set(key, count);
-        const derivedId = count === 1 ? baseId : `${baseId}:${String(count)}`;
-        state.stalledOpen = true;
-        void Promise.resolve(
-          deps.cases.openDerived({
-            sessionId,
-            kind: 'stalled',
-            derivedId,
-            toolName: currentFacts.openTool,
-            input: currentFacts,
-            facts: {
-              title: 'Session stalled',
-              description: currentFacts.openTool
-                ? `No hook event for ${String(currentFacts.idleMinutes)} min while ${currentFacts.openTool} is running.`
-                : `No hook event for ${String(currentFacts.idleMinutes)} min.`,
-            },
-            counted: true,
-          }),
-        ).catch(() => {});
       }
     },
 
