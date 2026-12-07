@@ -18,6 +18,7 @@ import {
   CHECK_FAILED_MESSAGE,
   CLASSIFY_TIMEOUT_MS,
   RAN_WITHOUT_HOLD_TEXT,
+  RULE_UNVERIFIED,
 } from './case-service';
 import { permissionAllow, permissionDeny, preToolDeny } from './hook-output';
 import { ptyMessage } from './pty-message';
@@ -1625,6 +1626,66 @@ describe('allow-always (Task 5c Step 3)', () => {
       field: 'decision',
     });
     expect(h.events('rule.added')).toHaveLength(0);
+    expect(h.events('case.decided')).toHaveLength(0);
+  });
+});
+
+describe('rule check bounds (C6, S4)', () => {
+  /** A rule store whose `checkRule` hangs, throws or passes, switched per test step. */
+  function ruleHarness(): { set(mode: 'hang' | 'throw' | 'pass'): void } {
+    let mode: 'hang' | 'throw' | 'pass' = 'pass';
+    // A new app run on the same log picks up the rule store (restart rebuilds from `deps`).
+    h.deps.rules = createRuleStore({
+      store: h.store,
+      clock: h.now,
+      checkRule: () =>
+        mode === 'hang'
+          ? new Promise<string | null>(() => undefined)
+          : mode === 'throw'
+            ? Promise.reject(new Error('git failed on git push --force origin main'))
+            : Promise.resolve(null),
+    });
+    h.restart();
+    return {
+      set: (m) => {
+        mode = m;
+      },
+    };
+  }
+
+  it('a checkRule that hangs past CLASSIFY_TIMEOUT_MS refuses Always allow with 422 and opens the card with the unverified reason', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const rules = ruleHarness();
+    rules.set('hang');
+    const opening = h.service.open(h.permission({ command: 'npm test' }), caller);
+    await vi.advanceTimersByTimeAsync(CLASSIFY_TIMEOUT_MS);
+    const opened = await opening;
+    if (opened.status !== 'open') throw new Error('not open');
+    expect(h.service.get(opened.caseId)?.alwaysAllowRefusal).toBe(RULE_UNVERIFIED);
+
+    const deciding = h.service
+      .decide(opened.caseId, {
+        decision: { kind: 'allow-always', rule: 'Bash(npm test)' },
+        holdMs: null,
+      })
+      .catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(CLASSIFY_TIMEOUT_MS);
+    expect(await deciding).toMatchObject({ status: 422, message: RULE_UNVERIFIED });
+    expect(h.events('rule.added')).toHaveLength(0);
+  });
+
+  it('a checkRule that throws refuses Always allow with 422 and its message is in no event', async () => {
+    const rules = ruleHarness();
+    const caseId = await openCase(h.permission({ command: 'npm test' }));
+    rules.set('throw');
+    const error = await refusal(() =>
+      h.service.decide(caseId, {
+        decision: { kind: 'allow-always', rule: 'Bash(npm test)' },
+        holdMs: null,
+      }),
+    );
+    expect(error).toMatchObject({ status: 422, message: RULE_UNVERIFIED, field: 'decision' });
+    expect(JSON.stringify(h.events())).not.toContain('git failed');
     expect(h.events('case.decided')).toHaveLength(0);
   });
 });

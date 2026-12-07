@@ -67,6 +67,7 @@ export function createCaseOpen(core: CaseCore) {
     deliveredToAsker,
     close,
     classifyCall,
+    ruleRefusal,
   } = core;
   function audit(caller: Caller, reason: string): AuditEntry {
     return { route: OPEN_ROUTE, presented: caller.capability, sessionId: caller.sessionId, reason };
@@ -386,15 +387,11 @@ export function createCaseOpen(core: CaseCore) {
     if (req.kind === 'permission' && !req.lookupOnly) {
       const rule = suggestedRuleOf(req, session);
       if (rule !== null) {
-        try {
-          alwaysAllowRefusal = await deps.rules.refusal(rule, {
-            cwd: req.cwd,
-            worktree: session.worktreePath,
-            projectId: session.projectId,
-          });
-        } catch {
-          alwaysAllowRefusal = 'Unable to verify this rule right now.';
-        }
+        alwaysAllowRefusal = await ruleRefusal(rule, {
+          cwd: req.cwd,
+          worktree: session.worktreePath,
+          projectId: session.projectId,
+        });
       }
     }
     const effects = newEffects();

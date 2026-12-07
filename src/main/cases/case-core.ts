@@ -15,7 +15,7 @@ import { ptyMessage } from './pty-message';
 import { createReleases } from './releases';
 import { assertTransition } from './transitions';
 import type { AppendEvent, CaseServiceDeps, SignAnswer, StoredFacts } from './types';
-import { deliveredForLatest, withClassifyTimeout } from './case-service-helpers';
+import { deliveredForLatest, RULE_UNVERIFIED, withClassifyTimeout } from './case-service-helpers';
 
 export function createCaseCore(deps: CaseServiceDeps) {
   const { store } = deps;
@@ -205,6 +205,21 @@ export function createCaseCore(deps: CaseServiceDeps) {
     effects.touched.push(row.id);
   }
 
+  /**
+   * The refusal of an always-allow rule, bounded like a classify call (C6). A check that hangs or
+   * fails gives the static RULE_UNVERIFIED reason; its error text may hold the command (S4).
+   */
+  async function ruleRefusal(
+    rule: string,
+    ctx: { cwd: string; worktree: string; projectId: string },
+  ): Promise<string | null> {
+    try {
+      return await withClassifyTimeout(deps.rules.refusal(rule, ctx));
+    } catch {
+      return RULE_UNVERIFIED;
+    }
+  }
+
   function classifyCall(
     session: SessionRow,
     tool: string,
@@ -262,6 +277,7 @@ export function createCaseCore(deps: CaseServiceDeps) {
     park,
     close,
     classifyCall,
+    ruleRefusal,
     count,
   };
 }

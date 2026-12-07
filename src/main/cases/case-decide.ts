@@ -43,6 +43,7 @@ export function createCaseDecide(core: CaseCore) {
     enqueueTurn,
     deliveredToAsker,
     classifyCall,
+    ruleRefusal,
   } = core;
   /** X4: an allow on a case whose danger check failed runs the check again first. */
   async function recheck(row: CaseRow): Promise<void> {
@@ -110,7 +111,7 @@ export function createCaseDecide(core: CaseCore) {
     }
     if (decision.kind === 'allow-always') {
       const session = getSession(db, before.sessionId);
-      const reason = await deps.rules.refusal(decision.rule, {
+      const reason = await ruleRefusal(decision.rule, {
         cwd: before.cwd,
         worktree: session?.worktreePath ?? before.cwd,
         projectId: before.projectId ?? session?.projectId ?? '',

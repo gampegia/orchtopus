@@ -23,6 +23,7 @@ export {
   CLASSIFY_TIMEOUT_MS,
   HOLD_MESSAGE,
   RAN_WITHOUT_HOLD_TEXT,
+  RULE_UNVERIFIED,
   withClassifyTimeout,
 } from './case-service-helpers';
 
