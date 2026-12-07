@@ -410,7 +410,7 @@ describe('createGitRunner with a fake exec', () => {
     );
   });
 
-  it('fetch opts out of --no-lazy-fetch while every other call keeps it', async () => {
+  it('fetch opts out of --no-lazy-fetch and gets the network flags; every other call keeps the local posture', async () => {
     const repoDir = mkdtempSync(join(tmpdir(), 'orchtopus-net-'));
     mkdirSync(join(repoDir, '.git'));
     writeFileSync(join(repoDir, '.git', 'config'), '[core]\n');
@@ -418,24 +418,33 @@ describe('createGitRunner with a fake exec', () => {
       const exec = fakeExec({ stdout: 'system\0credential.helper\nmanager\0' });
       const runner = createGitRunner({ exe: 'git.exe', hooksDir: HOOKS, exec });
       await runner.run(['fetch', 'origin', 'main'], { cwd: repoDir, label: 'fetch' });
-      await runner.run(['push', 'origin', 'main'], { cwd: repoDir, label: 'push' });
-      await runner.run(['ls-remote', 'origin'], { cwd: repoDir, label: 'ls-remote' });
       await runner.run(['diff', 'HEAD'], { cwd: repoDir, label: 'diff' });
       await runner.run(['worktree', 'add', 'wt'], { cwd: repoDir, label: 'wt' });
 
       const byLabel = new Map(exec.calls.map((c) => [c.label, c]));
       expect(byLabel.get('fetch:filter-probe')?.allowLazyFetch).toBeUndefined();
       expect(byLabel.get('fetch:filter-probe')?.args).toContain('--no-lazy-fetch');
-      expect(byLabel.get('fetch')?.allowLazyFetch).toBe(true);
-      expect(byLabel.get('fetch')?.args).not.toContain('--no-lazy-fetch');
-      for (const label of ['push', 'ls-remote']) {
+      const fetchCall = byLabel.get('fetch');
+      expect(fetchCall?.allowLazyFetch).toBe(true);
+      expect(fetchCall?.args).not.toContain('--no-lazy-fetch');
+      const network = [
+        'fetch.recurseSubmodules=false',
+        'submodule.recurse=false',
+        'protocol.allow=never',
+        'protocol.https.allow=always',
+        'protocol.ssh.allow=always',
+      ];
+      for (const flag of network) {
+        const at = fetchCall?.args.indexOf(flag) ?? -1;
+        expect(at, flag).toBeGreaterThan(0);
+        expect(fetchCall?.args[at - 1]).toBe('-c');
+        expect(fetchCall?.args.indexOf('fetch')).toBeGreaterThan(at);
+      }
+      for (const label of ['diff', 'wt']) {
         expect(byLabel.get(label)?.allowLazyFetch).toBeUndefined();
         expect(byLabel.get(label)?.args).toContain('--no-lazy-fetch');
+        for (const flag of network) expect(byLabel.get(label)?.args).not.toContain(flag);
       }
-      expect(byLabel.get('diff')?.allowLazyFetch).toBeUndefined();
-      expect(byLabel.get('diff')?.args).toContain('--no-lazy-fetch');
-      expect(byLabel.get('wt')?.allowLazyFetch).toBeUndefined();
-      expect(byLabel.get('wt')?.args).toContain('--no-lazy-fetch');
     } finally {
       await removeDir(repoDir);
     }
@@ -443,13 +452,23 @@ describe('createGitRunner with a fake exec', () => {
 
   it.each([
     ['core.sshCommand', 'ssh -i key'],
-    ['remote.origin.uploadpack', 'evil-upload'],
-    ['remote.origin.receivepack', 'evil-receive'],
-    ['credential.helper', 'store'],
     ['core.gitProxy', 'proxy-cmd'],
+    ['core.alternateRefsCommand', 'alt-cmd'],
+    ['credential.helper', 'store'],
+    ['credential.https://example.test.helper', 'store'],
+    ['remote.origin.uploadpack', 'evil-upload'],
     ['remote.origin.vcs', 'hg'],
+    ['remote.origin.proxy', 'http://proxy.test'],
     ['url.https://example.test/.insteadOf', 'https://other.test/'],
-    ['url.https://example.test/.pushInsteadOf', 'https://other.test/'],
+    ['http.proxy', 'http://proxy.test'],
+    ['http.https://example.test/.extraHeader', 'Authorization: x'],
+    ['http.sslVerify', 'false'],
+    ['http.sslCAInfo', 'C:/ca.pem'],
+    ['http.sslCAPath', 'C:/ca'],
+    ['http.curloptResolve', 'example.test:443:127.0.0.1'],
+    ['http.cookieFile', 'C:/cookies'],
+    ['protocol.allow', 'always'],
+    ['protocol.http.allow', 'always'],
   ])(
     'refuses fetch when local or worktree config sets %s, while allowing diff',
     async (key, val) => {
@@ -464,9 +483,12 @@ describe('createGitRunner with a fake exec', () => {
           cwd: repoDir,
           label: 'fetch',
         });
-        expect(fetchRes.code).toBe(-1);
-        expect(fetchRes.timedOut).toBe(false);
-        expect(fetchRes.stderr).toMatch(/git refused/i);
+        expect(fetchRes).toEqual({
+          code: -1,
+          stdout: '',
+          stderr: `git refused: local config sets disallowed network option ${key}`,
+          timedOut: false,
+        });
         expect(exec.calls.filter((c) => c.args.includes('fetch'))).toEqual([]);
 
         const diffRes = await runner.run(['diff', 'HEAD'], { cwd: repoDir, label: 'diff' });
@@ -505,10 +527,76 @@ describe('createGitRunner with a fake exec', () => {
       const exec = fakeExec({ stdout: 'worktree\0core.sshcommand\nssh -i key\0' });
       const runner = createGitRunner({ exe: 'git.exe', hooksDir: HOOKS, exec });
       const res = await runner.run(['fetch', 'origin'], { cwd: repoDir, label: 'fetch' });
-      expect(res.stderr).toMatch(/git refused/i);
+      expect(res).toEqual({
+        code: -1,
+        stdout: '',
+        stderr: 'git refused: local config sets disallowed network option core.sshcommand',
+        timedOut: false,
+      });
       expect(exec.calls.filter((c) => c.label === 'fetch')).toEqual([]);
     } finally {
       await removeDir(repoDir);
+    }
+  });
+
+  it.each([
+    [['push', 'origin', 'main'], 'push'],
+    [['pull', 'origin', 'main'], 'pull'],
+    [['ls-remote', 'origin'], 'ls-remote'],
+    [['clone', 'https://example.test/acme-app.git', 'acme-app'], 'clone'],
+    [['submodule', 'update', '--init'], 'submodule'],
+    [['remote', 'update'], 'remote update'],
+    [['remote', 'prune', 'origin'], 'remote prune'],
+    [['remote', 'show', 'origin'], 'remote show'],
+    [['remote', '-v', 'show', 'origin'], 'remote show'],
+    [['fetch-pack', 'https://example.test/acme-app.git'], 'fetch-pack'],
+    [['send-pack', 'https://example.test/acme-app.git'], 'send-pack'],
+    [['archive', '--remote', 'origin', 'HEAD'], 'archive --remote'],
+    [['archive', '--format=zip', '--remote=origin', 'HEAD'], 'archive --remote'],
+    [['-C', '.', 'push'], 'push'],
+  ])('fails closed for the unprobed network command %j', async (args, name) => {
+    const exec = fakeExec();
+    const runner = createGitRunner({ exe: 'git.exe', hooksDir: HOOKS, exec });
+    const res = await runner.run(args, { cwd, label: 'test' });
+    expect(res).toEqual({
+      code: -1,
+      stdout: '',
+      stderr: `git refused: ${name} contacts a remote and is not allowed`,
+      timedOut: false,
+    });
+    expect(exec.calls).toEqual([]);
+  });
+
+  it('local remote commands and a local archive still run', async () => {
+    const exec = fakeExec();
+    const runner = createGitRunner({ exe: 'git.exe', hooksDir: HOOKS, exec });
+    for (const args of [['remote'], ['remote', 'get-url', 'origin'], ['archive', 'HEAD']]) {
+      expect((await runner.run(args, { cwd, label: 'local' })).code).toBe(0);
+    }
+    expect(exec.calls.filter((c) => c.label === 'local')).toHaveLength(3);
+  });
+
+  it('refuses a repository whose git dir or common dir is on a network share', async () => {
+    const viaGitFile = mkdtempSync(join(tmpdir(), 'orchtopus-uncgitdir-'));
+    const viaCommon = mkdtempSync(join(tmpdir(), 'orchtopus-unccommon-'));
+    writeFileSync(join(viaGitFile, '.git'), 'gitdir: \\\\host\\share\\acme-app\\.git\n');
+    mkdirSync(join(viaCommon, '.git'));
+    writeFileSync(join(viaCommon, '.git', 'commondir'), '\\\\host\\share\\acme-app\\.git\n');
+    try {
+      const exec = fakeExec();
+      const runner = createGitRunner({ exe: 'git.exe', hooksDir: HOOKS, exec });
+      for (const dir of [viaGitFile, viaCommon]) {
+        expect(await runner.run(['status'], { cwd: dir, label: 'test' })).toEqual({
+          code: -1,
+          stdout: '',
+          stderr: 'git refused: the repository folder is on a network share',
+          timedOut: false,
+        });
+      }
+      expect(exec.calls).toEqual([]);
+    } finally {
+      await removeDir(viaGitFile);
+      await removeDir(viaCommon);
     }
   });
 });
@@ -590,6 +678,11 @@ describe('the posture on a real repository', () => {
     git(repo.root, ['-c', `include.path=${slash(global.file)}`, ...args]);
   }
 
+  /** The control run in another repository. */
+  function controlIn(root: string, args: readonly string[]): void {
+    git(root, ['-c', `include.path=${slash(global.file)}`, ...args]);
+  }
+
   /** A shell script that writes `marker`; a filter also passes stdin through. */
   function script(name: string, marker: string, filter = true): string {
     const file = join(markers, name);
@@ -610,7 +703,10 @@ describe('the posture on a real repository', () => {
     hooksDir = join(hooksBase, 'no-hooks');
     await ensureEmptyDir(hooksDir);
     markers = mkdtempSync(join(tmpdir(), 'orchtopus-markers-'));
-    global = ownGlobalConfig();
+    // Test remotes are local folders: the fetch posture allows only https and ssh by default.
+    global = ownGlobalConfig(
+      '[user]\n\tname = Demo\n\temail = demo@example.test\n[protocol "file"]\n\tallow = always\n',
+    );
     runner = createGitRunner({ exe: gitExe, hooksDir, exec: realGitExec(global.file) });
   });
 
@@ -666,7 +762,7 @@ describe('the posture on a real repository', () => {
     git(repo.root, ['config', 'filter.demo.required', 'true']);
     writeFileSync(
       global.file,
-      `[user]\n\tname = Demo\n\temail = demo@example.test\n[filter "globaldemo"]\n\tclean = ${script('global.sh', 'global-clean-ran')}\n`,
+      `[user]\n\tname = Demo\n\temail = demo@example.test\n[protocol "file"]\n\tallow = always\n[filter "globaldemo"]\n\tclean = ${script('global.sh', 'global-clean-ran')}\n`,
     );
     touch(join(repo.root, 'notes.txt'));
     touch(join(repo.root, 'guide.md'));
@@ -824,6 +920,113 @@ describe('the posture on a real repository', () => {
     } finally {
       await up.cleanup();
       await removeDir(cloneBase);
+    }
+  });
+
+  it.each([
+    ['core.sshCommand', 'ssh -i key', 'core.sshcommand'],
+    [
+      'url.https://example.test/.insteadOf',
+      'https://other.test/',
+      'url.https://example.test/.insteadof',
+    ],
+    ['core.alternateRefsCommand', 'alt-cmd', 'core.alternaterefscommand'],
+    ['http.proxy', 'http://proxy.test', 'http.proxy'],
+    [
+      'http.https://example.test/.extraHeader',
+      'Authorization: x',
+      'http.https://example.test/.extraheader',
+    ],
+    ['remote.origin.proxy', 'http://proxy.test', 'remote.origin.proxy'],
+    ['protocol.file.allow', 'always', 'protocol.file.allow'],
+  ])('the real probe refuses fetch when repo-local config sets %s', async (key, value, shown) => {
+    const net = await createTempRepo({ withRemote: true });
+    try {
+      git(net.root, ['config', key, value]);
+      const res = await runner.run(['fetch', 'origin'], { cwd: net.root, label: 'test' });
+      expect(res).toEqual({
+        code: -1,
+        stdout: '',
+        stderr: `git refused: local config sets disallowed network option ${shown}`,
+        timedOut: false,
+      });
+    } finally {
+      await net.cleanup();
+    }
+  });
+
+  it('a clean repository fetches through the runner', async () => {
+    const net = await createTempRepo({ withRemote: true });
+    try {
+      const res = await runner.run(['fetch', '--no-tags', 'origin', 'main'], {
+        cwd: net.root,
+        label: 'test',
+      });
+      expect(res.code).toBe(0);
+    } finally {
+      await net.cleanup();
+    }
+  });
+
+  it('a repository core.alternateRefsCommand does not run on fetch', async () => {
+    const net = await createTempRepo({ withRemote: true });
+    const other = await createTempRepo();
+    try {
+      writeFileSync(
+        join(net.root, '.git', 'objects', 'info', 'alternates'),
+        `${slash(join(other.root, '.git', 'objects'))}\n`,
+      );
+      git(net.root, [
+        'config',
+        'core.alternateRefsCommand',
+        script('alt-refs.sh', 'alt-refs-ran', false),
+      ]);
+      const res = await runner.run(['fetch', 'origin'], { cwd: net.root, label: 'test' });
+      expect(res.stderr).toBe(
+        'git refused: local config sets disallowed network option core.alternaterefscommand',
+      );
+      expect(existsSync(join(markers, 'alt-refs-ran'))).toBe(false);
+    } finally {
+      await other.cleanup();
+      await net.cleanup();
+    }
+  });
+
+  it('fetch does not recurse into a submodule whose own config sets uploadpack', async () => {
+    const sub = await createTempRepo();
+    const sup = await createTempRepo({ withRemote: true });
+    try {
+      git(sup.root, [
+        '-c',
+        'protocol.file.allow=always',
+        'submodule',
+        'add',
+        '--quiet',
+        sub.root,
+        'sm',
+      ]);
+      git(sup.root, ['commit', '--quiet', '-m', 'add submodule']);
+      git(sup.root, ['config', 'fetch.recurseSubmodules', 'true']);
+      git(join(sup.root, 'sm'), [
+        'config',
+        'remote.origin.uploadpack',
+        script('sub-uploadpack.sh', 'sub-uploadpack-ran', false),
+      ]);
+
+      const res = await runner.run(['fetch', 'origin'], { cwd: sup.root, label: 'test' });
+      expect(res.code).toBe(0);
+      expect(existsSync(join(markers, 'sub-uploadpack-ran'))).toBe(false);
+
+      // Control: the same fetch without the runner recurses and runs the submodule's uploadpack.
+      try {
+        controlIn(sup.root, ['fetch', 'origin']);
+      } catch {
+        // The dummy uploadpack sends no refs; the marker is what counts.
+      }
+      expect(existsSync(join(markers, 'sub-uploadpack-ran'))).toBe(true);
+    } finally {
+      await sup.cleanup();
+      await sub.cleanup();
     }
   });
 

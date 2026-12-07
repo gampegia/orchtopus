@@ -216,6 +216,14 @@ describe('Task 20b: every child process through the registry', () => {
       expect(id).toBe('git');
       expect((req as { allowLazyFetch?: boolean }).allowLazyFetch).toBe(true);
       assertMatchesRequiredArgs(req.args, { allowLazyFetch: true });
+      expect(req.args.slice(req.args.indexOf('fetch'))).toEqual([
+        'fetch',
+        '--no-tags',
+        '--no-recurse-submodules',
+        '--',
+        'origin',
+        'main',
+      ]);
       expect(req.extraEnv).toEqual({ GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' });
 
       const probeCalls = spawn.mock.calls.filter(([, r]) => r.args.includes('--get-regexp'));
@@ -229,19 +237,25 @@ describe('Task 20b: every child process through the registry', () => {
 
     it.each([
       ['core.sshCommand', 'echo ssh-ran'],
+      ['core.alternateRefsCommand', 'echo alt-ran'],
       ['remote.origin.uploadpack', 'echo uploadpack-ran'],
       ['credential.helper', 'echo cred-ran'],
       ['core.gitProxy', 'echo proxy-ran'],
       ['remote.origin.vcs', 'evil'],
+      ['remote.origin.proxy', 'http://proxy.test'],
+      ['http.proxy', 'http://proxy.test'],
       ['url.https://example.test/.insteadOf', 'https://other.test/'],
     ])('refuses without running fetch when repo-local config sets %s', async (key, value) => {
       git(repo.root, ['config', key, value]);
       try {
         spawn.mockClear();
         const res = await resolveBase(repo.root, 'origin', 'main', false);
-        expect(res.fetchFailed).toBe(true);
-        expect(res.base).toBe('');
-        expect(res.message).toMatch(/git refused/i);
+        expect(res).toEqual({
+          base: '',
+          fetchFailed: true,
+          message: `Fetching main from origin failed: git refused: local config sets disallowed network option ${key.toLowerCase()}`,
+        });
+
         const fetchCalls = spawn.mock.calls.filter(([, req]) => req.args.includes('fetch'));
         expect(fetchCalls).toEqual([]);
       } finally {

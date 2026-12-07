@@ -14,7 +14,7 @@ import {
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join, relative, resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTempRepo, git, type TempRepo } from '../test-helpers/temp-repo';
 import { runGit } from './git';
 import {
@@ -415,10 +415,28 @@ describe('resolveBase', () => {
       const { port } = server.address() as AddressInfo;
       const r = await repo();
       git(r.root, ['remote', 'add', 'origin', `http://127.0.0.1:${String(port)}/acme-app.git`]);
-      const failed = await resolveBase(r.root, 'origin', 'main', false);
-      expect(failed.fetchFailed).toBe(true);
-      expect(failed.message).toContain('Fetching main from origin failed');
-      expect(failed.message).toMatch(/[^\s] Sign in with git in a terminal, then try again\.$/);
+      // Plain http needs the user's own global allowance; the app's fetch allows https and ssh.
+      const refused = await resolveBase(r.root, 'origin', 'main', false);
+      expect(refused).toEqual({
+        base: '',
+        fetchFailed: true,
+        message: "Fetching main from origin failed: fatal: transport 'http' not allowed",
+      });
+      const globalFile = join(r.root, '..', `${r.root.split(/[\\/]/).pop() ?? 'repo'}-gitconfig`);
+      writeFileSync(
+        globalFile,
+        '[user]\n\tname = Demo\n\temail = demo@example.test\n[protocol "http"]\n\tallow = always\n',
+      );
+      vi.stubEnv('GIT_CONFIG_GLOBAL', globalFile);
+      try {
+        const failed = await resolveBase(r.root, 'origin', 'main', false);
+        expect(failed.fetchFailed).toBe(true);
+        expect(failed.message).toContain('Fetching main from origin failed');
+        expect(failed.message).toMatch(/[^\s] Sign in with git in a terminal, then try again\.$/);
+      } finally {
+        vi.unstubAllEnvs();
+        rmSync(globalFile, { force: true });
+      }
     } finally {
       await new Promise<void>((done) => {
         server.close(() => {

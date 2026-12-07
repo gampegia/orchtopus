@@ -8,7 +8,12 @@ import { join } from 'node:path';
 export default function setup(): () => void {
   const dir = mkdtempSync(join(tmpdir(), 'orchtopus-gitcfg-'));
   const file = join(dir, 'gitconfig');
-  writeFileSync(file, '[user]\n\tname = Demo\n\temail = demo@example.test\n');
+  // Test remotes are local folders; the app's fetch allows only https and ssh unless the
+  // user's global config allows more, as this file does for `file`.
+  writeFileSync(
+    file,
+    '[user]\n\tname = Demo\n\temail = demo@example.test\n[protocol "file"]\n\tallow = always\n',
+  );
   // Workers start after the global setup and inherit this environment; so does every
   // git child the tests spawn (runGit, the fixture helper `git`).
   process.env['GIT_CONFIG_GLOBAL'] = file;

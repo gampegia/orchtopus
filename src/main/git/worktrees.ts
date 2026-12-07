@@ -125,10 +125,13 @@ export async function resolveBase(
     refNameProblem('branch', defaultBranch);
   if (problem !== null) return { base: '', fetchFailed: true, message: problem };
   if (useLocal || remote === null) return { base: defaultBranch, fetchFailed: false };
-  const fetched = await runGit(['fetch', '--no-tags', '--', remote, defaultBranch], {
-    cwd: root,
-    timeoutMs: FETCH_TIMEOUT_MS,
-  });
+  const fetched = await runGit(
+    ['fetch', '--no-tags', '--no-recurse-submodules', '--', remote, defaultBranch],
+    {
+      cwd: root,
+      timeoutMs: FETCH_TIMEOUT_MS,
+    },
+  );
   if (fetched.code !== 0) {
     const failure = redactUrls(gitFailure(`Fetching ${defaultBranch} from ${remote}`, fetched));
     return {

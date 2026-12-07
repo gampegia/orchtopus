@@ -74,12 +74,57 @@ const DIFF_COMMANDS: ReadonlySet<string> = new Set(['diff', 'log', 'show']);
 /** The one network subcommand the app runs (resolveBase); it gets the network-config probe. */
 const NETWORK_COMMANDS: ReadonlySet<string> = new Set(['fetch']);
 
+/** Network subcommands without the probe: refused (fail closed). */
+const UNPROBED_NETWORK_COMMANDS: ReadonlySet<string> = new Set([
+  'push',
+  'pull',
+  'ls-remote',
+  'clone',
+  'submodule',
+  'fetch-pack',
+  'send-pack',
+]);
+
+/** `git remote` subcommands that contact the remote. */
+const NETWORK_REMOTE_SUBCOMMANDS: ReadonlySet<string> = new Set(['update', 'prune', 'show']);
+
+/** `-c` entries added to the fetch only. */
+const NETWORK_FETCH_CONFIG: readonly string[] = [
+  'fetch.recurseSubmodules=false',
+  'submodule.recurse=false',
+  'protocol.allow=never',
+  'protocol.https.allow=always',
+  'protocol.ssh.allow=always',
+];
+
+/** The name of an unprobed network command in `args`, or null. */
+function unprobedNetworkCommand(args: readonly string[], subIndex: number): string | null {
+  const sub = args[subIndex];
+  if (sub === undefined) return null;
+  if (UNPROBED_NETWORK_COMMANDS.has(sub)) return sub;
+  const rest = args.slice(subIndex + 1);
+  if (sub === 'remote') {
+    const action = rest.find((arg) => !arg.startsWith('-'));
+    return action !== undefined && NETWORK_REMOTE_SUBCOMMANDS.has(action)
+      ? `remote ${action}`
+      : null;
+  }
+  if (sub === 'archive' && rest.some((arg) => arg === '--remote' || arg.startsWith('--remote='))) {
+    return 'archive --remote';
+  }
+  return null;
+}
+
 // POSIX ERE (no `(?:...)`) passed to `git config --get-regexp`.
+// The network keys: commands git runs (ssh, proxy, alternate refs, credential helpers, upload-pack,
+// remote helpers), URL rewrites, and HTTP settings that could send a token elsewhere or turn off
+// TLS checks. Repo-local `protocol.*allow` keys are refused because they would override the
+// fetch's protocol allow list.
 const PROBE_PATTERN =
-  '^((filter|hook|include|includeif)\\.|core\\.(sshcommand|gitproxy)$|credential\\.(.+\\.)?helper$|remote\\..+\\.(uploadpack|receivepack|vcs)$|url\\..+\\.(insteadof|pushinsteadof)$)';
+  '^((filter|hook|include|includeif)\\.|core\\.(sshcommand|gitproxy|alternaterefscommand)$|credential\\.(.+\\.)?helper$|remote\\..+\\.(uploadpack|vcs|proxy)$|url\\..+\\.insteadof$|http\\.(.+\\.)?(proxy|sslverify|sslcainfo|sslcapath|curloptresolve|extraheader|cookiefile)$|protocol\\.(.+\\.)?allow$)';
 
 const DISALLOWED_NETWORK_KEY =
-  /^(?:core\.(?:sshcommand|gitproxy)|credential\.(?:.+\.)?helper|remote\..+\.(?:uploadpack|receivepack|vcs)|url\..+\.(?:insteadof|pushinsteadof))$/i;
+  /^(?:core\.(?:sshcommand|gitproxy|alternaterefscommand)|credential\.(?:.+\.)?helper|remote\..+\.(?:uploadpack|vcs|proxy)|url\..+\.insteadof|http\.(?:.+\.)?(?:proxy|sslverify|sslcainfo|sslcapath|curloptresolve|extraheader|cookiefile)|protocol\.(?:.+\.)?allow)$/i;
 
 /**
  * The flags and environment of every own local git call (pure). The prefix starts with
@@ -205,7 +250,8 @@ function withDiffFlags(args: readonly string[], subIndex: number): string[] {
   ];
 }
 
-type RepoConfigState = { kind: 'none' } | { kind: 'bare' } | { kind: 'files'; files: string[] };
+type RepoConfigState =
+  { kind: 'none' } | { kind: 'bare' } | { kind: 'network' } | { kind: 'files'; files: string[] };
 
 /**
  * The repository's config files a session can write: the common dir's `config` and `gitDir`'s
@@ -226,6 +272,8 @@ function repoConfigState(cwd: string): RepoConfigState {
       } catch {
         return { kind: 'none' };
       }
+      // Checked before any read inside it: a git dir or common dir on a share is never touched.
+      if (isNetworkPath(win32.resolve(gitDir))) return { kind: 'network' };
       let common = gitDir;
       try {
         const rel = readFileSync(join(gitDir, 'commondir'), 'utf8').trim();
@@ -233,6 +281,7 @@ function repoConfigState(cwd: string): RepoConfigState {
       } catch {
         // No commondir file: the git dir is the common dir.
       }
+      if (isNetworkPath(win32.resolve(common))) return { kind: 'network' };
       return {
         kind: 'files',
         files: [join(common, 'config'), join(gitDir, 'config.worktree')],
@@ -330,7 +379,13 @@ function probeExtraArgs(filters: readonly string[], hooks: readonly string[]): s
 
 export function createGitRunner(config: GitRunnerConfig): GitRunner {
   const posture = gitPosture({ hooksDir: config.hooksDir });
-  const networkPrefix = posture.prefix.filter((arg) => arg !== '--no-lazy-fetch');
+  // The fetch keeps every local flag except --no-lazy-fetch, never recurses into submodules (their
+  // own config is not probed) and talks https or ssh only, unless the user's global config allows
+  // more (repo-local protocol keys are refused by the probe).
+  const networkPrefix = [
+    ...posture.prefix.filter((arg) => arg !== '--no-lazy-fetch'),
+    ...NETWORK_FETCH_CONFIG.flatMap((entry) => ['-c', entry]),
+  ];
   // Local/worktree filter drivers, hooks, and network flags per config file set, valid while mtime:size match.
   const drivers = new Map<
     string,
@@ -391,6 +446,17 @@ export function createGitRunner(config: GitRunnerConfig): GitRunner {
     | { ok: false; result: GitRunResult }
   > {
     const state = repoConfigState(dir);
+    if (state.kind === 'network') {
+      return {
+        ok: false,
+        result: {
+          code: -1,
+          stdout: '',
+          stderr: 'git refused: the repository folder is on a network share',
+          timedOut: false,
+        },
+      };
+    }
     if (state.kind === 'none') {
       return { ok: true, extra: [], networkKeys: [], elapsedMs: 0 };
     }
@@ -467,6 +533,15 @@ export function createGitRunner(config: GitRunnerConfig): GitRunner {
           code: -1,
           stdout: '',
           stderr: 'git refused: the path is on a network share',
+          timedOut: false,
+        };
+      }
+      const unprobed = unprobedNetworkCommand(args, subIndex);
+      if (unprobed !== null) {
+        return {
+          code: -1,
+          stdout: '',
+          stderr: `git refused: ${unprobed} contacts a remote and is not allowed`,
           timedOut: false,
         };
       }
