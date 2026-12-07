@@ -251,13 +251,49 @@ describe('createCaseSignals', () => {
     const opened = await h.service.open(h.danger(), hookCaller(SESSION));
     if (opened.status !== 'open') throw new Error('not open');
 
-    // Missing when never observed yet does not emit session-gone.
-    signals.onObserved(SESSION, 'missing');
-    expect(h.service.get(opened.caseId)?.state).toBe('open');
-
     signals.onObserved(SESSION, { state: 'working', status: 'busy', waitingFor: null });
+    expect(h.service.get(opened.caseId)?.state).toBe('open');
     signals.onObserved(SESSION, 'missing');
     expect(h.service.get(opened.caseId)?.state).toBe('closed-elsewhere');
+    // A repeated missing appends nothing more.
+    const closed = h.events('case.closed').length;
+    signals.onObserved(SESSION, 'missing');
+    expect(h.events('case.closed')).toHaveLength(closed);
+  });
+
+  it('a session that ended while the app was down gets session-gone at its first observation (C1)', async () => {
+    const opened = await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'permission',
+      derivedId: 'terminal:2026-12-01T08:59:00.000Z',
+      toolName: null,
+      input: null,
+      facts: { title: 'Waiting in the terminal', terminalOnly: true },
+      counted: true,
+      terminalOnly: true,
+    });
+    h.restart();
+    signals = createCaseSignals({ cases: h.service, now: () => ms });
+    signals.onObserved(SESSION, 'missing');
+    expect(h.service.get(opened?.id ?? '')?.state).toBe('closed-elsewhere');
+    expect(h.service.count()).toEqual({ known: true, count: 0 });
+  });
+
+  it('a session still running after a restart keeps its waiting case at its first observation (C1 twin)', async () => {
+    const opened = await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'permission',
+      derivedId: 'terminal:2026-12-01T08:59:00.000Z',
+      toolName: null,
+      input: null,
+      facts: { title: 'Waiting in the terminal', terminalOnly: true },
+      counted: true,
+      terminalOnly: true,
+    });
+    h.restart();
+    signals = createCaseSignals({ cases: h.service, now: () => ms });
+    signals.onObserved(SESSION, { state: 'blocked', status: 'waiting', waitingFor: 'permission' });
+    expect(h.service.get(opened?.id ?? '')?.state).toBe('open');
   });
 
   it('status idle (state !== blocked) during an open danger case with no Stop since opened emits idle-without-stop (K11)', async () => {

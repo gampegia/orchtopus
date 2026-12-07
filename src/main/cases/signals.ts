@@ -205,7 +205,8 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
         s.blockedWaitingSince = null;
         s.terminalOnlyOpenedForHold = false;
         s.lastStop = null;
-        if (prev !== null && prev !== 'missing') {
+        // A first observation counts too: the session may have ended while the app was down.
+        if (prev !== 'missing') {
           deps.cases.signal({ origin: 'app', sessionId, kind: 'session-gone' });
         }
         return;
