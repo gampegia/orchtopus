@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { checkChain } from '../../src/main/base-setup/chain-check';
 import { loadFixture } from './fixtures.mjs';
-import { hookOutFile, ranFile } from './store.mjs';
+import { hookOutFile, logFile, ranFile } from './store.mjs';
 
 const CLI = fileURLToPath(new URL('./cli.mjs', import.meta.url));
 const NODE = process.execPath;
@@ -727,6 +727,58 @@ describe('fake claude M2 fixtures and scenarios', { timeout: 30_000 }, () => {
       variant: 'plain',
     });
     expect((JSON.parse(pre) as Record<string, unknown>)['tool_use_id']).toBe('toolu_99TEST');
+
+    const interactive = loadFixture('PermissionRequest.bash-interactive', {
+      sessionId,
+      cwd,
+      variant: 'plain',
+    });
+    const parsedInteractive = JSON.parse(interactive) as Record<string, unknown>;
+    expect(String(parsedInteractive['transcript_path'])).toContain(sessionId);
+    expect(String(parsedInteractive['transcript_path'])).not.toContain(
+      '11111111-1111-4111-8111-111111111111',
+    );
+    expect(String(parsedInteractive['scratchpad_dir'])).toContain(sessionId);
+    expect(String(parsedInteractive['scratchpad_dir'])).not.toContain(
+      '11111111-1111-4111-8111-111111111111',
+    );
+  });
+
+  it('stopping a session parked at blocked/waiting runs SessionEnd promptly', async () => {
+    const dir = await makeRepo('acme-app');
+    const sessionEnd = await replyHook('stop-end', null);
+    const permHold = join(root, 'perm-hold.mjs');
+    await fs.writeFile(permHold, 'process.stdin.resume(); setInterval(() => {}, 1000);');
+    const settings = join(root, 'settings.json');
+    await fs.writeFile(
+      settings,
+      JSON.stringify({
+        hooks: {
+          PermissionRequest: [{ hooks: [{ type: 'command', command: NODE, args: [permHold] }] }],
+          SessionEnd: [{ hooks: [{ type: 'command', command: NODE, args: [sessionEnd] }] }],
+        },
+      }),
+    );
+    const id = await startBg(
+      dir,
+      ['--settings', settings, '--name', 'upload-fix', 'Run node.'],
+      'permission',
+    );
+    await waitFor(async () => {
+      const [entry] = await agents();
+      return entry?.state === 'blocked' && entry.status === 'waiting' ? entry : undefined;
+    });
+
+    const startedStop = Date.now();
+    const stopped = await run(['stop', id]);
+    const elapsedMs = Date.now() - startedStop;
+    expect(stopped.code).toBe(0);
+    // Cooperative stop aborts the pending ask immediately instead of hitting STOP_TIMEOUT_MS (3s).
+    expect(elapsedMs).toBeLessThan(2000);
+
+    const ended = await readJsonl('stop-end');
+    expect(ended).toHaveLength(1);
+    expect(ended[0]?.['hook_event_name']).toBe('SessionEnd');
   });
 
   it('a permission scenario waits at blocked/waiting until a terminal gate or an answer', async () => {
@@ -805,12 +857,14 @@ describe('fake claude M2 fixtures and scenarios', { timeout: 30_000 }, () => {
         decision: { behavior: 'deny', message: 'Not now.', interrupt: true },
       },
     });
+    const stopRecord = await replyHook('deny-stop-event', null);
     const settings = join(root, 'settings.json');
     await fs.writeFile(
       settings,
       JSON.stringify({
         hooks: {
           PermissionRequest: [{ hooks: [{ type: 'command', command: NODE, args: [hook] }] }],
+          Stop: [{ hooks: [{ type: 'command', command: NODE, args: [stopRecord] }] }],
         },
       }),
     );
@@ -829,6 +883,11 @@ describe('fake claude M2 fixtures and scenarios', { timeout: 30_000 }, () => {
         decision: { behavior: 'deny', message: 'Not now.', interrupt: true },
       },
     });
+    const stops = await readJsonl('deny-stop-event');
+    expect(stops).toHaveLength(1);
+    expect(stops[0]?.['last_assistant_message']).toBe('');
+    const sessionLog = await fs.readFile(logFile(join(cfg, 'fake'), id), 'utf8');
+    expect(sessionLog).not.toContain('Done.');
   });
 
   it('--plugin-dir and --debug-file are accepted', async () => {
@@ -839,8 +898,13 @@ describe('fake claude M2 fixtures and scenarios', { timeout: 30_000 }, () => {
       join(guardDir, '.claude-plugin', 'plugin.json'),
       JSON.stringify({ name: 'orchtopus-guard', version: '1.0.0' }),
     );
-    const otherModDir = join(root, 'extra-mod');
-    await fs.mkdir(otherModDir, { recursive: true });
+    // Folder basename differs from plugin.json name so we verify plugin.json takes precedence.
+    const otherModDir = join(root, 'custom-dir-name');
+    await fs.mkdir(join(otherModDir, '.claude-plugin'), { recursive: true });
+    await fs.writeFile(
+      join(otherModDir, '.claude-plugin', 'plugin.json'),
+      JSON.stringify({ name: 'extra-mod', version: '1.0.0' }),
+    );
     const debugFile = join(root, 'debug.log');
     const allow = await replyHook('pre-allow', {
       hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow' },
@@ -875,12 +939,43 @@ describe('fake claude M2 fixtures and scenarios', { timeout: 30_000 }, () => {
     );
     await waitFor(async () => ((await agents())[0]?.state === 'done' ? true : undefined));
     const logText = await fs.readFile(debugFile, 'utf8');
+    expect(logText).toContain(
+      'hooks module orchtopus-guard@inline, extra-mod@inline tool.call settled',
+    );
     expect(checkChain(logText)).toEqual({ aheadOfGuard: [], linesSeen: 1 });
     expect(logText).toContain('git push --force origin upload-fix');
     const ran = await readRan(id);
     expect(ran.map((r) => (r['tool_input'] as Record<string, unknown>)['command'])).toEqual([
       'git push --force origin upload-fix',
     ]);
+
+    const aheadDebugFile = join(root, 'ahead-debug.log');
+    await startBg(
+      dir,
+      [
+        '--settings',
+        settings,
+        '--plugin-dir',
+        otherModDir,
+        '--plugin-dir',
+        guardDir,
+        '--debug-file',
+        aheadDebugFile,
+        '--name',
+        'docs-site',
+        'Force push again.',
+      ],
+      'danger',
+    );
+    await waitFor(async () => {
+      const entry = (await agents()).find((a) => a.name === 'docs-site');
+      return entry?.state === 'done' ? entry : undefined;
+    });
+    const aheadLog = await fs.readFile(aheadDebugFile, 'utf8');
+    expect(aheadLog).toContain(
+      'hooks module extra-mod@inline, orchtopus-guard@inline tool.call settled',
+    );
+    expect(checkChain(aheadLog)).toEqual({ aheadOfGuard: ['extra-mod@inline'], linesSeen: 1 });
   });
 
   it('question, danger, auto-block, auto-paused and text-question scenarios play their hooks and states', async () => {

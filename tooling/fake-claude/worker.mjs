@@ -43,6 +43,23 @@ let client = null;
 let scenarioPlayed = init.scenarioPlayed;
 let queue = Promise.resolve();
 let toolSeq = 0;
+let stopping = false;
+const activeChildren = new Set();
+const stopWaiters = new Set();
+
+function requestStop() {
+  if (stopping) return;
+  stopping = true;
+  for (const child of activeChildren) {
+    try {
+      child.kill();
+    } catch {
+      // Already exited.
+    }
+  }
+  for (const wake of stopWaiters) wake();
+  stopWaiters.clear();
+}
 
 function save() {
   writeSession(home, record);
@@ -166,6 +183,7 @@ function runCommand(hook, input, hookOpts = {}) {
       resolve({ code: null, stdout: '', stderr: String(error) });
       return;
     }
+    activeChildren.add(child);
     hookOpts.onChild?.(child);
     let stdout = '';
     let stderr = '';
@@ -175,11 +193,13 @@ function runCommand(hook, input, hookOpts = {}) {
     child.stdin.on('error', () => {});
     child.on('error', (error) => {
       clearTimeout(timer);
+      activeChildren.delete(child);
       resolve({ code: null, stdout, stderr: stderr + String(error) });
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      recordHookOut(stdout);
+      activeChildren.delete(child);
+      if (hookOpts.recordOut !== false) recordHookOut(stdout);
       resolve({ code, stdout, stderr });
     });
     child.stdin.end(typeof input === 'string' ? input : JSON.stringify(input));
@@ -188,6 +208,7 @@ function runCommand(hook, input, hookOpts = {}) {
 
 /** Shows a hook's deny or block in the output; true when it stops the tool call. */
 function report(event, hook, result) {
+  if (stopping) return false;
   let decision;
   try {
     decision = JSON.parse(result.stdout.replace(/^\uFEFF/, ''))?.hookSpecificOutput ?? null;
@@ -260,10 +281,22 @@ async function runStatusLine(contextPct) {
       workspace: { current_dir: record.cwd },
       context_window: { used_percentage: contextPct ?? null },
     },
+    { recordOut: false },
   );
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function sleep(ms) {
+  if (stopping || ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      stopWaiters.delete(finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    stopWaiters.add(finish);
+  });
+}
 
 async function finishToolCall({ tool_name, tool_input, tool_use_id, tool_response }) {
   fs.appendFileSync(ranFile(home, record.id), `${JSON.stringify({ tool_name, tool_input })}\n`);
@@ -283,15 +316,16 @@ async function toolCall({ tool_name, tool_input, tool_response }) {
   await finishToolCall({ tool_name, tool_input, tool_use_id, tool_response });
 }
 
-/** Waits until `cli.mjs --fake-release <name> <gate>` creates the gate file. */
+/** Waits until `cli.mjs --fake-release <name> <gate>` creates the gate file, or stopping begins. */
 async function waitForGate(gate) {
   const file = gateFile(home, record.name, gate);
-  while (!fs.existsSync(file)) await sleep(50);
+  while (!stopping && !fs.existsSync(file)) await sleep(50);
+  return !stopping;
 }
 
 async function waitForAnyGate(gates, aborted) {
   const unique = [...new Set(gates.filter((g) => typeof g === 'string' && g !== ''))];
-  while (!aborted()) {
+  while (!stopping && !aborted()) {
     for (const gate of unique) {
       if (fs.existsSync(gateFile(home, record.name, gate))) return gate;
     }
@@ -336,11 +370,12 @@ async function runAsk(ask) {
 
   if (ask.event === 'PermissionDenied') {
     await runHookEvent('PermissionDenied', payload, stdinText);
-    return { interrupted: false };
+    return { interrupted: false, aborted: stopping };
   }
 
   if (ask.event === 'PreToolUse') {
     const results = await runHookEvent('PreToolUse', payload, stdinText);
+    if (stopping) return { interrupted: false, aborted: true };
     if (!results.some((r) => r.blocked)) {
       await finishToolCall({
         tool_name: payload.tool_name,
@@ -349,7 +384,11 @@ async function runAsk(ask) {
         tool_response: ask.toolCall?.tool_response ?? { stdout: '' },
       });
     }
-    return { interrupted: false };
+    return { interrupted: false, aborted: stopping };
+  }
+
+  if (ask.event !== 'PermissionRequest') {
+    throw new Error(`Unsupported ask.event: ${String(ask.event)}`);
   }
 
   // PermissionRequest: optional PreToolUse first, then wait at blocked/waiting until a hook answer or terminal gate.
@@ -361,8 +400,9 @@ async function runAsk(ask) {
       tool_use_id: preToolUseId,
     })
   ) {
-    return { interrupted: false };
+    return { interrupted: false, aborted: stopping };
   }
+  if (stopping) return { interrupted: false, aborted: true };
 
   setState('blocked', 'waiting', 'permission prompt');
   const children = new Set();
@@ -382,12 +422,20 @@ async function runAsk(ask) {
   const gates = ['terminal-yes', 'terminal-no', ...(ask.terminalGate ? [ask.terminalGate] : [])];
   const winner = await new Promise((resolve) => {
     let done = false;
+    let onStop = null;
     const finish = (value) => {
       if (done) return;
       done = true;
       settled = true;
+      if (onStop) stopWaiters.delete(onStop);
       resolve(value);
     };
+    if (stopping) {
+      finish({ source: 'stop' });
+      return;
+    }
+    onStop = () => finish({ source: 'stop' });
+    stopWaiters.add(onStop);
     void hookDecisionPromise.then((res) => {
       if (res !== null) finish(res);
     });
@@ -406,11 +454,16 @@ async function runAsk(ask) {
     }
   };
 
+  if (winner.source === 'stop' || stopping) {
+    killChildren();
+    return { interrupted: false, aborted: true };
+  }
+
   if (winner.source === 'gate') {
+    killChildren();
     setState('working', 'busy');
     if (winner.gate === 'terminal-no') {
-      killChildren();
-      return { interrupted: false };
+      return { interrupted: false, aborted: false };
     }
     await finishToolCall({
       tool_name: payload.tool_name,
@@ -418,15 +471,15 @@ async function runAsk(ask) {
       tool_use_id: preToolUseId,
       tool_response: ask.toolCall?.tool_response ?? { stdout: '' },
     });
-    killChildren();
-    return { interrupted: false };
+    return { interrupted: false, aborted: stopping };
   }
 
   setState('working', 'busy');
   if (winner.decision.behavior === 'allow') {
+    const rawUpdated = winner.decision.updatedInput;
     const finalInput =
-      winner.decision.updatedInput && typeof winner.decision.updatedInput === 'object'
-        ? winner.decision.updatedInput
+      rawUpdated !== null && typeof rawUpdated === 'object' && !Array.isArray(rawUpdated)
+        ? rawUpdated
         : payload.tool_input;
     await finishToolCall({
       tool_name: payload.tool_name,
@@ -434,9 +487,9 @@ async function runAsk(ask) {
       tool_use_id: preToolUseId,
       tool_response: ask.toolCall?.tool_response ?? { stdout: '' },
     });
-    return { interrupted: false };
+    return { interrupted: false, aborted: stopping };
   }
-  return { interrupted: winner.decision.interrupt === true };
+  return { interrupted: winner.decision.interrupt === true, aborted: stopping };
 }
 
 async function playScenario() {
@@ -445,14 +498,26 @@ async function playScenario() {
   const steps = [...(init.scenario.steps ?? [])].sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
   let interrupted = false;
   for (const step of steps) {
+    if (stopping) return;
     await sleep(Math.max(0, start + (step.at ?? 0) - Date.now()));
-    if (step.gate !== undefined) await waitForGate(step.gate);
+    if (stopping) return;
+    if (step.gate !== undefined) {
+      await waitForGate(step.gate);
+      if (stopping) return;
+    }
     if (step.state !== undefined) setState(step.state, step.status, step.waitingFor ?? null);
     if (step.output !== undefined) emit(step.output);
-    if (step.hook !== undefined) await runHooks(step.hook.event, step.hook.payload ?? {});
-    if (step.toolCall !== undefined) await toolCall(step.toolCall);
+    if (step.hook !== undefined) {
+      await runHooks(step.hook.event, step.hook.payload ?? {});
+      if (stopping) return;
+    }
+    if (step.toolCall !== undefined) {
+      await toolCall(step.toolCall);
+      if (stopping) return;
+    }
     if (step.ask !== undefined) {
       const outcome = await runAsk(step.ask);
+      if (outcome.aborted || stopping) return;
       if (outcome.interrupted) {
         interrupted = true;
         break;
@@ -460,18 +525,21 @@ async function playScenario() {
     }
     if (step.statusline !== undefined) await runStatusLine(step.statusline.contextPct);
   }
+  if (stopping) return;
   if (interrupted) {
     await runHooks('Stop', { stop_hook_active: false, last_assistant_message: '' });
-    setState('done', 'idle');
+    if (!stopping) setState('done', 'idle');
   }
 }
 
 /** One turn: the first prompt plays the scenario, later ones get an echo reply. */
 async function turn(prompt, typed) {
+  if (stopping) return;
   setState('working', 'busy');
   if (prompt) debugLog(`user prompt: ${prompt}`);
   if (typed) emit(`> ${prompt}\r\n`);
   await runHooks('UserPromptSubmit', { prompt });
+  if (stopping) return;
   if (typed) emit(`fake reply: ${prompt}\r\n`);
   if (!scenarioPlayed) {
     await playScenario();
@@ -481,7 +549,7 @@ async function turn(prompt, typed) {
     stop_hook_active: false,
     last_assistant_message: typed ? `fake reply: ${prompt}` : '',
   });
-  setState('done', 'idle');
+  if (!stopping) setState('done', 'idle');
 }
 
 function enqueue(job) {
@@ -533,6 +601,7 @@ const server = net.createServer((socket) => {
         if (message.line.trim() === '') continue;
         void enqueue(() => turn(message.line, true));
       } else if (message.t === 'stop') {
+        requestStop();
         void enqueue(stop);
       }
     }
@@ -550,7 +619,9 @@ server.listen(pipeName(home, init.id), () => {
   }
   save();
   void enqueue(async () => {
+    if (stopping) return;
     await runHooks('SessionStart', { source: init.source, model: options.model ?? 'fake-model' });
+    if (stopping) return;
     if (init.prompt) {
       await turn(init.prompt, false);
     } else {

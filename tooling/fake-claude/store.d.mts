@@ -4,6 +4,9 @@ export const FAKE_VERSION: string;
 export const PROMPT_BOX: string;
 export const TAKEOVER_TEXT: string;
 
+/** Plain-text terminal output log of a session. */
+export function logFile(home: string, id: string): string;
+
 /** JSON lines of the tool calls a session ran (a call denied by a PreToolUse hook is not run). */
 export function ranFile(home: string, id: string): string;
 

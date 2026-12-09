@@ -171,7 +171,7 @@ describe('renderer on the case stream', () => {
     api.server.publish({ v: 1, kind: 'case', case: permissionCase });
     api.server.publish({ v: 1, kind: 'count', count: { known: true, count: 1 } });
 
-    const card = await screen.findByRole('article', { name: /Permission/ });
+    const card = await screen.findByRole('article', { name: 'Permission: Run a shell command' });
     expect(card.textContent).toContain('npm install --save-dev vitest');
     expect(card.textContent).toContain('Adds vitest as a dev dependency.');
     expect(screen.getAllByText('1 session needs you').length).toBeGreaterThan(0);
@@ -220,6 +220,21 @@ describe('renderer on the case stream', () => {
       text: 'Guard restored',
     };
 
+    const preReconnectRecent = caseView('stale-recent', {
+      state: 'decided',
+      counted: false,
+      command: 'echo old',
+      closedText: 'Allowed earlier',
+      closedAt: '2026-12-01T10:01:00.000Z',
+    });
+    const postReconnectRecent = caseView('inbox-only-recent', {
+      state: 'decided',
+      counted: false,
+      command: 'git status',
+      closedText: 'Allowed after reconnect',
+      closedAt: '2026-12-01T10:03:30.000Z',
+    });
+
     let currentSnapshot: AppSnapshot = {
       ...initialClientState(),
       ready: true,
@@ -234,17 +249,23 @@ describe('renderer on the case stream', () => {
       count: { known: true, count: 1 },
       needsYou: [firstCase],
       fyi: [],
-      recent: [],
+      recent: [preReconnectRecent],
       notices: [],
     };
 
     let inboxGets = 0;
+    let holdInbox = false;
+    let releaseInbox: () => void = () => undefined;
+    const inboxGate = new Promise<void>((resolve) => {
+      releaseInbox = resolve;
+    });
     api = await startTestApi({
       snapshot: () => currentSnapshot,
       routes: {
-        'GET /v1/inbox': () => {
+        'GET /v1/inbox': async () => {
           inboxGets += 1;
-          return Promise.resolve({ status: 200, body: currentInbox });
+          if (holdInbox) await inboxGate;
+          return { status: 200, body: currentInbox };
         },
       },
     });
@@ -264,8 +285,10 @@ describe('renderer on the case stream', () => {
     await waitFor(() => {
       expect(inboxGets).toBe(1);
     });
+    expect(document.querySelector('[data-case-id="stale-recent"]')).toBeTruthy();
 
     // Server state changes while a token renewal forces a stream drop and reconnect.
+    // Hold the post-reconnect /v1/inbox response so we observe immediate snapshotEpoch invalidation.
     currentSnapshot = {
       ...initialClientState(),
       ready: true,
@@ -280,9 +303,10 @@ describe('renderer on the case stream', () => {
       count: { known: true, count: 1 },
       needsYou: [thirdCase],
       fyi: [],
-      recent: [],
+      recent: [postReconnectRecent],
       notices: [notice],
     };
+    holdInbox = true;
 
     const renew = await api.request('/v1/token/renew', {
       method: 'POST',
@@ -294,6 +318,8 @@ describe('renderer on the case stream', () => {
       () => {
         expect(useAppStore.getState().connection).toBe('connected');
         expect(useAppStore.getState().state).toEqual(currentSnapshot);
+        expect(document.querySelector('[data-case-id="stale-recent"]')).toBeNull();
+        expect(inboxGets).toBeGreaterThan(1);
       },
       { timeout: 5_000 },
     );
@@ -301,11 +327,24 @@ describe('renderer on the case stream', () => {
     const serverSnapshot = (await (await api.request('/v1/state')).json()) as AppSnapshot;
     expect(useAppStore.getState().state).toEqual(serverSnapshot);
 
-    // The open Inbox drops pre-reconnect stale items and matches the new snapshot.
-    await screen.findByRole('heading', { name: 'Needs you · 1' });
-    expect(screen.getByText('Guard restored')).toBeTruthy();
+    // Before the new /v1/inbox settles, the new snapshotEpoch already dropped the stale inbox data.
     expect(document.querySelector('[data-case-id="case-1"]')).toBeNull();
     expect(document.querySelector('[data-case-id="case-2"]')).toBeNull();
     expect(document.querySelector('[data-case-id="case-3"]')).toBeTruthy();
+    expect(document.querySelector('[data-case-id="inbox-only-recent"]')).toBeNull();
+    expect(screen.getByText('Guard restored')).toBeTruthy();
+
+    holdInbox = false;
+    releaseInbox();
+
+    const inboxOnlyRow = await waitFor(() => {
+      const row = document.querySelector<HTMLElement>('[data-case-id="inbox-only-recent"]');
+      if (row === null) throw new Error('expected inbox-only-recent row');
+      return row;
+    });
+    expect(inboxOnlyRow.textContent).toContain('Allowed after reconnect');
+    fireEvent.click(inboxOnlyRow);
+    expect(await screen.findByText('git status')).toBeTruthy();
+    await screen.findByRole('heading', { name: 'Needs you · 1' });
   });
 });
