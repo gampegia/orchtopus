@@ -12,6 +12,8 @@ import {
   FINAL_CASES_KEPT,
   initialClientState,
   keepCases,
+  keepNotices,
+  NOTICES_KEPT,
 } from './client-state';
 
 function session(id: string, task = id): SessionView {
@@ -276,5 +278,38 @@ describe('applyStreamMessage', () => {
     const c = caseView('c', { state: 'decided', closedAt: '2026-12-01T10:03:00.000Z' });
     const d = caseView('d', { state: 'decided', closedAt: '2026-12-01T10:04:00.000Z' });
     expect(keepCases([c, a, d, b]).map((x) => x.id)).toEqual(['b', 'a', 'd', 'c']);
+  });
+
+  it('notices are kept newest first by time, ties by id, at most NOTICES_KEPT', () => {
+    const notice = (id: string, at: string): NoticeView => ({
+      id,
+      kind: 'integrity',
+      at,
+      text: id,
+    });
+    let state = initialClientState();
+    state = applyStreamMessage(state, {
+      v: 1,
+      kind: 'notice',
+      notice: notice('b', '2026-12-01T10:00:00.000Z'),
+    });
+    state = applyStreamMessage(state, {
+      v: 1,
+      kind: 'notice',
+      notice: notice('c', '2026-12-01T11:00:00.000Z'),
+    });
+    state = applyStreamMessage(state, {
+      v: 1,
+      kind: 'notice',
+      notice: notice('a', '2026-12-01T10:00:00.000Z'),
+    });
+    expect(state.notices.map((n) => n.id)).toEqual(['c', 'a', 'b']);
+    const many = Array.from({ length: NOTICES_KEPT + 5 }, (_, i) =>
+      notice(
+        `n${String(i).padStart(3, '0')}`,
+        `2026-12-01T10:${String(i % 60).padStart(2, '0')}:00.000Z`,
+      ),
+    );
+    expect(keepNotices(many)).toHaveLength(NOTICES_KEPT);
   });
 });

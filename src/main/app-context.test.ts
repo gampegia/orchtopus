@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { StreamMessage } from '../shared/api-types';
+import type { InboxView, NoticeView, StreamMessage } from '../shared/api-types';
+import { applyStreamMessage } from '../shared/client-state';
 import { createAppContext, type AppContext } from './app-context';
-import { resolveDataPaths } from './data-folder';
+import { resolveDataPaths, sessionFiles } from './data-folder';
 import { openStore, type Store } from './store/event-log';
 import { makeTempDir, stepClock, type TempDir } from './store/testing';
 
@@ -108,5 +110,73 @@ describe('app context', () => {
     expect(sent.map((m) => m.kind)).toEqual(['status', 'session']);
     expect(sent[0]).toMatchObject({ ready: true, status: { agentsReachable: true } });
     expect(ctx.snapshot().sessions[0]?.terminal).toEqual({ id: 'term-1', status: 'attached' });
+  });
+
+  it('at ready the stream gets the needs-you count, so it equals the snapshot (Task 21)', () => {
+    let ready = false;
+    const inbox = (): InboxView => ({
+      ready,
+      count: { known: ready, count: ready ? 2 : 0 },
+      needsYou: [],
+      fyi: [],
+      recent: [],
+      notices: [],
+    });
+    ctx.attachCases({ inbox, count: () => inbox().count });
+    let state = ctx.snapshot();
+    ctx.attachPublisher((message) => {
+      state = applyStreamMessage(state, message);
+    });
+    ready = true;
+    ctx.setReady(true);
+    expect(state.needsYou).toEqual({ known: true, count: 2 });
+    expect(state).toEqual(ctx.snapshot());
+  });
+
+  it('the snapshot holds the notices newest first, the order the stream keeps', () => {
+    const notice = (id: string, at: string): NoticeView => ({
+      id,
+      kind: 'integrity',
+      at,
+      text: id,
+    });
+    const older = notice('n1', '2026-12-01T10:00:00.000Z');
+    const newer = notice('n2', '2026-12-01T11:00:00.000Z');
+    const list: NoticeView[] = [older];
+    const inbox = (): InboxView => ({
+      ready: true,
+      count: { known: true, count: 0 },
+      needsYou: [],
+      fyi: [],
+      recent: [],
+      notices: [...list],
+    });
+    ctx.attachCases({ inbox, count: () => inbox().count });
+    let state = ctx.snapshot();
+    list.unshift(newer);
+    state = applyStreamMessage(state, { v: 1, kind: 'notice', notice: newer });
+    expect(state.notices.map((n) => n.id)).toEqual(['n2', 'n1']);
+    expect(ctx.snapshot().notices).toEqual(state.notices);
+  });
+
+  it('a mods notice is written next to the session files and read back after a restart', async () => {
+    addSession();
+    const paths = resolveDataPaths({ env: { ORCHTOPUS_DATA_DIR: temp.dir }, appData: temp.dir });
+    const notice = {
+      chip: '1 mod off',
+      text: 'acme-notes@synced is off.',
+      severity: 'info' as const,
+    };
+    ctx.setModsNotice('s1', notice);
+    await ctx.flush();
+    expect(JSON.parse(readFileSync(sessionFiles(paths, 's1').modsNotice, 'utf8'))).toEqual({
+      v: 1,
+      notice,
+    });
+    const restarted = createAppContext({ paths, store });
+    expect(restarted.sessionView('s1')?.modsNotice).toEqual(notice);
+    restarted.setModsNotice('s1', null);
+    await restarted.flush();
+    expect(createAppContext({ paths, store }).sessionView('s1')?.modsNotice).toBeNull();
   });
 });

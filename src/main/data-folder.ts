@@ -61,6 +61,7 @@ export interface SessionFiles {
   systemPrompt: string;
   context: string;
   modsAllowed: string;
+  modsNotice: string;
 }
 
 type StateField = Exclude<keyof StatePaths, 'stateRoot'>;
@@ -106,6 +107,7 @@ export function sessionFiles(paths: StatePaths, sessionId: string): SessionFiles
     systemPrompt: stateJoin(dir, SESSION_FILE_LAYOUT.systemPrompt),
     context: stateJoin(dir, SESSION_FILE_LAYOUT.context),
     modsAllowed: stateJoin(dir, SESSION_FILE_LAYOUT.modsAllowed),
+    modsNotice: stateJoin(dir, SESSION_FILE_LAYOUT.modsNotice),
   };
 }
 

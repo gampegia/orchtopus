@@ -58,6 +58,7 @@ describe('state-layout', () => {
       systemPrompt: ['system-prompt.md'],
       context: ['context.json'],
       modsAllowed: ['mods-allowed.json'],
+      modsNotice: ['mods-notice.json'],
     });
     expect(sessionDirSegments('ses-1')).toEqual(['sessions', 'ses-1']);
     expect(hookTokenSegments('ses-1')).toEqual(['secret', 'hook-ses-1']);

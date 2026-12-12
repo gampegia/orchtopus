@@ -2,6 +2,7 @@
 // the views the API serves. Later tasks (terminals, tracker, startup) update status, ready and
 // terminal state through it; `publish` forwards to the event stream once the API is up.
 import type { DataPaths } from './data-folder';
+import { createModsNoticeStore } from './sessions/mods-notice-store';
 import type { Store } from './store/event-log';
 import {
   getSession,
@@ -16,12 +17,13 @@ import type {
   AppSnapshot,
   AppStatus,
   InboxView,
+  NeedsYouCount,
   ProjectView,
   SessionView,
   StreamMessage,
   TerminalStatus,
 } from '../shared/api-types';
-import { initialClientState, keepCases } from '../shared/client-state';
+import { initialClientState, keepCases, keepNotices } from '../shared/client-state';
 
 export interface TerminalState {
   id: string | null;
@@ -40,16 +42,45 @@ export interface AppContext {
   setStatus: (change: Partial<AppStatus>) => void;
   /** Records a session's terminal state (kept in memory) and publishes the session. */
   setTerminal: (sessionId: string, terminal: TerminalState) => void;
-  /** Records a session's fallback C notice (kept in memory, spec 2.4) and publishes the session. */
+  /**
+   * Records a session's fallback C notice (kept in `sessions\<id>\mods-notice.json`, so it
+   * survives an app restart, spec 2.4) and publishes the session.
+   */
   setModsNotice: (sessionId: string, notice: SessionView['modsNotice']) => void;
   /** Where the snapshot reads cases, the needs-you count and the notices (the case service). */
-  attachCases: (source: { inbox: () => InboxView }) => void;
+  attachCases: (source: CaseSource) => void;
+  /** Resolves once the mods notices set so far are written. */
+  flush: () => Promise<void>;
   /** Sends a message to every event stream; does nothing before the API is attached. */
   publish: (message: StreamMessage) => void;
   attachPublisher: (publish: (message: StreamMessage) => void) => void;
 }
 
 const NO_TERMINAL: TerminalState = { id: null, status: 'none' };
+
+/** The case service, as far as the snapshot needs it. */
+export interface CaseSource {
+  inbox: () => InboxView;
+  count: () => NeedsYouCount;
+}
+
+/**
+ * The case part of the snapshot, in one place: the stream builds the same lists with
+ * `keepCases` and `keepNotices`, so a client on the stream equals `GET /v1/state`.
+ */
+function caseSnapshotFields(
+  source: CaseSource | null,
+): Pick<AppSnapshot, 'cases' | 'needsYou' | 'notices'> {
+  // Until the case service is attached no case is known.
+  if (source === null) return { cases: [], needsYou: { known: false, count: 0 }, notices: [] };
+  const inbox = source.inbox();
+  const byId = new Map([...inbox.needsYou, ...inbox.fyi, ...inbox.recent].map((c) => [c.id, c]));
+  return {
+    cases: keepCases([...byId.values()]),
+    needsYou: inbox.count,
+    notices: keepNotices(inbox.notices),
+  };
+}
 
 /**
  * A project row as a view: the stored project.json fields without `schemaVersion`, with id,
@@ -95,14 +126,18 @@ export function toSessionView(
   };
 }
 
-export function createAppContext(deps: { paths: DataPaths; store: Store }): AppContext {
+export function createAppContext(deps: {
+  paths: DataPaths;
+  store: Store;
+  log?: (message: string) => void;
+}): AppContext {
   const { paths, store } = deps;
   const initial = initialClientState();
   let ready = initial.ready;
   let status: AppStatus = initial.status;
   const terminals = new Map<string, TerminalState>();
-  const modsNotices = new Map<string, NonNullable<SessionView['modsNotice']>>();
-  let cases: { inbox: () => InboxView } | null = null;
+  const modsNotices = createModsNoticeStore({ paths, ...(deps.log ? { log: deps.log } : {}) });
+  let cases: CaseSource | null = null;
   let publisher: ((message: StreamMessage) => void) | null = null;
 
   const publish = (message: StreamMessage): void => {
@@ -115,7 +150,7 @@ export function createAppContext(deps: { paths: DataPaths; store: Store }): AppC
       row,
       getSessionState(store.db, sessionId),
       terminals.get(sessionId),
-      modsNotices.get(sessionId) ?? null,
+      modsNotices.get(sessionId),
     );
   };
   const publishStatus = (): void => {
@@ -126,8 +161,6 @@ export function createAppContext(deps: { paths: DataPaths; store: Store }): AppC
     paths,
     store,
     snapshot: () => {
-      // Until the case service is attached no case is known.
-      const inbox = cases?.inbox() ?? null;
       return {
         ready,
         status: { ...status, cli: { ...status.cli } },
@@ -137,25 +170,18 @@ export function createAppContext(deps: { paths: DataPaths; store: Store }): AppC
             row,
             getSessionState(store.db, row.id),
             terminals.get(row.id),
-            modsNotices.get(row.id) ?? null,
+            modsNotices.get(row.id),
           ),
         ),
-        cases:
-          inbox === null
-            ? []
-            : keepCases([
-                ...new Map(
-                  [...inbox.needsYou, ...inbox.fyi, ...inbox.recent].map((c) => [c.id, c]),
-                ).values(),
-              ]),
-        needsYou: inbox?.count ?? { known: false, count: 0 },
-        notices: inbox?.notices ?? [],
+        ...caseSnapshotFields(cases),
       };
     },
     sessionView,
     setReady: (value) => {
       ready = value;
       publishStatus();
+      // The count turns known at ready: a stream client must not stay at `known: false`.
+      if (cases !== null) publish({ v: 1, kind: 'count', count: cases.count() });
     },
     setStatus: (change) => {
       status = { ...status, ...change };
@@ -167,14 +193,14 @@ export function createAppContext(deps: { paths: DataPaths; store: Store }): AppC
       if (view) publish({ v: 1, kind: 'session', session: view });
     },
     setModsNotice: (sessionId, notice) => {
-      if (notice === null) modsNotices.delete(sessionId);
-      else modsNotices.set(sessionId, { ...notice });
+      modsNotices.set(sessionId, notice);
       const view = sessionView(sessionId);
       if (view) publish({ v: 1, kind: 'session', session: view });
     },
     attachCases: (source) => {
       cases = source;
     },
+    flush: () => modsNotices.flush(),
     publish,
     attachPublisher: (next) => {
       publisher = next;

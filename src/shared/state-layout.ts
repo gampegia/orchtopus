@@ -35,6 +35,8 @@ export const SESSION_FILE_LAYOUT = {
   systemPrompt: ['system-prompt.md'],
   context: ['context.json'],
   modsAllowed: ['mods-allowed.json'],
+  /** The session's fallback C notice (spec 2.4), so it survives an app restart. */
+  modsNotice: ['mods-notice.json'],
 } as const satisfies Record<string, readonly string[]>;
 
 /** At most 128 characters; no trailing dot (Windows drops it, so `abc.` would be `abc`). */
