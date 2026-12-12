@@ -466,6 +466,20 @@ describe('fake claude CLI', { timeout: 30_000 }, () => {
     await waitFor(async () => ((await byName('report-export')) === 'done' ? true : undefined));
   });
 
+  it('ORCH_FAKE_SCENARIOS takes an inline scenario object for a session name', async () => {
+    const dir = await makeRepo('acme-app');
+    const inline = {
+      steps: [{ at: 0, state: 'blocked', status: 'waiting', output: 'inline\r\n' }],
+    };
+    const opts = {
+      cwd: dir,
+      env: { ORCH_FAKE_SCENARIOS: JSON.stringify({ 'upload-fix': inline }) },
+    };
+    expect((await run(['--bg', '--name', 'upload-fix', 'Install.'], opts)).code).toBe(0);
+    const state = async () => (await agents()).find((a) => a.name === 'upload-fix')?.state;
+    await waitFor(async () => ((await state()) === 'blocked' ? true : undefined));
+  });
+
   it('ORCH_FAKE_SCENARIOS that is not JSON fails with exit code 2', async () => {
     const dir = await makeRepo('acme-app');
     const res = await run(['--bg', '--name', 'upload-fix', 'Install.'], {

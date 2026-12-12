@@ -8,7 +8,7 @@
 // Run it as `node tooling/fake-claude/cli.mjs <args>`. State lives in
 // $ORCH_FAKE_CLAUDE_HOME (default $CLAUDE_CONFIG_DIR/fake); the scenario
 // comes from $ORCH_FAKE_SCENARIOS (a JSON object from session name to
-// scenario), else $ORCH_FAKE_SCENARIO, else basic. A scenario step
+// scenario name or an inline scenario object), else $ORCH_FAKE_SCENARIO, else basic. A scenario step
 // {"gate":"<gate>"} waits until `--fake-release <name> <gate>` is run.
 // Limits: gate files are keyed by session name and removed only by
 // --fake-cleanup, so a later session with the same name passes its gate at
@@ -96,7 +96,8 @@ function parseBgArgs(args) {
   return { flags, prompt: prompt.join(' ') };
 }
 
-function scenarioName(sessionName) {
+/** The scenario of a session: a name, or the scenario object itself when the map holds one. */
+function scenarioChoice(sessionName) {
   const map = process.env.ORCH_FAKE_SCENARIOS?.trim();
   if (map) {
     let parsed;
@@ -107,12 +108,15 @@ function scenarioName(sessionName) {
     }
     const byName = parsed?.[sessionName];
     if (typeof byName === 'string') return byName;
+    // An inline scenario lets a test build its commands (a seeded secret) at run time.
+    if (byName !== null && typeof byName === 'object' && Array.isArray(byName.steps)) return byName;
   }
   return process.env.ORCH_FAKE_SCENARIO?.trim() || 'basic';
 }
 
 function loadScenario(sessionName) {
-  const name = scenarioName(sessionName);
+  const name = scenarioChoice(sessionName);
+  if (typeof name === 'object') return name;
   if (!/^[a-z0-9-]+$/.test(name)) throw new FakeError(`fake claude: bad scenario '${name}'`, 2);
   try {
     return JSON.parse(fs.readFileSync(path.join(HERE, 'scenarios', `${name}.json`), 'utf8'));
