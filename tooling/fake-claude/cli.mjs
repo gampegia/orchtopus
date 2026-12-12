@@ -403,6 +403,8 @@ function fakeMods() {
   }
   return {
     list: Array.isArray(saved.list) ? saved.list : [],
+    // `listFails: true` plays a plugin list that cannot be read (exit 1, nothing on stdout).
+    listFails: saved.listFails === true,
     validate: saved.validate && typeof saved.validate === 'object' ? saved.validate : {},
     auth: saved.auth ?? { loggedIn: true, subscriptionType: 'fake-plan', planTier: 'fake-tier' },
   };
@@ -415,6 +417,7 @@ async function plugin(args) {
   }
   const mods = fakeMods();
   if (sub === 'list') {
+    if (mods.listFails) throw new FakeError('fake claude: plugin list failed', 1);
     await out(`${JSON.stringify(mods.list)}\n`);
   } else if (sub === 'validate' && target !== undefined && target !== '--json') {
     // A path the fake does not know validates as a mod without hooks.
