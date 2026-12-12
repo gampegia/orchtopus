@@ -275,7 +275,9 @@ function commandStart(seg: string[]): { start: number; keyword: string | null } 
 
 const VARIABLE = /%[^%\s]+%?|![^!\s]+!/;
 
-type ForSet = { kind: 'command'; text: string } | { kind: 'data' } | { kind: 'unknown' };
+/** A `for` set: a command it runs, files it reads or names, a string, or unclear. */
+type ForSet =
+  { kind: 'command'; text: string } | { kind: 'data'; files: string[] } | { kind: 'unknown' };
 
 /** What the set of a `for` loop is: a command (`for /f` with `'...'`), data, or unclear. */
 function forSet(words: string[]): ForSet | null {
@@ -293,9 +295,13 @@ function forSet(words: string[]): ForSet | null {
     if (inner.length < 2 || !inner.endsWith(first)) return { kind: 'unknown' };
     const body = inner.slice(1, -1);
     const runs = isF && ((first === "'" && !usebackq) || (first === '`' && usebackq));
-    return runs ? { kind: 'command', text: body } : { kind: 'data' };
+    if (runs) return { kind: 'command', text: body };
+    // `for /f "usebackq" %l in ("a b.txt")`: a quoted file name.
+    return { kind: 'data', files: isF && usebackq && first === '"' ? [body] : [] };
   }
-  return /['`"]/.test(inner) ? { kind: 'unknown' } : { kind: 'data' };
+  if (/['`"]/.test(inner)) return { kind: 'unknown' };
+  // `for /f %l in (.env)` reads the files; a plain `for` names them.
+  return { kind: 'data', files: inner.split(/[\s,;]+/).filter((w) => w !== '') };
 }
 
 /** Internal commands whose name ends at `.`, `\`, `/`, `+` or `[` (`cd..`, `rd.\x`). */
@@ -403,6 +409,27 @@ export function readCmd(ctx: ReadContext, item: PendingText): void {
     const set = forSet(texts);
     if (set?.kind === 'command')
       ctx.nested(set.text, 'cmd', item.depth + 1, item.cwd, item.wrappers);
+    if (set?.kind === 'data' && set.files.length > 0) {
+      // The set's files as the words of a `for` call, so the path checks see them.
+      emitCall(
+        ctx,
+        {
+          shell: 'cmd',
+          name: 'for',
+          computedName: false,
+          args: set.files,
+          wild: set.files.map((f) => (VARIABLE.test(f) ? 'any' : null)),
+          globs: set.files.map((f) => /[*?]/.test(f)),
+          text: segment.words.join(' '),
+          fromPipe: null,
+          stdinText: null,
+          stdinDynamic: false,
+          redirects: [],
+          depth: item.depth,
+        },
+        { cwd: item.cwd, conditional: segment.conditional, wrappers: item.wrappers },
+      );
+    }
     if (set?.kind === 'unknown') {
       ctx.report(
         'unknown-option',

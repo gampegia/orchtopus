@@ -16,7 +16,16 @@ import {
   unreadableFinding,
   type EngineContext,
 } from './engine';
-import { MAX_ALIAS_DEPTH, mayBeAlias, resolveAlias } from './git-alias';
+import {
+  ghAliasDefinition,
+  gitAliasDefinition,
+  gitSubcommand,
+  MAX_ALIAS_DEPTH,
+  mayBeAlias,
+  resolveAlias,
+  resolveGhAlias,
+  type InlineAlias,
+} from './git-alias';
 import { guardNetwork } from './network-guard';
 import { readScripts, scriptCallOf, scriptNameFindings } from './package-scripts';
 import { pushFindings } from './push-target';
@@ -132,6 +141,28 @@ async function expand(exp: Expansion, deps: DetectorDeps, reader: ReaderDeps): P
     }));
   }
 
+  // A `!` alias runs in the repository's top folder, which the words do not tell.
+  const shellAlias = (text: string, cwd: string, depth: number): Promise<void> =>
+    addRead(text, 'bash', cwd, 'git alias', (c) => {
+      const inner: NormalCall = {
+        ...c,
+        cwd: { kind: 'unknown', reason: 'a git alias runs in the top folder of the repository' },
+        wrappers: ['git', ...c.wrappers],
+      };
+      aliasDepth.set(inner, depth + 1);
+      return inner;
+    });
+
+  // Aliases defined by the command itself, for the calls after them (round 1).
+  const inlineGit = new Map<string, string | null>();
+  const inlineGh = new Map<string, InlineAlias & { shell: boolean }>();
+  for (const c of exp.calls) {
+    const git = gitAliasDefinition(c);
+    if (git !== null) inlineGit.set(git.name, git.value);
+    const gh = ghAliasDefinition(c);
+    if (gh !== null) inlineGh.set(gh.name, gh);
+  }
+
   for (let i = 0; i < exp.calls.length; i++) {
     if (i >= MAX_CALLS) {
       exp.findings.push(...unreadableFinding(rules, 'expands to too many calls', null));
@@ -175,6 +206,45 @@ async function expand(exp: Expansion, deps: DetectorDeps, reader: ReaderDeps): P
       }
     }
 
+    if (call.program === 'gh' && inlineGh.size > 0) {
+      for (const alias of inlineGh.values()) {
+        if (call.wrappers.includes(`gh ${alias.name}`)) continue;
+        const named = resolveGhAlias(call, { ...alias, value: alias.value ?? '' });
+        if (named === null) continue;
+        if (alias.value === null) {
+          exp.findings.push(
+            ...unreadableFinding(rules, 'a gh alias set from a computed value', call),
+          );
+        } else if (alias.shell) {
+          const cwd = call.cwd.kind === 'known' ? call.cwd.path : exp.cwd;
+          await addRead(alias.value, 'bash', cwd, 'gh alias', (c) => ({
+            ...c,
+            wrappers: [`gh ${alias.name}`, ...c.wrappers],
+          }));
+        } else exp.calls.push(named);
+      }
+    }
+
+    const sub = gitSubcommand(call);
+    const inline = sub === null || !mayBeAlias(call) ? undefined : inlineGit.get(sub.name);
+    if (inline === null) {
+      exp.findings.push(...unreadableFinding(rules, 'a git alias set from a computed value', call));
+      continue;
+    }
+    if (inline !== undefined && sub !== null) {
+      const resolved = resolveAlias(call, { [sub.name]: inline });
+      const depth = aliasDepth.get(call) ?? 0;
+      if (depth >= MAX_ALIAS_DEPTH) {
+        exp.findings.push(...unreadableFinding(rules, 'a git alias chain deeper than 3', call));
+      } else if (resolved.kind === 'git') {
+        exp.calls.push(resolved.call);
+        aliasDepth.set(resolved.call, depth + 1);
+      } else if (resolved.kind === 'shell') {
+        await shellAlias(resolved.text, call.cwd.kind === 'known' ? call.cwd.path : exp.cwd, depth);
+      }
+      continue;
+    }
+
     if (mayBeAlias(call)) {
       if (call.cwd.kind !== 'known') {
         exp.findings.push(...unreadableFinding(rules, 'a git alias in an unknown folder', call));
@@ -203,16 +273,7 @@ async function expand(exp: Expansion, deps: DetectorDeps, reader: ReaderDeps): P
         aliasDepth.set(resolved.call, depth + 1);
         continue;
       }
-      // A `!` alias runs in the repository's top folder, which the words do not tell.
-      await addRead(resolved.text, 'bash', cwd, 'git alias', (c) => {
-        const inner: NormalCall = {
-          ...c,
-          cwd: { kind: 'unknown', reason: 'a git alias runs in the top folder of the repository' },
-          wrappers: ['git', ...c.wrappers],
-        };
-        aliasDepth.set(inner, depth + 1);
-        return inner;
-      });
+      await shellAlias(resolved.text, cwd, depth);
     }
   }
 }

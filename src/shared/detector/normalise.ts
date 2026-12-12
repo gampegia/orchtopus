@@ -46,6 +46,8 @@ const PS_ALIASES: Readonly<Record<string, string>> = {
   type: 'get-content',
   echo: 'write-output',
   write: 'write-output',
+  '%': 'foreach-object',
+  foreach: 'foreach-object',
   // Writers (code review M3).
   ni: 'new-item',
   cpi: 'copy-item',
@@ -209,7 +211,9 @@ function innerCwd(ctx: ReadContext, call: NormalCall, spec: WrapperSpec, end: nu
   }
   let cwd = call.cwd;
   for (let i = 0; i < end; i++) {
-    const a = call.args[i] ?? '';
+    const word = call.args[i] ?? '';
+    // cmd.exe switches are not case sensitive (`start /D dir`).
+    const a = spec.slashOptions === true && word.startsWith('/') ? word.toLowerCase() : word;
     const option = spec.chdir?.find((o) => a === o || a.startsWith(`${o}=`));
     if (option === undefined) continue;
     if (spec.foreignChdir === true)
@@ -281,14 +285,22 @@ function emitInner(
     return;
   }
   const args = call.args.slice(index + 1, end);
+  const wild = call.wild
+    .slice(index + 1, end)
+    .map((w, k): Wild => (replace !== null && (args[k] ?? '').includes(replace) ? 'any' : w));
+  const globs = call.globs.slice(index + 1, end);
+  if (call.program === 'xargs' && replace === null) {
+    // xargs appends the words it reads after the command's own (`xargs git checkout --`).
+    args.push('');
+    wild.push('pos');
+    globs.push(false);
+  }
   const innerCall: NormalCall = {
     ...call,
     program: programOf(word, call.shell),
     args,
-    wild: call.wild
-      .slice(index + 1, end)
-      .map((w, k) => (replace !== null && (args[k] ?? '').includes(replace) ? 'any' : w)),
-    globs: call.globs.slice(index + 1, end),
+    wild,
+    globs,
     fromPipe: call.program === 'find' ? null : call.fromPipe,
     depth,
     wrappers: [...call.wrappers, call.program],
@@ -298,7 +310,39 @@ function emitInner(
   follow(ctx, innerCall, scope);
 }
 
+/** `concurrently` options that take the next word as their value. */
+const CONCURRENTLY_VALUES = new Set(
+  (
+    '-n --names -c --prefix-colors -p --prefix -l --prefix-length -t --timestamp-format ' +
+    '-s --success --restart-tries --restart-after -m --max-processes --default-input-target ' +
+    '--hide --names-separator --kill-signal --handle-input'
+  ).split(' '),
+);
+
+/** `concurrently "cmd one" "cmd two"`: every positional word is a command line. */
+function concurrently(ctx: ReadContext, call: NormalCall): void {
+  const depth = call.depth + 1;
+  const wrappers = [...call.wrappers, call.program];
+  for (let i = 0; i < call.args.length; i++) {
+    const a = call.args[i] ?? '';
+    if (a.startsWith('-')) {
+      if (CONCURRENTLY_VALUES.has(a)) i++;
+      continue;
+    }
+    if (call.wild[i] != null) {
+      ctx.report('computed-text', 'concurrently runs text built at run time', call.text);
+      continue;
+    }
+    // On Windows concurrently runs each command line through cmd.exe.
+    ctx.nested(a, 'cmd', depth, { cwd: call.cwd, stack: [], moves: 0 }, wrappers);
+  }
+}
+
 function unwrap(ctx: ReadContext, call: NormalCall, scope: Scope): void {
+  if (call.program === 'concurrently') {
+    concurrently(ctx, call);
+    return;
+  }
   const spec = WRAPPERS[call.program];
   if (call.program === 'find') {
     for (const inner of findInners(call)) {

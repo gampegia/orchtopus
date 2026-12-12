@@ -66,12 +66,19 @@ function wordValue(word: Word): string {
   return word.value;
 }
 
-/** An unquoted expansion or a word starting with a dash can become options; "$x" cannot. */
+/** `"${a[@]}"`, `"${a[*]}"`, `"$@"`: a quoted list expansion still gives one word per item. */
+const LIST_EXPANSION = /\$\{[^}]*\[[@*]\][^}]*\}|\$@|\$\{@[^}]*\}/;
+
+/**
+ * An unquoted expansion, a list expansion or a word starting with a dash can become options;
+ * "$x" cannot.
+ */
 function wildOf(word: Word): Wild {
   if (hasExpansion(word, ['BraceExpansion'])) return 'any';
   if (!isDynamic(word)) return null;
   const unquoted = partsOf(word).some((p) => DYNAMIC_PARTS.has(p.type ?? ''));
-  return unquoted || wordValue(word).startsWith('-') ? 'any' : 'pos';
+  const list = LIST_EXPANSION.test(word.text);
+  return unquoted || list || wordValue(word).startsWith('-') ? 'any' : 'pos';
 }
 
 const LOCATION = new Set(['cd', 'pushd', 'popd']);
@@ -169,11 +176,17 @@ class BashWalker {
         if (node.type === 'For' || node.type === 'Select') {
           this.substitutions(node.wordlist, source, scope, depth + 1);
         }
+        if (node.type === 'ArithmeticFor') {
+          const header = [node.initialize, node.test, node.update];
+          this.substitutions(header, source, scope, depth + 1);
+        }
         this.body(node.body, source, inner, depth);
         return unknownOutput;
       }
       case 'Case': {
         this.substitutions(node.word, source, scope, depth + 1);
+        // Bash expands the patterns too: a substitution there runs.
+        for (const item of node.items) this.substitutions(item.pattern, source, scope, depth + 1);
         const inner = cond('a cd inside case');
         for (const item of node.items) this.body(item.body, source, inner, depth);
         return unknownOutput;
@@ -199,6 +212,8 @@ class BashWalker {
       }
       case 'Redirected':
         this.node(node.command, source, scope, depth);
+        // `{ ...; } > file`, `while ...; done < file`: the compound's own redirects.
+        this.redirectOnly(node.redirects, source.slice(node.pos, node.end), scope, depth);
         this.substitutions(node.redirects, source, scope, depth + 1);
         return unknownOutput;
       case 'Coproc': {
@@ -253,7 +268,9 @@ class BashWalker {
   ): NormalCall | null {
     const all = [...cmd.prefix, ...cmd.suffix];
     if (cmd.name === undefined) {
-      // Assignments and redirects only: their substitutions still run.
+      // Assignments and redirects only: their substitutions still run, and a bare redirect
+      // (`> file`, `$(< file)`) opens its file like `: > file`.
+      this.redirectOnly(all, source.slice(cmd.pos, cmd.end), scope, depth);
       this.substitutions(all, source, scope, depth + 1);
       return null;
     }
@@ -291,6 +308,31 @@ class BashWalker {
     const call = emitCall(this.ctx, raw, { ...scope, wrappers: this.wrappers });
     this.substitutions([cmd.name, ...all], source, scope, depth + 1);
     return call;
+  }
+
+  /** A call `:` that carries redirects with no command of their own; none when there are none. */
+  private redirectOnly(nodes: readonly unknown[], text: string, scope: Scope, depth: number) {
+    const redirects = nodes
+      .filter((r): r is Extract<Redirection, { type: 'Redirect' }> => {
+        return (r as AnyNode | null)?.type === 'Redirect';
+      })
+      .map(redirectOf);
+    if (redirects.length === 0) return;
+    const raw: RawCall = {
+      shell: 'bash',
+      name: ':',
+      computedName: false,
+      args: [],
+      wild: [],
+      globs: [],
+      text,
+      fromPipe: null,
+      stdinText: null,
+      stdinDynamic: false,
+      redirects,
+      depth,
+    };
+    emitCall(this.ctx, raw, { ...scope, wrappers: this.wrappers });
   }
 
   /** Reads the command and process substitutions anywhere below `node`. */

@@ -55,4 +55,25 @@ describe('git aliases', () => {
     const { result } = await run('git nuke', null);
     expect(result.verdict).toEqual({ kind: 'hold', ruleIds: ['unreadable-command'] });
   });
+
+  it('round 1: an alias defined earlier in the command is resolved', async () => {
+    const set = await run("git config --global alias.x 'reset --hard' && git x", {});
+    expect(set.result.verdict).toEqual({ kind: 'hold', ruleIds: ['git-reset-hard'] });
+    const shell = await run("git config alias.y '!rm -rf ../acme-web' && git y", {});
+    expect(shell.result.verdict).toEqual({ kind: 'hold', ruleIds: ['delete-recursive'] });
+    const computed = await run('git config alias.z "$CMD" && git z', {});
+    expect(computed.result.verdict).toEqual({ kind: 'hold', ruleIds: ['unreadable-command'] });
+    // Reading or removing an alias defines none.
+    const unset = await run('git config --unset alias.x && git x', {});
+    expect(unset.result.verdict).toEqual({ kind: 'pass' });
+  });
+
+  it('round 1: a gh alias defined earlier in the command is resolved', async () => {
+    const plain = await run("gh alias set prc 'pr create' && gh prc --fill", {});
+    expect(plain.result.verdict).toMatchObject({ kind: 'hard-block', ruleId: 'pr-block' });
+    const shell = await run("gh alias set --shell m 'gh pr merge 1' && gh m", {});
+    expect(shell.result.verdict).toMatchObject({ kind: 'hard-block', ruleId: 'pr-block' });
+    const other = await run("gh alias set co 'pr checkout' && gh co 12", {});
+    expect(other.result.verdict).toEqual({ kind: 'pass' });
+  });
 });

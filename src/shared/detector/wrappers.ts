@@ -40,6 +40,11 @@ export interface WrapperSpec {
   chdir?: readonly string[];
   /** The `chdir` folder is not on this machine's file system (`wsl --cd`). */
   foreignChdir?: boolean;
+  /**
+   * A window title may come before the command (`start "" cmd /c x`): an empty word or one with
+   * whitespace, which the calling shell passes quoted.
+   */
+  title?: boolean;
 }
 
 /** `w('-a -b')` is `['-a', '-b']`: keeps the tables short. */
@@ -56,10 +61,14 @@ const TIMEOUT: WrapperSpec = {
   switches: w('-v --verbose --preserve-status --foreground'),
   positionals: 1,
 };
+/** npm options that change where packages come from, not which program runs. */
+const NPM_SWITCHES =
+  '-y --yes --no -q --quiet -s --silent --prefer-offline --prefer-online --offline ' +
+  '--no-install --ignore-existing --shell-auto-fallback --ignore-scripts --no-audit --no-fund';
 const NPX: WrapperSpec = {
   local: true,
-  values: w('-p --package'),
-  switches: w('-y --yes --no -q --quiet --no-install --ignore-existing --shell-auto-fallback'),
+  values: w('-p --package --registry --cache --userconfig --loglevel'),
+  switches: w(NPM_SWITCHES),
   stringCommand: w('-c --call'),
 };
 const SU_SWITCHES = w('-l --login -m -p --preserve-environment -P --pty -f --fast');
@@ -147,7 +156,12 @@ export const WRAPPERS: Readonly<Record<string, WrapperSpec>> = {
         '/separate /shared',
     ),
     slashOptions: true,
+    chdir: w('/d'),
+    title: true,
   },
+  // Git Bash runs console programs through winpty; shx runs the ShellJS command it names.
+  winpty: { local: true, switches: w('-Xallow-non-tty -Xplain -Xcolor --mouse --showkey') },
+  shx: { local: true, switches: w('--silent --verbose --negate') },
   call: { local: true },
   'cross-env': { local: true, assignments: true },
   dotenv: {
@@ -163,9 +177,17 @@ export const WRAPPERS: Readonly<Record<string, WrapperSpec>> = {
     local: true,
     sub: { run: 0 },
     subRequired: true,
-    values: w('--with --python -p --directory --project --package --from'),
+    values: w(
+      '--with --python -p --directory --project --package --from --extra --group ' +
+        '--only-group --no-group --with-requirements --with-editable --env-file --index ' +
+        '--default-index --index-url --extra-index-url --cache-dir',
+    ),
     chdir: w('--directory'),
-    switches: w('-q --quiet -v --verbose --no-sync --frozen --locked --isolated --no-project'),
+    switches: w(
+      '-q --quiet -v --verbose --no-sync --frozen --locked --isolated --no-project ' +
+        '--all-extras --no-dev --dev --all-groups --no-default-groups --active --exact ' +
+        '--no-editable --offline --refresh -n --no-cache --all-packages --no-env-file',
+    ),
   },
   poetry: { local: true, sub: { run: 0 }, subRequired: true },
   pipenv: { local: true, sub: { run: 0 }, subRequired: true },
@@ -174,15 +196,19 @@ export const WRAPPERS: Readonly<Record<string, WrapperSpec>> = {
     local: true,
     sub: { exec: 0, x: 0 },
     subRequired: true,
-    values: w('-w --workspace'),
-    switches: w('-y --yes --no -q --quiet -s --silent --ws --workspaces --include-workspace-root'),
+    values: w('-w --workspace --package --registry --cache --userconfig --loglevel'),
+    switches: w(`${NPM_SWITCHES} --ws --workspaces --include-workspace-root`),
+    stringCommand: w('-c --call'),
   },
   pnpm: {
     local: true,
     sub: { exec: 0, dlx: 0 },
-    values: w('-C --dir -F --filter'),
+    values: w('-C --dir -F --filter --workspace-concurrency --reporter'),
     chdir: w('-C --dir'),
-    switches: w('-r --recursive -w --workspace-root -s --silent'),
+    switches: w(
+      '-r --recursive -w --workspace-root -s --silent --parallel --stream --if-present ' +
+        '--no-bail --sequential --aggregate-output',
+    ),
   },
   yarn: {
     local: true,
@@ -360,6 +386,7 @@ function findInner(
   if (spec.noRun?.some((o) => args.includes(o))) return null;
   let skip = spec.positionals ?? 0;
   let subSeen = spec.sub === undefined;
+  let titleSeen = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i] ?? '';
     if (spec.dashDash === true && a === '--') {
@@ -383,6 +410,10 @@ function findInner(
     }
     if (spec.skipWords?.includes(a)) continue;
     if (spec.assignments === true && /^[A-Za-z_][A-Za-z0-9_]*=/.test(a)) continue;
+    if (spec.title === true && !titleSeen && (a === '' || /\s/.test(a))) {
+      titleSeen = true;
+      continue;
+    }
     if (!subSeen) {
       const lower = a.toLowerCase();
       if (spec.sub !== undefined && lower in spec.sub) {

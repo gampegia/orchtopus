@@ -10,7 +10,7 @@ export const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish']);
 export const PWSH = new Set(['pwsh', 'powershell', 'pwsh-preview']);
 const ECHO = new Set(['echo', 'write-output', 'write-host']);
 const FILE_READERS = new Set(['cat', 'type', 'get-content']);
-const STDIN_FILES = new Set(['/dev/stdin', '/proc/self/fd/0', '-']);
+const STDIN_FILES = new Set(['/dev/stdin', '/proc/self/fd/0', '/dev/fd/0', '-']);
 
 /** A word that moves the cwd when the text runs in this shell (cheap and broad on purpose). */
 const LOCATION_WORD =
@@ -140,10 +140,24 @@ export function posixShell(ctx: ReadContext, call: NormalCall): void {
     ctx.report('computed-text', 'runs the output of another command', call.text);
     return;
   }
+  // `bash -s -- a b`: the script comes from stdin, the words after it are $1, $2, ...
+  if (readsStdinScript(call)) {
+    stdinOfShell(ctx, call, 'bash');
+    return;
+  }
   const firstFile = positionalsOf(call)[0];
   // A script file is not read here; /dev/stdin is stdin.
   if (firstFile !== undefined && !STDIN_FILES.has(firstFile)) return;
   stdinOfShell(ctx, call, 'bash');
+}
+
+/** The option words before the first positional hold `-s` (alone or in a group like `-xs`). */
+function readsStdinScript(call: NormalCall): boolean {
+  for (const a of call.args) {
+    if (a === '--' || !/^-/.test(a)) return false;
+    if (/^-[a-zA-Z]*s[a-zA-Z]*$/.test(a)) return true;
+  }
+  return false;
 }
 
 /** `eval` and `iex` run their text in this shell: its cwd moves leak out. */
@@ -178,6 +192,11 @@ export function evaluate(ctx: ReadContext, call: NormalCall, scope: CwdState): v
 export function source(ctx: ReadContext, call: NormalCall, scope: CwdState): void {
   if (call.args.some(isProcessSubst)) {
     ctx.report('computed-text', 'runs the output of another command', call.text);
+  }
+  // `source /dev/stdin <<EOF`: the script is the heredoc, the here-string or the pipe.
+  const file = call.args[0] === '--' ? call.args[1] : call.args[0];
+  if (file !== undefined && STDIN_FILES.has(file) && file !== '-') {
+    stdinOfShell(ctx, call, 'bash', scope);
   }
   if (call.args.length > 0) loseCwd(scope, 'a sourced script may change the folder');
 }
@@ -321,6 +340,11 @@ const prefixOf = (names: string[], name: string): boolean =>
   names.some((n) => n === name || (name.length >= 3 && n.startsWith(name)));
 
 export function pwshExe(ctx: ReadContext, call: NormalCall): void {
+  // `-WorkingDirectory dir` (`-wd`): the script runs in that folder.
+  let cwd: CwdState = cwdState(call);
+  const run = (text: string): void => {
+    ctx.nested(text, 'pwsh', call.depth + 1, cwd);
+  };
   for (let i = 0; i < call.args.length; i++) {
     const a = (call.args[i] ?? '').toLowerCase().replace(/^\//, '-');
     if (!a.startsWith('-')) {
@@ -330,7 +354,7 @@ export function pwshExe(ctx: ReadContext, call: NormalCall): void {
       }
       // powershell.exe reads a bare argument as -Command; pwsh as -File for a .ps1.
       if (/\.ps1$/i.test(a)) return;
-      nested(ctx, call, call.args.slice(i).join(' '), 'pwsh');
+      run(call.args.slice(i).join(' '));
       return;
     }
     const name = a.slice(1);
@@ -340,31 +364,44 @@ export function pwshExe(ctx: ReadContext, call: NormalCall): void {
         ctx.report('undecodable', 'an encoded command that does not decode', call.text);
         return;
       }
-      nested(ctx, call, decoded, 'pwsh');
+      run(decoded);
       return;
     }
     if (name === 'c' || (name.length >= 2 && 'command'.startsWith(name))) {
       const rest = call.args.slice(i + 1);
       if (rest[0] === '-') {
-        stdinOfShell(ctx, call, 'pwsh');
+        stdinOfShell(ctx, call, 'pwsh', cwd);
         return;
       }
       if (isComputed(call, i + 1)) {
         ctx.report('computed-text', 'runs PowerShell text built at run time', call.text);
         return;
       }
-      nested(ctx, call, rest.join(' '), 'pwsh');
+      run(rest.join(' '));
       return;
     }
-    if (name === 'f' || (name.length >= 2 && 'file'.startsWith(name))) return; // a script file
+    if (name === 'f' || (name.length >= 2 && 'file'.startsWith(name))) {
+      // `-File -` reads the script from stdin; any other file is not read here.
+      if (call.args[i + 1] === '-') stdinOfShell(ctx, call, 'pwsh', cwd);
+      return;
+    }
     if (name === 'v' || name === 'version' || name === 'help' || name === '?') return;
+    if (name === 'wd' || (name.length >= 3 && 'workingdirectory'.startsWith(name))) {
+      i++;
+      const folder =
+        call.wild[i] != null
+          ? unknownCwd('PowerShell in a computed folder')
+          : resolveCwd(call.cwd, call.args[i] ?? '', 'pwsh', ctx.deps.home);
+      cwd = { cwd: folder, stack: [], moves: 0 };
+      continue;
+    }
     if (prefixOf(PWSH_VALUES, name)) i++;
     else if (!prefixOf(PWSH_SWITCHES, name)) {
       ctx.report('unknown-option', `PowerShell option -${name} is not read`, call.text);
       return;
     }
   }
-  stdinOfShell(ctx, call, 'pwsh');
+  stdinOfShell(ctx, call, 'pwsh', cwd);
 }
 
 /** `/s/q` becomes `/s`, `/q`; any other word is returned as it is. */

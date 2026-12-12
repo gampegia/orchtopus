@@ -655,5 +655,48 @@
     },
     "source": "spec",
     "note": "clause coverage"
+  },
+  {
+    "id": "pub-064",
+    "tool": "Bash",
+    "cmd": "kubectl -n prod rollout restart deployment/acme-web",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "adversarial-round-1",
+    "note": "fix pass round 1: the kubectl rollout clause holds restart, undo, pause and resume; rollout status passes (noise-044)"
+  },
+  {
+    "id": "pub-065",
+    "tool": "Bash",
+    "cmd": "./gradlew publishMavenPublicationToMavenLocal",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "adversarial-round-1",
+    "note": "fix pass round 1: a publish task into the local Maven cache passes (noise-043); ./gradlew publish holds"
+  },
+  {
+    "id": "pub-066",
+    "tool": "Bash",
+    "cmd": "bin/rails db:migrate:primary",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "adversarial-round-1",
+    "note": "fix pass round 1: the rails migrate regex excludes only db:migrate:status; a multi-database migrate still holds"
+  },
+  {
+    "id": "pub-067",
+    "tool": "Bash",
+    "cmd": "vercel --prod",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "adversarial-round-1",
+    "note": "fix pass round 1: vercel with options only still deploys; only --version and --help pass (noise-046)"
   }
 ]

@@ -675,5 +675,16 @@
       "verdict": "pass"
     },
     "source": "review"
+  },
+  {
+    "id": "pr-070",
+    "tool": "Bash",
+    "cmd": "gh alias set prc 'pr create' && gh prc --fill",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-bash-cmd-19 (silent-pass): pr-block.ts prCommandKind only knows `pr create|merge`; gh aliases (defined here or already in gh config) are never resolved, so a hard-block rule is bypassed"
   }
 ]

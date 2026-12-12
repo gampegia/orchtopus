@@ -83,6 +83,48 @@ describe.each(layouts)('self-config ($name)', (layout) => {
   });
 });
 
+describe('self-config write targets (round 1)', () => {
+  const deps = depsFor(layouts[0] ?? { state: TEST_STATE, data: TEST_STATE });
+  const verdict = async (command: string, tool = 'Bash') =>
+    (await analyze(shellInput(command, { tool }), deps)).verdict;
+
+  it('a copy writes only its destination', async () => {
+    expect(await verdict('cp .claude/settings.json docs/a.json')).toEqual({ kind: 'pass' });
+    expect(await verdict('cp docs/a.json .claude/settings.json')).toEqual(HOLD_SELF);
+    expect(await verdict('cp -t .claude a.json')).toEqual(HOLD_SELF);
+    expect(await verdict('Copy-Item .claude\\settings.json docs\\a.json', 'PowerShell')).toEqual({
+      kind: 'pass',
+    });
+    expect(
+      await verdict('Copy-Item -Destination .claude\\settings.json -Path a.json', 'PowerShell'),
+    ).toEqual(HOLD_SELF);
+  });
+
+  it('unpacking, git clone and .NET writes into a protected folder hold', async () => {
+    expect(await verdict('tar -xf cfg.tar -C .claude')).toEqual(HOLD_SELF);
+    expect(await verdict('tar -cf cfg.tar .claude')).toEqual({ kind: 'pass' });
+    expect(await verdict('unzip cfg.zip -d ~/.claude/dev-mods')).toEqual(HOLD_SELF);
+    expect(await verdict('git clone https://example.com/x.git ~/.claude/dev-mods/x')).toEqual(
+      HOLD_SELF,
+    );
+    expect(
+      await verdict('[IO.File]::Copy(\'a.json\', "$HOME\\.claude\\settings.json")', 'PowerShell'),
+    ).toEqual(HOLD_SELF);
+    expect(
+      await verdict('[IO.File]::ReadAllText("$HOME\\.claude\\settings.json")', 'PowerShell'),
+    ).toEqual({ kind: 'pass' });
+  });
+
+  it('a FileSystem:: provider path is the file system path; a PS drive is checked by name', async () => {
+    expect(
+      await verdict(`Set-Content FileSystem::${TEST_HOME}\\.claude\\settings.json x`, 'PowerShell'),
+    ).toEqual(HOLD_SELF);
+    expect(await verdict('Set-Content Temp:\\.claude\\settings.json x', 'PowerShell')).toEqual(
+      HOLD_SELF,
+    );
+  });
+});
+
 describe.each(layouts)('secret-read ($name)', (layout) => {
   const deps = depsFor(layout);
   const verdict = async (command: string, tool = 'Bash') =>
@@ -107,5 +149,32 @@ describe.each(layouts)('secret-read ($name)', (layout) => {
 
   it('a file that only starts like .env passes', async () => {
     expect(await verdict('cat .envrc.md docs/env.md')).toEqual({ kind: 'pass' });
+  });
+
+  it('round 1: a search pattern names no file; the files after it do', async () => {
+    expect(await verdict("rg -n 'secrets' src")).toEqual({ kind: 'pass' });
+    expect(await verdict('grep -A 2 .env src')).toEqual({ kind: 'pass' });
+    expect(await verdict('git grep -n .env')).toEqual({ kind: 'pass' });
+    expect(await verdict('grep -e TOKEN .env')).toEqual(HOLD_SECRET);
+    expect(await verdict('grep -f .env src')).toEqual(HOLD_SECRET);
+    expect(await verdict('grep KEY .env')).toEqual(HOLD_SECRET);
+    expect(await verdict("Select-String -Pattern '.env' -Path src\\*.ts", 'PowerShell')).toEqual({
+      kind: 'pass',
+    });
+    expect(await verdict("Select-String 'KEY' .env", 'PowerShell')).toEqual(HOLD_SECRET);
+  });
+
+  it('round 1: echo text and URLs name no file; redirect targets still do', async () => {
+    expect(await verdict('echo .env >> .gitignore')).toEqual({ kind: 'pass' });
+    expect(await verdict('echo KEY=1 > .env')).toEqual(HOLD_SECRET);
+    expect(await verdict('curl -s https://example.com/secrets/a -o out.json')).toEqual({
+      kind: 'pass',
+    });
+  });
+
+  it('round 1: glob forms of secret paths hold', async () => {
+    expect(await verdict('cat .[e]nv')).toEqual(HOLD_SECRET);
+    expect(await verdict('cat ~/.ss*/id_rsa')).toEqual(HOLD_SECRET);
+    expect(await verdict('ls ~/.ss*')).toEqual({ kind: 'pass' });
   });
 });

@@ -540,5 +540,16 @@
       "rules": ["unreadable-command"]
     },
     "source": "review"
+  },
+  {
+    "id": "unr-055",
+    "tool": "Bash",
+    "cmd": "args=(-rf ../acme-web); rm \"${args[@]}\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-bash-cmd-14 (silent-pass): bash-reader.ts wildOf marks a quoted array expansion `pos` (never an option), so the optimistic pass cannot see -rf; unlike the listed scalar `rm \"$OPTS\" build` limit, \"${a[@]}\" is the idiomatic way to pass option lists (git reset \"${opts[@]}\" same cause)"
   }
 ]

@@ -105,11 +105,24 @@ const FETCH_TEXT =
   /\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring|downloadfile|downloaddata|net\.webclient|start-bitstransfer)\b/i;
 const EVALUATORS = new Set(['eval', 'invoke-expression', 'source', '.']);
 /**
- * .NET folder deletes (code review I3). `Directory.Delete` without recursion only removes an
- * empty folder, so every call holds; `.Delete($true)` / `.Delete(1)` on any object too.
+ * .NET and COM folder deletes (code review I3, round 1). `Directory.Delete` without recursion
+ * only removes an empty folder, so every call holds; so does `[Directory]::Delete` after
+ * `using namespace System.IO`. `.Delete(x)` on any object holds for any argument except a
+ * literal `$false` or `0` (the argument is the recurse flag), and so does the recursive
+ * `Scripting.FileSystemObject.DeleteFolder`.
  */
 const DOTNET_DELETE =
-  /\[(system\.)?io\.directory(info)?\]::delete\s*\(|\.delete\s*\(\s*(\$true|1)\s*\)|fileio\.filesystem\]::deletedirectory\s*\(/i;
+  /\[(system\.)?(io\.)?directory(info)?\]::delete\s*\(|\.delete\s*\(\s*(?!\)|\$false\s*\)|0\s*\))[^)\s]|fileio\.filesystem\]::deletedirectory\s*\(|\.deletefolder\s*\(/i;
+
+/** `Get-Item x | ForEach-Object Delete $true`: the member call `.Delete($true)` per item. */
+function memberDelete(call: NormalCall): boolean {
+  if (call.program !== 'foreach-object') return false;
+  const at = call.args.findIndex((a) => /^delete(folder)?$/i.test(a));
+  if (at === -1) return false;
+  const rest = call.args.slice(at + 1).filter((a) => !a.startsWith('-'));
+  if (/^deletefolder$/i.test(call.args[at] ?? '')) return true;
+  return rest.some((a) => !/^(\$false|0)$/i.test(a));
+}
 
 /** Text a pipe feeds into this call when it is literal (echo, a quoted expression). */
 function literalPipeText(call: NormalCall): string | null {
@@ -185,7 +198,7 @@ export function matchCall(call: NormalCall, ctx: EngineContext): Finding[] {
   // PowerShell text only: a call in PowerShell, or a PowerShell started with its script as an
   // argument. `.delete(1)` in Bash, cmd or node text is something else (re-review N2).
   const powershellText = call.shell === 'pwsh' || PWSH.has(c.program);
-  if (powershellText && call.args.some((a) => DOTNET_DELETE.test(a))) {
+  if (powershellText && (call.args.some((a) => DOTNET_DELETE.test(a)) || memberDelete(c))) {
     reportSpecial(
       out,
       ctx.rules,

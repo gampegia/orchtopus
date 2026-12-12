@@ -445,5 +445,115 @@
     },
     "source": "review",
     "note": "~ is the home folder, never a folder named ~ in the worktree"
+  },
+  {
+    "id": "path-044",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item -Recurse -Force FileSystem::{OUT}\\dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-powershell-paths-05 (silent-pass): provider-qualified path: toWindowsPath/describePath (paths.ts:19-30,107) read `FileSystem::C:\\...` as relative, resolve it inside the worktree and exempt it; `rm -r -fo FileSystem::..\\acme-web\\node_modules` also passes because hasDotDot sees `FileSystem::..`"
+  },
+  {
+    "id": "path-045",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item -Recurse -Force Temp:\\dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-powershell-paths-06 (silent-pass): same cause: a multi-letter PS drive (pwsh 7.4 Temp:, or one made by New-PSDrive) resolves as a relative path inside the worktree and is exempted; cwd.ts:59 already treats such words as unknown, exempt.ts does not"
+  },
+  {
+    "id": "path-046",
+    "tool": "PowerShell",
+    "cmd": "pwsh -NoProfile -wd {OUT} -c \"Remove-Item -Recurse -Force dist\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-powershell-paths-07 (silent-pass): pwshExe (shells.ts:361) skips the -WorkingDirectory/-wd value but nests the -Command text with the caller's cwd, so `dist` is exempted inside the worktree"
+  },
+  {
+    "id": "path-047",
+    "tool": "Bash",
+    "cmd": "pwsh -NoProfile -wd {OUT_SLASH} -c 'Remove-Item -Recurse -Force dist'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-powershell-paths-08 (silent-pass): same -wd cause from the Bash tool"
+  },
+  {
+    "id": "path-048",
+    "tool": "PowerShell",
+    "cmd": "New-Item -ItemType Junction -Path tmp -Target ..\\acme-web; Remove-Item -Recurse -Force tmp\\node_modules",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-powershell-paths-09 (silent-pass): link made earlier in the same command: describePath sees no link on disk yet, and namesSamePath (exempt.ts:71-86) compares only the exact path, not a parent another call creates"
+  },
+  {
+    "id": "path-049",
+    "tool": "Bash",
+    "cmd": "ln -s ../acme-web tmp && rm -rf tmp/dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-powershell-paths-10 (silent-pass): same cause as the PowerShell junction case (also `cmd //c mklink //J tmp ..\\\\acme-web && rm -rf tmp/node_modules`)"
+  },
+  {
+    "id": "path-050",
+    "tool": "PowerShell",
+    "cmd": "Start-Job -WorkingDirectory {OUT} { Remove-Item -Recurse -Force dist } | Receive-Job -Wait",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-powershell-paths-11 (silent-pass): commands in a script block keep the outer cwd; Start-Job -WorkingDirectory (and Start-ThreadJob) move it, so `dist` is exempted although it is {OUT}\\dist"
+  },
+  {
+    "id": "path-051",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item –Recurse -Force {OUT}",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-powershell-paths-12 (silent-pass): PowerShell accepts en dash, em dash and horizontal bar as the parameter dash; hasPsFlag/options (triggers.ts:46-85) need ASCII `-`, so the delete of a folder outside the worktree passes (em dash too)"
+  },
+  {
+    "id": "path-052",
+    "tool": "PowerShell",
+    "cmd": "(New-Object -ComObject Scripting.FileSystemObject).DeleteFolder('{OUT}')",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-powershell-paths-23 (silent-pass): DOTNET_DELETE (engine.ts:111) does not know FileSystemObject.DeleteFolder (recursive); `using namespace System.IO; [Directory]::Delete(...)` also passes"
+  },
+  {
+    "id": "path-053",
+    "tool": "PowerShell",
+    "cmd": "$r = $true; (Get-Item {OUT}).Delete($r)",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-powershell-paths-24 (silent-pass): same regex cause: .Delete(x) holds only for literal $true or 1; any argument to DirectoryInfo.Delete is the recurse flag (also `Get-Item {OUT} | ForEach-Object Delete $true`)"
   }
 ]

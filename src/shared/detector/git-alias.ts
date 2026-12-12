@@ -112,3 +112,89 @@ export function resolveAlias(call: NormalCall, aliases: Record<string, string>):
     },
   };
 }
+
+/** An alias a call of the same command defines; `value` is null when it is computed. */
+export interface InlineAlias {
+  name: string;
+  value: string | null;
+}
+
+/** `git config` options that take the next word as their value. */
+const CONFIG_VALUES = new Set(['-f', '--file', '--blob', '--type', '--default', '--comment']);
+/** `git config` modes that do not set a value. */
+const CONFIG_NO_SET =
+  /^--(unset|unset-all|get|get-all|get-regexp|get-urlmatch|list|edit|remove-section|rename-section)$|^-[le]$/;
+
+/**
+ * `git config [--global] alias.x 'reset --hard'` and `git config set alias.x ...`: the alias
+ * exists for the git calls after it in the same command (round 1).
+ */
+export function gitAliasDefinition(call: NormalCall): InlineAlias | null {
+  if (call.program !== 'git') return null;
+  const start = gitGlobalCount(call.args);
+  if ((call.args[start] ?? '').toLowerCase() !== 'config') return null;
+  const words: { word: string; wild: boolean }[] = [];
+  for (let i = start + 1; i < call.args.length; i++) {
+    const a = call.args[i] ?? '';
+    if (call.wild[i] == null && CONFIG_VALUES.has(a)) {
+      i++;
+      continue;
+    }
+    if (call.wild[i] == null && a.startsWith('-')) {
+      if (CONFIG_NO_SET.test(a)) return null;
+      continue;
+    }
+    words.push({ word: a, wild: call.wild[i] != null });
+  }
+  if (words[0]?.word === 'set') words.shift();
+  const [key, value] = words;
+  if (key === undefined || value === undefined || key.wild) return null;
+  const m = /^alias\.(.+)$/i.exec(key.word);
+  if (m === null) return null;
+  return { name: (m[1] ?? '').toLowerCase(), value: value.wild ? null : value.word };
+}
+
+/** `gh alias set prc 'pr create'`: the alias exists for the gh calls after it. */
+export function ghAliasDefinition(call: NormalCall): (InlineAlias & { shell: boolean }) | null {
+  if (call.program !== 'gh') return null;
+  const words: { word: string; wild: boolean }[] = [];
+  let shell = false;
+  for (let i = 0; i < call.args.length; i++) {
+    const a = call.args[i] ?? '';
+    if (a === '-s' || a === '--shell') shell = true;
+    else if (!a.startsWith('-') || call.wild[i] != null) {
+      words.push({ word: a, wild: call.wild[i] != null });
+    }
+  }
+  if (words[0]?.word !== 'alias' || words[1]?.word !== 'set') return null;
+  const [, , name, value] = words;
+  if (name === undefined || value === undefined || name.wild) return null;
+  const text = value.wild ? null : value.word;
+  return {
+    name: name.word.toLowerCase(),
+    value: text === null ? null : text.replace(/^!/, ''),
+    shell: shell || (text?.startsWith('!') ?? false),
+  };
+}
+
+/** The call a gh alias stands for, the call's other words kept; null when it is no alias. */
+export function resolveGhAlias(
+  call: NormalCall,
+  alias: InlineAlias & { shell: boolean; value: string },
+): NormalCall | null {
+  const index = call.args.findIndex((a) => !a.startsWith('-'));
+  if (index === -1 || call.wild[index] != null) return null;
+  if ((call.args[index] ?? '').toLowerCase() !== alias.name) return null;
+  const words = splitAliasWords(alias.value);
+  return {
+    ...call,
+    args: [...call.args.slice(0, index), ...words, ...call.args.slice(index + 1)],
+    wild: [...call.wild.slice(0, index), ...words.map(() => null), ...call.wild.slice(index + 1)],
+    globs: [
+      ...call.globs.slice(0, index),
+      ...words.map(() => false),
+      ...call.globs.slice(index + 1),
+    ],
+    wrappers: [...call.wrappers, `gh ${alias.name}`],
+  };
+}

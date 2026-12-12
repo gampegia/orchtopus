@@ -6,10 +6,12 @@
 // output goes into the model's context. Paths are compared by their real path (junctions, 8.3
 // names, Git Bash `/c/` paths). Words come from `path-words.ts`: known variables expanded, Win32
 // spellings normalised, a word that cannot be resolved checked by its name. A recursive search
-// that does not name the path passes (known limit, in the corpus).
+// that does not name the path passes (known limit, in the corpus). A copy writes only its
+// destination; a search pattern, the text of `echo` and a URL name no file (round 1).
 import { win32 } from 'node:path';
 import {
   dotGlobMatches,
+  dotGlobPartMatches,
   lastPartOf,
   normalizeWin32,
   partsOf,
@@ -21,6 +23,7 @@ import {
   type PathWord,
 } from './path-words';
 import { describePath, isInside, realPathOf, toWindowsPath, type RealPathCache } from './paths';
+import { gitGlobalCount, positionalIndexes } from './triggers';
 import type { NormalCall } from './types';
 
 export interface ProtectedPaths {
@@ -91,6 +94,16 @@ const WRITERS = new Set([
 ]);
 /** Programs that write only with an in-place flag. */
 const IN_PLACE = new Set(['sed', 'perl']);
+/** Archive tools that write the files they unpack. */
+const UNPACKERS = new Set(['expand-archive', 'unzip', '7z', '7za']);
+/** Git commands that write the folder they name (`git clone url ~/.claude/dev-mods/x`). */
+const GIT_WRITERS = new Set(['clone', 'init', 'worktree', 'submodule']);
+/** .NET file methods that write (`[IO.File]::WriteAllText`, `[IO.Directory]::Move`). */
+const DOTNET_WRITES =
+  /^\[io\.(file|directory)\]::(write|append|create|copy|move|replace|delete|open(?!read|text)|set|encrypt|decrypt)/;
+
+/** Programs that write only the last positional word (the destination); the rest is read. */
+const COPY_TO_LAST = new Set(['cp', 'install', 'scp', 'rsync', 'copy', 'xcopy']);
 
 function isAbsoluteWord(word: string): boolean {
   if (word === '~' || /^~[\\/]/.test(word)) return true;
@@ -123,8 +136,11 @@ function isSelfConfigPath(real: string, paths: ProtectedPaths): boolean {
   );
 }
 
-/** A word that cannot be resolved but plainly names a settings file, a mod or the data folder. */
-const SETTINGS_WORD = /(^|\\)\.claude(\\(settings[^\\]*\.json|dev-mods(\\|$))|\\?$)/i;
+/**
+ * A word that cannot be resolved but plainly names a settings file, a mod or the data folder.
+ * A quote, space or parenthesis may stand before `.claude` in an expression word.
+ */
+const SETTINGS_WORD = /(^|[\\'"\s(])\.claude(\\(settings[^\\]*\.json|dev-mods(\\|$))|\\?$)/i;
 
 function namesSelfConfig(text: string, paths: ProtectedPaths): boolean {
   if (SETTINGS_WORD.test(text)) return true;
@@ -133,11 +149,79 @@ function namesSelfConfig(text: string, paths: ProtectedPaths): boolean {
 }
 
 function writes(call: NormalCall): boolean {
-  if (WRITERS.has(call.program)) return true;
-  if (IN_PLACE.has(call.program)) {
+  const p = call.program;
+  if (WRITERS.has(p) || UNPACKERS.has(p) || DOTNET_WRITES.test(p)) return true;
+  if (IN_PLACE.has(p)) {
     return call.args.some((a) => /^-[a-zA-Z]*i/.test(a) || /^--in-place(=|$)/.test(a));
   }
+  if (p === 'tar') {
+    // `tar -xf a.tar -C dir`, `tar xf a.tar`, `tar --extract`.
+    return call.args.some(
+      (a, i) =>
+        /^-[a-zA-Z]*x/.test(a) ||
+        /^--(extract|get)$/.test(a) ||
+        (i === 0 && /^[a-zA-Z]*x[a-zA-Z]*$/.test(a)),
+    );
+  }
+  if (p === 'git') {
+    return GIT_WRITERS.has((call.args[gitGlobalCount(call.args)] ?? '').toLowerCase());
+  }
   return false;
+}
+
+/** The call with only the given argument words. */
+function onlyArgs(call: NormalCall, indexes: readonly number[]): NormalCall {
+  return {
+    ...call,
+    args: indexes.map((i) => call.args[i] ?? ''),
+    wild: indexes.map((i) => call.wild[i] ?? null),
+    globs: indexes.map((i) => call.globs[i] ?? false),
+  };
+}
+
+/** Copy-Item parameters that take a value which is a source, not the destination. */
+const COPY_ITEM_VALUES =
+  /^(path|literalpath|pspath|lp|filter|include|exclude|credential|fromsession|tosession)$/;
+
+/** The index of Copy-Item's destination word; null when the words are not plain. */
+function copyItemDestination(call: NormalCall): number | null {
+  const positionals: number[] = [];
+  let pathNamed = false;
+  for (let i = 0; i < call.args.length; i++) {
+    const m = /^-([a-z]+)(:.*)?$/i.exec(call.args[i] ?? '');
+    if (m === null || call.wild[i] === 'pos') {
+      positionals.push(i);
+      continue;
+    }
+    const name = (m[1] ?? '').toLowerCase();
+    if (name.length >= 3 && 'destination'.startsWith(name)) return m[2] === undefined ? i + 1 : i;
+    if (COPY_ITEM_VALUES.test(name)) {
+      if (['path', 'literalpath', 'pspath', 'lp'].includes(name)) pathNamed = true;
+      if (m[2] === undefined) i++;
+    }
+  }
+  const dest = pathNamed ? positionals[0] : positionals[1];
+  return dest ?? null;
+}
+
+/** The words a writer writes to: the destination of a copy, every word of any other writer. */
+function writtenWords(call: NormalCall): NormalCall {
+  const p = call.program;
+  if (COPY_TO_LAST.has(p)) {
+    const t = call.args.findIndex((a) => a === '-t' || a.startsWith('--target-directory'));
+    if (t !== -1) return onlyArgs(call, call.args[t]?.includes('=') ? [t] : [t + 1]);
+    const last = positionalIndexes(call, false).at(-1);
+    return last === undefined ? call : onlyArgs(call, [last]);
+  }
+  if (p === 'robocopy') {
+    const dest = positionalIndexes(call, false)[1];
+    return dest === undefined ? call : onlyArgs(call, [dest]);
+  }
+  if (p === 'copy-item') {
+    const dest = copyItemDestination(call);
+    return dest === null ? call : onlyArgs(call, [dest]);
+  }
+  return call;
 }
 
 /** The word names a protected path: by its real path when it can be resolved, else by name. */
@@ -156,8 +240,11 @@ function matches(
 /** Why a shell call writes to a protected path; null when it does not. */
 export function selfConfigShellWhy(call: NormalCall, paths: ProtectedPaths): string | null {
   const roots = rootsOf(paths.home, paths.stateDir);
-  const words = writes(call) ? pathWordsOf(call, true, roots) : writeRedirectsOf(call, roots);
+  const words = writes(call)
+    ? pathWordsOf(writtenWords(call), true, roots)
+    : writeRedirectsOf(call, roots);
   for (const word of words) {
+    if (word.url === true) continue;
     const hit = matches(
       word,
       call,
@@ -208,13 +295,139 @@ function namesSecret(text: string, paths: ProtectedPaths): boolean {
 /** Programs that list names, not content: a dot glob they get reads no secret (N5). */
 const LISTERS = new Set(['ls', 'dir', 'gci', 'get-childitem']);
 
+/** Programs whose arguments are text they print, not files (lead decision, round 1). */
+const TEXT_ONLY = new Set(['echo', 'printf', 'write-output', 'write-host', 'write-information']);
+
+/** Options with a value of grep-like tools; the value is not the search pattern. */
+const SEARCH_VALUES: Readonly<Record<string, ReadonlySet<string>>> = {
+  grep: new Set(
+    (
+      '-A -B -C -m -d -D --max-count --include --exclude --exclude-dir --exclude-from --label ' +
+      '--context --after-context --before-context --binary-files --directories --devices ' +
+      '--group-separator'
+    ).split(' '),
+  ),
+  rg: new Set(
+    (
+      '-A -B -C -m -g -t -T -E -j -M -r --glob --iglob --type --type-not --encoding --threads ' +
+      '--max-columns --replace --max-depth --max-filesize --pre --pre-glob --sort --sortr ' +
+      '--context-separator --field-match-separator --path-separator --colors --type-add ' +
+      '--ignore-file --max-count --context --after-context --before-context'
+    ).split(' '),
+  ),
+};
+const GREP_LIKE: Readonly<Record<string, string>> = {
+  grep: 'grep',
+  egrep: 'grep',
+  fgrep: 'grep',
+  ag: 'grep',
+  ack: 'grep',
+  rg: 'rg',
+};
+
+/** The indexes of the search patterns of a grep-like call, from word `start` on. */
+function grepPattern(call: NormalCall, start: number, kind: string): number[] {
+  const values = SEARCH_VALUES[kind] ?? new Set<string>();
+  const out: number[] = [];
+  let explicit = false;
+  let first: number | null = null;
+  for (let i = start; i < call.args.length; i++) {
+    const a = call.args[i] ?? '';
+    if (call.wild[i] === 'any' || call.wild[i] === null) {
+      if (a === '--') {
+        if (first === null && i + 1 < call.args.length) first = i + 1;
+        break;
+      }
+      if (a === '-e' || a === '--regexp') {
+        out.push(i + 1);
+        explicit = true;
+        i++;
+        continue;
+      }
+      if (a.startsWith('--regexp=')) {
+        out.push(i);
+        explicit = true;
+        continue;
+      }
+      if (a === '-f' || a === '--file' || a.startsWith('--file=')) {
+        explicit = true;
+        if (!a.includes('=')) i++;
+        continue;
+      }
+      if (values.has(a)) {
+        i++;
+        continue;
+      }
+      if (a.startsWith('-') && a !== '-') continue;
+    }
+    first ??= i;
+  }
+  if (!explicit && first !== null) out.push(first);
+  return out;
+}
+
+/** Select-String parameters with a value that is not the pattern. */
+const SELECT_VALUES = [
+  'path',
+  'literalpath',
+  'include',
+  'exclude',
+  'encoding',
+  'context',
+  'culture',
+  'inputobject',
+];
+
+function selectStringPattern(call: NormalCall): number[] {
+  let first: number | null = null;
+  for (let i = 0; i < call.args.length; i++) {
+    const m = /^-([a-z]+)(:.*)?$/i.exec(call.args[i] ?? '');
+    if (m === null || call.wild[i] === 'pos') {
+      first ??= i;
+      continue;
+    }
+    const name = (m[1] ?? '').toLowerCase();
+    if (name.length >= 4 && 'pattern'.startsWith(name)) return [m[2] === undefined ? i + 1 : i];
+    const value = SELECT_VALUES.some((v) => name.length >= 2 && v.startsWith(name));
+    if (value && m[2] === undefined) i++;
+  }
+  return first === null ? [] : [first];
+}
+
+/** The indexes of the words that are search patterns or printed text, not files. */
+function textWords(call: NormalCall): number[] {
+  const p = call.program;
+  if (TEXT_ONLY.has(p)) return call.args.map((_a, i) => i);
+  const kind = GREP_LIKE[p];
+  if (kind !== undefined) return grepPattern(call, 0, kind);
+  if (p === 'git') {
+    const sub = gitGlobalCount(call.args);
+    if ((call.args[sub] ?? '').toLowerCase() === 'grep') return grepPattern(call, sub + 1, 'grep');
+  }
+  if (p === 'select-string' || p === 'sls') return selectStringPattern(call);
+  if (p === 'findstr') {
+    const strings = call.args.flatMap((a, i) => (/^\/c:/i.test(a) ? [i] : []));
+    if (strings.length > 0) return strings;
+    const first = call.args.findIndex((a) => !a.startsWith('/'));
+    return first === -1 ? [] : [first];
+  }
+  return [];
+}
+
 /** Why a shell call names a secret path; null when it does not. */
 export function secretReadWhy(call: NormalCall, paths: ProtectedPaths): string | null {
   const lists = LISTERS.has(call.program);
-  for (const word of pathWordsOf(call, true, rootsOf(paths.home, paths.stateDir))) {
+  const text = new Set(textWords(call));
+  const files = onlyArgs(
+    call,
+    call.args.flatMap((_a, i) => (text.has(i) ? [] : [i])),
+  );
+  for (const word of pathWordsOf(files, true, rootsOf(paths.home, paths.stateDir))) {
+    if (word.url === true) continue;
     const secret =
       ENV_NAME.test(lastPartOf(word.text)) ||
       (word.glob && !lists && dotGlobMatches(word.text, ENV_SAMPLES)) ||
+      (word.glob && !lists && dotGlobPartMatches(word.text, ['.ssh'])) ||
       matches(
         word,
         call,

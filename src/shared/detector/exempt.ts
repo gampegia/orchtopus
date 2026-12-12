@@ -4,7 +4,11 @@
 // - its real path is strictly inside the session's worktree, with no junction or symlink at the
 //   target or above it inside the worktree (Review Focus 4);
 // - `git ls-files` lists nothing below it;
-// - no other call in the same command names the same path (stops `mv src dist && rm -rf dist`).
+// - no other call in the same command names the same path (stops `mv src dist && rm -rf dist`);
+//   a read-only test (`[ -d dist ]`, `test`, `Test-Path`) does not count;
+// - no call in the same command creates a link (`ln -s`, `mklink`, `New-Item -ItemType
+//   Junction`): a folder made a link before the delete runs is not a folder on disk yet;
+// - the word is no PowerShell provider path (`FileSystem::x`, `Temp:\x`).
 // A project can turn it off, never extend the list. `find -delete`, `rsync --delete` and the
 // other clauses are never exempt: only plain deletes of named folders are.
 import { describePath, realPathOf, toWindowsPath } from './paths';
@@ -16,6 +20,44 @@ const PLAIN_DELETES = new Set(['rm', 'remove-item', 'rd', 'rmdir', 'rimraf']);
 
 /** PowerShell parameters of Remove-Item that take a value which is not a target. */
 const PS_VALUE_PARAMS = /^-(filter|include|exclude|stream|credential)/i;
+
+/** PowerShell common parameters with a value (`-ErrorAction SilentlyContinue`, `-EA 0`). */
+const PS_COMMON_VALUES = [
+  'erroraction',
+  'warningaction',
+  'informationaction',
+  'progressaction',
+  'errorvariable',
+  'warningvariable',
+  'informationvariable',
+  'outvariable',
+  'outbuffer',
+  'pipelinevariable',
+];
+const PS_COMMON_ALIASES = new Set(['ea', 'wa', 'ia', 'ev', 'wv', 'iv', 'ov', 'ob', 'pv', 'proga']);
+
+function isCommonValueParam(word: string): boolean {
+  const m = /^-([a-z]+)$/i.exec(word);
+  if (m === null) return false;
+  const name = (m[1] ?? '').toLowerCase();
+  return (
+    PS_COMMON_ALIASES.has(name) ||
+    (name.length >= 3 && PS_COMMON_VALUES.some((p) => p.startsWith(name)))
+  );
+}
+
+/** Programs that only test a path; naming the target does not change it. */
+const TESTS = new Set(['[', 'test', 'test-path']);
+
+/** `FileSystem::x`, `Microsoft.PowerShell.Core\FileSystem::x`, `Temp:\x`: a provider path. */
+const PROVIDER_PATH = /::|^[a-z][\w.-]+:/i;
+
+/** The call makes a symbolic link, junction or hard link. */
+function createsLink(call: NormalCall): boolean {
+  if (call.program === 'ln' || call.program === 'mklink' || call.program === 'fsutil') return true;
+  if (call.program !== 'new-item') return false;
+  return call.args.some((a) => /^(sym|junc|hard)/i.test(a) || /:(sym|junc|hard)/i.test(a));
+}
 
 export interface ExemptContext {
   worktree: string;
@@ -30,7 +72,13 @@ function targetIndexes(call: NormalCall): number[] | null {
   if (call.program === 'remove-item' && call.args.some((a) => PS_VALUE_PARAMS.test(a))) {
     return null;
   }
-  const indexes = positionalIndexes(call, false);
+  const values = new Set<number>();
+  if (call.program === 'remove-item') {
+    call.args.forEach((a, i) => {
+      if (isCommonValueParam(a)) values.add(i + 1);
+    });
+  }
+  const indexes = positionalIndexes(call, false).filter((i) => !values.has(i));
   return indexes.length === 0 ? null : indexes;
 }
 
@@ -90,6 +138,7 @@ async function notExemptWhy(call: NormalCall, ctx: ExemptContext): Promise<strin
   if (!PLAIN_DELETES.has(call.program)) return 'not a plain folder delete';
   if (call.fromPipe !== null && call.program === 'remove-item') return 'deletes piped items';
   if (call.cwd.kind !== 'known') return 'location unknown';
+  if (ctx.calls.some(createsLink)) return 'the command creates a link';
   const indexes = targetIndexes(call);
   if (indexes === null) return 'no plain target';
   const worktree = realPathOf(ctx.worktree);
@@ -99,6 +148,7 @@ async function notExemptWhy(call: NormalCall, ctx: ExemptContext): Promise<strin
     const word = call.args[i] ?? '';
     if (call.wild[i] != null || call.globs[i] === true) return 'a computed or wildcard target';
     if (hasDotDot(word)) return 'a target with ..';
+    if (PROVIDER_PATH.test(word)) return 'a PowerShell provider path';
     const name = lastPart(word);
     if (!names.has(name)) return 'not a regenerable folder';
     const facts = describePath(word, call.cwd.path, ctx.worktree, ctx.home);
@@ -108,7 +158,7 @@ async function notExemptWhy(call: NormalCall, ctx: ExemptContext): Promise<strin
   }
   for (const target of targets) {
     for (const other of ctx.calls) {
-      if (other === call || isWrapperOf(other, call)) continue;
+      if (other === call || isWrapperOf(other, call) || TESTS.has(other.program)) continue;
       if (namesSamePath(other, target, ctx)) return 'another call names the same path';
     }
   }

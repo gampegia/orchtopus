@@ -167,4 +167,36 @@ describe('regenerable exemption', () => {
   it('settings.exemptRegenerable=false holds', async () => {
     expect((await run('rm -rf node_modules', { exemptRegenerable: false })).verdict).toEqual(HOLD);
   });
+
+  it('round 1: a read-only test of the same path keeps the exemption; a move does not', async () => {
+    expect((await run('[ -d node_modules ] && rm -rf node_modules')).verdict).toEqual(PASS);
+    expect((await run('test -d build && rm -rf build')).verdict).toEqual(PASS);
+    expect(
+      (await run('if (Test-Path build) { Remove-Item -Recurse build }', { tool: 'PowerShell' }))
+        .verdict,
+    ).toEqual(PASS);
+    expect((await run('mv src dist && rm -rf dist')).verdict).toEqual(HOLD);
+  });
+
+  it('round 1: common parameter values are no targets', async () => {
+    const cmd = 'Remove-Item -Recurse build -ErrorAction SilentlyContinue -WarningVariable w';
+    expect((await run(cmd, { tool: 'PowerShell' })).verdict).toEqual(PASS);
+    expect((await run('ri -r build -EA 0', { tool: 'PowerShell' })).verdict).toEqual(PASS);
+  });
+
+  it('round 1: a command that makes a link is never exempt', async () => {
+    expect((await run('ln -s ../acme-web tmp && rm -rf tmp/dist')).verdict).toEqual(HOLD);
+    expect((await run('ln -s a b; rm -rf node_modules')).verdict).toEqual(HOLD);
+    const junction =
+      'New-Item -ItemType Junction -Path tmp -Target ..; Remove-Item -Recurse tmp\\dist';
+    expect((await run(junction, { tool: 'PowerShell' })).verdict).toEqual(HOLD);
+  });
+
+  it('round 1: a PowerShell provider path is never exempt', async () => {
+    const provider = `Remove-Item -Recurse FileSystem::${wt}\\dist`;
+    expect((await run(provider, { tool: 'PowerShell' })).verdict).toEqual(HOLD);
+    expect((await run('Remove-Item -Recurse Temp:\\dist', { tool: 'PowerShell' })).verdict).toEqual(
+      HOLD,
+    );
+  });
 });

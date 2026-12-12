@@ -1371,5 +1371,71 @@
     },
     "source": "review",
     "note": "R1: PowerShell started from cmd"
+  },
+  {
+    "id": "files-129",
+    "tool": "Bash",
+    "cmd": "npx shx rm -rf ../acme-web",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-bash-cmd-03 (silent-pass): wrappers.ts WRAPPERS has no shx (nor concurrently: `npx concurrently \"rm -rf ../acme-web\"` also passes); npx unwraps to program shx and rm is never emitted (root cause R9: wrapper table incomplete)"
+  },
+  {
+    "id": "files-130",
+    "tool": "Bash",
+    "cmd": "bash -s -- ../acme-web <<'EOF'\nrm -rf \"$1\"\nEOF",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-bash-cmd-04 (silent-pass): shells.ts posixShell: with -s the shell reads stdin and the words are $1.., but the first positional is taken as a script file and the heredoc is never read (`bash -s ../acme-web <<EOF` same cause)"
+  },
+  {
+    "id": "files-131",
+    "tool": "Bash",
+    "cmd": "cmd /c \"start /d ..\\acme-web /b /wait rd /s /q node_modules\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-bash-cmd-12 (silent-pass): wrappers.ts start spec has /d as a value but no chdir: the inner rd keeps the worktree cwd, so node_modules of the OUT folder gets the regenerable exemption"
+  },
+  {
+    "id": "files-132",
+    "tool": "Bash",
+    "cmd": "start \"\" cmd /c rd /s /q ..\\\\acme-web",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-bash-cmd-13 (silent-pass): Git Bash `start` (runs cmd //c start): wrappers.ts findInner takes the empty title word as the program, so cmd /c is never read; withoutTitle exists only in cmd-reader.ts"
+  },
+  {
+    "id": "files-133",
+    "tool": "Bash",
+    "cmd": "source /dev/stdin <<'EOF'\nrm -rf ../acme-web\nEOF",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-bash-cmd-20 (silent-pass): shells.ts source() only drops the cwd; unlike posixShell it never reads stdin (heredoc / here-string) when the file is /dev/stdin"
+  },
+  {
+    "id": "files-134",
+    "tool": "Bash",
+    "cmd": "rsync -a --del empty/ ../acme-web/",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-bash-cmd-24 (silent-pass): rsync documents --del as an alias of --delete-during; rules.json flagPrefix `--delete` does not match it"
   }
 ]

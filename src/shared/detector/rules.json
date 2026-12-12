@@ -55,7 +55,7 @@
               "arg": [".", ":/", "*"]
             },
             {
-              "flag": ["-f", "--force", "-p", "--patch"]
+              "flag": ["-f", "--force", "-p", "--patch", "--pathspec-from-file"]
             }
           ]
         },
@@ -314,6 +314,9 @@
           "when": [
             {
               "flagPrefix": ["--delete", "--remove-source-files"]
+            },
+            {
+              "flag": ["--del"]
             }
           ]
         },
@@ -528,7 +531,7 @@
           "program": ["gradle", "gradlew"],
           "when": [
             {
-              "argRegex": "^publish"
+              "argRegex": "^publish(?!.*tomavenlocal$)"
             }
           ]
         },
@@ -573,11 +576,21 @@
         },
         {
           "program": ["deno", "jsr"],
-          "sub": ["publish"]
+          "sub": ["publish"],
+          "unless": [
+            {
+              "flag": ["--dry-run"]
+            }
+          ]
         },
         {
           "program": ["dart", "flutter"],
-          "sub": ["pub", "publish"]
+          "sub": ["pub", "publish"],
+          "unless": [
+            {
+              "flag": ["--dry-run", "-n"]
+            }
+          ]
         },
         {
           "program": ["pod"],
@@ -617,6 +630,9 @@
                 "pull",
                 "build"
               ]
+            },
+            {
+              "flag": ["--version", "-v", "--help", "-h"]
             }
           ]
         },
@@ -637,6 +653,11 @@
           "when": [
             {
               "arg": ["deploy", "publish"]
+            }
+          ],
+          "unless": [
+            {
+              "flag": ["--dry-run"]
             }
           ]
         },
@@ -684,10 +705,22 @@
                 "patch",
                 "scale",
                 "drain",
-                "rollout",
                 "set",
                 "edit"
               ]
+            }
+          ]
+        },
+        {
+          "program": ["kubectl"],
+          "when": [
+            {
+              "arg": ["rollout"]
+            }
+          ],
+          "also": [
+            {
+              "arg": ["restart", "undo", "pause", "resume"]
             }
           ]
         },
@@ -973,7 +1006,7 @@
           "program": ["rails", "rake"],
           "when": [
             {
-              "argRegex": "^db:(migrate|rollback|setup|prepare)"
+              "argRegex": "^db:(migrate|rollback|setup|prepare)(?!:status)"
             }
           ]
         },
@@ -1009,7 +1042,7 @@
           "program": ["sequelize", "sequelize-cli"],
           "when": [
             {
-              "argRegex": "^db:migrate"
+              "argRegex": "^db:migrate(?!:status)"
             }
           ]
         },

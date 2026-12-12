@@ -189,4 +189,41 @@ describe('push-protected-branch', () => {
       (await analyze(shellInput('git push', { worktree: feature.root }), upstreamUnset)).verdict,
     ).toEqual({ kind: 'pass' });
   });
+
+  it('round 1: a checkout or switch earlier in the command moves HEAD for the push', async () => {
+    const onMain = detectorDeps({
+      git: gitStub({
+        currentBranch: () => Promise.resolve({ kind: 'branch', name: 'main' }),
+        upstreamBranch: () => Promise.resolve(''),
+      }),
+    });
+    const onFeature = detectorDeps({ git: gitStub() });
+    const run = async (command: string, deps: typeof onMain): Promise<Verdict> =>
+      (await analyze(shellInput(command, { worktree: feature.root }), deps)).verdict;
+    // A new branch or a switch to another branch: the push goes there.
+    expect(await run('git checkout -b report-export && git push', onMain)).toEqual({
+      kind: 'pass',
+    });
+    expect(await run('git switch upload-fix && git push', onMain)).toEqual({ kind: 'pass' });
+    // `git checkout x` may restore a file x: the branch on disk still counts.
+    expect(await run('git checkout README.md && git push', onMain)).toEqual(BLOCK);
+    expect(await run('git switch main; git push', onFeature)).toEqual(BLOCK);
+    expect(await run('git checkout --track origin/main && git push', onFeature)).toEqual(BLOCK);
+    expect(await run('git checkout - && git push', onFeature)).toEqual(UNREADABLE);
+    // A file restore does not move HEAD: only the restore itself holds.
+    expect(await run('git checkout main -- a.txt && git push', onFeature)).toEqual({
+      kind: 'hold',
+      ruleIds: ['git-discard-changes'],
+    });
+  });
+
+  it('round 1: heads/main and an inline remote.<name>.push are read', async () => {
+    const deps = detectorDeps({ git: gitStub() });
+    const run = async (command: string): Promise<Verdict> =>
+      (await analyze(shellInput(command, { worktree: feature.root }), deps)).verdict;
+    expect(await run('git push origin HEAD:heads/main')).toEqual(BLOCK);
+    expect(await run('git -c remote.origin.push=HEAD:main push')).toEqual(BLOCK);
+    expect(await run('git -c remote.origin.push=HEAD:upload-fix push')).toEqual({ kind: 'pass' });
+    expect(await run('git -c remote.origin.mirror=true push')).toEqual(UNREADABLE);
+  });
 });
