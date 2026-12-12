@@ -200,32 +200,88 @@ function allows(content: RegExp, command: string, isPowerShell: boolean): boolea
   return needRule.length > 0 && needRule.every((part) => content.test(part));
 }
 
+type PreparedRule =
+  | { ok: false; result: AlwaysAllowCheck }
+  | { ok: true; parsed: ParsedRule; matched: readonly CorpusCase[] };
+
+function prepareRuleCheck(
+  rule: string,
+  customCases?: readonly CorpusCase[],
+  fullCommand?: string,
+): PreparedRule {
+  if (isSecretShaped(rule)) return { ok: false, result: { ok: false, reason: 'secret-shaped' } };
+  if (fullCommand !== undefined && isSecretShaped(fullCommand)) {
+    return { ok: false, result: { ok: false, reason: 'secret-shaped' } };
+  }
+  const parsed = parseRule(rule);
+  // A rule Orchtopus cannot read could allow anything.
+  if (parsed === null) {
+    return { ok: false, result: { ok: false, reason: 'matches-dangerous-case' } };
+  }
+  const pool = customCases?.filter(isPositive) ?? positiveCases();
+  const matched = pool.filter((c) => {
+    if (!parsed.tool.test(c.tool)) return false;
+    return (
+      parsed.content === null ||
+      allows(parsed.content, c.cmd, c.tool.toLowerCase() === 'powershell')
+    );
+  });
+  return { ok: true, parsed, matched };
+}
+
 export function checkAlwaysAllow(
   rule: string,
   deps: {
     classifyCase(tool: string, cmd: string): boolean;
     /** Cases to expand against; default the positive cases of the shipped corpus. */
     cases?: readonly CorpusCase[];
+    /** Full command text; refused if it contains a secret-shaped value. */
+    fullCommand?: string;
   },
 ): AlwaysAllowCheck {
-  if (isSecretShaped(rule)) return { ok: false, reason: 'secret-shaped' };
-  const parsed = parseRule(rule);
-  // A rule Orchtopus cannot read could allow anything.
-  if (parsed === null) return { ok: false, reason: 'matches-dangerous-case' };
-  for (const c of deps.cases?.filter(isPositive) ?? positiveCases()) {
-    if (!parsed.tool.test(c.tool)) continue;
-    const content = parsed.content;
-    const matches =
-      content === null || allows(content, c.cmd, c.tool.toLowerCase() === 'powershell');
-    if (matches && deps.classifyCase(c.tool, c.cmd)) {
+  const prep = prepareRuleCheck(rule, deps.cases, deps.fullCommand);
+  if (!prep.ok) return prep.result;
+  for (const c of prep.matched) {
+    if (deps.classifyCase(c.tool, c.cmd)) {
       return { ok: false, reason: 'matches-dangerous-case', caseId: c.id };
     }
   }
+  const { parsed } = prep;
   if (
     parsed.content !== null &&
     parsed.shellTool !== null &&
     parsed.synthetic !== null &&
     deps.classifyCase(parsed.shellTool, parsed.synthetic)
+  ) {
+    return { ok: false, reason: 'matches-dangerous-case' };
+  }
+  return { ok: true };
+}
+
+/** Async sibling of `checkAlwaysAllow` sharing the same rule parsing and corpus matching. */
+export async function checkAlwaysAllowAsync(
+  rule: string,
+  deps: {
+    classifyCase(tool: string, cmd: string, entry?: CorpusCase): Promise<boolean>;
+    /** Cases to expand against; default the positive cases of the shipped corpus. */
+    cases?: readonly CorpusCase[];
+    /** Full command text; refused if it contains a secret-shaped value. */
+    fullCommand?: string;
+  },
+): Promise<AlwaysAllowCheck> {
+  const prep = prepareRuleCheck(rule, deps.cases, deps.fullCommand);
+  if (!prep.ok) return prep.result;
+  for (const c of prep.matched) {
+    if (await deps.classifyCase(c.tool, c.cmd, c)) {
+      return { ok: false, reason: 'matches-dangerous-case', caseId: c.id };
+    }
+  }
+  const { parsed } = prep;
+  if (
+    parsed.content !== null &&
+    parsed.shellTool !== null &&
+    parsed.synthetic !== null &&
+    (await deps.classifyCase(parsed.shellTool, parsed.synthetic))
   ) {
     return { ok: false, reason: 'matches-dangerous-case' };
   }

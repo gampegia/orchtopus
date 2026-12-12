@@ -1,6 +1,7 @@
 // What a helper run gets from the outside world. `main()` in index.ts fills every field with
 // the real thing; tests inject a fake app transport and a fake clock.
 import type { Classify } from '../shared/cases';
+import type { ParserHost } from '../shared/detector/types';
 import type { GetFn, PostFn } from './transport';
 
 export interface HelperIo {
@@ -18,6 +19,8 @@ export interface HelperIo {
   readFile: (path: string) => string;
   /** Loads the detector. Called lazily, so `state`, `ask` and `verify` never parse it. */
   classify: () => Promise<Classify>;
+  /** PowerShell parser host, shared lazily by PR block and detector when run in the process. */
+  parsers?: ParserHost;
   /**
    * Prints the status text at once, before the POST. When given, the result's stdout is
    * empty, so a hanging API never holds the status line back.

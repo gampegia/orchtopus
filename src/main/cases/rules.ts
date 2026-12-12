@@ -14,7 +14,7 @@ export interface RuleStoreDeps {
   /** The danger check of a rule (Task 9); required, so always-allow never fails open. */
   checkRule: (
     ruleText: string,
-    ctx: { cwd: string; worktree: string; projectId: string },
+    ctx: { cwd: string; worktree: string; projectId: string; fullCommand?: string },
   ) => Promise<string | null>;
 }
 
@@ -51,6 +51,9 @@ export function createRuleStore(deps: RuleStoreDeps): RuleStore {
     refusal: async (ruleText, ctx) => {
       const basic = basicRefusal(ruleText);
       if (basic !== null) return basic;
+      if (ctx.fullCommand !== undefined && isSecretShaped(ctx.fullCommand)) {
+        return 'The command contains a secret-shaped value.';
+      }
       return await checkRule(ruleText, ctx);
     },
     add: (projectId, ruleText) => {

@@ -18,9 +18,14 @@ afterEach(() => {
 });
 
 describe('installGuard', () => {
-  it('refuses a bundle without the launcher or the helper', async () => {
+  it('refuses a bundle without the launcher, the helper or the wasm files', async () => {
     fx = guardFixture();
-    for (const key of ['bin\\orchtopus-hook.cmd', 'bin\\hook-helper.js']) {
+    for (const key of [
+      'bin\\orchtopus-hook.cmd',
+      'bin\\hook-helper.js',
+      'bin\\web-tree-sitter.wasm',
+      'bin\\tree-sitter-powershell.wasm',
+    ]) {
       const without = Object.fromEntries(
         Object.entries(BIN_FILES).filter(([name]) => name !== key),
       );
@@ -38,7 +43,8 @@ describe('installGuard', () => {
         'bin\\decision-key.pub',
         'bin\\hook-helper.js',
         'bin\\orchtopus-hook.cmd',
-        'bin\\tree-sitter-bash.wasm',
+        'bin\\tree-sitter-powershell.wasm',
+        'bin\\web-tree-sitter.wasm',
         'mods\\orchtopus-guard\\.claude-plugin\\plugin.json',
         'mods\\orchtopus-guard\\hooks\\hooks.json',
         'mods\\orchtopus-guard\\hooks\\register.mjs',
@@ -64,5 +70,12 @@ describe('installGuard', () => {
     const again = vi.fn<WriteFile>(() => Promise.resolve());
     expect(await writeBundle(fx.paths, bundle, undefined, again)).toEqual([]);
     expect(again).not.toHaveBeenCalled();
+  });
+
+  it('absPath rejects keys that traverse outside stateRoot', () => {
+    fx = guardFixture();
+    for (const bad of ['', '..\\evil', 'bin\\..\\evil', '\\bin\\x', 'bin/x', 'C:\\evil']) {
+      expect(() => absPath(fx.paths, bad)).toThrow();
+    }
   });
 });

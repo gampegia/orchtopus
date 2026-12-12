@@ -127,6 +127,7 @@ export function caseView(ctx: ViewContext, row: CaseRow): CaseView {
   const release = ctx.releases.latestOfCase(row.id);
   const releaseExpired = release !== undefined && isReleaseExpired(release, ctx.clock());
   const deadlines = [...(mem?.askers.values() ?? [])].map((a) => a.deadlineAt).sort();
+  const blast = mem?.blast !== undefined && mem.blast !== 'pending' ? mem.blast : undefined;
   let blastRadius: CaseView['blastRadius'] = null;
   if (row.kind === 'danger') {
     if (fullText === null) {
@@ -135,6 +136,13 @@ export function caseView(ctx: ViewContext, row: CaseRow): CaseView {
         summary: null,
         atLeast: false,
         reason: HIDDEN_AFTER_RESTART,
+      };
+    } else if (blast !== undefined) {
+      blastRadius = {
+        status: blast.whyMissing !== null && blast.summary === null ? 'unavailable' : 'ready',
+        summary: blast.summary,
+        atLeast: blast.labels.includes('at-least'),
+        reason: blast.whyMissing,
       };
     } else {
       const summary = ctx.blastSummary?.(row.id) ?? null;
@@ -162,7 +170,8 @@ export function caseView(ctx: ViewContext, row: CaseRow): CaseView {
     cwd: row.cwd,
     ruleIds: row.facts.ruleIds,
     category: row.facts.category,
-    outsideWorktree: row.facts.outsideWorktree,
+    outsideWorktree:
+      row.facts.outsideWorktree || (blast?.labels.includes('outside-worktree') ?? false),
     hiddenCharCount: row.facts.hiddenCharCount,
     identicalCount: row.identicalCount,
     retryCount: row.retryCount,

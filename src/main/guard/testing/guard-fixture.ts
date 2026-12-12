@@ -14,7 +14,8 @@ export const KEY_PEM =
 export const BIN_FILES: BinFiles = {
   'bin\\orchtopus-hook.cmd': Buffer.from('@echo off\r\nrem acme-app launcher\r\n'),
   'bin\\hook-helper.js': Buffer.from('// helper\n'),
-  'bin\\tree-sitter-bash.wasm': Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]),
+  'bin\\web-tree-sitter.wasm': Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]),
+  'bin\\tree-sitter-powershell.wasm': Buffer.from([0, 97, 115, 109, 1, 0, 0, 1]),
 };
 
 export interface GuardFixture {

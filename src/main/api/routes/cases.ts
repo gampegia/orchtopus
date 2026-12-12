@@ -1,9 +1,10 @@
 // Case and danger-classify routes (spec 1.2, 2.2, 2.3, 4.3, ruling C3).
 // Hook routes scope strictly to the caller's own session token; decision/redeliver/inbox are `ui` only.
-import type { Classify, Verdict } from '../../../shared/cases';
+import type { ClassifyInput, Verdict } from '../../../shared/cases';
 import { hashToolInput } from '../../../shared/hash';
 import { SIGNATURE_TTL_S } from '../../../shared/signed-types';
 import { withClassifyTimeout } from '../../cases/case-service';
+import type { AppDetector } from '../../danger/app-detector';
 import type { DecisionKeys } from '../../cases/decision-keys';
 import type { CaseService } from '../../cases/types';
 import type { Store } from '../../store/event-log';
@@ -23,7 +24,8 @@ export interface CaseRoutesDeps {
   cases: CaseService;
   store: Store;
   keys: DecisionKeys;
-  classify: Classify;
+  classify?: (input: ClassifyInput & { sessionId?: string }) => Promise<Verdict>;
+  detector?: Pick<AppDetector, 'classify' | 'rulesVersion'>;
   clock: () => Date;
   audit: AuditSink;
   rulesVersion?: string | ((projectId: string) => string);
@@ -109,14 +111,17 @@ export function createCaseRoutes(deps: CaseRoutesDeps): RouteTable {
         throw new HttpError(422, 'The tool input has no command text to bind');
       }
       let verdict: Verdict;
+      const classifyFn = deps.detector?.classify ?? deps.classify;
+      if (!classifyFn) throw new HttpError(503, CLASSIFY_FAILED);
       try {
         verdict = await withClassifyTimeout(
-          deps.classify({
+          classifyFn({
             tool: body.tool,
             input: body.input,
             cwd: body.cwd,
             worktree: session.worktreePath,
             projectId: session.projectId,
+            sessionId: body.sessionId,
           }),
         );
       } catch {
@@ -130,9 +135,11 @@ export function createCaseRoutes(deps: CaseRoutesDeps): RouteTable {
         throw new HttpError(503, CLASSIFY_FAILED);
       }
       const rulesVersion =
-        typeof deps.rulesVersion === 'function'
-          ? deps.rulesVersion(session.projectId)
-          : (deps.rulesVersion ?? '1');
+        deps.detector !== undefined
+          ? deps.detector.rulesVersion(session.projectId)
+          : typeof deps.rulesVersion === 'function'
+            ? deps.rulesVersion(session.projectId)
+            : (deps.rulesVersion ?? '1');
       const signed = deps.keys.signVerdict({
         v: 1,
         askerNonce: body.askerNonce,

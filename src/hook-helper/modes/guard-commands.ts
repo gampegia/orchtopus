@@ -97,7 +97,7 @@ async function classify(io: HelperIo): Promise<Verdict> {
   const tool = textOrNull(request['tool']);
   const cwd = textOrNull(request['cwd']);
   if (tool === null || cwd === null || request['input'] === undefined) return UNREADABLE_VERDICT;
-  const sessionId = sessionArg(io.argv);
+  const sessionId = sessionArg(io.argv) ?? textOrNull(io.env['ORCHTOPUS_SESSION']);
   const paths = stateFrom(io.env);
   const context =
     sessionId === null || paths === null ? null : readSessionContext(io, paths, sessionId);

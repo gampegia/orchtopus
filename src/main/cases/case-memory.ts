@@ -5,6 +5,7 @@
 import type { AnswerPollResponse } from '../../shared/api-types';
 import type { CaseState, Decision } from '../../shared/cases';
 import type { AskerVia } from '../../shared/events';
+import type { BlastResult } from '../danger/blast';
 
 /** O: askers one case keeps (guard and check of one call, plus re-sends); the oldest goes. */
 export const MAX_ASKERS = 8;
@@ -26,6 +27,8 @@ export interface CaseMemory {
   decision: Decision | null;
   /** Memory-only `Stop.last_assistant_message` for text questions (never logged). */
   lastAssistantMessage?: string | null;
+  /** Computed blast radius while the command remains in memory, or 'pending' while running. */
+  blast?: 'pending' | BlastResult;
   askers: Map<string, Asker>;
 }
 
@@ -75,6 +78,7 @@ export function createCaseMemories(): CaseMemories {
     mem.text = null;
     mem.input = undefined;
     delete mem.lastAssistantMessage;
+    delete mem.blast;
     // Only a decided case needs its decision again (the deny window).
     if (state === 'closed-elsewhere') mem.decision = null;
     if (mem.decision === null && mem.askers.size === 0) memory.delete(caseId);

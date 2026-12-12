@@ -5,7 +5,7 @@
 // in-memory key, never from the files on disk.
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { StatePaths } from '../data-folder';
 
 export const GUARD_VERSION = '1.0.0';
@@ -44,9 +44,26 @@ export function relKey(paths: Pick<GuardPaths, 'stateRoot'>, file: string): stri
   return relative(paths.stateRoot, file).replaceAll('/', '\\');
 }
 
-/** The absolute path of a manifest key. */
+/** The absolute path of a manifest key; rejects keys that could escape `paths.stateRoot`. */
 export function absPath(paths: Pick<GuardPaths, 'stateRoot'>, key: string): string {
-  return join(paths.stateRoot, ...key.split('\\'));
+  const segments = key.split('\\').filter((s) => s !== '');
+  if (
+    key === '' ||
+    key.startsWith('\\') ||
+    key.startsWith('/') ||
+    key.includes('/') ||
+    /^[A-Za-z]:/.test(key) ||
+    segments.some((s) => s === '.' || s === '..')
+  ) {
+    throw new Error(`invalid manifest key: ${key}`);
+  }
+  const base = resolve(paths.stateRoot);
+  const full = resolve(base, ...segments);
+  const rel = relative(base, full);
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) {
+    throw new Error(`manifest key escapes stateRoot: ${key}`);
+  }
+  return full;
 }
 
 /** The guard files a version folder of building-blocks/guard-mod ships, beside the build. */
@@ -66,7 +83,13 @@ export async function readGuardBundle(
   publicKeyPem: string,
   binFiles: BinFiles,
 ): Promise<GuardBundle> {
-  for (const file of [paths.launcher, paths.helper]) {
+  const required = [
+    paths.launcher,
+    paths.helper,
+    join(paths.binDir, 'web-tree-sitter.wasm'),
+    join(paths.binDir, 'tree-sitter-powershell.wasm'),
+  ];
+  for (const file of required) {
     if (binFiles[relKey(paths, file)] === undefined) {
       throw new Error(`The guard bundle needs ${relKey(paths, file)}`);
     }

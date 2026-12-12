@@ -65,10 +65,36 @@ describe('case memory (C2, X5)', () => {
     memory.prune('c1', 'decided');
     expect(memory.get('c1')).toEqual({ text: null, input: undefined, decision, askers: new Map() });
     // Open and parked cases keep everything.
-    memory.set('c2', { text: 'x', input: {}, decision: null, askers: new Map() });
+    memory.set('c2', {
+      text: 'x',
+      input: {},
+      decision: null,
+      blast: 'pending',
+      askers: new Map(),
+    });
     memory.prune('c2', 'open');
     memory.prune('c2', 'parked');
     expect(memory.get('c2')?.text).toBe('x');
+    expect(memory.get('c2')?.blast).toBe('pending');
+
+    // Blast (both 'pending' and resolved BlastResult) is cleared on final prune.
+    memory.set('c3', {
+      text: 'rm -rf ../acme-web',
+      input: { command: 'rm -rf ../acme-web' },
+      decision,
+      blast: {
+        summary: 'Deletes outside worktree.',
+        lines: [],
+        labels: ['outside-worktree'],
+        commandShown: 'rm -rf ../acme-web',
+        hiddenNote: null,
+        whyMissing: null,
+      },
+      askers: new Map(),
+    });
+    memory.prune('c3', 'decided');
+    expect(memory.get('c3')?.blast).toBeUndefined();
+    expect(memory.get('c3')).toEqual({ text: null, input: undefined, decision, askers: new Map() });
   });
 
   it('pruneAll drops askers past their deadline and stays bounded over many cases and re-sends', () => {

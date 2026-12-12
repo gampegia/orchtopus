@@ -18,7 +18,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { detectPrCommand, PR_BLOCK_REASON } from '../shared/pr-block';
-import { loadClassify } from './classify-port';
+import { helperParserHost, loadClassify } from './classify-port';
 import { connect, endpointFrom, sendHook, stateFrom } from './connection';
 import { buildEnvelope, liveBody } from './envelope';
 import { child, parseObject } from './input';
@@ -96,7 +96,13 @@ async function runPrBlock(io: HelperIo): Promise<HelperResult> {
       stderr: 'Orchtopus PR block could not read the shell command, so it blocked it.',
     };
   }
-  const match = await detectPrCommand(command);
+  const toolName = input['tool_name'];
+  const shellTool = toolName === 'PowerShell' ? 'PowerShell' : 'Bash';
+  const match = await detectPrCommand(
+    command,
+    shellTool,
+    io.parsers ?? helperParserHost(stateFrom(io.env)),
+  );
   if (match === null) return { exitCode: 0, stdout: '' };
   spoolBlocked(io, input, match.kind);
   return preToolUseDeny(PR_BLOCK_REASON);
@@ -210,7 +216,8 @@ function readStdin(): string {
 }
 
 export function defaultIo(): HelperIo {
-  return {
+  let cachedParsers: ReturnType<typeof helperParserHost> | undefined;
+  const io: HelperIo = {
     argv: process.argv.slice(2),
     stdin: readStdin(),
     env: process.env,
@@ -223,11 +230,16 @@ export function defaultIo(): HelperIo {
     get: httpGet,
     post: httpPost,
     readFile: (path) => readFileSync(path, 'utf8'),
-    classify: loadClassify,
+    get parsers() {
+      cachedParsers ??= helperParserHost(stateFrom(process.env));
+      return cachedParsers;
+    },
+    classify: () => loadClassify(io),
     write: (text) => {
       process.stdout.write(text);
     },
   };
+  return io;
 }
 
 const processSink: OutputSink = {

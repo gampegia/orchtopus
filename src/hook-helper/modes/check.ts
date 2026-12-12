@@ -9,7 +9,7 @@ import { PARK_REASON, type ParkRecordReason } from '../../shared/park-record';
 import { detectPrCommand, PR_BLOCK_REASON } from '../../shared/pr-block';
 import type { AnswerBody } from '../../shared/signed-types';
 import { capText } from '../../shared/wire-values';
-import { classifyCall, readSessionContext, withContext } from '../classify-port';
+import { classifyCall, helperParserHost, readSessionContext, withContext } from '../classify-port';
 import { endpointFrom, type Endpoint } from '../connection';
 import { holdCase } from '../hold';
 import { child, commandOf, readToolCall, type ToolCall } from '../input';
@@ -74,18 +74,23 @@ async function park(
 async function check(io: HelperIo, startedAt: Date): Promise<HelperResult> {
   const call = readToolCall(io.stdin);
   if (call === null) return UNREADABLE;
+  const endpoint = endpointFrom(io.env);
   if (isShell(call.tool)) {
     const command = commandOf(call.toolInput);
     // A shell call without a command text cannot be bound to a release (Task 2 ruling).
     if (command === null) return PARK_DENY;
-    const match = await detectPrCommand(command);
-    if (match !== null) {
+    const shellTool = call.tool === 'PowerShell' ? 'PowerShell' : 'Bash';
+    const match = await detectPrCommand(
+      command,
+      shellTool,
+      io.parsers ?? helperParserHost(endpoint?.paths ?? null),
+    );
+    if (match !== null && match.kind !== 'unreadable' && match.kind !== 'too-deep') {
       spoolBlocked(io, call.payload, match.kind);
       return preToolUseDeny(PR_BLOCK_REASON);
     }
   }
   const inputHash = hashToolInput(call.tool, call.toolInput);
-  const endpoint = endpointFrom(io.env);
   const context =
     endpoint === null ? null : readSessionContext(io, endpoint.paths, endpoint.sessionId);
   const verdict = await classifyCall(

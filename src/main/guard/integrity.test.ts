@@ -46,7 +46,8 @@ describe('checkIntegrity', () => {
     'mods\\orchtopus-guard\\.claude-plugin\\plugin.json',
     'bin\\orchtopus-hook.cmd',
     'bin\\hook-helper.js',
-    'bin\\tree-sitter-bash.wasm',
+    'bin\\web-tree-sitter.wasm',
+    'bin\\tree-sitter-powershell.wasm',
     'bin\\decision-key.pub',
   ])('reports a change of %s', async (key) => {
     fx = guardFixture();

@@ -8,8 +8,13 @@ import type { GitRunner } from './runner';
 const TIMEOUT_MS = 1500;
 
 export function createDetectorGit(runner: GitRunner): DetectorGit {
-  const run = (cwd: string, args: readonly string[], what: string) =>
-    runner.run(args, { cwd, timeoutMs: TIMEOUT_MS, label: `detector:${what}` });
+  const run = async (cwd: string, args: readonly string[], what: string) => {
+    try {
+      return await runner.run(args, { cwd, timeoutMs: TIMEOUT_MS, label: `detector:${what}` });
+    } catch {
+      return { code: -1, stdout: '', stderr: '', timedOut: false };
+    }
+  };
 
   /** A single config value: the text, null when unset (exit 1); undefined when git failed. */
   async function configValue(cwd: string, key: string): Promise<string | null | undefined> {
