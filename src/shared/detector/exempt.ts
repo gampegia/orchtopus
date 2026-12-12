@@ -8,6 +8,8 @@
 //   a read-only test (`[ -d dist ]`, `test`, `Test-Path`) does not count, nor does a call that
 //   runs strictly after the delete in a plain sequence (`rm -rf dist && mkdir dist`), nor the
 //   shell call whose nested text holds the delete (`cmd /c rmdir /s /q dist`) (round 2);
+//   listings and sizes (`ls`, `du`, `Get-ChildItem`) do not count either, the stages of a
+//   later pipeline run after the delete, and a computed word counts by its last part (round 3);
 // - no call in the same command creates a link (`ln -s`, `mklink`, `New-Item -ItemType
 //   Junction`): a folder made a link before the delete runs is not a folder on disk yet;
 // - the word is no PowerShell provider path (`FileSystem::x`, `Temp:\x`).
@@ -48,8 +50,26 @@ export function isCommonValueParam(word: string): boolean {
   );
 }
 
-/** Programs that only test a path; naming the target does not change it. */
-const TESTS = new Set(['[', 'test', 'test-path']);
+/**
+ * Programs that only test or inspect a path; naming the target does not change it (round 3,
+ * lead decision 1: listings and sizes too, before or after the delete).
+ */
+const TESTS = new Set([
+  '[',
+  '[[',
+  'test',
+  'test-path',
+  'ls',
+  'dir',
+  'du',
+  'stat',
+  'get-childitem',
+  'gci',
+  'get-item',
+  'gi',
+  '[io.directory]::exists',
+  '[io.file]::exists',
+]);
 
 /** `FileSystem::x`, `Microsoft.PowerShell.Core\FileSystem::x`, `Temp:\x`: a provider path. */
 const PROVIDER_PATH = /::|^[a-z][\w.-]+:/i;
@@ -122,17 +142,33 @@ function runsAfter(other: NormalCall, call: NormalCall): boolean {
   return a !== null && b !== null && b > a;
 }
 
-/** Every literal path word another call names, with the folder it is relative to. */
-function namedPaths(call: NormalCall): string[] {
-  const words: string[] = [];
+/** A word that starts with the cwd variable (`$PWD\dist`, `${PWD}/dist`). */
+const PWD_WORD = /^\$(?:\{pwd\}|pwd)(?![\w}])/i;
+
+/**
+ * Every path word another call names, with the folder it is relative to. A computed word
+ * counts by its last part (`"$OUT/dist"` may be `dist`), or as a path when only `$PWD` makes
+ * it computed (round 3: `Move-Item src -Destination "$PWD\dist"`).
+ */
+function namedPaths(call: NormalCall): { word: string; byName: boolean }[] {
+  const words: { word: string; byName: boolean }[] = [];
+  const add = (word: string, wild: boolean): void => {
+    if (!wild) {
+      words.push({ word, byName: false });
+      return;
+    }
+    const rest = word.replace(PWD_WORD, '.');
+    const plain = rest !== word && !/[$`%]/.test(rest);
+    words.push({ word: plain ? rest : word, byName: !plain });
+  };
   call.args.forEach((a, i) => {
-    if (call.wild[i] != null) return;
-    words.push(a);
+    const wild = call.wild[i] != null;
+    add(a, wild);
     const eq = a.indexOf('=');
-    if (a.startsWith('-') && eq > 0) words.push(a.slice(eq + 1));
+    if (a.startsWith('-') && eq > 0) add(a.slice(eq + 1), wild);
   });
-  for (const r of call.redirects) if (!r.wild) words.push(r.target);
-  return words.filter((w) => w !== '' && !w.startsWith('-'));
+  for (const r of call.redirects) add(r.target, r.wild);
+  return words.filter((w) => w.word !== '' && !w.word.startsWith('-'));
 }
 
 function namesSamePath(
@@ -140,7 +176,11 @@ function namesSamePath(
   target: { real: string; name: string },
   ctx: ExemptContext,
 ): boolean {
-  for (const word of namedPaths(other)) {
+  for (const { word, byName } of namedPaths(other)) {
+    if (byName) {
+      if (lastPart(word.replace(/^["']|["']$/g, '')) === target.name) return true;
+      continue;
+    }
     if (other.cwd.kind !== 'known') {
       // The other call's folder is unknown: the same last part might be the same folder.
       if (lastPart(word) === target.name) return true;

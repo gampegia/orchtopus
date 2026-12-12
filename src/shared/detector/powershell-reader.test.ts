@@ -222,7 +222,8 @@ describe('powershell reader', () => {
 
   it('round 1: @() of literals is their list; with a variable it is computed', async () => {
     const result = await read("Start-Process git -ArgumentList @('reset', '--hard'); rm @($x)");
-    expect(call(result, 'start-process').args).toEqual(['git', '-ArgumentList', 'reset,--hard']);
+    // Round 3: each item of a literal list is a word of its own.
+    expect(call(result, 'start-process').args).toEqual(['git', '-ArgumentList', 'reset', '--hard']);
     expect(call(result, 'git').args).toEqual(['reset', '--hard']);
     expect(call(result, 'remove-item').wild).toEqual(['pos']);
   });

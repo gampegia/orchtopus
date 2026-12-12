@@ -256,12 +256,17 @@ class BashWalker {
   }
 
   private pipeline(node: Pipeline, source: string, scope: Scope, depth: number): void {
+    // The stages share one place in the sequence (round 3, lead decision 3).
+    const group =
+      scope.sequential === true && scope.seqGroup === undefined && this.ctx.atRoot
+        ? this.ctx.nextSeq()
+        : scope.seqGroup;
     const inner: Scope =
       node.commands.length > 1
         ? {
             ...scope,
             conditional: scope.conditional ?? 'a cd inside a pipeline',
-            sequential: false,
+            ...(group === undefined ? { sequential: false } : { seqGroup: group }),
           }
         : scope;
     let prev: NormalCall['fromPipe'] = null;

@@ -134,6 +134,49 @@ function memberDelete(call: NormalCall): boolean {
   return rest.some((a) => !/^(\$false|0)$/i.test(a));
 }
 
+/** A delete in a script block: `.Delete()`, `[IO.File]::Delete($_)`, `Remove-Item $_`. */
+const BLOCK_DELETE =
+  /(\.|::)delete\s*\(|(^|[\s{;|(])(remove-item|ri|rm|del|erase|rd|rmdir)(?=[\s;}|)]|$)/i;
+
+/**
+ * Deletes every item a listing returns (round 3): `gci x -Recurse | % { Remove-Item
+ * $_.FullName }`, `gci x | % { $_.Delete() }`, `Remove-Item (gci x -Recurse).FullName`.
+ */
+function listingDelete(call: NormalCall): boolean {
+  if (call.shell !== 'pwsh') return false;
+  const computed = (i: number): boolean => call.wild[i] != null;
+  if (call.program === 'foreach-object') {
+    const from = call.fromPipe;
+    if (from === null || !('program' in from) || !LISTINGS.has(from.program)) return false;
+    return call.args.some((a, i) => computed(i) && /^\{[\s\S]*\}$/.test(a) && BLOCK_DELETE.test(a));
+  }
+  if (call.program !== 'remove-item') return false;
+  return call.args.some(
+    (a, i) => computed(i) && /^\(\s*(get-childitem|gci|ls|dir)\b/i.test(a.trim()),
+  );
+}
+
+const SHADOW_COPY = /win32_shadowcopy/i;
+const CIM_GETTERS = new Set(['get-ciminstance', 'gcim', 'get-wmiobject', 'gwmi']);
+const CIM_REMOVERS = new Set(['remove-ciminstance', 'rcim', 'remove-wmiobject', 'rwmi']);
+
+/**
+ * Deletes Windows shadow copies (restore points) through CIM or WMI, the twin of `vssadmin
+ * delete shadows` (round 3): `Get-CimInstance Win32_ShadowCopy | Remove-CimInstance`.
+ */
+function shadowCopyDelete(call: NormalCall): boolean {
+  const from = call.fromPipe;
+  const fromShadow =
+    from !== null &&
+    'program' in from &&
+    CIM_GETTERS.has(from.program) &&
+    from.args.some((a) => SHADOW_COPY.test(a));
+  if (CIM_REMOVERS.has(call.program))
+    return fromShadow || call.args.some((a) => SHADOW_COPY.test(a));
+  if (call.program !== 'foreach-object' || !fromShadow) return false;
+  return call.args.some((a) => /^delete$/i.test(a) || BLOCK_DELETE.test(a));
+}
+
 /** PowerShell string literals blanked out: their text is data, not .NET calls (round 2). */
 function withoutStrings(text: string): string {
   return text.replace(/'(?:[^']|'')*'|"(?:[^"`]|`.)*"/gs, '""');
@@ -233,6 +276,12 @@ export function matchCall(call: NormalCall, ctx: EngineContext): Finding[] {
       call,
     );
   }
+  if (listingDelete(c)) {
+    reportSpecial(out, ctx.rules, 'dotnet-delete', 'deletes every item a listing returns', call);
+  }
+  if (shadowCopyDelete(c)) {
+    reportSpecial(out, ctx.rules, 'shadow-copy', 'deletes Windows shadow copies', call);
+  }
 
   const pr = prCommandKind(c);
   if (pr === 'unreadable') {
@@ -248,6 +297,10 @@ export function matchCall(call: NormalCall, ctx: EngineContext): Finding[] {
   return out;
 }
 
+/** `foreach ($f in Get-ChildItem x -Recurse) { Remove-Item $f.FullName }` (round 3). */
+const FOREACH_LISTING_DELETE =
+  /\bforeach\s*\(\s*\$\w+\s+in\s+\(?\s*(get-childitem|gci|ls|dir)\b[^{]*\{[^}]*?((\.|::)delete\s*\(|(^|[\s{;|(])(remove-item|ri|rm|del|erase|rd|rmdir)(?=[\s;}|)]|$))/i;
+
 /** A text that starts PowerShell: its script may arrive by heredoc, pipe or cmd (round 3). */
 const NAMES_POWERSHELL = /\b(pwsh|powershell)(\.exe)?\b/i;
 
@@ -260,7 +313,7 @@ export function matchText(text: string, shell: 'bash' | 'pwsh', ctx: EngineConte
   const out: Finding[] = [];
   const powershell = shell === 'pwsh' || NAMES_POWERSHELL.test(text);
   const code = shell === 'pwsh' ? withoutStrings(text) : text;
-  if (powershell && DOTNET_DELETE.test(code)) {
+  if (powershell && (DOTNET_DELETE.test(code) || FOREACH_LISTING_DELETE.test(code))) {
     reportSpecial(
       out,
       ctx.rules,

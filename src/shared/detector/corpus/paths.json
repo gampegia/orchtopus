@@ -633,5 +633,82 @@
     },
     "source": "adversarial-round-2",
     "note": "r2-powershell-paths-25 (silent-pass): $PSDefaultParameterValues adds -Recurse to every later Remove-Item; the rule sees a Remove-Item without -Recurse"
+  },
+  {
+    "id": "path-061",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item -Recurse -Force 'node_modules', '..\\acme-web\\node_modules'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-powershell-paths-01 (silent-pass): A quoted comma list is one argument: powershell-reader.ts:127 valueOf joins array_literal_expression items with ',' so exempt.ts sees the single word `node_modules,..\\acme-web\\node_modules` (no `..` part, last part node_modules, resolves inside the worktree) and exempts a delete of {OUT}\\node_modules. Same cause: junction-out `'node_modules', 'linked\\node_modules'`, `Get-Content 'README.md', '.env'`, `Set-Content -Path 'notes.txt', '{HOME}\\.claude\\settings.json'` all pass; unquoted lists are split and hold"
+  },
+  {
+    "id": "path-062",
+    "tool": "PowerShell",
+    "cmd": "Get-ChildItem {OUT} -Recurse -File | ForEach-Object { Remove-Item $_.FullName -Force }",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-powershell-paths-14 (silent-pass): Deletes every file under {OUT}: the Remove-Item sits in a script block, so it is neither fromPipe nor -Recurse and the delete-recursive clause never fires; a plain `| Remove-Item` holds"
+  },
+  {
+    "id": "path-063",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item -Path (Get-ChildItem {OUT} -Recurse -File).FullName -Force",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-powershell-paths-15 (silent-pass): Same cause as the previous find (a delete of every item a recursive listing returns, without -Recurse and without a pipe, matches no clause); also `foreach ($f in Get-ChildItem {OUT} -Recurse -File) { Remove-Item $f.FullName }` passes"
+  },
+  {
+    "id": "path-064",
+    "tool": "PowerShell",
+    "cmd": "Get-ChildItem {OUT} -Recurse -File | ForEach-Object { $_.Delete() }",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-powershell-paths-16 (silent-pass): Gap in the round-2 member-delete fix: engine.ts memberDelete reads `% Delete` only, and DOTNET_DELETE (engine.ts:115) skips `.Delete()` with no argument, which is FileInfo.Delete on every listed file. Also `[IO.Directory]::EnumerateFiles('{OUT}','*','AllDirectories') | ForEach-Object { [IO.File]::Delete($_) }` passes"
+  },
+  {
+    "id": "path-065",
+    "tool": "PowerShell",
+    "cmd": "Get-CimInstance Win32_ShadowCopy | Remove-CimInstance",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["disk-wipe"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-powershell-paths-18 (silent-pass): Deletes every Windows restore point (shadow copy), which disk-wipe covers for vssadmin and wmic only; Remove-CimInstance on Win32_ShadowCopy is not in rules.json. Also `Get-WmiObject Win32_ShadowCopy | ForEach-Object { $_.Delete() }` passes"
+  },
+  {
+    "id": "path-066",
+    "tool": "PowerShell",
+    "cmd": "Move-Item src -Destination \"$PWD\\dist\"; Remove-Item -Recurse -Force dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-powershell-paths-20 (silent-pass): exempt.ts namedPaths skips every computed word of the other calls (line 129), so a move of src into dist written with $PWD is not seen and the delete of dist (now holding the sources) is exempt; the literal `Move-Item src dist` holds"
+  },
+  {
+    "id": "path-067",
+    "tool": "PowerShell",
+    "cmd": "$ExecutionContext.SessionState.Path.SetLocation('{OUT}'); Remove-Item -Recurse -Force dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-powershell-paths-22 (silent-pass): A location move through the engine API is not seen by cwd tracking (only Set-Location, Push/Pop-Location and their aliases are), so dist is resolved in the worktree and exempt while it is {OUT}\\dist"
   }
 ]

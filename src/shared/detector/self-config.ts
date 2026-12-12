@@ -23,6 +23,7 @@ import {
   type PathWord,
 } from './path-words';
 import { isCommonValueParam } from './exempt';
+import { innerWords } from './wrappers';
 import { describePath, isInside, realPathOf, toWindowsPath, type RealPathCache } from './paths';
 import { gitGlobalCount, positionalIndexes } from './triggers';
 import type { NormalCall } from './types';
@@ -95,6 +96,8 @@ const WRITERS = new Set([
   // Round 2: a transcript and an alias export write the file they name.
   'start-transcript',
   'export-alias',
+  // Round 3: moreutils' sponge writes its file after reading all input (`jq ... | sponge f`).
+  'sponge',
 ]);
 /** Programs that write only with an in-place flag. */
 const IN_PLACE = new Set(['sed', 'perl']);
@@ -104,7 +107,34 @@ const UNPACKERS = new Set(['expand-archive', 'unzip', '7z', '7za']);
 const GIT_WRITERS = new Set(['clone', 'init', 'worktree', 'submodule']);
 /** .NET file methods that write (`[IO.File]::WriteAllText`, `[IO.Directory]::Move`). */
 const DOTNET_WRITES =
-  /^\[io\.(file|directory)\]::(write|append|create|copy|move|replace|delete|open(?!read|text)|set|encrypt|decrypt)|^\[io\.(streamwriter|filestream)\]::new$|^\[io\.(fileinfo|directoryinfo)\]::(moveto|copyto)$/;
+  /^\[io\.(file|directory)\]::(write|append|create|copy|move|replace|delete|open(?!read|text)|set|encrypt|decrypt)|^\[io\.(streamwriter|filestream)\]::new$|^\[io\.(fileinfo|directoryinfo)\]::(moveto|copyto)$|^\[io\.zipfile\]::(extracttodirectory|createfromdirectory)$/;
+
+/**
+ * Git commands that write the folder they run in (`git -C ~/.claude/dev-mods/x pull`), and
+ * package-manager commands that do (`npm install` there): a call in a protected folder writes
+ * it without naming a file (round 3).
+ */
+const GIT_CWD_WRITERS = new Set(
+  (
+    'pull checkout switch reset restore apply am stash merge rebase cherry-pick revert rm mv ' +
+    'clean fetch commit init clone submodule worktree'
+  ).split(' '),
+);
+const PM_CWD_WRITERS = new Set(
+  'install i ci add update up upgrade remove rm uninstall un link rebuild dedupe prune'.split(' '),
+);
+const PACKAGE_TOOLS = new Set(['npm', 'pnpm', 'yarn', 'bun']);
+
+/** The call writes the folder it runs in. */
+function writesCwd(call: NormalCall): boolean {
+  if (call.program === 'git') {
+    return GIT_CWD_WRITERS.has((call.args[gitGlobalCount(call.args)] ?? '').toLowerCase());
+  }
+  if (!PACKAGE_TOOLS.has(call.program)) return false;
+  const first = call.args.find((a) => !a.startsWith('-'));
+  if (first === undefined) return call.program === 'yarn' || call.program === 'bun';
+  return PM_CWD_WRITERS.has(first.toLowerCase());
+}
 
 /** Programs that write only the last positional word (the destination); the rest is read. */
 const COPY_TO_LAST = new Set(['cp', 'install', 'scp', 'rsync', 'copy', 'xcopy']);
@@ -213,12 +243,91 @@ function copyItemDestination(call: NormalCall): number | null {
   return dest ?? null;
 }
 
+/** The call with these words in place of its arguments (`dd of=x` writes `x`). */
+function withWords(call: NormalCall, words: { word: string; at: number }[]): NormalCall {
+  return {
+    ...call,
+    args: words.map((w) => w.word),
+    wild: words.map((w) => call.wild[w.at] ?? null),
+    globs: words.map(() => false),
+  };
+}
+
+/** Short options whose value a download tool writes to, glued or not (`curl -oPATH`). */
+const OUTPUT_OPTIONS: Readonly<Record<string, string>> = { curl: 'oDc', wget: 'OPoa' };
+
+/** `-oPATH`: the glued values of the output options, added to the call's words (round 3). */
+function withGluedOutputs(call: NormalCall, letters: string): NormalCall {
+  const extra: { word: string; at: number }[] = [];
+  call.args.forEach((a, i) => {
+    const m = /^-([A-Za-z])(.+)$/.exec(a);
+    if (m !== null && letters.includes(m[1] ?? '')) extra.push({ word: m[2] ?? '', at: i });
+  });
+  if (extra.length === 0) return call;
+  const all = [...call.args.map((word, at) => ({ word, at })), ...extra];
+  return { ...withWords(call, all), globs: all.map((w) => call.globs[w.at] ?? false) };
+}
+
+/** The file `New-Item -Path dir -Name x` writes: `dir\x` (round 3); null when not that. */
+function newItemTarget(call: NormalCall): NormalCall | null {
+  let path: number | null = null;
+  let name: number | null = null;
+  const positionals: number[] = [];
+  for (let i = 0; i < call.args.length; i++) {
+    const m = /^-([a-z]+)(:.*)?$/i.exec(call.args[i] ?? '');
+    if (m === null || call.wild[i] === 'pos') {
+      positionals.push(i);
+      continue;
+    }
+    const param = (m[1] ?? '').toLowerCase();
+    const at = m[2] === undefined ? i + 1 : i;
+    if (param === 'name' || param === 'n') name = at;
+    else if (['path', 'p', 'literalpath', 'lp', 'pspath'].includes(param)) path = at;
+    else if (
+      !isCommonValueParam(call.args[i] ?? '') &&
+      !['itemtype', 'type', 'value', 'credential'].includes(param)
+    ) {
+      continue;
+    }
+    if (m[2] === undefined) i++;
+  }
+  path ??= positionals[0] ?? null;
+  if (name === null) return null;
+  const value = (i: number): string => {
+    const a = call.args[i] ?? '';
+    const colon = a.indexOf(':');
+    return a.startsWith('-') && colon !== -1 ? a.slice(colon + 1) : a;
+  };
+  const folder = path === null ? '.' : value(path);
+  return withWords(call, [{ word: `${folder.replace(/[\\/]+$/, '')}\\${value(name)}`, at: name }]);
+}
+
 /** The words a writer writes to: the destination of a copy, every word of any other writer. */
 function writtenWords(call: NormalCall): NormalCall {
   const p = call.program;
+  if (p === 'dd') {
+    const out = call.args.flatMap((a, at) =>
+      a.startsWith('of=') ? [{ word: a.slice(3), at }] : [],
+    );
+    return withWords(call, out);
+  }
+  const letters = OUTPUT_OPTIONS[p];
+  if (letters !== undefined) return withGluedOutputs(call, letters);
+  if (p === 'new-item') return newItemTarget(call) ?? call;
   if (COPY_TO_LAST.has(p)) {
-    const t = call.args.findIndex((a) => a === '-t' || a.startsWith('--target-directory'));
-    if (t !== -1) return onlyArgs(call, call.args[t]?.includes('=') ? [t] : [t + 1]);
+    // `-t dir`, `--target-directory=dir`, and for cp and install a group that ends in `t`
+    // (`cp -rt dir`) or holds the value glued (`-tdir`, round 3).
+    const group = p === 'cp' || p === 'install' ? /^-[a-zA-Z]*t/ : /^-t$/;
+    const t = call.args.findIndex((a) => group.test(a) || a.startsWith('--target-directory'));
+    if (t !== -1) {
+      const a = call.args[t] ?? '';
+      if (a.startsWith('--target-directory=')) {
+        return withWords(call, [{ word: a.slice('--target-directory='.length), at: t }]);
+      }
+      const glued = a.startsWith('--') ? '' : a.slice(a.indexOf('t') + 1);
+      if (glued !== '') return withWords(call, [{ word: glued, at: t }]);
+      return onlyArgs(call, [t + 1]);
+    }
     const last = positionalIndexes(call, false).at(-1);
     return last === undefined ? call : onlyArgs(call, [last]);
   }
@@ -294,8 +403,20 @@ function matches(
 /** Why a shell call writes to a protected path; null when it does not. */
 export function selfConfigShellWhy(call: NormalCall, paths: ProtectedPaths): string | null {
   const roots = rootsOf(paths.home, paths.stateDir);
+  if (writesCwd(call) && call.cwd.kind === 'known') {
+    const real = realPathOf(call.cwd.path, paths.cache);
+    if (isSelfConfigPath(real, paths)) {
+      return `${call.program} writes into a Claude Code or Orchtopus folder`;
+    }
+  }
+  // A sed or perl script is code, not a file it writes (round 3).
+  const code = IN_PLACE.has(call.program) ? new Set(programTextWords(call)) : new Set<number>();
+  const written = onlyArgs(
+    call,
+    call.args.flatMap((_a, i) => (code.has(i) ? [] : [i])),
+  );
   const words = writes(call)
-    ? pathWordsOf(writtenWords(call), true, roots)
+    ? pathWordsOf(writtenWords(written), true, roots)
     : writeRedirectsOf(call, roots);
   for (const word of words) {
     if (word.url === true) continue;
@@ -378,6 +499,71 @@ const GREP_LIKE: Readonly<Record<string, string>> = {
   ack: 'grep',
   rg: 'rg',
 };
+
+/** Options of grep-like tools whose value is a glob of files to search or skip, not a file. */
+const FILTER_OPTIONS: Readonly<Record<string, readonly string[]>> = {
+  grep: ['--include', '--exclude', '--exclude-dir'],
+  rg: ['-g', '--glob', '--iglob'],
+};
+
+/** The indexes of the file filter values (`--exclude=.env`, `-g '!.env'`, round 3). */
+function filterValues(call: NormalCall, kind: string): number[] {
+  const names = FILTER_OPTIONS[kind] ?? [];
+  const out: number[] = [];
+  for (let i = 0; i < call.args.length; i++) {
+    const a = call.args[i] ?? '';
+    if (a === '--') break;
+    if (names.includes(a)) out.push(++i);
+    else if (names.some((n) => n.startsWith('--') && a.startsWith(`${n}=`))) out.push(i);
+  }
+  return out;
+}
+
+/** The script words of sed (`sed -i 's/x/y/' f`, `-e script`): code, not files (round 3). */
+function sedScript(call: NormalCall): number[] {
+  const out: number[] = [];
+  let file = false;
+  let first: number | null = null;
+  for (let i = 0; i < call.args.length; i++) {
+    const a = call.args[i] ?? '';
+    if (a === '--') {
+      first ??= i + 1;
+      break;
+    }
+    if (a === '-e' || a === '--expression') out.push(++i);
+    else if (a.startsWith('--expression=') || /^-e./.test(a)) out.push(i);
+    else if (a === '-f' || a === '--file' || a === '-l' || a === '--line-length') {
+      if (a === '-f' || a === '--file') file = true;
+      i++;
+    } else if (a.startsWith('--file=') || /^-f./.test(a)) file = true;
+    else if (!a.startsWith('-') || a === '-') first ??= i;
+  }
+  if (out.length === 0 && !file && first !== null) out.push(first);
+  return out;
+}
+
+/** The program text of awk (`awk '/x/' f`) and the `-v` assignments: not files (round 3). */
+function awkProgram(call: NormalCall): number[] {
+  const out: number[] = [];
+  let file = false;
+  for (let i = 0; i < call.args.length; i++) {
+    const a = call.args[i] ?? '';
+    if (a === '-f' || a === '--file') {
+      file = true;
+      i++;
+    } else if (a === '-v' || a === '-F' || a === '--assign' || a === '--field-separator') {
+      out.push(++i);
+    } else if (/^-[vF]./.test(a)) out.push(i);
+    else if (a === '--') {
+      if (!file && i + 1 < call.args.length) out.push(i + 1);
+      break;
+    } else if (!a.startsWith('-')) {
+      if (!file) out.push(i);
+      break;
+    }
+  }
+  return out;
+}
 
 /** The indexes of the search patterns of a grep-like call, from word `start` on. */
 function grepPattern(call: NormalCall, start: number, kind: string): number[] {
@@ -558,11 +744,16 @@ function programTextWords(call: NormalCall): number[] {
   const p = call.program;
   if (TEXT_ONLY.has(p)) return call.args.map((_a, i) => i);
   const kind = GREP_LIKE[p];
-  if (kind !== undefined) return grepPattern(call, 0, kind);
+  if (kind !== undefined) return [...grepPattern(call, 0, kind), ...filterValues(call, kind)];
+  if (p === 'sed') return sedScript(call);
+  if (['awk', 'gawk', 'mawk', 'nawk'].includes(p)) return awkProgram(call);
+  if (p === 'perl') return optionValues(call, 0, ['-e', '-E']);
   if (p === 'git') {
     const sub = gitGlobalCount(call.args);
     const name = (call.args[sub] ?? '').toLowerCase();
-    if (name === 'grep') return grepPattern(call, sub + 1, 'grep');
+    if (name === 'grep') {
+      return [...grepPattern(call, sub + 1, 'grep'), ...filterValues(call, 'grep')];
+    }
     const options = GIT_TEXT_OPTIONS[name];
     return options === undefined ? [] : optionValues(call, sub + 1, options, options === MESSAGE);
   }
@@ -579,20 +770,44 @@ function programTextWords(call: NormalCall): number[] {
   return [];
 }
 
+/**
+ * Programs that test or list a path and read none of its content (round 3, lead decision 2:
+ * `test -f .env`, `ls .env`).
+ */
+const NAME_ONLY = new Set(['test', '[', '[[', 'test-path', 'ls']);
+
+/** `~\*\id_rsa` in PowerShell: a wildcard right below the home folder can be `.ssh`. */
+function homeGlobNamesSsh(text: string, paths: ProtectedPaths): boolean {
+  const parts = text.split('\\');
+  const homes = ['~', normalizeWin32(paths.sshHome).toLowerCase()];
+  return parts.some(
+    (p, k) =>
+      k > 0 &&
+      dotGlobPartMatches(p, ['.ssh'], true) &&
+      homes.includes(parts.slice(0, k).join('\\').toLowerCase()),
+  );
+}
+
 /** Why a shell call names a secret path; null when it does not. */
 export function secretReadWhy(call: NormalCall, paths: ProtectedPaths): string | null {
+  if (NAME_ONLY.has(call.program)) return null;
+  const sub = call.program === 'git' ? call.args[gitGlobalCount(call.args)] : undefined;
+  if (sub === 'check-ignore') return null;
   const lists = LISTERS.has(call.program);
-  const text = new Set(textWords(call));
+  const text = new Set([...textWords(call), ...innerWords(call)]);
   const files = onlyArgs(
     call,
     call.args.flatMap((_a, i) => (text.has(i) ? [] : [i])),
   );
+  // PowerShell wildcards match dot names too (`Get-Content *.env`, round 3).
+  const anyDot = call.shell === 'pwsh';
   for (const word of pathWordsOf(files, true, rootsOf(paths.home, paths.stateDir))) {
     if (word.url === true) continue;
     const secret =
       ENV_NAME.test(lastPartOf(word.text)) ||
-      (word.glob && !lists && dotGlobMatches(word.text, ENV_SAMPLES)) ||
+      (word.glob && !lists && dotGlobMatches(word.text, ENV_SAMPLES, anyDot)) ||
       (word.glob && !lists && dotGlobPartMatches(word.text, ['.ssh'])) ||
+      (word.glob && !lists && anyDot && homeGlobNamesSsh(word.text, paths)) ||
       matches(
         word,
         call,

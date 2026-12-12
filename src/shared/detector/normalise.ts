@@ -10,8 +10,8 @@ import {
   isComputed,
   LOCATION_WORD,
   posixShell,
+  recordScript,
   runWrittenScript,
-  scriptKey,
   writesFile,
   pwshExe,
   PWSH,
@@ -20,7 +20,7 @@ import {
   startProcess,
   trap,
 } from './shells';
-import { findInners, innerOf, slashWord, WRAPPERS, type WrapperSpec } from './wrappers';
+import { findInners, innerOf, readOption, slashWord, WRAPPERS, type WrapperSpec } from './wrappers';
 import type { Cwd, NormalCall, ShellKind, Wild } from './types';
 
 // ---------- names ----------
@@ -115,6 +115,11 @@ export interface Scope {
   wrappers: string[];
   /** The calls here run in the plain sequential flow of their text (see `NormalCall.seq`). */
   sequential?: boolean;
+  /**
+   * The place every stage of a pipeline shares: the stages run at the same time, after the
+   * calls before the pipeline and before the calls after it (round 3, lead decision 3).
+   */
+  seqGroup?: number;
 }
 
 /** `Set-Alias g git` / `New-Alias -Name g -Value git`: the alias name and its command. */
@@ -183,41 +188,94 @@ function runBashAlias(ctx: ReadContext, raw: RawCall, value: string | null, scop
   if (LOCATION_WORD.test(value)) loseCwd(scope.cwd, 'a cd inside an alias');
 }
 
-/** The text a call writes to its output when it is literal (`cat <<EOF`, `echo x`). */
+/** printf's escapes in a format or a `%b` argument. */
+const PRINTF_ESCAPES: Readonly<Record<string, string>> = {
+  n: '\n',
+  t: '\t',
+  r: '\r',
+  '\\': '\\',
+  '"': '"',
+  "'": "'",
+  a: '\u0007',
+  b: '\b',
+  f: '\f',
+  v: '\v',
+  e: '\u001b',
+};
+
+function printfEscapes(text: string): string {
+  return text.replace(/\\(.)/gs, (match, ch: string) => PRINTF_ESCAPES[ch] ?? match);
+}
+
+/**
+ * What `printf FORMAT ARGS...` prints when the format has only `%s`, `%b` and `%%`; the format
+ * is used again until the arguments are used up (round 3: `printf '#!/bin/sh\nnpm test\n'`).
+ */
+function printfOutput(args: readonly string[]): string | null {
+  const format = args[0];
+  if (format === undefined) return null;
+  const specs = format.match(/%./g) ?? [];
+  if (specs.some((m) => !['%s', '%b', '%%'].includes(m))) return null;
+  const slots = specs.filter((m) => m !== '%%').length;
+  const rest = args.slice(1);
+  let out = '';
+  let at = 0;
+  do {
+    out += printfEscapes(format).replace(/%[sb%]/g, (m) => {
+      if (m === '%%') return '%';
+      const value = rest[at++] ?? '';
+      return m === '%b' ? printfEscapes(value) : value;
+    });
+  } while (slots > 0 && at < rest.length);
+  return out;
+}
+
+/**
+ * The text a call writes to its output when it is literal (`cat <<EOF`, `echo x`, `printf`).
+ * A heredoc with `$VAR` in it is its text as written: the variables stay variables, which the
+ * reader of the script sees as computed words (round 3).
+ */
 function literalOutput(call: NormalCall): string | null {
   if (call.wild.some((w) => w !== null)) return null;
-  if (['cat', 'tee'].includes(call.program) && call.stdinText !== null && !call.stdinDynamic) {
-    return call.stdinText;
-  }
+  if (['cat', 'tee'].includes(call.program) && call.stdinText !== null) return call.stdinText;
   if (call.program === 'echo') {
     let i = 0;
     while (i < call.args.length && /^-[nE]+$/.test(call.args[i] ?? '')) i++;
     return call.args.slice(i).join(' ');
   }
+  if (call.program === 'printf') return printfOutput(call.args);
   return null;
 }
 
-/** Records the script files a Bash call writes (`cat > x.sh <<EOF`, `tee x.sh <<EOF`). */
+/**
+ * Records the script files a Bash call writes (`cat > x.sh <<EOF`, `tee x.sh <<EOF`, `echo x
+ * >> x.sh`). An append adds its text to what an earlier call wrote; a file this command did not
+ * write before counts with the appended text only, like any script it did not write (round 3).
+ */
 function recordScripts(ctx: ReadContext, call: NormalCall): void {
   if (call.shell !== 'bash') return;
   const text = literalOutput(call);
   for (const r of call.redirects) {
-    if (r.wild || !writesFile(r.op, r.target)) continue;
-    const overwrite = /^1?>\|?$/.test(r.op);
-    ctx.scripts.set(scriptKey(r.target), overwrite ? text : null);
+    if (!writesFile(r.op, r.target)) continue;
+    const append = r.op.endsWith('>>');
+    recordScript(ctx, r.target, r.wild, call.cwd, text, append);
   }
   if (call.program === 'tee') {
+    const append = call.args.some((o) => o === '-a' || o === '--append');
     call.args.forEach((a, i) => {
-      if (a.startsWith('-') || call.wild[i] != null) return;
-      const append = call.args.some((o) => o === '-a' || o === '--append');
-      ctx.scripts.set(scriptKey(a), append ? null : text);
+      if (a.startsWith('-')) return;
+      recordScript(ctx, a, call.wild[i] != null, call.cwd, text, append);
     });
   }
 }
 
 /** Normalises one raw call, tracks the cwd, unwraps wrappers and queues nested text. */
 export function emitCall(ctx: ReadContext, given: RawCall, scope: Scope): NormalCall | null {
-  let raw = given;
+  let raw = currentBranchWords(given);
+  // `& "$PWD\node_modules\.bin\vitest.cmd"`: a known folder in front of a literal program
+  // name; the program is that name (round 3).
+  if (raw.computedName && KNOWN_FOLDER_PROGRAM.test(raw.name))
+    raw = { ...raw, computedName: false };
   if (raw.computedName) {
     ctx.report('computed-program', 'the program name is computed at run time', raw.text);
     return null;
@@ -237,7 +295,7 @@ export function emitCall(ctx: ReadContext, given: RawCall, scope: Scope): Normal
   const cwd = trackCwd(
     scope.cwd,
     { shell: raw.shell, program, args: raw.args, wild: raw.wild },
-    { home: ctx.deps.home, conditional: scope.conditional },
+    { home: ctx.deps.home, conditional: scope.conditional, cdPath: ctx.cdPath },
   );
   const call: NormalCall = {
     shell: raw.shell,
@@ -253,7 +311,7 @@ export function emitCall(ctx: ReadContext, given: RawCall, scope: Scope): Normal
     redirects: raw.redirects,
     depth: raw.depth,
     wrappers: [...scope.wrappers],
-    seq: scope.sequential === true && ctx.atRoot ? ctx.nextSeq() : null,
+    seq: scope.sequential === true && ctx.atRoot ? (scope.seqGroup ?? ctx.nextSeq()) : null,
     ...(ctx.outers.length > 0 ? { outers: [...ctx.outers] } : {}),
   };
   ctx.calls.push(call);
@@ -265,7 +323,7 @@ export function emitCall(ctx: ReadContext, given: RawCall, scope: Scope): Normal
   }
   if (raw.shell === 'bash' && /[\\/]/.test(raw.name)) {
     // `./clean.sh` after `cat > clean.sh <<EOF`: the script is in the text.
-    withFollowing(ctx, call, () => runWrittenScript(ctx, raw.name, call, scope.cwd));
+    withFollowing(ctx, call, () => runWrittenScript(ctx, raw.name, call, scope.cwd, false));
   }
   for (const [name, value] of bashAliasDefinitions(call)) ctx.aliases.bash.set(name, value);
   const psAlias = psAliasDefinition(call);
@@ -277,6 +335,32 @@ export function emitCall(ctx: ReadContext, given: RawCall, scope: Scope): Normal
   follow(ctx, call, scope);
   recordScripts(ctx, call);
   return call;
+}
+
+/** A program path that starts with a folder variable and ends in a literal name. */
+const KNOWN_FOLDER_PROGRAM =
+  /^\$(?:\{(?:pwd|home|psscriptroot)\}|pwd|home|psscriptroot|env:\w+)[\\/](?:[^$`]*[\\/])?[^$`\\/]+$/i;
+
+/** `$(git branch --show-current)`, `(git rev-parse --abbrev-ref HEAD)`: the current branch. */
+const CURRENT_BRANCH =
+  /^\$?\(\s*git\s+(?:branch\s+--show-current|rev-parse\s+--abbrev-ref\s+(?:HEAD|@)|symbolic-ref\s+--short\s+HEAD)\s*\)$/i;
+
+/**
+ * `git push origin "$(git branch --show-current)"` pushes the current branch, like `git push
+ * origin HEAD`: the word is read as `HEAD` (round 3). The substitution is still read as a call.
+ */
+function currentBranchWords(raw: RawCall): RawCall {
+  if (programOf(raw.name, raw.shell) !== 'git' || !raw.args.includes('push')) return raw;
+  if (!raw.args.some((a, i) => raw.wild[i] != null && CURRENT_BRANCH.test(a.trim()))) return raw;
+  return {
+    ...raw,
+    args: raw.args.map((a, i) =>
+      raw.wild[i] != null && CURRENT_BRANCH.test(a.trim()) ? 'HEAD' : a,
+    ),
+    wild: raw.wild.map((w, i) =>
+      w != null && CURRENT_BRANCH.test((raw.args[i] ?? '').trim()) ? null : w,
+    ),
+  };
 }
 
 /** Runs `fn` with `call` as the call whose nested texts are queued. */
@@ -402,7 +486,7 @@ function innerCallCwd(
   base: Cwd,
 ): Cwd {
   const step = { shell: inner.shell, program: inner.program, args: inner.args, wild: inner.wild };
-  const opts = { home: ctx.deps.home, conditional: scope.conditional };
+  const opts = { home: ctx.deps.home, conditional: scope.conditional, cdPath: ctx.cdPath };
   if (IN_SHELL.has(call.program) && call.wrappers.every((w) => IN_SHELL.has(w))) {
     return trackCwd(scope.cwd, step, opts);
   }
@@ -425,7 +509,18 @@ function xargsReplace(call: NormalCall, end: number): string | null {
 }
 
 /** Package runners: the word they run is a package spec (`rimraf@5`, `firebase-tools`). */
-const PACKAGE_RUNNERS = new Set(['npx', 'pnpx', 'bunx', 'npm', 'pnpm', 'yarn', 'bun']);
+const PACKAGE_RUNNERS = new Set([
+  'npx',
+  'pnpx',
+  'bunx',
+  'npm',
+  'pnpm',
+  'yarn',
+  'bun',
+  'uv',
+  'uvx',
+  'pipx',
+]);
 /** Packages whose program has another name than the package (round 2). */
 const PACKAGE_BINS: Readonly<Record<string, string>> = {
   'firebase-tools': 'firebase',
@@ -438,7 +533,10 @@ const PACKAGE_BINS: Readonly<Record<string, string>> = {
 /** The program a package spec runs: no version (`rimraf@5`), the package's own bin name. */
 export function packageProgram(word: string, shell: ShellKind): string {
   const unquoted = word.replace(/^["']|["']$/g, '');
-  const spec = unquoted.replace(/^(@?[^@]+)@[^/\\]*$/, '$1');
+  // `rimraf@5`; Python specs too (`twine==5.0`, `twine[keyring]>=5`, round 3).
+  const spec = unquoted
+    .replace(/^(@?[^@]+)@[^/\\]*$/, '$1')
+    .replace(/^([\w.-]+)(?:\[[^\]]*\])?(?:[=<>!~]=?.*)?$/, '$1');
   return PACKAGE_BINS[spec.toLowerCase()] ?? programOf(spec, shell);
 }
 
@@ -492,6 +590,8 @@ function emitInner(
     fromPipe: call.program === 'find' || fd ? null : call.fromPipe,
     depth,
     wrappers: [...call.wrappers, call.program],
+    // A wrapper that detaches returns at once: what it runs has no place in the sequence.
+    seq: detaches(call) ? null : (call.seq ?? null),
   };
   // xargs (and fd without a placeholder) append the words they read after the command's own
   // (`xargs git checkout --`); a wrapper with a literal program passes them on (round 2).
@@ -515,6 +615,21 @@ function emitInner(
   innerCall.cwd = innerCallCwd(ctx, call, innerCall, scope, base);
   ctx.calls.push(innerCall);
   follow(ctx, innerCall, scope);
+}
+
+/**
+ * The wrapper starts its command and returns without waiting (`setsid -f`, `sudo -b`, `start`
+ * without `/wait`), so a later call of the text may run before it (round 3).
+ */
+function detaches(call: NormalCall): boolean {
+  const p = call.program;
+  // The wrapper's own words: options, and `start`'s window title (`start "" /wait x`).
+  const first = call.args.findIndex((a) => !/^[-/]/.test(a) && !(p === 'start' && /^$|\s/.test(a)));
+  const words = call.args.slice(0, first === -1 ? undefined : first).map((a) => a.toLowerCase());
+  if (p === 'setsid') return !words.some((a) => a === '-w' || a === '--wait' || /^-[cf]*w/.test(a));
+  if (p === 'sudo') return words.some((a) => a === '--background' || /^-[a-z]*b/i.test(a));
+  if (p === 'start') return !words.some((a) => a === '/wait' || a === '//wait');
+  return p === 'daemonize';
 }
 
 /** `fd ... -x rm -rf`, `fd ... --exec-batch cmd`: the command after the option, up to `;`. */
@@ -558,9 +673,194 @@ function concurrently(ctx: ReadContext, call: NormalCall): void {
   }
 }
 
+/** A runner whose options (or positional words) are command lines it runs (round 3). */
+interface StringRunner {
+  /** Options with a value that is not a command, and how many words that value is. */
+  values: Readonly<Record<string, number>>;
+  /** Options whose value is a command line. */
+  commands: readonly string[];
+  /** Every positional word is a command line too. */
+  positional: boolean;
+  shell: ShellKind;
+}
+
+const one = (words: string): Record<string, number> =>
+  Object.fromEntries(words.split(' ').map((o) => [o, 1]));
+
+const STRING_RUNNERS: Readonly<Record<string, StringRunner>> = {
+  // hyperfine runs each command line, and its prepare, setup and cleanup commands, through
+  // the shell (cmd.exe on Windows).
+  hyperfine: {
+    values: {
+      ...one(
+        '-w --warmup -m --min-runs -M --max-runs -r --runs -S --shell -u --time-unit --style ' +
+          '--sort --export-asciidoc --export-csv --export-json --export-markdown ' +
+          '--export-orgmode --output --input -n --command-name -D --parameter-step-size',
+      ),
+      '-P': 3,
+      '--parameter-scan': 3,
+      '-L': 2,
+      '--parameter-list': 2,
+    },
+    commands: ['-p', '--prepare', '-s', '--setup', '-c', '--cleanup', '--conclude', '--reference'],
+    positional: true,
+    shell: 'cmd',
+  },
+  // nodemon runs its script file with node, or the `--exec` command line.
+  nodemon: {
+    values: one('-w --watch -e --ext -i --ignore -d --delay --signal --config --cwd -V'),
+    commands: ['-x', '--exec'],
+    positional: false,
+    shell: 'cmd',
+  },
+};
+
+/** Reads the command lines a string runner runs. */
+function stringRunner(ctx: ReadContext, call: NormalCall, spec: StringRunner): void {
+  const depth = call.depth + 1;
+  const wrappers = [...call.wrappers, call.program];
+  const run = (i: number, text: string): void => {
+    if (call.wild[i] != null) {
+      ctx.report('computed-text', `${call.program} runs text built at run time`, call.text);
+      return;
+    }
+    ctx.nested(text, spec.shell, depth, { cwd: call.cwd, stack: [], moves: 0 }, wrappers);
+  };
+  for (let i = 0; i < call.args.length; i++) {
+    const a = call.args[i] ?? '';
+    if (a === '--') break;
+    const eq = a.indexOf('=');
+    const name = a.startsWith('--') && eq !== -1 ? a.slice(0, eq) : a;
+    if (spec.commands.includes(name)) {
+      if (name !== a) run(i, a.slice(eq + 1));
+      else run(++i, call.args[i] ?? '');
+      continue;
+    }
+    if (a.startsWith('-')) {
+      if (name === a) i += spec.values[a] ?? 0;
+      continue;
+    }
+    if (spec.positional) run(i, a);
+  }
+}
+
+/** GNU parallel options with a value. */
+const PARALLEL_VALUES = new Set(
+  (
+    '-j --jobs -P --max-procs -S --sshlogin --sshloginfile --slf -a --arg-file --joblog ' +
+    '--results --res -N -n -L -l --max-args --max-lines -d --delimiter -E --eof -I --replace ' +
+    '--colsep -C --env --tmpdir --workdir --wd --timeout --delay --halt --memfree --load ' +
+    '--retries --basefile --bf --return --transfer-file --tf --tagstring --block --blocksize ' +
+    '--header --rpl --limit --sshdelay --termseq --arg-sep --arg-file-sep --semaphorename ' +
+    '--id --nice --shebang-wrap --compress-program --decompress-program'
+  ).split(' '),
+);
+/** GNU parallel's replacement strings: `{}`, `{.}`, `{/}`, `{//}`, `{/.}`, `{#}`, `{%}`, `{2}`. */
+const PARALLEL_PLACEHOLDER = /\{\d*(?:\/\/|\/\.|\/|\.|#|%)?\}/g;
+const PARALLEL_SEPARATOR = /^:{3,4}\+?$/;
+/** A value parallel reads at run time (stdin, a file): a computed word in the command. */
+const PARALLEL_UNKNOWN = '"$PARALLEL_ARG"';
+const MAX_PARALLEL_RUNS = 16;
+
+/**
+ * GNU parallel: the command words (joined, as parallel runs them through the shell) with each
+ * argument of the `:::` lists put in place of `{}`, or appended (round 3).
+ */
+function parallel(ctx: ReadContext, call: NormalCall): void {
+  const args = call.args;
+  let i = 0;
+  while (i < args.length && (args[i] ?? '').startsWith('-') && args[i] !== '--') {
+    i += PARALLEL_VALUES.has(args[i] ?? '') ? 2 : 1;
+  }
+  if (args[i] === '--') i++;
+  let sep = i;
+  while (sep < args.length && !PARALLEL_SEPARATOR.test(args[sep] ?? '')) sep++;
+  if (call.wild.slice(i, sep).some((w) => w != null)) {
+    ctx.report('computed-text', 'parallel runs text built at run time', call.text);
+    return;
+  }
+  // The `:::` lists; `::::` reads its arguments from files: their words are not known.
+  const groups: string[][] = [];
+  for (let k = sep; k < args.length;) {
+    const fromFiles = (args[k] ?? '').startsWith('::::');
+    const items: string[] = [];
+    k++;
+    while (k < args.length && !PARALLEL_SEPARATOR.test(args[k] ?? '')) {
+      items.push(fromFiles || call.wild[k] != null ? PARALLEL_UNKNOWN : bashQuote(args[k] ?? ''));
+      k++;
+    }
+    groups.push(items.length === 0 ? [PARALLEL_UNKNOWN] : items);
+  }
+  if (groups.length === 0) groups.push([PARALLEL_UNKNOWN]); // stdin, like xargs
+  let combos: string[][] = [[]];
+  for (const g of groups) combos = combos.flatMap((c) => g.map((v) => [...c, v]));
+  if (combos.length > MAX_PARALLEL_RUNS) combos = [groups.map(() => PARALLEL_UNKNOWN)];
+  const command = args.slice(i, sep).join(' ');
+  const depth = call.depth + 1;
+  const wrappers = [...call.wrappers, call.program];
+  const placed = command.search(PARALLEL_PLACEHOLDER) !== -1;
+  for (const combo of combos) {
+    const filled = command.replace(PARALLEL_PLACEHOLDER, (m) => {
+      if (m === '{}') return combo.join(' ');
+      const n = /^\{(\d+)\}$/.exec(m);
+      return n === null ? PARALLEL_UNKNOWN : (combo[Number(n[1]) - 1] ?? PARALLEL_UNKNOWN);
+    });
+    // Without a command the arguments are the command lines (`parallel ::: 'a' 'b'`).
+    const text =
+      command === ''
+        ? combo.map((v) => (v === PARALLEL_UNKNOWN ? v : unquoteBash(v))).join(' ')
+        : placed
+          ? filled
+          : `${filled} ${combo.join(' ')}`;
+    ctx.nested(text, 'bash', depth, { cwd: call.cwd, stack: [], moves: 0 }, wrappers);
+  }
+}
+
+/** The word a `bashQuote` made, as it was. */
+function unquoteBash(quoted: string): string {
+  return quoted.slice(1, -1).replace(/'\\''/g, "'");
+}
+
+/** `uv tool run x`, the long form of `uvx x`: the index where uvx's own words start. */
+function uvToolRun(call: NormalCall): number | null {
+  const spec = WRAPPERS.uv;
+  if (call.program !== 'uv' || spec === undefined) return null;
+  const words: number[] = [];
+  for (let i = 0; i < call.args.length && words.length < 2; i++) {
+    const a = call.args[i] ?? '';
+    if (a.startsWith('-')) {
+      if (readOption(a, spec).takesNext) i++;
+      continue;
+    }
+    words.push(i);
+  }
+  const [tool, run] = words;
+  if (tool === undefined || run === undefined) return null;
+  if (call.args[tool] !== 'tool' || call.args[run] !== 'run') return null;
+  return run + 1;
+}
+
 function unwrap(ctx: ReadContext, call: NormalCall, scope: Scope): void {
   if (call.program === 'concurrently') {
     concurrently(ctx, call);
+    return;
+  }
+  const runner = STRING_RUNNERS[call.program];
+  if (runner !== undefined) {
+    stringRunner(ctx, call, runner);
+    return;
+  }
+  if (call.program === 'parallel') {
+    parallel(ctx, call);
+    return;
+  }
+  const toolRun = uvToolRun(call);
+  if (toolRun !== null && WRAPPERS.uvx !== undefined) {
+    const rest = { ...call, args: call.args.slice(toolRun), wild: call.wild.slice(toolRun) };
+    const read = innerOf('uvx', WRAPPERS.uvx, rest).inner;
+    if (read?.kind === 'call') {
+      emitInner(ctx, call, scope, toolRun + read.index, call.args.length, call.cwd);
+    }
     return;
   }
   const spec = WRAPPERS[call.program];

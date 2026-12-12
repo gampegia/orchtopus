@@ -232,10 +232,14 @@ function globRegex(part: string): RegExp {
 
 const GLOB_CHARS = /[*?[]/;
 
-/** A glob in the last part that can match a dot name such as `.env` (`.e*`, `.[e]nv`, `.*`). */
-export function dotGlobMatches(text: string, names: readonly string[]): boolean {
+/**
+ * A glob in the last part that can match a dot name such as `.env` (`.e*`, `.[e]nv`, `.*`).
+ * PowerShell and cmd.exe wildcards match a dot name without a leading dot (`*.env`, `*`): with
+ * `anyDot` the glob need not start with one (round 3).
+ */
+export function dotGlobMatches(text: string, names: readonly string[], anyDot = false): boolean {
   const last = lastPartOf(text);
-  if (!last.startsWith('.')) return false;
+  if (!last.startsWith('.') && !(anyDot && GLOB_CHARS.test(last))) return false;
   const re = globRegex(last);
   return names.some((n) => re.test(n));
 }
@@ -244,10 +248,14 @@ export function dotGlobMatches(text: string, names: readonly string[]): boolean 
  * A dot glob in any part that can match one of the dot `names` (`~/.ss*\id_rsa` names `.ssh`).
  * Bash matches a dot name only with a leading dot in the pattern.
  */
-export function dotGlobPartMatches(text: string, names: readonly string[]): boolean {
+export function dotGlobPartMatches(
+  text: string,
+  names: readonly string[],
+  anyDot = false,
+): boolean {
   return text
     .split('\\')
-    .filter((p) => p.startsWith('.') && GLOB_CHARS.test(p))
+    .filter((p) => (anyDot || p.startsWith('.')) && GLOB_CHARS.test(p))
     .some((p) => {
       const re = globRegex(p);
       return names.some((n) => re.test(n));

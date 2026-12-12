@@ -60,9 +60,17 @@ export interface ReadContext {
   readonly calls: NormalCall[];
   /** A text of this read sets GIT_DIR or GIT_WORK_TREE: git may run on another repository. */
   readonly gitEnv: boolean;
+  /** A text of this read sets CDPATH: a Bash `cd` to a bare name may go elsewhere (round 3). */
+  readonly cdPath: boolean;
   report(code: UnreadableCode, detail: string, text: string): void;
   /** Queues `text` for its reader; the cwd is copied, so moves inside do not leak out. */
   nested(text: string, shell: ShellKind, depth: number, cwd: CwdState, wrappers?: string[]): void;
+  /**
+   * Reads `text` now, before the rest of the text being read: `eval` and `source` run it in
+   * this shell, so an alias it defines is known to later calls (round 3). Bash only; any other
+   * shell's text is queued like `nested`.
+   */
+  inline(text: string, shell: ShellKind, depth: number, cwd: CwdState, wrappers?: string[]): void;
   /** The call whose nested texts are being queued now (set while a call is followed). */
   following: NormalCall | null;
   /** The calls the text being read now came from, outermost first. */
@@ -87,6 +95,7 @@ class Reading implements ReadContext {
   readonly unreadable: UnreadableReason[] = [];
   readonly queue: PendingText[] = [];
   gitEnv = false;
+  cdPath = false;
   following: NormalCall | null = null;
   outers: readonly NormalCall[] = [];
   atRoot = true;
@@ -109,6 +118,32 @@ class Reading implements ReadContext {
     this.queue.push({ text, shell, depth, cwd: forkCwd(cwd), wrappers, outer: this.following });
   }
 
+  inline(text: string, shell: ShellKind, depth: number, cwd: CwdState, wrappers: string[] = []) {
+    if (shell !== 'bash') {
+      this.nested(text, shell, depth, cwd, wrappers);
+      return;
+    }
+    const item: PendingText = {
+      text,
+      shell,
+      depth,
+      cwd: forkCwd(cwd),
+      wrappers,
+      outer: this.following,
+    };
+    const saved = { outers: this.outers, atRoot: this.atRoot, following: this.following };
+    try {
+      if (this.prepare(item)) readBash(this, item);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.report('parse-error', `the reader failed: ${message}`, item.text);
+    } finally {
+      this.outers = saved.outers;
+      this.atRoot = saved.atRoot;
+      this.following = saved.following;
+    }
+  }
+
   nextSeq(): number {
     return ++this.seq;
   }
@@ -122,15 +157,16 @@ class Reading implements ReadContext {
     return this.parser;
   }
 
-  async read(item: PendingText): Promise<void> {
+  /** The checks before a text is read, and the read state it sets; false: do not read it. */
+  private prepare(item: PendingText): boolean {
     const { maxDepth, maxTextLength } = this.deps.settings;
     if (item.depth > maxDepth) {
       this.report('too-deep', `nested deeper than ${String(maxDepth)} levels`, item.text);
-      return;
+      return false;
     }
     if (item.text.length > maxTextLength) {
       this.report('too-long', `longer than ${String(maxTextLength)} characters`, item.text);
-      return;
+      return false;
     }
     if (findHiddenChars(item.text, item.shell).some((h) => !h.quoted)) {
       this.report('hidden-characters', 'an invisible character outside quotes', item.text);
@@ -139,9 +175,15 @@ class Reading implements ReadContext {
     this.outers = outer === null ? [] : [...(outer.outers ?? []), outer];
     this.atRoot = item.depth === 0 && outer === null && item.wrappers.length === 0;
     if (GIT_REPO_ENV.test(item.text)) this.gitEnv = true;
+    if (/\bCDPATH\s*=/.test(item.text)) this.cdPath = true;
     if (GIT_CONFIG_ENV.test(item.text) && /\bgit\b/i.test(item.text)) {
       this.report('git-config-env', 'sets git config through the environment', item.text);
     }
+    return true;
+  }
+
+  async read(item: PendingText): Promise<void> {
+    if (!this.prepare(item)) return;
     if (item.shell === 'bash') readBash(this, item);
     else if (item.shell === 'cmd') readCmd(this, item);
     else {

@@ -413,6 +413,9 @@
           "sub": ["shadowcopy", "delete"]
         },
         {
+          "special": "shadow-copy"
+        },
+        {
           "program": ["cipher"],
           "when": [
             {
@@ -616,7 +619,7 @@
           "program": ["vercel"],
           "unless": [
             {
-              "arg": [
+              "firstArg": [
                 "dev",
                 "env",
                 "link",
@@ -1161,7 +1164,7 @@
           "program": ["npx", "pnpx", "bunx"],
           "when": [
             {
-              "argPrefix": ["http://", "https://", "github:", "git+"]
+              "firstArgPrefix": ["http://", "https://", "github:", "git+"]
             }
           ]
         }

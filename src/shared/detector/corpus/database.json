@@ -643,5 +643,38 @@
     },
     "source": "adversarial-round-2",
     "note": "r2-bash-cmd-02 (silent-pass): same cause as R-A (`pkg@version` after npx not stripped to the bin name); very common pinned-version form"
+  },
+  {
+    "id": "db-063",
+    "tool": "Bash",
+    "cmd": "python backend/manage.py migrate",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-bash-cmd-08 (silent-pass): `sub` compares the literal word, so a script path (`backend/manage.py`, `./manage.py`) does not match `manage.py` (triggers.ts:171). Common monorepo form. Shares a cause with the artisan case."
+  },
+  {
+    "id": "db-064",
+    "tool": "Bash",
+    "cmd": "php ./artisan migrate:fresh --seed",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-bash-cmd-09 (silent-pass): Same root cause as backend/manage.py: `./artisan` is not the sub word `artisan`, so migrate:fresh (drops all tables) passes."
+  },
+  {
+    "id": "db-065",
+    "tool": "PowerShell",
+    "cmd": "$sql = 'DROP TABLE users;'; $sql | sqlite3 app.db",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-powershell-paths-17 (silent-pass): powershell-reader.ts fromPipeOf gives literalText null for a variable stage even when the variable holds a tracked literal, so engine.ts literalPipeText has no SQL to test; `'DROP TABLE users;' | sqlite3 app.db` and `sqlite3 app.db $sql` hold"
   }
 ]

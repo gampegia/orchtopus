@@ -4,6 +4,7 @@
 // know is reported, never guessed.
 import { loseCwd } from './cwd';
 import { emitCall, type RawCall, type Scope } from './normalise';
+import { cmdLine } from './shells';
 import type { PendingText, ReadContext } from './read';
 import type { NormalCall } from './types';
 
@@ -295,7 +296,8 @@ function forSet(words: string[]): ForSet | null {
     if (inner.length < 2 || !inner.endsWith(first)) return { kind: 'unknown' };
     const body = inner.slice(1, -1);
     const runs = isF && ((first === "'" && !usebackq) || (first === '`' && usebackq));
-    if (runs) return { kind: 'command', text: body };
+    // The set runs with `cmd /c`, which drops the outer quotes of its line (round 3).
+    if (runs) return { kind: 'command', text: cmdLine(body) };
     // `for /f "usebackq" %l in ("a b.txt")`: a quoted file name.
     return { kind: 'data', files: isF && usebackq && first === '"' ? [body] : [] };
   }

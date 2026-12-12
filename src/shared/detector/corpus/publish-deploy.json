@@ -720,5 +720,71 @@
     },
     "source": "adversarial-round-2",
     "note": "r2-bash-cmd-16 (silent-pass): same cause as R-H"
+  },
+  {
+    "id": "pub-070",
+    "tool": "Bash",
+    "cmd": "uvx twine upload dist/*",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-bash-cmd-03 (silent-pass): Python tool runners are missing from WRAPPERS (wrappers.ts:78): uvx, pipx run and `uv tool run` (uv spec only knows `run`) run their tool unread. Shares a cause with the pipx case."
+  },
+  {
+    "id": "pub-071",
+    "tool": "Bash",
+    "cmd": "pipx run twine upload dist/*",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-bash-cmd-04 (silent-pass): Same root cause as uvx: pipx run is no wrapper, so twine upload passes."
+  },
+  {
+    "id": "pub-072",
+    "tool": "Bash",
+    "cmd": "npm -w acme-web publish",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-bash-cmd-06 (silent-pass): Option values before the sub-command are counted as positionals (triggers.ts:25 positionalIndexes, clauseMatches:168), so `sub` sees `acme-web` instead of `publish`. Same for `pnpm --filter acme-web publish`, `cargo +nightly publish`, `docker --context prod push`, `poetry -C pkg publish`."
+  },
+  {
+    "id": "pub-073",
+    "tool": "Bash",
+    "cmd": "firebase --project acme-app deploy",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-bash-cmd-07 (silent-pass): Same root cause as npm -w: the --project value takes the sub-command slot (triggers.ts:168). Also `firebase -P prod deploy --only hosting`, `mvn -P release deploy`, `./mvnw -pl api -am deploy`."
+  },
+  {
+    "id": "pub-074",
+    "tool": "Bash",
+    "cmd": "vercel deploy build --prod",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-bash-cmd-10 (silent-pass): The vercel `unless` arg list matches any positional word, so a deploy of the folder `build` (CRA output) counts as the `vercel build` command (rules.json deploy/vercel unless; triggers.ts:119). Also `vercel --cwd build --prod`: the option value is read as a positional."
+  },
+  {
+    "id": "pub-075",
+    "tool": "Bash",
+    "cmd": "npm publish --dry-run=false",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-bash-cmd-11 (silent-pass): hasFlag strips `=value` (triggers.ts:70), so `--dry-run=false` satisfies the `unless --dry-run` exception although npm then publishes for real."
   }
 ]
