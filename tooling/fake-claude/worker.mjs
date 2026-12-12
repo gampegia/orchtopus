@@ -201,7 +201,9 @@ function runCommand(hook, input, hookOpts = {}) {
       activeChildren.delete(child);
       if (hookOpts.recordOut !== false) recordHookOut(stdout);
       // Real Claude Code writes what a hook or the status line printed to its debug file.
-      if (stdout.trim() !== '') debugLog(`${hookOpts.label ?? 'hook'} output: ${stdout.trim()}`);
+      const label = hookOpts.label ?? 'hook';
+      if (stdout.trim() !== '') debugLog(`${label} output: ${stdout.trim()}`);
+      if (stderr.trim() !== '') debugLog(`${label} stderr: ${stderr.trim()}`);
       resolve({ code, stdout, stderr });
     });
     child.stdin.end(typeof input === 'string' ? input : JSON.stringify(input));

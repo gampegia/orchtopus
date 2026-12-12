@@ -904,6 +904,34 @@ describe('fake claude M2 fixtures and scenarios', { timeout: 30_000 }, () => {
     expect(sessionLog).not.toContain('Done.');
   });
 
+  it('the debug file holds what a hook wrote to stderr', async () => {
+    const dir = await makeRepo('acme-app');
+    const script = join(root, 'noisy-hook.mjs');
+    await fs.writeFile(
+      script,
+      "process.stdin.resume(); process.stdin.on('end', () => { process.stderr.write('hook said hi'); });",
+    );
+    const settings = join(root, 'noisy-settings.json');
+    await fs.writeFile(
+      settings,
+      JSON.stringify({
+        hooks: {
+          PreToolUse: [
+            { matcher: 'Bash', hooks: [{ type: 'command', command: NODE, args: [script] }] },
+          ],
+        },
+      }),
+    );
+    const debugFile = join(root, 'stderr-debug.log');
+    await startBg(
+      dir,
+      ['--settings', settings, '--debug-file', debugFile, '--name', 'upload-fix', 'Force push.'],
+      'danger',
+    );
+    await waitFor(async () => ((await agents())[0]?.state === 'done' ? true : undefined));
+    expect(await fs.readFile(debugFile, 'utf8')).toContain('hook stderr: hook said hi');
+  });
+
   it('the debug file holds what the status line printed', async () => {
     const dir = await makeRepo('acme-app');
     const script = join(root, 'status-line.mjs');

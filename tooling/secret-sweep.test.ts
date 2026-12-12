@@ -118,14 +118,16 @@ describe('sweepFolders', () => {
     const all = [...seedList(a), ...seedList(b)];
     expect(new Set(all).size).toBe(6);
     for (const seed of all) expect(seed.length).toBeGreaterThanOrEqual(32);
+    // Only the random part is compared: the labels (`prompt-`, `danger-`) are fixed words.
+    const random = all.map((seed) => seed.slice(seed.indexOf('-') + 1));
     const shares = (x: string, y: string): boolean => {
       for (let at = 0; at + 8 <= x.length; at += 1)
         if (y.includes(x.slice(at, at + 8))) return true;
       return false;
     };
-    for (const [i, x] of all.entries()) {
-      for (const y of all.slice(i + 1))
-        expect(shares(x, y), `${x.slice(0, 6)} / ${y.slice(0, 6)}`).toBe(false);
+    for (const [i, x] of random.entries()) {
+      for (const y of random.slice(i + 1))
+        expect(shares(x, y), `seeds ${String(i)} and another`).toBe(false);
     }
   });
 
