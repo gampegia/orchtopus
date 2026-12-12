@@ -3,7 +3,8 @@
 // the commands Orchtopus uses with scripted background sessions:
 //   --version | --bg [flags] [prompt] | --bg --resume <uuid> | agents --json
 //   [--all] [--cwd p] | attach <id> | stop <id> | rm <id> | (no args: trust
-//   prompt) | --fake-cleanup | --fake-release <name> <gate>
+//   prompt) | plugin list --json | plugin validate <path> --json |
+//   auth status --json | --fake-cleanup | --fake-release <name> <gate>
 // Run it as `node tooling/fake-claude/cli.mjs <args>`. State lives in
 // $ORCH_FAKE_CLAUDE_HOME (default $CLAUDE_CONFIG_DIR/fake); the scenario
 // comes from $ORCH_FAKE_SCENARIOS (a JSON object from session name to
@@ -387,6 +388,42 @@ function interactive() {
   });
 }
 
+/**
+ * The mods the fake reports, from `<fake home>/plugins.json`:
+ * `{ "list": [...], "validate": { "<installPath>": {...} }, "auth": {...} }`, each part optional.
+ * The shapes follow the recorded outputs in src/main/base-setup/fixtures (plugin-list.json,
+ * validate-*.json, auth-status.json). Without the file: no mods, a plain login.
+ */
+function fakeMods() {
+  let saved = {};
+  try {
+    saved = JSON.parse(fs.readFileSync(path.join(fakeHome(), 'plugins.json'), 'utf8'));
+  } catch {
+    // No file: the defaults below.
+  }
+  return {
+    list: Array.isArray(saved.list) ? saved.list : [],
+    validate: saved.validate && typeof saved.validate === 'object' ? saved.validate : {},
+    auth: saved.auth ?? { loggedIn: true, subscriptionType: 'fake-plan', planTier: 'fake-tier' },
+  };
+}
+
+async function plugin(args) {
+  const [sub, target] = args;
+  if (!args.includes('--json')) {
+    throw new FakeError(`fake claude: unsupported arguments: plugin ${args.join(' ')}`, 2);
+  }
+  const mods = fakeMods();
+  if (sub === 'list') {
+    await out(`${JSON.stringify(mods.list)}\n`);
+  } else if (sub === 'validate' && target !== undefined && target !== '--json') {
+    // A path the fake does not know validates as a mod without hooks.
+    await out(`${JSON.stringify(mods.validate[target] ?? { success: true, contents: [] })}\n`);
+  } else {
+    throw new FakeError(`fake claude: unsupported arguments: plugin ${args.join(' ')}`, 2);
+  }
+}
+
 function release(name, gate) {
   const file = gateFile(fakeHome(), name, gate);
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -396,7 +433,12 @@ function release(name, gate) {
 async function main(args) {
   const [first, second, third] = args;
   if (args.includes('--version') || args.includes('-v')) {
-    await out(`${FAKE_VERSION} (Claude Code)\n`);
+    // ORCH_FAKE_VERSION plays an older or newer CLI (the version gate).
+    await out(`${process.env.ORCH_FAKE_VERSION?.trim() || FAKE_VERSION} (Claude Code)\n`);
+  } else if (first === 'plugin') {
+    await plugin(args.slice(1));
+  } else if (first === 'auth' && second === 'status' && args.includes('--json')) {
+    await out(`${JSON.stringify(fakeMods().auth)}\n`);
   } else if (first === '--fake-cleanup') {
     await cleanup();
   } else if (first === '--fake-release') {
