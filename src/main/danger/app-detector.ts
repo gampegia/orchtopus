@@ -221,9 +221,11 @@ export function createAppDetector(options: AppDetectorOptions): AppDetector {
       runLoadRules(projectId),
     );
     loadQueues.set(projectId, next);
-    void next.finally(() => {
+    // Both outcomes clean up; `finally` would return a second promise that rejects unhandled.
+    const cleanup = (): void => {
       if (loadQueues.get(projectId) === next) loadQueues.delete(projectId);
-    });
+    };
+    next.then(cleanup, cleanup);
     return next;
   }
 
