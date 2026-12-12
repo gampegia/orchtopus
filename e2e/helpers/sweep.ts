@@ -1,6 +1,8 @@
 // The secret sweep (plan Task 21): finds planted seed strings in every file below some folders,
 // as UTF-8 and as UTF-16LE (a PowerShell redirect or a Windows tool writes the latter). It reads
-// bytes, so a log, a SQLite file and its WAL are all covered alike. A file that cannot be read
+// bytes, so a log, a SQLite file and its WAL are all covered alike. A link or junction is not
+// followed (it could point out of the folder or loop) and is not skipped quietly either: the
+// sweep fails and names it, because what it points to could hold the leak. A file that cannot be read
 // fails the sweep, because a file the sweep skipped could hold the leak; a caller that knows a
 // file is locked by the running app says so with `onUnreadable`.
 import { readdirSync, readFileSync } from 'node:fs';
@@ -24,7 +26,7 @@ export interface SweepOptions {
 
 const ENCODINGS: readonly SweepEncoding[] = ['utf8', 'utf16le'];
 
-function filesBelow(folder: string, found: string[], onUnreadable: SweepOptions['onUnreadable']) {
+function filesBelow(folder: string, found: string[], links: string[]) {
   let entries;
   try {
     entries = readdirSync(folder, { withFileTypes: true });
@@ -34,8 +36,8 @@ function filesBelow(folder: string, found: string[], onUnreadable: SweepOptions[
   }
   for (const entry of entries) {
     const path = join(folder, entry.name);
-    if (entry.isDirectory()) filesBelow(path, found, onUnreadable);
-    // A link is not followed: it could point out of the folder or loop.
+    if (entry.isSymbolicLink()) links.push(path);
+    else if (entry.isDirectory()) filesBelow(path, found, links);
     else if (entry.isFile()) found.push(path);
   }
 }
@@ -51,7 +53,11 @@ export function sweepFolders(
     ENCODINGS.map((encoding) => ({ seed, encoding, bytes: Buffer.from(seed, encoding) })),
   );
   const files: string[] = [];
-  for (const folder of folders) filesBelow(folder, files, options.onUnreadable);
+  const links: string[] = [];
+  for (const folder of folders) filesBelow(folder, files, links);
+  if (links.length > 0) {
+    throw new Error(`The sweep does not follow links; found: ${links.join(', ')}`);
+  }
   const hits: SweepHit[] = [];
   for (const file of files) {
     let content: Buffer;

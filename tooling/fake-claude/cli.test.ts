@@ -904,6 +904,28 @@ describe('fake claude M2 fixtures and scenarios', { timeout: 30_000 }, () => {
     expect(sessionLog).not.toContain('Done.');
   });
 
+  it('the debug file holds what the status line printed', async () => {
+    const dir = await makeRepo('acme-app');
+    const script = join(root, 'status-line.mjs');
+    await fs.writeFile(script, "process.stdout.write('ctx 12 percent');");
+    const settings = join(root, 'status-settings.json');
+    await fs.writeFile(
+      settings,
+      JSON.stringify({ statusLine: { type: 'command', command: `"${NODE}" "${script}"` } }),
+    );
+    const debugFile = join(root, 'status-debug.log');
+    const inline = {
+      steps: [{ at: 0, state: 'done', status: 'idle', statusline: { contextPct: 12 } }],
+    };
+    const started = await run(
+      ['--bg', '--settings', settings, '--debug-file', debugFile, '--name', 'upload-fix', 'Go.'],
+      { cwd: dir, env: { ORCH_FAKE_SCENARIOS: JSON.stringify({ 'upload-fix': inline }) } },
+    );
+    expect(started.code).toBe(0);
+    await waitFor(async () => ((await agents())[0]?.state === 'done' ? true : undefined));
+    expect(await fs.readFile(debugFile, 'utf8')).toContain('statusline output: ctx 12 percent');
+  });
+
   it('--plugin-dir and --debug-file are accepted', async () => {
     const dir = await makeRepo('acme-app');
     const guardDir = join(root, 'orchtopus-guard');
@@ -958,6 +980,8 @@ describe('fake claude M2 fixtures and scenarios', { timeout: 30_000 }, () => {
     );
     expect(checkChain(logText)).toEqual({ aheadOfGuard: [], linesSeen: 1 });
     expect(logText).toContain('git push --force origin upload-fix');
+    // What the hook printed is in the debug file, as in Claude Code.
+    expect(logText).toContain('hook output: {"hookSpecificOutput"');
     const ran = await readRan(id);
     expect(ran.map((r) => (r['tool_input'] as Record<string, unknown>)['command'])).toEqual([
       'git push --force origin upload-fix',

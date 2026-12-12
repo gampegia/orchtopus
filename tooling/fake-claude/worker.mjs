@@ -200,6 +200,8 @@ function runCommand(hook, input, hookOpts = {}) {
       clearTimeout(timer);
       activeChildren.delete(child);
       if (hookOpts.recordOut !== false) recordHookOut(stdout);
+      // Real Claude Code writes what a hook or the status line printed to its debug file.
+      if (stdout.trim() !== '') debugLog(`${hookOpts.label ?? 'hook'} output: ${stdout.trim()}`);
       resolve({ code, stdout, stderr });
     });
     child.stdin.end(typeof input === 'string' ? input : JSON.stringify(input));
@@ -281,7 +283,7 @@ async function runStatusLine(contextPct) {
       workspace: { current_dir: record.cwd },
       context_window: { used_percentage: contextPct ?? null },
     },
-    { recordOut: false },
+    { recordOut: false, label: 'statusline' },
   );
 }
 
