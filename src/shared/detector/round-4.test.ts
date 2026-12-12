@@ -182,6 +182,46 @@ describe('round 4 review: variable tracking fails safe', () => {
   });
 });
 
+describe('round 4 review 2: variable tracking fails closed on indirect assignment', () => {
+  it.each([
+    // Wrappers around builtins that set variables.
+    'x=build; builtin printf -v x ../acme-web; rm -rf "$x"',
+    'x=build; command printf -v x ../acme-web; rm -rf "$x"',
+    'x=build; builtin eval x=../acme-web; rm -rf "$x"',
+    'x=build; command eval x=../acme-web; rm -rf "$x"',
+    'x=build; builtin read x <<< ../acme-web; rm -rf "$x"',
+    // Names given as words.
+    'x=build; declare "x=../acme-web"; rm -rf "$x"',
+    'x=build; printf -vx ../acme-web; rm -rf "$x"',
+    'n=x; x=build; printf -v "$n" ../acme-web; rm -rf "$x"',
+    'n=x; x=build; read -r "$n" <<< ../acme-web; rm -rf "$x"',
+    'n=x; x=build; declare "$n=../acme-web"; rm -rf "$x"',
+    'n=x; x=build; export "$n"=../acme-web; rm -rf "$x"',
+    'f() { printf -v "$1" ../acme-web; }; x=build; f x; rm -rf "$x"',
+    // Functions and aliases, wherever they are defined.
+    'g() { f; }; f() { x=../acme-web; }; x=build; g; rm -rf "$x"',
+    'eval \'f() { x=../acme-web; }\'; x=build; f; rm -rf "$x"',
+    'alias f=\'x=../acme-web\'\nx=build\nf\nrm -rf "$x"',
+    // Other ways in: a computed program, a {x}> redirect, a coprocess, an arithmetic test.
+    'p=eval; x=build; $p x=../acme-web; rm -rf "$x"',
+    'x=build; echo hi {x}>/dev/null; rm -rf "$x"',
+    'x=build; mapfile -t x <<< ../acme-web; rm -rf "$x"',
+    'x=build; wait -p x; rm -rf "$x"',
+  ])('%j', async (command) => {
+    expect(await verdict(command)).toEqual(hold('delete-recursive'));
+  });
+
+  it.each([
+    // Calls that cannot set variables keep what is known.
+    ['x=build; cd sub; printf "%s" a; true; test -f a; rm -rf "$x"', PASS],
+    ['x=build; ls; git status; rm -rf "$x"', PASS],
+    ['x=build; command -v git; rm -rf "$x"', PASS],
+    ['export ENV_FILE=.env.local && grep KEY "$ENV_FILE"', hold('secret-read')],
+  ])('%j', async (command, want) => {
+    expect(await verdict(command)).toEqual(want);
+  });
+});
+
 describe('round 4 review: quoted sub-expressions run', () => {
   it.each([
     ['Write-Host "$([IO.Directory]::Delete(\'../acme-web\', $true))"', hold('delete-recursive')],

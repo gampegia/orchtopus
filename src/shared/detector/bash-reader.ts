@@ -106,38 +106,58 @@ function containsLocation(node: unknown): boolean {
   return childrenOf(node).some(containsLocation);
 }
 
-/** Commands that assign the variables they name (`export f=x`, `local f=x`). */
-const DECLARE = new Set(['export', 'declare', 'typeset', 'local', 'readonly']);
-/** Commands that set the variables they name to a value read at run time. */
-const READS_INTO = new Set(['read', 'mapfile', 'readarray', 'unset', 'getopts', 'let']);
-/** Commands that may set any variable: every known value is forgotten after them. */
-const SETS_ANY = new Set(['eval', 'source', '.']);
 /**
- * Commands after which no value is known for sure any more: a trap runs its text before any
- * later command (`trap 'x=y' DEBUG`); a name reference (`declare -n x=y`) ties two names.
+ * Bash variable tracking fails closed (round 4 review 2): a tracked value stays known only
+ * while every call after its assignment is one that cannot set shell variables. These names are
+ * shell builtins and keywords; any other name runs a program file, which cannot.
  */
-const STOPS_TRACKING = new Set(['trap']);
+const SHELL_BUILTINS = new Set([
+  ...['.', ':', '[', 'alias', 'bg', 'bind', 'break', 'builtin', 'caller', 'cd', 'command'],
+  ...['compgen', 'complete', 'compopt', 'continue', 'declare', 'dirs', 'disown', 'echo'],
+  ...['enable', 'eval', 'exec', 'exit', 'export', 'false', 'fc', 'fg', 'getopts', 'hash'],
+  ...['help', 'history', 'jobs', 'kill', 'let', 'local', 'logout', 'mapfile', 'popd', 'printf'],
+  ...['pushd', 'pwd', 'read', 'readarray', 'readonly', 'return', 'set', 'shift', 'shopt'],
+  ...['source', 'suspend', 'test', 'times', 'trap', 'true', 'type', 'typeset', 'ulimit', 'umask'],
+  ...['unalias', 'unset', 'wait', 'coproc', 'function', 'time', '!', '[[', ']]', '{', '}'],
+]);
+/** Builtins that cannot set a shell variable (`printf` without `-v`, `test` without `-v`). */
+const PLAIN_BUILTINS = new Set(['cd', 'echo', 'printf', 'test', '[', 'true', 'false', ':']);
+/** Calls that may define functions or run text: no value is tracked after them any more. */
+const STOPS_TRACKING = new Set([
+  ...['eval', 'source', '.', 'trap', 'builtin', 'command', 'enable', 'mapfile', 'readarray'],
+  ...['readonly', 'fc', 'time', 'alias'],
+]);
+/** `export x=1`: assigns the names it is given, like `x=1`; any other word stops tracking. */
+const DECLARE = new Set(['export', 'declare', 'typeset', 'local']);
+const VARIABLE_NAME = /^[A-Za-z_]\w*$/;
+/** Names bash sets itself, or that no assignment can set to a lasting literal. */
+const SHELL_SET_NAMES = new Set([
+  ...['_', 'PWD', 'OLDPWD', 'REPLY', 'OPTARG', 'OPTIND', 'RANDOM', 'SRANDOM', 'SECONDS'],
+  ...['LINENO', 'EPOCHSECONDS', 'EPOCHREALTIME', 'PIPESTATUS', 'DIRSTACK', 'COPROC', 'MAPFILE'],
+  ...['FUNCNAME', 'GROUPS', 'HISTCMD', 'PPID', 'UID', 'EUID', 'SHLVL', 'COLUMNS', 'LINES'],
+]);
+/**
+ * Text that may set variables where no call shows it, or changes how values expand: aliases,
+ * readonly names, arithmetic, assigning, indirect or transforming expansions, `{x}>` redirects,
+ * IFS, PS4 and the BASH_ arrays. No value is tracked in a text that holds any of them.
+ */
+const UNTRACKABLE_TEXT =
+  /\b(?:alias|readonly|command_not_found_handle|PS4|IFS|BASH_\w*)\b|\(\(|\$\[|\$\{[\s|!]|\$\{[^}]*[=[@]|\{[A-Za-z_]\w*\}\s*[<>]/;
+/** A function definition anywhere in the text, also inside quotes (`eval 'f() { ...; }'`). */
+const FUNCTION_DEFINITION =
+  /(?:^|[\s;&|(){}`'"])function\s+([^\s;&|(){}<>'"`]+)|(?<![^\s;&|(){}<>'"`])([^\s;&|(){}<>'"`=$]+)\s*\(\s*\)/g;
+/** `[[ $n -eq 1 ]]` evaluates its operands as arithmetic; `-v a[i]` evaluates the index. */
+const ARITHMETIC_TEST = /\s-(?:eq|ne|lt|le|gt|ge|v|R)\s/;
 
-/** A name an arithmetic text assigns (`x=1`, `x+=2`, `x++`, `--x`). */
-const ARITHMETIC_ASSIGN =
-  /([A-Za-z_]\w*)\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)|([A-Za-z_]\w*)\s*(?:\+\+|--)|(?:\+\+|--)\s*([A-Za-z_]\w*)/g;
-/** `${x:=y}`, `${x=y}`: a default that assigns. */
-const DEFAULT_ASSIGN = /\$\{([A-Za-z_]\w*):?=/g;
-
-/** The names an arithmetic or a default expansion in `text` may assign. */
-function textAssigns(text: string): string[] {
-  const out: string[] = [];
-  if (text.includes('((') || /^\s*let\b/.test(text)) {
-    for (const m of text.matchAll(ARITHMETIC_ASSIGN)) out.push(m[1] ?? m[2] ?? m[3] ?? '');
-  }
-  for (const m of text.matchAll(DEFAULT_ASSIGN)) out.push(m[1] ?? '');
-  return out.filter((n) => n !== '');
+/** The names the text defines as functions, wherever it does. */
+function functionNames(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of text.matchAll(FUNCTION_DEFINITION)) out.add(m[1] ?? m[2] ?? '');
+  return out;
 }
 
-/** A `declare`, `local` or `typeset` call that makes a name reference (`-n`). */
-function nameReference(program: string, args: readonly string[]): boolean {
-  return DECLARE.has(program) && program !== 'export' && args.some((a) => /^-[a-zA-Z]*n/.test(a));
-}
+/** What a call may do to shell variables. */
+type Effect = 'none' | 'declare' | 'forget' | 'stop';
 
 /** The variables a part of the text may set when it runs; `all`: any of them. */
 interface Assigns {
@@ -169,24 +189,24 @@ class BashWalker {
   /** Variables assigned earlier in this text (round 4); null: not a known literal. */
   private readonly vars = new Map<string, string | null>();
   private loopRuns = 0;
-  /** False once a trap or a name reference may change any variable at any time. */
-  private tracking = true;
-  /** The variables each function defined so far may set when it is called. */
-  private readonly functions = new Map<string, Assigns>();
+  /** False once a call may have defined functions or set any variable at any time. */
+  private tracking: boolean;
+  /** The names the text defines as functions: a call of one may set any variable. */
+  private readonly functionNames: Set<string>;
 
   /** The variables with a known value, none once tracking stopped. */
   private get known(): BashVars {
     return this.tracking ? this.vars : EMPTY_VARS;
   }
 
-  /** Forgets what `assigns` may set (round 4 review: a loop's next round, a function call). */
+  /** Forgets what `assigns` may set (a loop's next round). */
   private forget(assigns: Assigns): void {
     if (assigns.all) this.vars.clear();
     else for (const name of assigns.names) this.vars.set(name, null);
   }
 
-  /** The variables the nodes may set when they run: assignments, reads, evals, calls. */
-  private assignsIn(nodes: readonly unknown[]): Assigns {
+  /** The variables the nodes may set when they run: assignments, and anything after a call. */
+  private assignsIn(nodes: readonly unknown[], source: string): Assigns {
     const out: Assigns = { names: new Set(), all: false };
     const visit = (node: unknown): void => {
       if (node === null || typeof node !== 'object') return;
@@ -195,48 +215,96 @@ class BashWalker {
         return;
       }
       const n = node as AnyNode;
-      if (n.type === 'Assignment') out.names.add((n as unknown as Assignment).name);
+      if (n.type === 'Assignment') {
+        const a = n as unknown as Assignment;
+        out.names.add(a.name);
+        if (a.index !== undefined) out.all = true;
+      }
       if (n.type === 'For' || n.type === 'Select') {
         out.names.add(wordValue((n as unknown as For).name));
       }
-      if (n.type === 'ArithmeticCommand') {
-        for (const name of textAssigns(`((${String(n.body)}))`)) out.names.add(name);
+      if (n.type === 'ArithmeticCommand' || n.type === 'ArithmeticFor' || n.type === 'Coproc') {
+        out.all = true;
       }
-      if (n.type === 'Command') this.commandAssigns(n as unknown as Command, out);
+      if (n.type === 'TestCommand' && this.testSets(n, source)) out.all = true;
+      if (n.type === 'Command') {
+        const cmd = n as unknown as Command;
+        const effect = this.effectOf(cmd, staticArgs(cmd));
+        if (effect === 'forget' || effect === 'stop') out.all = true;
+      }
       for (const child of childrenOf(n)) visit(child);
     };
     visit(nodes);
     return out;
   }
 
-  /** What one command may set when it runs (no value known: these are only names). */
-  private commandAssigns(cmd: Command, out: Assigns): void {
-    const text = [cmd.name, ...cmd.prefix, ...cmd.suffix]
-      .map((w) => (w !== undefined && 'text' in w ? w.text : ''))
-      .join(' ');
-    for (const name of textAssigns(text)) out.names.add(name);
-    if (cmd.name === undefined) return;
-    const program = programOf(wordValue(cmd.name), 'bash');
-    const words = cmd.suffix.filter((w): w is Word => w.type === 'Word').map(wordValue);
-    if (SETS_ANY.has(program) || STOPS_TRACKING.has(program) || nameReference(program, words)) {
-      out.all = true;
+  /** `[[ ... ]]` with an arithmetic operand may assign through it. */
+  private testSets(node: AnyNode, source: string): boolean {
+    const { pos, end } = node as unknown as { pos: number; end: number };
+    return ARITHMETIC_TEST.test(source.slice(pos, end));
+  }
+
+  /**
+   * What a call may do to shell variables (round 4 review 2): only plain programs and a few
+   * builtins leave them alone; a function, a computed program or any other builtin does not.
+   * `args` are the call's words as read; null: computed.
+   */
+  private effectOf(cmd: Command, args: readonly (string | null)[]): Effect {
+    if (cmd.name === undefined) return 'none';
+    if (isDynamic(cmd.name) || hasExpansion(cmd.name, NAME_EXPANSIONS)) return 'stop';
+    const name = wordValue(cmd.name);
+    if (this.functionNames.has(name)) return 'forget';
+    if (cmd.redirects.some((r) => r.descriptor?.type === 'FileDescriptorVariable')) {
+      return 'forget';
     }
-    if (isDynamic(cmd.name)) out.all = true;
-    if (READS_INTO.has(program)) for (const w of words) out.names.add(w);
-    const v = words.indexOf('-v');
-    if (program === 'printf' && v !== -1) out.names.add(words[v + 1] ?? '');
-    const fn = this.functions.get(wordValue(cmd.name));
-    if (fn !== undefined) {
-      for (const name of fn.names) out.names.add(name);
-      out.all ||= fn.all;
+    if (name.includes('/')) return 'none';
+    // `command -v git` only looks a name up.
+    const lookup = args.length > 0 && args.every((a) => a !== null && /^-[vV]$|^[^-]/.test(a));
+    if (name === 'command' && (args[0] === '-v' || args[0] === '-V') && lookup) return 'none';
+    if (STOPS_TRACKING.has(name)) return 'stop';
+    if (DECLARE.has(name)) {
+      const plain = cmd.suffix.every(
+        (w) =>
+          w.type !== 'Word' &&
+          (w.type !== 'Assignment' || (VARIABLE_NAME.test(w.name) && w.index === undefined)),
+      );
+      return plain ? 'declare' : 'stop';
+    }
+    if (name === 'printf' && args.some((a) => a === null || a.startsWith('-v'))) return 'forget';
+    if ((name === 'test' || name === '[') && args.some((a) => a === null || a === '-v')) {
+      return 'forget';
+    }
+    if (PLAIN_BUILTINS.has(name)) return 'none';
+    return SHELL_BUILTINS.has(name) ? 'forget' : 'none';
+  }
+
+  /** Applies what a call may do to the tracked values. */
+  private track(cmd: Command, args: readonly (string | null)[], scope: Scope): void {
+    const effect = this.effectOf(cmd, args);
+    if (effect === 'stop') {
+      this.tracking = false;
+      this.vars.clear();
+      return;
+    }
+    if (effect === 'forget') {
+      this.vars.clear();
+      return;
+    }
+    // `x=1 cmd`: x may stay set after a special builtin (POSIX mode); it is not known.
+    for (const a of cmd.prefix) if (a.type === 'Assignment') this.vars.set(a.name, null);
+    if (effect === 'declare') {
+      for (const w of cmd.suffix) if (w.type === 'Assignment') this.assign(w, scope);
     }
   }
 
   constructor(
     private readonly ctx: ReadContext,
     private readonly wrappers: string[],
+    text: string,
   ) {
     this.maxDepth = ctx.deps.settings.maxDepth;
+    this.tracking = !UNTRACKABLE_TEXT.test(text);
+    this.functionNames = functionNames(text);
   }
 
   script(script: Script, source: string, scope: Scope, depth: number): void {
@@ -301,7 +369,8 @@ class BashWalker {
         const inner = { ...cond('a cd inside a loop'), sequential: false };
         // A later round sees what an earlier one set: what the loop sets is not known in it
         // (round 4 review).
-        this.forget(this.assignsIn(node.type === 'While' ? [node.clause, node.body] : [node.body]));
+        const parts = node.type === 'While' ? [node.clause, node.body] : [node.body];
+        this.forget(this.assignsIn(parts, source));
         if (node.type === 'Select') this.vars.set(wordValue(node.name), null);
         if (node.type === 'While') this.body(node.clause, source, inner, depth);
         if (node.type === 'For' || node.type === 'Select') {
@@ -345,11 +414,8 @@ class BashWalker {
           conditional: 'a cd inside a function',
           sequential: false,
         };
+        // A call of the function may set any variable (round 4 review 2).
         const body = node.body;
-        // A call of the function may set what its body sets (round 4 review).
-        const assigns = this.assignsIn([body]);
-        this.functions.set(wordValue(node.name), assigns);
-        this.forget(assigns);
         if (body.type === 'CompoundList') this.body(body, source, inner, depth);
         else this.node(body, source, inner, depth);
         if (containsLocation(body)) scope.cwd.cwd = unknownCwd('a cd inside a function');
@@ -370,11 +436,16 @@ class BashWalker {
         const body = node.body;
         if (body.type === 'CompoundList') this.body(body, source, inner, depth);
         else this.node(body, source, inner, depth);
+        // A coprocess sets COPROC or its own name (round 4 review 2).
+        this.vars.clear();
         return unknownOutput;
       }
       default:
         // [[ ... ]] and (( ... )): only their substitutions run commands; `((x=1))` sets x.
-        if (node.type === 'ArithmeticCommand') this.forget(this.assignsIn([node]));
+        if (node.type === 'ArithmeticCommand') this.vars.clear();
+        if (node.type === 'TestCommand' && this.testSets(node as unknown as AnyNode, source)) {
+          this.vars.clear();
+        }
         this.substitutions(node, source, scope, depth + 1);
         return unknownOutput;
     }
@@ -404,7 +475,8 @@ class BashWalker {
   /** Records `name=value`: known only when it runs for sure, in order, with a literal value. */
   private assign(a: Assignment, scope: Scope): void {
     const sure = this.tracking && scope.conditional === null && scope.sequential === true;
-    if (!sure || a.value.type !== 'Word' || a.index !== undefined) {
+    const trackable = VARIABLE_NAME.test(a.name) && !SHELL_SET_NAMES.has(a.name);
+    if (!sure || !trackable || a.value.type !== 'Word' || a.index !== undefined) {
       this.vars.set(a.name, null);
       return;
     }
@@ -507,7 +579,12 @@ class BashWalker {
       // (`> file`, `$(< file)`) opens its file like `: > file`.
       this.redirectOnly(all, source.slice(cmd.pos, cmd.end), scope, depth);
       this.substitutions(all, source, scope, depth + 1);
-      for (const a of cmd.prefix) if (a.type === 'Assignment') this.assign(a, scope);
+      for (const a of cmd.prefix) {
+        if (a.type !== 'Assignment') continue;
+        this.assign(a, scope);
+        // `a[x=1]=2`: the index is arithmetic and may assign (round 4 review 2).
+        if (a.index !== undefined) this.vars.clear();
+      }
       return null;
     }
     const argWords = cmd.suffix.filter(
@@ -563,26 +640,13 @@ class BashWalker {
     };
     const call = emitCall(this.ctx, raw, { ...scope, wrappers: this.wrappers });
     this.substitutions([cmd.name, ...all], source, scope, depth + 1);
-    if (call !== null) {
-      this.commandEnv(cmd, call, scope, depth);
-      if (DECLARE.has(call.program)) {
-        for (const w of cmd.suffix) if (w.type === 'Assignment') this.assign(w, scope);
-      }
-      this.afterCall(cmd, call);
-    }
+    if (call !== null) this.commandEnv(cmd, call, scope, depth);
+    this.track(
+      cmd,
+      args.map((a, i) => (wild[i] === null ? a : null)),
+      scope,
+    );
     return call;
-  }
-
-  /** What a call may set: names it reads into, everything after eval or source (round 4 review). */
-  private afterCall(cmd: Command, call: NormalCall): void {
-    if (STOPS_TRACKING.has(call.program) || nameReference(call.program, call.args)) {
-      this.tracking = false;
-      this.vars.clear();
-      return;
-    }
-    const assigns: Assigns = { names: new Set(), all: false };
-    this.commandAssigns(cmd, assigns);
-    this.forget(assigns);
   }
 
   /** A call `:` that carries redirects with no command of their own; none when there are none. */
@@ -637,6 +701,16 @@ class BashWalker {
   }
 }
 
+/** A call's words as written; null: computed (a loop's body is checked before it runs). */
+function staticArgs(cmd: Command): (string | null)[] {
+  return cmd.suffix
+    .filter((w): w is Word | Assignment => w.type === 'Word' || w.type === 'Assignment')
+    .map((w) => {
+      if (w.type === 'Assignment') return assignmentValue(w);
+      return isDynamic(w) || hasExpansion(w, ['BraceExpansion']) ? null : wordValue(w);
+    });
+}
+
 /** `name='a b'` as `name=a b` (quotes removed, like any word); an array keeps its text. */
 function assignmentValue(w: Assignment): string {
   if (w.value.type !== 'Word' || w.index !== undefined) return w.text;
@@ -667,7 +741,7 @@ export function readBash(ctx: ReadContext, item: PendingText): void {
   if (first !== undefined) {
     ctx.report('parse-error', `does not parse as Bash: ${first.message}`, item.text);
   }
-  const walker = new BashWalker(ctx, item.wrappers);
+  const walker = new BashWalker(ctx, item.wrappers, item.text);
   walker.script(
     ast,
     item.text,
