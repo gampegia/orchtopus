@@ -584,15 +584,29 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     return { rules, changed: loaded.changed };
   };
 
+  // One load per project at a time: a second caller waits until the first one's rewrite is done,
+  // so no classify answers before a changed file reached every running session.
+  const loadQueues = new Map<string, Promise<unknown>>();
+
   /** Loads the project's rules; a change reaches the other running sessions first. */
-  const loadRules = async (
+  const loadRules = (
     projectId: string,
     except: string | null,
   ): Promise<{ ruleSettings: RuleSettings; projectRules: RuleDef[] } | null> => {
-    const fetched = await fetchRules(projectId);
-    if (fetched === null) return null;
-    if (fetched.changed) await rewriteRunning(projectId, fetched.rules, except);
-    return fetched.rules;
+    const run = async () => {
+      const fetched = await fetchRules(projectId);
+      if (fetched === null) return null;
+      if (fetched.changed) await rewriteRunning(projectId, fetched.rules, except);
+      return fetched.rules;
+    };
+    const previous = loadQueues.get(projectId) ?? Promise.resolve();
+    const next = previous.then(run, run);
+    loadQueues.set(projectId, next);
+    const cleanup = (): void => {
+      if (loadQueues.get(projectId) === next) loadQueues.delete(projectId);
+    };
+    next.then(cleanup, cleanup);
+    return next;
   };
 
   /**
