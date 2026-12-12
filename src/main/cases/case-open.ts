@@ -68,6 +68,7 @@ export function createCaseOpen(core: CaseCore) {
     close,
     classifyCall,
     ruleRefusal,
+    scheduleBlast,
   } = core;
   function audit(caller: Caller, reason: string): AuditEntry {
     return { route: OPEN_ROUTE, presented: caller.capability, sessionId: caller.sessionId, reason };
@@ -387,10 +388,12 @@ export function createCaseOpen(core: CaseCore) {
     if (req.kind === 'permission' && !req.lookupOnly) {
       const rule = suggestedRuleOf(req, session);
       if (rule !== null) {
+        const fullCmd = req.commandFull ?? shellCommand(req.tool, req.input);
         alwaysAllowRefusal = await ruleRefusal(rule, {
           cwd: req.cwd,
           worktree: session.worktreePath,
           projectId: session.projectId,
+          ...(fullCmd !== null ? { fullCommand: fullCmd } : {}),
         });
       }
     }
@@ -427,6 +430,16 @@ export function createCaseOpen(core: CaseCore) {
     if (checkFailed && !('refused' in outcome)) effects.audits.push(audit(caller, path.reason));
     settle(effects);
     if ('refused' in outcome) refuse(caller, outcome.refused);
+    if (req.kind === 'danger' && outcome.status === 'open') {
+      scheduleBlast(outcome.caseId, {
+        tool: req.tool,
+        input: req.input,
+        cwd: req.cwd,
+        worktree: session.worktreePath,
+        projectId: session.projectId,
+        sessionId: session.id,
+      });
+    }
     return outcome;
   }
 

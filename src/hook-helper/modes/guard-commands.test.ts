@@ -211,10 +211,10 @@ describe('classify', () => {
     projectId: 'acme-app',
     protectedBranches: ['main', 'release'],
     gitExe: 'C:\\Program Files\\Git\\cmd\\git.exe',
-    hooksDir: null,
+    hooksDir: 'C:\\Users\\demo\\AppData\\Roaming\\Orchtopus\\bin\\no-hooks',
     home: 'C:\\Users\\demo',
     dataDir: 'C:\\Users\\demo\\AppData\\Roaming\\Orchtopus',
-    ruleSettings: {},
+    ruleSettings: { disabled: [], enabled: [], exemptRegenerable: true },
     projectRules: [],
   };
 

@@ -5,7 +5,7 @@
 // names the next step. The whole mode stays within 5 s, each request within 3 s.
 import { hashToolInput } from '../../shared/hash';
 import { detectPrCommand } from '../../shared/pr-block';
-import { classifyCall, readSessionContext, withContext } from '../classify-port';
+import { classifyCall, helperParserHost, readSessionContext, withContext } from '../classify-port';
 import { endpointFrom } from '../connection';
 import { lookupCase } from '../hold';
 import { commandOf, readToolCall } from '../input';
@@ -33,13 +33,18 @@ async function skillCheck(io: HelperIo, startedAt: Date): Promise<HelperResult> 
   const call = readToolCall(io.stdin);
   const command = call === null ? null : commandOf(call.toolInput);
   if (call === null || command === null) return block('it could not read the command.');
-  const match = await detectPrCommand(command);
-  if (match !== null) {
+  const endpoint = endpointFrom(io.env);
+  const shellTool = call.tool === 'PowerShell' ? 'PowerShell' : 'Bash';
+  const match = await detectPrCommand(
+    command,
+    shellTool,
+    io.parsers ?? helperParserHost(endpoint?.paths ?? null),
+  );
+  if (match !== null && match.kind !== 'unreadable' && match.kind !== 'too-deep') {
     spoolBlocked(io, call.payload, match.kind);
     return block('sessions do not create or merge pull requests.');
   }
   const inputHash = hashToolInput(call.tool, call.toolInput);
-  const endpoint = endpointFrom(io.env);
   const context =
     endpoint === null ? null : readSessionContext(io, endpoint.paths, endpoint.sessionId);
   const verdict = await classifyCall(

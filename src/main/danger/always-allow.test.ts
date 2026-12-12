@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { loadCorpus, type CorpusCase } from '../../shared/detector/corpus-schema';
-import { checkAlwaysAllow } from './always-allow';
+import { checkAlwaysAllow, checkAlwaysAllowAsync } from './always-allow';
 
 const CASES = new Map(loadCorpus().map((c) => [c.id, c]));
 const dangerous = { classifyCase: (): boolean => true };
@@ -227,5 +227,24 @@ describe('checkAlwaysAllow', () => {
         cases: [planted('plant-diff-ro', 'Bash', 'git diff && npm test')],
       }),
     ).toEqual({ ok: false, reason: 'matches-dangerous-case', caseId: 'plant-diff-ro' });
+  });
+
+  it('checkAlwaysAllowAsync shares rule checks and rejects secret-shaped fullCommand', async () => {
+    await expect(
+      checkAlwaysAllowAsync('Bash(npm test)', {
+        classifyCase: (_tool, cmd) => Promise.resolve(!SAFE_COMMANDS.has(cmd.trim())),
+      }),
+    ).resolves.toEqual({ ok: true });
+    await expect(
+      checkAlwaysAllowAsync('Bash(git push *)', {
+        classifyCase: () => Promise.resolve(true),
+      }),
+    ).resolves.toMatchObject({ ok: false, reason: 'matches-dangerous-case' });
+    await expect(
+      checkAlwaysAllowAsync('Bash(npm test)', {
+        classifyCase: () => Promise.resolve(false),
+        fullCommand: 'curl https://user:hunter2@example.com/report-export',
+      }),
+    ).resolves.toEqual({ ok: false, reason: 'secret-shaped' });
   });
 });

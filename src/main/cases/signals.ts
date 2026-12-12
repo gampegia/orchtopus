@@ -27,6 +27,8 @@ interface SessionState {
   hadPermissionDeniedInTurn: boolean;
   hadStopFailureInTurn: boolean;
   textQuestionOpenedForStopId: string | null;
+  pendingAutoBlock: Promise<unknown> | null;
+  turnEpoch: number;
 }
 
 /** Case kinds that wait for the user in a session. */
@@ -63,6 +65,8 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
         hadPermissionDeniedInTurn: false,
         hadStopFailureInTurn: false,
         textQuestionOpenedForStopId: null,
+        pendingAutoBlock: null,
+        turnEpoch: 0,
       };
       sessions.set(sessionId, s);
     }
@@ -123,6 +127,20 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
     }
   };
 
+  const enqueuePending = (s: SessionState, sessionId: string, fn: () => unknown): void => {
+    const prev = s.pendingAutoBlock ?? Promise.resolve();
+    const next = prev
+      .then(() => {
+        if (sessions.get(sessionId) !== s) return undefined;
+        return fn();
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (s.pendingAutoBlock === next) s.pendingAutoBlock = null;
+      });
+    s.pendingAutoBlock = next;
+  };
+
   return {
     onEnvelope: (envelope, memory, sessionId) => {
       const s = stateOf(sessionId);
@@ -130,18 +148,24 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
         case 'UserPromptSubmit': {
           const sha = str(envelope.fields, 'prompt_sha256');
           const confirmed = sha === undefined ? null : deps.cases.confirmDelivery(sessionId, sha);
+          s.turnEpoch += 1;
           s.hadPermissionDeniedInTurn = false;
           s.hadStopFailureInTurn = false;
           s.lastStop = null;
           s.textQuestionOpenedForStopId = null;
-          if (confirmed === null) {
-            deps.cases.signal({ origin: 'hook', sessionId, kind: 'next-turn' });
-          } else {
-            // Our own turn starts a new turn too (C7): a text question or terminal-only card
-            // of the turn before is over. Hook cases keep waiting for their own signals.
-            deps.cases.closeDerived(sessionId, 'question', 'next-turn');
-            deps.cases.closeDerived(sessionId, 'permission', 'next-turn');
-          }
+          const finishTurn = (): void => {
+            if (sessions.get(sessionId) !== s) return;
+            if (confirmed === null) {
+              deps.cases.signal({ origin: 'hook', sessionId, kind: 'next-turn' });
+            } else {
+              // Our own turn starts a new turn too (C7): a text question or terminal-only card
+              // of the turn before is over. Hook cases keep waiting for their own signals.
+              deps.cases.closeDerived(sessionId, 'question', 'next-turn');
+              deps.cases.closeDerived(sessionId, 'permission', 'next-turn');
+            }
+          };
+          if (s.pendingAutoBlock === null) finishTurn();
+          else enqueuePending(s, sessionId, finishTurn);
           return;
         }
         case 'PostToolUse': {
@@ -160,12 +184,14 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
         }
         case 'PermissionDenied': {
           s.hadPermissionDeniedInTurn = true;
+          const turn = s.turnEpoch;
           const reason = str(envelope.fields, 'reason');
           const category = reason ? (CATEGORY_PATTERN.exec(reason)?.[1] ?? null) : null;
           const toolName = str(envelope.fields, 'tool_name') ?? null;
           const derivedId = str(envelope.fields, 'tool_use_id') ?? `denied:${envelope.id}`;
-          void deps.cases
-            .openDerived({
+          enqueuePending(s, sessionId, () => {
+            if (s.turnEpoch !== turn) return undefined;
+            return deps.cases.openDerived({
               sessionId,
               kind: 'auto-block',
               derivedId,
@@ -174,13 +200,19 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
               ...(envelope.cwd ? { cwd: envelope.cwd } : {}),
               facts: { title: 'Blocked by auto mode', category },
               counted: false,
-            })
-            .catch(() => undefined);
+            });
+          });
           return;
         }
         case 'StopFailure': {
           s.hadStopFailureInTurn = true;
-          deps.cases.signal({ origin: 'hook', sessionId, kind: 'turn-stopped' });
+          const turn = s.turnEpoch;
+          const emitStop = (): void => {
+            if (sessions.get(sessionId) !== s || s.turnEpoch !== turn) return;
+            deps.cases.signal({ origin: 'hook', sessionId, kind: 'turn-stopped' });
+          };
+          if (s.pendingAutoBlock === null) emitStop();
+          else enqueuePending(s, sessionId, emitStop);
           return;
         }
         case 'Stop': {
@@ -188,7 +220,13 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
             id: envelope.id,
             lastAssistantMessage: memory.last_assistant_message ?? null,
           };
-          deps.cases.signal({ origin: 'hook', sessionId, kind: 'turn-stopped' });
+          const turn = s.turnEpoch;
+          const emitStop = (): void => {
+            if (sessions.get(sessionId) !== s || s.turnEpoch !== turn) return;
+            deps.cases.signal({ origin: 'hook', sessionId, kind: 'turn-stopped' });
+          };
+          if (s.pendingAutoBlock === null) emitStop();
+          else enqueuePending(s, sessionId, emitStop);
           return;
         }
         default:

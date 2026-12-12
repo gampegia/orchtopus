@@ -2,7 +2,7 @@
 // settle after a commit, delivery marks, park and close. The service modules build on it.
 import { randomUUID } from 'node:crypto';
 import type { CaseView, DeliveryState, NeedsYouCount, StreamMessage } from '../../shared/api-types';
-import type { CloseSignal, Decision, Verdict } from '../../shared/cases';
+import type { CaseKind, ClassifyInput, CloseSignal, Decision, Verdict } from '../../shared/cases';
 import type { CaseParkedPayload } from '../../shared/events';
 import { SIGNATURE_TTL_S } from '../../shared/signed-types';
 import { HttpError } from '../api/router';
@@ -16,6 +16,7 @@ import { createReleases } from './releases';
 import { assertTransition } from './transitions';
 import type { AppendEvent, CaseServiceDeps, SignAnswer, StoredFacts } from './types';
 import { deliveredForLatest, RULE_UNVERIFIED, withClassifyTimeout } from './case-service-helpers';
+import type { BlastResult } from '../danger/blast';
 
 export function createCaseCore(deps: CaseServiceDeps) {
   const { store } = deps;
@@ -71,6 +72,63 @@ export function createCaseCore(deps: CaseServiceDeps) {
     return row ? caseView(viewContext, row) : undefined;
   }
 
+  function notifyCase(caseId: string): CaseView | undefined {
+    const v = get(caseId);
+    if (!v) return undefined;
+    publish({ v: 1, kind: 'case', case: v });
+    for (const fn of listeners) {
+      try {
+        fn(v);
+      } catch {
+        // A failing listener must not stop the others or the asker's answer.
+      }
+    }
+    return v;
+  }
+
+  function applyBlast(caseId: string, result: BlastResult): void {
+    try {
+      if (!db.open) return;
+      const row = getCase(db, caseId);
+      const mem = memory.get(caseId);
+      if (!row || (row.state !== 'open' && row.state !== 'parked') || !mem || mem.text === null) {
+        return;
+      }
+      mem.blast = result;
+      notifyCase(caseId);
+    } catch {
+      // Shutdown or store close raced an in-flight blast calculation; ignore safely.
+    }
+  }
+
+  function scheduleBlast(
+    caseId: string,
+    call: ClassifyInput & { sessionId: string },
+    kind: CaseKind = 'danger',
+  ): void {
+    const mem = memory.get(caseId);
+    if (kind !== 'danger' || deps.computeBlast === undefined || !mem || mem.blast !== undefined) {
+      return;
+    }
+    mem.blast = 'pending';
+    const commandShown = mem.text ?? '';
+    void deps
+      .computeBlast(call)
+      .then((result) => {
+        applyBlast(caseId, result);
+      })
+      .catch(() => {
+        applyBlast(caseId, {
+          summary: null,
+          lines: [],
+          labels: [],
+          commandShown,
+          hiddenNote: null,
+          whyMissing: 'Blast radius could not be computed.',
+        });
+      });
+  }
+
   /**
    * After a commit: apply memory changes, log refusals, free memory a final case no longer
    * needs, publish the view, tell listeners and wake the polls of each touched case. Nothing
@@ -81,17 +139,7 @@ export function createCaseCore(deps: CaseServiceDeps) {
     for (const entry of effects.audits) deps.audit(entry);
     for (const caseId of new Set(effects.touched)) {
       memory.prune(caseId, getCase(db, caseId)?.state);
-      const v = get(caseId);
-      if (v) {
-        publish({ v: 1, kind: 'case', case: v });
-        for (const fn of listeners) {
-          try {
-            fn(v);
-          } catch {
-            // A failing listener must not stop the others or the asker's answer.
-          }
-        }
-      }
+      notifyCase(caseId);
       answerWait.wake(caseId);
     }
     if (effects.touched.length > 0) {
@@ -211,7 +259,7 @@ export function createCaseCore(deps: CaseServiceDeps) {
    */
   async function ruleRefusal(
     rule: string,
-    ctx: { cwd: string; worktree: string; projectId: string },
+    ctx: { cwd: string; worktree: string; projectId: string; fullCommand?: string },
   ): Promise<string | null> {
     try {
       return await withClassifyTimeout(deps.rules.refusal(rule, ctx));
@@ -233,6 +281,7 @@ export function createCaseCore(deps: CaseServiceDeps) {
         cwd,
         worktree: session.worktreePath,
         projectId: session.projectId,
+        sessionId: session.id,
       }),
     );
   }
@@ -278,6 +327,7 @@ export function createCaseCore(deps: CaseServiceDeps) {
     close,
     classifyCall,
     ruleRefusal,
+    scheduleBlast,
     count,
   };
 }

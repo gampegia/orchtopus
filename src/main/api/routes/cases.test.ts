@@ -549,4 +549,53 @@ describe('case routes', () => {
     });
     expect(uiForbidden.status).toBe(403);
   });
+
+  it('POST /v1/danger/classify passes sessionId and resolves per-project rulesVersion', async () => {
+    const seen: Record<string, unknown>[] = [];
+    const detectorApi = await startTestApi({
+      routes: createCaseRoutes({
+        cases,
+        store,
+        keys,
+        clock,
+        audit: () => undefined,
+        detector: {
+          rulesVersion: (projectId) => `${projectId}-v9`,
+          classify: (c) => {
+            seen.push({ ...c });
+            return Promise.resolve({ kind: 'pass' });
+          },
+        },
+      }),
+    });
+    try {
+      const input = { command: 'npm test' };
+      const res = await detectorApi.hookRequest(SESSION, '/v1/danger/classify', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          v: 1,
+          sessionId: SESSION,
+          tool: 'Bash',
+          input,
+          cwd: WORKTREE,
+          askerNonce: nonce(),
+        }),
+      });
+      expect(res.status).toBe(200);
+      const body: unknown = await res.json();
+      const askerNonce = (body as { body: { askerNonce: string } }).body.askerNonce;
+      const verified = verifyVerdict(keys.publicKeyPem, body, {
+        askerNonce,
+        sessionId: SESSION,
+        inputHash: hashToolInput('Bash', input),
+        cwd: WORKTREE,
+        now: clock(),
+      });
+      expect(verified).toMatchObject({ ok: true, body: { rulesVersion: `${PROJECT}-v9` } });
+      expect(seen[0]).toMatchObject({ projectId: PROJECT, sessionId: SESSION });
+    } finally {
+      await detectorApi.stop();
+    }
+  });
 });

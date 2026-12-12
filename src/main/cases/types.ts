@@ -9,11 +9,18 @@ import type {
   OpenCaseResponse,
   StreamMessage,
 } from '../../shared/api-types';
-import type { CaseKind, CaseSignalKind, Classify, Decision } from '../../shared/cases';
+import type {
+  CaseKind,
+  CaseSignalKind,
+  ClassifyInput,
+  Decision,
+  Verdict,
+} from '../../shared/cases';
 import type { AuditEntry, CaseFacts, EventPayloads, EventType } from '../../shared/events';
 import type { ParkRecord } from '../../shared/park-record';
 import type { SignedAnswer } from '../../shared/signed-types';
 import type { Caller } from '../api/router';
+import type { BlastResult } from '../danger/blast';
 import type { Store } from '../store/event-log';
 import type { RuleRow } from '../store/projections';
 import type { DecisionKeys } from './decision-keys';
@@ -73,7 +80,7 @@ export interface RuleStore {
   listForProject(projectId: string): string[];
   refusal(
     ruleText: string,
-    ctx: { cwd: string; worktree: string; projectId: string },
+    ctx: { cwd: string; worktree: string; projectId: string; fullCommand?: string },
   ): Promise<string | null>;
 }
 
@@ -114,13 +121,14 @@ export interface CaseServiceDeps {
   store: Store;
   keys: DecisionKeys;
   clock: () => Date;
-  classify: Classify;
+  classify: (input: ClassifyInput & { sessionId?: string }) => Promise<Verdict>;
   pty: PtyDelivery;
   rules: RuleStore;
   ready: () => boolean;
   publish: (m: StreamMessage) => void;
   audit: (e: AuditEntry) => void;
   blastSummary?: (caseId: string) => string | null;
+  computeBlast?: (input: ClassifyInput & { sessionId?: string }) => Promise<BlastResult>;
 }
 
 export interface CaseService {

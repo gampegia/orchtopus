@@ -541,4 +541,151 @@ describe('createCaseSignals', () => {
     signals.onObserved(SESSION, { state: 'working', status: 'idle', waitingFor: null });
     expect(h.events('case.parked')).toHaveLength(parkedCount);
   });
+
+  it('orders PermissionDenied openDerived before Stop turn-stopped even when Stop arrives synchronously', async () => {
+    let releaseOpen!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseOpen = resolve;
+    });
+    const order: string[] = [];
+    const customSignals = createCaseSignals({
+      cases: {
+        signal: (x) => {
+          order.push(`signal:${x.kind}`);
+          h.service.signal(x);
+        },
+        confirmDelivery: (id, sha) => h.service.confirmDelivery(id, sha),
+        openDerived: async (r) => {
+          await gate;
+          order.push(`openDerived:${r.kind}`);
+          return h.service.openDerived(r);
+        },
+        closeDerived: (id, kind, reason) => {
+          h.service.closeDerived(id, kind, reason);
+        },
+      },
+      db: h.store.db,
+      now: () => ms,
+    });
+
+    customSignals.onEnvelope(
+      envelope('PermissionDenied', {
+        tool_name: 'Bash',
+        tool_use_id: 'toolu_order',
+        reason: '[Net]',
+      }),
+      {},
+      SESSION,
+    );
+    customSignals.onEnvelope(envelope('Stop'), {}, SESSION);
+    expect(order).toEqual([]);
+
+    releaseOpen();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(order).toEqual(['openDerived:auto-block', 'signal:turn-stopped']);
+    expect(h.service.inbox().needsYou).toMatchObject([{ kind: 'auto-block', counted: true }]);
+  });
+
+  it('queues UserPromptSubmit behind in-flight PermissionDenied and guards onObserved missing against stale callbacks', async () => {
+    let releaseOpen!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseOpen = resolve;
+    });
+    const order: string[] = [];
+    const customSignals = createCaseSignals({
+      cases: {
+        signal: (x) => {
+          order.push(`signal:${x.kind}`);
+          h.service.signal(x);
+        },
+        confirmDelivery: (id, sha) => h.service.confirmDelivery(id, sha),
+        openDerived: async (r) => {
+          order.push(`openDerived:start:${r.derivedId}`);
+          await gate;
+          order.push(`openDerived:end:${r.derivedId}`);
+          return h.service.openDerived(r);
+        },
+        closeDerived: (id, kind, reason) => {
+          h.service.closeDerived(id, kind, reason);
+        },
+      },
+      db: h.store.db,
+      now: () => ms,
+    });
+
+    // Case 1: PermissionDenied already entered openDerived, then UserPromptSubmit arrives synchronously.
+    customSignals.onEnvelope(
+      envelope('PermissionDenied', {
+        tool_name: 'Bash',
+        tool_use_id: 'toolu_ups',
+        reason: '[Net]',
+      }),
+      {},
+      SESSION,
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    expect(order).toEqual(['openDerived:start:toolu_ups']);
+
+    customSignals.onEnvelope(
+      envelope('UserPromptSubmit', { prompt_sha256: 'a'.repeat(64) }),
+      {},
+      SESSION,
+    );
+    // next-turn must not fire prematurely while openDerived is still pending.
+    expect(order).toEqual(['openDerived:start:toolu_ups']);
+
+    releaseOpen();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(order).toEqual([
+      'openDerived:start:toolu_ups',
+      'openDerived:end:toolu_ups',
+      'signal:next-turn',
+    ]);
+    // Because next-turn ran AFTER openDerived committed, the auto-block case is closed cleanly.
+    expect(h.service.inbox().needsYou).toEqual([]);
+
+    // Case 2: onObserved('missing') drops state so queued Stop/UserPromptSubmit callbacks do not fire or open stale cases.
+    let releaseSecond!: () => void;
+    const secondGate = new Promise<void>((resolve) => {
+      releaseSecond = resolve;
+    });
+    const secondOrder: string[] = [];
+    const signals2 = createCaseSignals({
+      cases: {
+        signal: (x) => {
+          secondOrder.push(`signal:${x.kind}`);
+          h.service.signal(x);
+        },
+        confirmDelivery: (id, sha) => h.service.confirmDelivery(id, sha),
+        openDerived: async (r) => {
+          await secondGate;
+          secondOrder.push(`openDerived:${r.derivedId}`);
+          return h.service.openDerived(r);
+        },
+        closeDerived: (id, kind, reason) => {
+          h.service.closeDerived(id, kind, reason);
+        },
+      },
+      db: h.store.db,
+      now: () => ms,
+    });
+
+    signals2.onEnvelope(
+      envelope('PermissionDenied', {
+        tool_name: 'Bash',
+        tool_use_id: 'toolu_gone',
+        reason: '[Net]',
+      }),
+      {},
+      SESSION,
+    );
+    signals2.onEnvelope(envelope('Stop'), {}, SESSION);
+    signals2.onObserved(SESSION, 'missing');
+    // Re-creating the session immediately must get a fresh state unaffected by old callbacks.
+    signals2.onObserved(SESSION, { state: 'working', status: 'idle', waitingFor: null });
+
+    releaseSecond();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(secondOrder).toEqual(['signal:session-gone']);
+  });
 });

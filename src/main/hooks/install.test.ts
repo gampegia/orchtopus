@@ -64,4 +64,20 @@ describe('installHookFiles', () => {
       installHookFiles(paths, { exePath, helperBundle: temp.file('missing.js') }),
     ).rejects.toThrow();
   });
+
+  it('copies web-tree-sitter.wasm and tree-sitter-powershell.wasm into bin when next to helper', async () => {
+    const wasmBytes = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
+    const psBytes = Buffer.from([0, 97, 115, 109, 1, 0, 0, 1]);
+    writeFileSync(temp.file('web-tree-sitter.wasm'), wasmBytes);
+    writeFileSync(temp.file('tree-sitter-powershell.wasm'), psBytes);
+    await installHookFiles(paths, { exePath, helperBundle: bundle }, systemRoot);
+    expect(readFileSync(temp.file('data/bin/web-tree-sitter.wasm'))).toEqual(wasmBytes);
+    expect(readFileSync(temp.file('data/bin/tree-sitter-powershell.wasm'))).toEqual(psBytes);
+    expect(readdirSync(paths.binDir).sort()).toEqual([
+      'hook-helper.js',
+      'orchtopus-hook.cmd',
+      'tree-sitter-powershell.wasm',
+      'web-tree-sitter.wasm',
+    ]);
+  });
 });

@@ -129,10 +129,12 @@ export function createCaseDecide(core: CaseCore) {
       }
       const session = getSession(db, before.sessionId);
       const projectId = projectOf(before);
+      const memText = memory.get(before.id)?.text;
       const reason = await ruleRefusal(decision.rule, {
         cwd: before.cwd,
         worktree: session?.worktreePath ?? before.cwd,
         projectId,
+        ...(typeof memText === 'string' ? { fullCommand: memText } : {}),
       });
       if (reason !== null) throw new HttpError(422, reason, 'decision');
     }
