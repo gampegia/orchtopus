@@ -15,7 +15,7 @@
   },
   "main": "out/main/index.js",
   "scripts": {
-    "dev": "electron-vite dev",
+    "dev": "npm run build:guard && electron-vite dev",
     "build": "npm run build:guard && electron-vite build",
     "build:guard": "node scripts/build-guard.mjs",
     "start": "electron-vite preview",
