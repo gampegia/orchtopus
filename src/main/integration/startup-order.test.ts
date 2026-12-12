@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hookTokenFile, resolveDataPaths, DATA_DIR_ENV, STATE_DIR_ENV } from '../data-folder';
+import { sleep, waitFor } from '../adapter/testing';
 import { openLogFile } from '../log-file';
 import type { Store } from '../store/event-log';
 import { makeTempDir } from '../store/testing';
@@ -12,6 +13,8 @@ import { buildAppAssets, createAppRig, fakeAclTools, type AppAssets, type AppRig
 
 const record = vi.hoisted(() => ({ order: [] as string[], readyAt: new Map<string, boolean>() }));
 const readyFlag = vi.hoisted(() => ({ ready: (): boolean => false }));
+/** How often each part of the case tick ran. */
+const ticks = vi.hoisted(() => ({ sweep: 0, signals: 0, stall: 0, chains: 0 }));
 
 function note(name: string): void {
   record.order.push(name);
@@ -121,6 +124,58 @@ vi.mock('../cases/case-service', async (importOriginal) => {
         reopenAfterRestart: () => {
           note('reopenAfterRestart');
           service.reopenAfterRestart();
+        },
+        sweep: () => {
+          ticks.sweep += 1;
+          service.sweep();
+        },
+      };
+    },
+  };
+});
+vi.mock('../cases/signals', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../cases/signals')>();
+  return {
+    ...real,
+    createCaseSignals: (...args: Parameters<typeof real.createCaseSignals>) => {
+      const signals = real.createCaseSignals(...args);
+      return {
+        ...signals,
+        tick: () => {
+          ticks.signals += 1;
+          signals.tick();
+        },
+      };
+    },
+  };
+});
+vi.mock('../sessions/stall-tracker', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../sessions/stall-tracker')>();
+  return {
+    ...real,
+    createStallTracker: (...args: Parameters<typeof real.createStallTracker>) => {
+      const stall = real.createStallTracker(...args);
+      return {
+        ...stall,
+        tick: () => {
+          ticks.stall += 1;
+          stall.tick();
+        },
+      };
+    },
+  };
+});
+vi.mock('../sessions/chain-watch', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../sessions/chain-watch')>();
+  return {
+    ...real,
+    createChainWatch: (...args: Parameters<typeof real.createChainWatch>) => {
+      const chains = real.createChainWatch(...args);
+      return {
+        ...chains,
+        check: () => {
+          ticks.chains += 1;
+          return chains.check();
         },
       };
     },
@@ -300,6 +355,24 @@ describe('startup order', { timeout: 120_000 }, () => {
     const after = readFileSync(file, 'utf8');
     expect(after).not.toBe(before);
     expect(after).toMatch(/\S/);
+  });
+
+  it('after ready the case tick runs the case sweep, the signal and stall clocks and the chain check', async () => {
+    const app = await rig.start({ caseTickMs: 20 });
+    await app.afterReady;
+    const before = { ...ticks };
+    await waitFor(
+      () =>
+        ticks.sweep - before.sweep >= 2 &&
+        ticks.signals - before.signals >= 2 &&
+        ticks.stall - before.stall >= 2 &&
+        ticks.chains - before.chains >= 2,
+    );
+    await app.close();
+    const closed = { ...ticks };
+    await sleep(100);
+    // The tick ends with the app.
+    expect(ticks).toEqual(closed);
   });
 
   it('the legacy api-token file is deleted', async () => {

@@ -16,11 +16,14 @@ import type { AppDetector } from '../danger/app-detector';
 import type { DataPaths } from '../data-folder';
 import { GuardIntegrityError, prepareGuardForStart, type EventSink } from '../guard/integrity';
 import type { GuardBundle } from '../guard/manifest';
+import type { ChainWatch } from './chain-watch';
 
 /** The mod inputs of one session's files. */
 export interface SessionMods {
   allowedMods: AllowedMod[];
   disabledPluginIds: string[];
+  /** The session's fallback C notice; the service shows it once the session exists. */
+  notice: SessionView['modsNotice'];
 }
 
 /** The danger rules of a project as the app detector loaded them. */
@@ -33,8 +36,13 @@ export interface SessionRules {
 
 /** What the session service asks of M2; without it, sessions start on the fail-closed defaults. */
 export interface SessionStartChecks {
-  /** Guard hash check (restore or refuse), then fallback C; sets the session's mods notice. */
-  prepareMods(session: { sessionId: string; worktree: string }): Promise<SessionMods>;
+  /**
+   * Guard hash check (restore or refuse), then fallback C in `cwd` (the folder whose project
+   * mods count). Throws the refusal text.
+   */
+  prepareMods(session: { sessionId: string; cwd: string }): Promise<SessionMods>;
+  /** Shows (and keeps) the session's mods notice. */
+  setNotice(sessionId: string, notice: SessionView['modsNotice']): void;
   rules(projectId: string): Promise<SessionRules>;
   allowRules(projectId: string): readonly string[];
   launchFlags(sessionId: string): string[];
@@ -51,8 +59,8 @@ export interface StartChecksDeps {
   managedPolicy: () => Promise<{ managedSettings: boolean; managedMcp: boolean }>;
   detector: Pick<AppDetector, 'loadRules'>;
   rules: Pick<RuleStore, 'listForProject'>;
-  /** Mods the chain check saw ahead of the guard: off in every later session. */
-  forcedOff: () => ReadonlySet<string>;
+  /** The chain check: mods it saw ahead of the guard are off in every later session. */
+  chains: Pick<ChainWatch, 'forcedOff' | 'damaged' | 'reset'>;
   setModsNotice: (sessionId: string, notice: SessionView['modsNotice']) => void;
   onResumed: (sessionId: string) => void;
 }
@@ -65,25 +73,35 @@ export const GUARD_CHANGED_MESSAGE =
 export const MODS_UNREADABLE_MESSAGE =
   'Orchtopus could not read your Claude Code mods (claude plugin list), so it cannot check that its guard runs first. Try again; if this keeps happening, check that claude plugin list --json works.';
 
+/** Lead decision (fix round 1): which mods ran ahead is unknown, so every deciding mod is off. */
+export const FORCED_LIST_DAMAGED_TEXT =
+  'Orchtopus could not read its list of mods that ran ahead of its guard, so every mod that decides on commands is off in this session. Delete mods-ahead-of-guard.json.bad in the Orchtopus state folder to turn them back on.';
+
 function names(ids: readonly string[]): string {
   if (ids.length <= 1) return ids.join('');
   return `${ids.slice(0, -1).join(', ')} and ${ids[ids.length - 1] ?? ''}`;
 }
 
-/** The notice with the mods the chain check turned off added (spec 2.4 has no text for it). */
-function withForced(
+/** The text for mods the chain check turned off (spec 2.4 has no text for it). */
+export function forcedText(forced: readonly string[]): string {
+  const one = forced.length === 1;
+  return (
+    `${names(forced)} ran ahead of the Orchtopus guard in an earlier session, so ` +
+    `${one ? 'it is' : 'they are'} off in this session.`
+  );
+}
+
+/** The notice with `extra` added; a red notice (a whole-session warning) keeps its own chip. */
+function withExtra(
   notice: SessionView['modsNotice'],
-  forced: readonly string[],
+  extra: string | null,
   offCount: number,
 ): SessionView['modsNotice'] {
-  if (forced.length === 0) return notice;
-  const one = forced.length === 1;
-  const text =
-    `${names(forced)} ran ahead of the Orchtopus guard in an earlier session, so ` +
-    `${one ? 'it is' : 'they are'} off in this session.`;
+  if (extra === null) return notice;
+  const red = notice?.severity === 'red';
   return {
-    chip: offCount === 1 ? '1 mod off' : `${String(offCount)} mods off`,
-    text: notice === null ? text : `${notice.text} ${text}`,
+    chip: red ? notice.chip : offCount === 1 ? '1 mod off' : `${String(offCount)} mods off`,
+    text: notice === null ? extra : `${notice.text} ${extra}`,
     severity: notice?.severity ?? 'info',
   };
 }
@@ -102,13 +120,12 @@ export function createStartChecks(deps: StartChecksDeps): SessionStartChecks {
     }
   };
 
-  const detect = async (worktree: string): Promise<DecidingMod[]> => {
+  const detect = async (cwd: string): Promise<DecidingMod[]> => {
     try {
-      // Run in the worktree, so the project-scope mods of that repository are listed too.
+      // Run in the repository, so its project-scope mods are listed too.
       return await detectDecidingMods({
-        listPlugins: () => deps.claude(['plugin', 'list', '--json'], worktree),
-        validate: (installPath) =>
-          deps.claude(['plugin', 'validate', installPath, '--json'], worktree),
+        listPlugins: () => deps.claude(['plugin', 'list', '--json'], cwd),
+        validate: (installPath) => deps.claude(['plugin', 'validate', installPath, '--json'], cwd),
       });
     } catch (error) {
       throw new Error(MODS_UNREADABLE_MESSAGE, { cause: error });
@@ -124,17 +141,30 @@ export function createStartChecks(deps: StartChecksDeps): SessionStartChecks {
   };
 
   return {
-    prepareMods: async ({ sessionId, worktree }) => {
+    prepareMods: async ({ cwd }) => {
       await prepareGuard();
-      const deciding = await detect(worktree);
-      const [policy, loginText] = await Promise.all([deps.managedPolicy(), login(worktree)]);
+      const deciding = await detect(cwd);
+      const [policy, loginText] = await Promise.all([deps.managedPolicy(), login(cwd)]);
       const plan = planFallbackC({ deciding, ...policy, login: parseLoginType(loginText) });
       const planned = plan.disabled.map((mod) => mod.id);
-      const forced = [...deps.forcedOff()].filter((id) => !planned.includes(id));
+      const damaged = deps.chains.damaged();
+      // Every saved id goes off; the notice names only the ones installed now.
+      const forced = [
+        ...deps.chains.forcedOff(),
+        ...(damaged ? plan.allowed.map((m) => m.id) : []),
+      ].filter((id, i, all) => !planned.includes(id) && all.indexOf(id) === i);
       const disabledPluginIds = [...planned, ...forced];
       const allowedMods = plan.allowed.filter((mod) => !forced.includes(mod.id));
-      deps.setModsNotice(sessionId, withForced(plan.notice, forced, disabledPluginIds.length));
-      return { allowedMods, disabledPluginIds };
+      const named = forced.filter((id) => deciding.some((mod) => mod.id === id));
+      const offCount = disabledPluginIds.filter((id) => deciding.some((m) => m.id === id)).length;
+      // With nothing installed that it turns off, the damaged list changes nothing here.
+      const extra =
+        damaged && offCount > 0
+          ? FORCED_LIST_DAMAGED_TEXT
+          : named.length > 0
+            ? forcedText(named)
+            : null;
+      return { allowedMods, disabledPluginIds, notice: withExtra(plan.notice, extra, offCount) };
     },
     rules: async (projectId) => {
       const loaded = await deps.detector.loadRules(projectId);
@@ -144,9 +174,14 @@ export function createStartChecks(deps: StartChecksDeps): SessionStartChecks {
         projectRules: loaded.projectRules,
       };
     },
+    setNotice: (sessionId, notice) => {
+      deps.setModsNotice(sessionId, notice);
+    },
     allowRules: (projectId) => deps.rules.listForProject(projectId),
     launchFlags: (sessionId) => sessionLaunchFlags(deps.paths, sessionId),
     onResumed: (sessionId) => {
+      // A resumed process may begin a new debug log: its chain lines are read from the start.
+      deps.chains.reset(sessionId);
       deps.onResumed(sessionId);
     },
   };

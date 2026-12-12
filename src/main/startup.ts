@@ -84,7 +84,7 @@ import { tryStartupStep } from './startup-step';
 import { createActionRunner, type ActionRunner } from './store/actions';
 import { deleteScrubBackup } from './store/backup';
 import { openStore, type Store } from './store/event-log';
-import { getCase, getSession } from './store/projections';
+import { getCase, getSession, getSessionState, listSessions } from './store/projections';
 
 /** The steps in the order they run; `onStep` is called after each one. */
 export const STARTUP_STEPS = [
@@ -303,6 +303,8 @@ async function runSequence(deps: StartupDeps, progress: StartupProgress): Promis
 
   // First of all: a recreate deletes everything in the folder, the store's backup included.
   const { recreated } = await prepareSecretFolder(paths.secretDir, deps.aclTools);
+  // Claude Code writes each session's --debug-file here; the chain check reads it (spec 2.4).
+  await mkdir(paths.debugDir, { recursive: true });
   const note = (name: StartupStep, snapshot: () => AppSnapshot): void => {
     progress.last = name;
     deps.onStep?.(name, { snapshot });
@@ -313,7 +315,7 @@ async function runSequence(deps: StartupDeps, progress: StartupProgress): Promis
   // A migration backs the old database up into secret\backup.
   const store = (deps.openStore ?? openStore)(paths.stateDb, { backupDir: paths.backupDir });
   progress.store = store;
-  const ctx = createAppContext({ paths, store });
+  const ctx = createAppContext({ paths, store, log });
   const step = (name: StartupStep): void => {
     note(name, ctx.snapshot);
   };
@@ -440,7 +442,11 @@ async function runSequence(deps: StartupDeps, progress: StartupProgress): Promis
   };
   const chains = createChainWatch({
     paths,
-    store,
+    sessions: () =>
+      listSessions(store.db).map((row) => ({
+        id: row.id,
+        word: getSessionState(store.db, row.id)?.word ?? null,
+      })),
     stop: (sessionId) => late.sessions?.stop(sessionId) ?? Promise.resolve(),
     setModsNotice: ctx.setModsNotice,
     log,
@@ -478,7 +484,7 @@ async function runSequence(deps: StartupDeps, progress: StartupProgress): Promis
       managedPolicy: deps.managedPolicy ?? programFilesPolicy(deps.env),
       detector,
       rules,
-      forcedOff: () => chains.forcedOff(),
+      chains,
       setModsNotice: ctx.setModsNotice,
       onResumed: (sessionId) => {
         resumed.onResumed(sessionId);
@@ -757,6 +763,8 @@ async function runSequence(deps: StartupDeps, progress: StartupProgress): Promis
       setEnvelopeListener(null);
       disconnectFeeds();
       await afterReady;
+      await chains.idle();
+      await ctx.flush();
       life.watcher?.close();
       terminals.closeAll();
       try {

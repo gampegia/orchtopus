@@ -21,12 +21,12 @@ import { hookTokenFile, resolveDataPaths, sessionFiles, type DataPaths } from '.
 import { createProjectService } from './projects/project-service';
 import { createSessionService, type StartSessionInput } from './sessions/session-service';
 import { createStateTracker } from './sessions/state-tracker';
+import { failClosedChecks } from './sessions/testing';
 import { createActionRunner } from './store/actions';
 import { openStore, readEvents, type Store } from './store/event-log';
 import { getSession, getSessionState } from './store/projections';
 import { makeTempDir, type TempDir } from './store/testing';
 import { buildAppAssets, type AppAssets } from './integration/testing';
-import { GUARD_MISSING_MESSAGE } from './sessions/start-checks';
 import { createTempRepo, type TempRepo } from './test-helpers/temp-repo';
 import {
   runStartup,
@@ -215,6 +215,7 @@ function crashingService(store: Store, hang: 'createWorktree' | 'copyIntoWorktre
     shell: { openPath: () => Promise.resolve(''), openExternal: () => Promise.resolve() },
     whereCode: () => Promise.resolve(false),
     hookTokens: createHookTokens({ paths }),
+    checks: failClosedChecks(),
     git: hang === 'createWorktree' ? { createWorktree: never } : { copyIntoWorktree: never },
   });
 }
@@ -380,15 +381,16 @@ describe('restart sequence', { timeout: 60_000 }, () => {
       branchPrefix: 'orch/',
     });
     const projectId = project.id;
-    // The start answers at once; its steps run on and fail before Claude Code starts.
-    const view = await app.sessions.start(startInput(projectId, 'request-no-guard-01'));
-    await vi.waitFor(
-      () => {
-        expect(app.ctx.sessionView(view.id)?.state).toBe('failed');
-      },
-      { timeout: 20_000 },
+    // Refused before the session and its worktree exist (fix round 1, F5).
+    const error = await app.sessions.start(startInput(projectId, 'request-no-guard-01')).then(
+      () => null,
+      (e: unknown) => e,
     );
-    expect(app.ctx.sessionView(view.id)?.stateReason).toBe(GUARD_MISSING_MESSAGE);
+    expect((error as Error).message).toBe(
+      'The Orchtopus guard could not be installed when Orchtopus started, so sessions cannot start safely. Restart Orchtopus.',
+    );
+    expect(readEvents(app.store.db).some((e) => e.type === 'session.created')).toBe(false);
+    expect(existsSync(join(repo.root, '.claude', 'worktrees', 'upload-fix'))).toBe(false);
     expect(bgCalls()).toHaveLength(0);
   });
 

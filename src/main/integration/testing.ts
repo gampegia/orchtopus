@@ -85,8 +85,13 @@ export interface AppRig {
   start(overrides?: Partial<StartupDeps>): Promise<RunningApp>;
   /** Adds the temp repository as a project and returns its id. */
   addProject(app: RunningApp): Promise<string>;
-  /** Writes the fake CLI's `plugins.json` (list, validate, auth). */
-  setMods(mods: { list?: unknown[]; validate?: Record<string, unknown>; auth?: unknown }): void;
+  /** Writes the fake CLI's `plugins.json` (list, validate, auth; `listFails` fails the list). */
+  setMods(mods: {
+    list?: unknown[];
+    validate?: Record<string, unknown>;
+    auth?: unknown;
+    listFails?: boolean;
+  }): void;
   startInput(projectId: string, task: string): StartSessionInput;
   close(): Promise<void>;
 }

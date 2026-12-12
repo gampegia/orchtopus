@@ -1,6 +1,6 @@
 // Session start and resume on the M2 path (spec 2.3, 2.4, 2.7; plan Task 20c): the real startup
 // on the fake CLI; the M2 parts pass through recording mocks, so the test sees their order.
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CLAUDE_UPDATE_COMMAND } from '../../shared/claude-version';
@@ -12,7 +12,9 @@ import { GUARD_ID } from '../base-setup/chain-check';
 import type { ClaudeSettings, SessionContextFile } from '../base-setup/settings';
 import { debugLogFile, sessionFiles } from '../data-folder';
 import { readEvents } from '../store/event-log';
-import { getSession } from '../store/projections';
+import { getSession, listSessions } from '../store/projections';
+import { aheadNotice } from '../sessions/chain-watch';
+import { MODS_UNREADABLE_MESSAGE } from '../sessions/start-checks';
 import type { RunningApp } from '../startup';
 import deciding from '../base-setup/fixtures/validate-deciding.json';
 import { buildAppAssets, createAppRig, type AppAssets, type AppRig } from './testing';
@@ -92,6 +94,9 @@ vi.mock('../cases/case-service', async (importOriginal) => {
 });
 
 const SIZE = { cols: 120, rows: 30 };
+const PROBE = 'acme-probe@acme-market';
+const aheadLine = (): string =>
+  `${new Date().toISOString()} [DEBUG] hooks module ${PROBE}, ${GUARD_ID} tool.call settled in 3.1ms\n`;
 const M2_ORDER = [
   'assertSupportedClaudeVersion',
   'prepareGuardForStart',
@@ -221,18 +226,96 @@ describe('session start', { timeout: 120_000 }, () => {
     const projectId = await rig.addProject(app);
     const id = await startOne(app, projectId, 'upload-fix');
     const shortId = getSession(app.store.db, id)?.shortId ?? '';
-    appendFileSync(
-      debugLogFile(rig.paths, id),
-      `${new Date().toISOString()} [DEBUG] hooks module acme-probe@acme-market, ${GUARD_ID} tool.call settled in 3.1ms\n`,
-    );
+    appendFileSync(debugLogFile(rig.paths, id), aheadLine());
     await app.chains.check();
     await waitFor(() => rig.fake.argv().some((argv) => argv[0] === 'stop' && argv[1] === shortId));
-    expect(app.ctx.sessionView(id)?.modsNotice?.text).toContain('acme-probe@acme-market');
+    expect(app.ctx.sessionView(id)?.modsNotice).toEqual({
+      chip: 'Stopped: mod ahead',
+      text: 'acme-probe@acme-market ran ahead of the Orchtopus guard, so this session was stopped. The next start turns it off.',
+      severity: 'red',
+    });
 
     const next = await startOne(app, projectId, 'report-export');
     const settings = readJson(sessionFiles(rig.paths, next).settings) as ClaudeSettings;
-    expect(settings.enabledPlugins).toEqual({ 'acme-probe@acme-market': false });
-    expect(app.ctx.sessionView(next)?.modsNotice?.text).toContain('acme-probe@acme-market');
+    expect(settings.enabledPlugins).toEqual({ [PROBE]: false });
+  });
+
+  it('a chain line written while the start still runs stops the session on a later tick, once the start is done', async () => {
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let started = false;
+    const real = createBackgroundAdapter({
+      cmd: rig.fake.cmd,
+      now: Date.now,
+      sleep,
+      spawnPty: rig.deps().spawnPty,
+    });
+    const adapter: AgentAdapter = {
+      ...real,
+      start: async (input) => {
+        const result = await real.start(input);
+        started = true;
+        // The start action stays pending: a stop now is refused as "still starting".
+        await held;
+        return result;
+      },
+    };
+    const lines: string[] = [];
+    // The real case tick, not a hand-made check: removing chains.check from it turns this red.
+    const app = await rig.start({ adapter, caseTickMs: 50, log: (line) => lines.push(line) });
+    const projectId = await rig.addProject(app);
+    const starting = app.sessions.start(rig.startInput(projectId, 'upload-fix'));
+    await waitFor(() => started);
+    const id = listSessions(app.store.db)[0]?.id ?? '';
+    appendFileSync(debugLogFile(rig.paths, id), aheadLine());
+    await waitFor(() => lines.some((line) => line.includes('the stop failed')));
+    expect(rig.fake.argv().some((argv) => argv[0] === 'stop')).toBe(false);
+    expect(app.ctx.sessionView(id)?.modsNotice).toBeNull();
+    release();
+    await starting;
+    const shortId = getSession(app.store.db, id)?.shortId ?? '';
+    await waitFor(() => rig.fake.argv().some((argv) => argv[0] === 'stop' && argv[1] === shortId));
+    await waitFor(() => app.ctx.sessionView(id)?.modsNotice?.chip === 'Stopped: mod ahead');
+    expect(app.ctx.sessionView(id)?.modsNotice).toEqual(aheadNotice([PROBE]));
+  });
+
+  it('an unreadable plugin list refuses the start before the session or its worktree exist', async () => {
+    rig.setMods({ listFails: true });
+    const app = await rig.start();
+    const projectId = await rig.addProject(app);
+    const error = await app.sessions.start(rig.startInput(projectId, 'upload-fix')).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(HttpError);
+    expect((error as HttpError).status).toBe(409);
+    expect((error as HttpError).message).toBe(
+      'Orchtopus could not read your Claude Code mods (claude plugin list), so it cannot check that its guard runs first. Try again; if this keeps happening, check that claude plugin list --json works.',
+    );
+    expect((error as HttpError).message).toBe(MODS_UNREADABLE_MESSAGE);
+    expect(readEvents(app.store.db).some((e) => e.type === 'session.created')).toBe(false);
+    expect(existsSync(join(rig.repo.root, '.claude', 'worktrees', 'upload-fix'))).toBe(false);
+    expect(bgCalls()).toHaveLength(0);
+  });
+
+  it('the fallback notice survives an app restart while the session runs', async () => {
+    const installPath = join(rig.fake.root, 'plugins', 'acme-notes');
+    mkdirSync(installPath, { recursive: true });
+    rig.setMods({
+      list: [{ id: 'acme-notes@synced', scope: 'synced', enabled: true, installPath }],
+      validate: { [installPath]: deciding },
+    });
+    const first = await rig.start();
+    const id = await startOne(first, await rig.addProject(first), 'upload-fix');
+    const notice = first.ctx.sessionView(id)?.modsNotice;
+    expect(notice?.chip).toBe('1 mod off');
+    await first.close();
+    const second = await rig.start();
+    // The process outlived the app (running or idle, never stopped).
+    expect(['running', 'idle']).toContain(second.ctx.sessionView(id)?.state);
+    expect(second.ctx.snapshot().sessions.find((s) => s.id === id)?.modsNotice).toEqual(notice);
   });
 
   it('PTY delivery to a session without an attached terminal attaches through AgentAdapter.attach', async () => {

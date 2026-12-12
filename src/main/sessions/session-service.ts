@@ -122,11 +122,8 @@ export interface SessionServiceDeps {
   hookTokens: HookTokens;
   /** True when `where code` finds VS Code; defaults to running `where code`. */
   whereCode?: () => Promise<boolean>;
-  /**
-   * The M2 checks of every start and resume (guard, fallback C, rules, launch flags). Without
-   * them (M1-only tests) sessions start on the fail-closed defaults and without launch flags.
-   */
-  checks?: SessionStartChecks;
+  /** The M2 checks of every start and resume (guard, fallback C, rules, launch flags). */
+  checks: SessionStartChecks;
   git?: Partial<GitOps>;
   sleep?: (ms: number) => Promise<void>;
   log?: (message: string) => void;
@@ -242,11 +239,13 @@ const BUSY_RETRY_TRIES = 20;
 const WHERE_TIMEOUT_MS = 5_000;
 /** The size of a terminal the PTY delivery attaches; the UI sends its own size when it connects. */
 const DELIVERY_TERMINAL_SIZE: TerminalSize = { cols: 120, rows: 30 };
-/** Fail closed without the M2 checks: every built-in rule at its default, no exemption. */
+/** Fail closed while a project's rules are not loaded: every built-in rule at its default. */
 const DEFAULT_RULE_SETTINGS: RuleSettings = { disabled: [], enabled: [], exemptRegenerable: false };
 
 /** The M2 inputs of one session's files. */
 interface SessionPrep {
+  /** Set by a start or resume; a rewrite keeps the shown notice. */
+  notice?: SessionView['modsNotice'];
   projectAllowRules: readonly string[];
   allowedMods: readonly AllowedMod[];
   disabledPluginIds: readonly string[];
@@ -524,7 +523,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     projectId: string,
     rules: { ruleSettings: RuleSettings; projectRules: readonly RuleDef[] } | null,
   ): Pick<SessionPrep, 'projectAllowRules' | 'ruleSettings' | 'projectRules'> => ({
-    projectAllowRules: deps.checks?.allowRules(projectId) ?? [],
+    projectAllowRules: deps.checks.allowRules(projectId),
     ruleSettings: rules?.ruleSettings ?? DEFAULT_RULE_SETTINGS,
     projectRules: rules?.projectRules ?? [],
   });
@@ -575,55 +574,68 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
   // The last rules each project's files were written with, for a rewrite after an allow rule.
   const rulesByProject = new Map<string, { ruleSettings: RuleSettings; projectRules: RuleDef[] }>();
 
-  /** Loads the project's rules (the app detector's copy); null without the M2 checks. */
+  /** Loads the project's rules (the app detector's copy). */
   const fetchRules = async (projectId: string) => {
-    if (!deps.checks) return null;
     const loaded = await deps.checks.rules(projectId);
     const rules = { ruleSettings: loaded.ruleSettings, projectRules: loaded.projectRules };
     rulesByProject.set(projectId, rules);
     return { rules, changed: loaded.changed };
   };
 
-  // One load per project at a time: a second caller waits until the first one's rewrite is done,
-  // so no classify answers before a changed file reached every running session.
-  const loadQueues = new Map<string, Promise<unknown>>();
-
-  /** Loads the project's rules; a change reaches the other running sessions first. */
-  const loadRules = (
-    projectId: string,
-    except: string | null,
-  ): Promise<{ ruleSettings: RuleSettings; projectRules: RuleDef[] } | null> => {
-    const run = async () => {
-      const fetched = await fetchRules(projectId);
-      if (fetched === null) return null;
-      if (fetched.changed) await rewriteRunning(projectId, fetched.rules, except);
-      return fetched.rules;
-    };
-    const previous = loadQueues.get(projectId) ?? Promise.resolve();
+  // One rules job per project at a time (a load, a rewrite, a session's own write): a second
+  // caller waits until the first one's files are written, so no classify answers before a changed
+  // file reached every running session, and no older write lands after a newer one.
+  const projectQueues = new Map<string, Promise<unknown>>();
+  const inProjectQueue = <T>(projectId: string, run: () => Promise<T>): Promise<T> => {
+    const previous = projectQueues.get(projectId) ?? Promise.resolve();
     const next = previous.then(run, run);
-    loadQueues.set(projectId, next);
+    projectQueues.set(projectId, next);
     const cleanup = (): void => {
-      if (loadQueues.get(projectId) === next) loadQueues.delete(projectId);
+      if (projectQueues.get(projectId) === next) projectQueues.delete(projectId);
     };
     next.then(cleanup, cleanup);
     return next;
   };
 
+  /** Loads the project's rules; a change reaches the other running sessions first. */
+  const loadRules = (
+    projectId: string,
+    except: string | null,
+  ): Promise<{ ruleSettings: RuleSettings; projectRules: RuleDef[] }> =>
+    inProjectQueue(projectId, async () => {
+      const fetched = await fetchRules(projectId);
+      if (fetched.changed) await rewriteRunning(projectId, fetched.rules, except);
+      return fetched.rules;
+    });
+
+  /**
+   * After a session wrote its own files with `used`: when a newer rules load landed meanwhile,
+   * the files are written again with it (in the queue, so nothing older lands after it).
+   */
+  const catchUpRules = (row: SessionRow, used: RuleSettings): Promise<void> =>
+    inProjectQueue(row.projectId, async () => {
+      const latest = rulesByProject.get(row.projectId);
+      if (latest === undefined || latest.ruleSettings === used) return;
+      await writeFilesOf(row, await rewritePrep(row, latest));
+    });
+
   /**
    * Before the files of a start or resume: the version floor, the guard and fallback C, and the
-   * project's rules (spec 2.3, 2.4, 2.7). Throws to refuse.
+   * project's rules (spec 2.3, 2.4, 2.7). Throws the refusal text. `cwd` is the folder whose
+   * project mods count: the repository for a new start, the worktree for a resume.
    */
   const prepare = async (session: {
     sessionId: string;
     projectId: string;
-    worktree: string;
+    cwd: string;
   }): Promise<SessionPrep> => {
     await gateClaudeVersion(() => Promise.resolve(deps.cliStatus().version));
-    const mods = deps.checks
-      ? await deps.checks.prepareMods({ sessionId: session.sessionId, worktree: session.worktree })
-      : { allowedMods: [], disabledPluginIds: [] };
+    const mods = await deps.checks.prepareMods({ sessionId: session.sessionId, cwd: session.cwd });
     const rules = await loadRules(session.projectId, session.sessionId);
-    modsBySession.set(session.sessionId, mods);
+    modsBySession.set(session.sessionId, {
+      allowedMods: mods.allowedMods,
+      disabledPluginIds: mods.disabledPluginIds,
+    });
     return { ...mods, ...rulesPrep(session.projectId, rules) };
   };
 
@@ -657,8 +669,12 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
         actions.finish(actionId, { fetchFailed: true, message: text });
         throw new HttpError(409, text, 'base');
       }
+      // Before the session and its worktree exist, so a refused start leaves nothing behind
+      // (spec 2.3, 2.4, 2.7). Not a logged step: a resumed start checks again.
+      const prep = await prepare({ sessionId: p.sessionId, projectId: p.projectId, cwd: p.root });
       // Logged before git worktree add runs; the session shows "Starting" from here on.
       sessionCreated(p, input);
+      deps.checks.setNotice(p.sessionId, prep.notice ?? null);
       created = true;
       tracker.onStartBegun(p.sessionId);
       await actions.step(actionId, 'worktree', () =>
@@ -677,8 +693,6 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       // Not a logged step: the token must never reach the log. A resumed start issues a new one,
       // which the helper reads from the file at its next call.
       await deps.hookTokens.issue(p.sessionId);
-      // Not logged either: a resumed start checks the guard and the mods again.
-      const prep = await prepare(p);
       const files = await actions.step(actionId, 'files', () =>
         writeSessionFiles(
           paths,
@@ -690,6 +704,8 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
           ),
         ),
       );
+      const createdRow = getSession(db, p.sessionId);
+      if (createdRow) await catchUpRules(createdRow, prep.ruleSettings);
       // A crash between claude --bg and its log entry: the session is found by its folder and
       // adopted, so a resume never starts a second one. Checked once per attempt.
       const attempt = actions.get(actionId)?.attempts ?? 1;
@@ -734,7 +750,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
           prompt,
           agentsJson: null,
           pluginDirs: [],
-          launchFlags: deps.checks?.launchFlags(p.sessionId) ?? [],
+          launchFlags: deps.checks.launchFlags(p.sessionId),
         });
         return {
           claudeSessionId: started.sessionId,
@@ -879,11 +895,15 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       await gateClaudeVersion(() => Promise.resolve(deps.cliStatus().version));
       if (rewriteFailed.has(row.id)) throw new Error(REWRITE_FAILED_MESSAGE);
       // The guard, the mods and the rules may have changed since the last start (spec 2.3, 2.4).
-      await writeFilesOf(
-        row,
-        await prepare({ sessionId: row.id, projectId: row.projectId, worktree: row.worktreePath }),
-      );
-      const flags = deps.checks?.launchFlags(row.id) ?? [];
+      const prep = await prepare({
+        sessionId: row.id,
+        projectId: row.projectId,
+        cwd: row.worktreePath,
+      });
+      deps.checks.setNotice(row.id, prep.notice ?? null);
+      await writeFilesOf(row, prep);
+      await catchUpRules(row, prep.ruleSettings);
+      const flags = deps.checks.launchFlags(row.id);
       const resumed = await actions.step(actionId, 'resume', async () => {
         const spawnedAt = now();
         await adapter.resume(ref, flags);
@@ -914,7 +934,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       tracker.onProcessStarted(row.id);
       actions.finish(actionId, null);
       // Releases of the old process end; a turn not typed yet never reaches the new one (1.5).
-      deps.checks?.onResumed(row.id);
+      deps.checks.onResumed(row.id);
     } catch (error) {
       const text = message(error);
       if (actions.get(actionId)?.status === 'pending') actions.fail(actionId, text);
@@ -1151,7 +1171,8 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       try {
         // Every session is written here, so a rules change needs no second write.
         const rules =
-          rulesByProject.get(row.projectId) ?? (await fetchRules(row.projectId))?.rules ?? null;
+          rulesByProject.get(row.projectId) ??
+          (await inProjectQueue(row.projectId, () => fetchRules(row.projectId))).rules;
         // Rewritten now, so a resume may use the files.
         await writeFilesOf(row, await rewritePrep(row, rules));
       } catch (error) {
@@ -1166,9 +1187,23 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     await loadRules(projectId, null);
   };
 
-  const rewriteProject = async (projectId: string): Promise<void> => {
-    await rewriteRunning(projectId, rulesByProject.get(projectId) ?? null, null);
-  };
+  const rewriteProject = (projectId: string): Promise<void> =>
+    inProjectQueue(projectId, async () => {
+      let rules = rulesByProject.get(projectId);
+      if (rules === undefined) {
+        // Never the defaults in place of the project's own rules: no load, no rewrite.
+        try {
+          rules = (await fetchRules(projectId)).rules;
+        } catch (error) {
+          log(`Could not load the rules of project ${projectId}: ${message(error)}`);
+          for (const row of listSessions(db)) {
+            if (row.projectId === projectId) rewriteFailed.add(row.id);
+          }
+          return;
+        }
+      }
+      await rewriteRunning(projectId, rules, null);
+    });
 
   const write = async (sessionId: string, text: string): Promise<void> => {
     const ref = refOf(findSession(sessionId));

@@ -57,6 +57,7 @@ import { createTempRepo, git, type TempRepo } from '../test-helpers/temp-repo';
 import { sha256Hex } from '../../shared/hash';
 import { splitStartParams } from './start-params';
 import { createStateTracker, type StateTracker } from './state-tracker';
+import { failClosedChecks } from './testing';
 import {
   createSessionService,
   INTERRUPTED_TWICE,
@@ -168,6 +169,7 @@ function deps(overrides: Partial<SessionServiceDeps> = {}): SessionServiceDeps {
     shell: { openPath: () => Promise.resolve(''), openExternal: () => Promise.resolve() },
     whereCode: () => Promise.resolve(false),
     hookTokens,
+    checks: failClosedChecks(),
     ...overrides,
   };
 }
