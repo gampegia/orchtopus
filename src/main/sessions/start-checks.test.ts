@@ -30,6 +30,7 @@ vi.mock('../guard/integrity', async (importOriginal) => {
 });
 
 const PROBE = 'acme-probe@acme-market';
+const PROJECT_MOD = 'acme-lint@acme-market';
 
 let temp: TempDir;
 let paths: DataPaths;
@@ -84,18 +85,36 @@ function checks(
   });
 }
 
+/** Checks whose plugin list depends on the folder it runs in (null: that list fails). */
+function checksByFolder(lists: Record<string, unknown[] | null>) {
+  return checks({
+    overrides: {
+      claude: (args, cwd) => {
+        if (args[0] === 'auth') return Promise.resolve('{}');
+        if (args[1] === 'list') {
+          const list = lists[cwd];
+          return list === null || list === undefined
+            ? Promise.reject(new Error('claude plugin failed'))
+            : Promise.resolve(JSON.stringify(list));
+        }
+        return Promise.resolve(JSON.stringify(deciding));
+      },
+    },
+  });
+}
+
 function mod(id: string, scope: string) {
   return { id, scope, enabled: true, installPath: `C:\\mods\\${id}` };
 }
 
 async function notice(options: Parameters<typeof checks>[0]): Promise<SessionView['modsNotice']> {
-  return (await checks(options).prepareMods({ sessionId: 's1', cwd: temp.dir })).notice;
+  return (await checks(options).prepareMods({ sessionId: 's1', cwds: [temp.dir] })).notice;
 }
 
 describe('start checks', () => {
   it('a failed guard install refuses with its text', async () => {
     const c = checks({ overrides: { bundle: () => null } });
-    await expect(c.prepareMods({ sessionId: 's1', cwd: temp.dir })).rejects.toThrow(
+    await expect(c.prepareMods({ sessionId: 's1', cwds: [temp.dir] })).rejects.toThrow(
       'The Orchtopus guard could not be installed when Orchtopus started, so sessions cannot start safely. Restart Orchtopus.',
     );
     expect(GUARD_MISSING_MESSAGE).toBe(
@@ -105,7 +124,7 @@ describe('start checks', () => {
 
   it('a guard that cannot be restored refuses with its text', async () => {
     guard.fail = true;
-    await expect(checks().prepareMods({ sessionId: 's1', cwd: temp.dir })).rejects.toThrow(
+    await expect(checks().prepareMods({ sessionId: 's1', cwds: [temp.dir] })).rejects.toThrow(
       'The Orchtopus guard files were changed and could not be restored, so the session cannot start safely. Restart Orchtopus.',
     );
     expect(GUARD_CHANGED_MESSAGE).toContain('could not be restored');
@@ -113,7 +132,7 @@ describe('start checks', () => {
 
   it('an unreadable plugin list refuses the start with its text', async () => {
     await expect(
-      checks({ list: null }).prepareMods({ sessionId: 's1', cwd: temp.dir }),
+      checks({ list: null }).prepareMods({ sessionId: 's1', cwds: [temp.dir] }),
     ).rejects.toThrow(
       'Orchtopus could not read your Claude Code mods (claude plugin list), so it cannot check that its guard runs first. Try again; if this keeps happening, check that claude plugin list --json works.',
     );
@@ -122,7 +141,7 @@ describe('start checks', () => {
 
   it('a mod the chain check caught is off, named in an info notice with its own count', async () => {
     const c = checks({ list: [mod(PROBE, 'user')], forced: [PROBE] });
-    const mods = await c.prepareMods({ sessionId: 's1', cwd: temp.dir });
+    const mods = await c.prepareMods({ sessionId: 's1', cwds: [temp.dir] });
     expect(mods.disabledPluginIds).toEqual([PROBE]);
     expect(mods.allowedMods).toEqual([]);
     expect(mods.notice).toEqual({
@@ -135,7 +154,7 @@ describe('start checks', () => {
   it('a caught mod that is not installed any more is still off but not named', async () => {
     const mods = await checks({ list: [], forced: [PROBE] }).prepareMods({
       sessionId: 's1',
-      cwd: temp.dir,
+      cwds: [temp.dir],
     });
     expect(mods.disabledPluginIds).toEqual([PROBE]);
     expect(mods.notice).toBeNull();
@@ -152,7 +171,7 @@ describe('start checks', () => {
   it('a damaged saved list turns every deciding mod off and says so', async () => {
     const mods = await checks({ list: [mod(PROBE, 'user')], damaged: true }).prepareMods({
       sessionId: 's1',
-      cwd: temp.dir,
+      cwds: [temp.dir],
     });
     expect(mods.disabledPluginIds).toEqual([PROBE]);
     expect(mods.allowedMods).toEqual([]);
@@ -164,5 +183,39 @@ describe('start checks', () => {
     expect(FORCED_LIST_DAMAGED_TEXT).toBe(
       'Orchtopus could not read its list of mods that ran ahead of its guard, so every mod that decides on commands is off in this session. Delete mods-ahead-of-guard.json.bad in the Orchtopus state folder to turn them back on.',
     );
+  });
+  it('a deciding mod listed only in the second folder (the worktree) is off', async () => {
+    const mods = await checksByFolder({
+      'C:\\repo': [],
+      'C:\\repo\\.claude\\worktrees\\upload-fix': [mod(PROJECT_MOD, 'project')],
+    }).prepareMods({
+      sessionId: 's1',
+      cwds: ['C:\\repo', 'C:\\repo\\.claude\\worktrees\\upload-fix'],
+    });
+    expect(mods.disabledPluginIds).toEqual([PROJECT_MOD]);
+    expect(mods.notice?.chip).toBe('1 mod off');
+  });
+
+  it('a user mod that the second folder lists at project scope is not trusted', async () => {
+    const mods = await checksByFolder({
+      a: [mod(PROBE, 'user')],
+      b: [mod(PROBE, 'project')],
+    }).prepareMods({ sessionId: 's1', cwds: ['a', 'b'] });
+    expect(mods.disabledPluginIds).toEqual([PROBE]);
+    expect(mods.allowedMods).toEqual([]);
+  });
+
+  it('a second list that cannot be read refuses with the unreadable text', async () => {
+    await expect(
+      checksByFolder({ a: [], b: null }).prepareMods({ sessionId: 's1', cwds: ['a', 'b'] }),
+    ).rejects.toThrow(MODS_UNREADABLE_MESSAGE);
+  });
+
+  it('a damaged list on a whole-session plan adds its text to the red notice', async () => {
+    expect(await notice({ list: [mod(PROBE, 'user')], damaged: true, managed: true })).toEqual({
+      chip: '1 mod off',
+      text: `${ORGANISATION_NOTICE} ${FORCED_LIST_DAMAGED_TEXT}`,
+      severity: 'red',
+    });
   });
 });

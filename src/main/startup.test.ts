@@ -26,6 +26,7 @@ import { createActionRunner } from './store/actions';
 import { openStore, readEvents, type Store } from './store/event-log';
 import { getSession, getSessionState } from './store/projections';
 import { makeTempDir, type TempDir } from './store/testing';
+import deciding from './base-setup/fixtures/validate-deciding.json';
 import { buildAppAssets, type AppAssets } from './integration/testing';
 import { createTempRepo, type TempRepo } from './test-helpers/temp-repo';
 import {
@@ -190,12 +191,16 @@ function addSession(store: Store, projectId: string, id: string, claudeSessionId
   });
 }
 
-/** A session service on `store` whose git step `hang` never finishes (a crash in that step). */
-function crashingService(store: Store, hang: 'createWorktree' | 'copyIntoWorktree') {
+/** A session service on `store` whose step `hang` never finishes (a crash in that step). */
+function crashingService(
+  store: Store,
+  hang: 'createWorktree' | 'copyIntoWorktree' | 'adapterStart',
+) {
   const ctx = createAppContext({ paths, store });
-  const adapter = realAdapter();
-  const tracker = createStateTracker({ store, publish: () => undefined, now: Date.now });
   const never = (): Promise<never> => new Promise<never>(() => undefined);
+  const real = realAdapter();
+  const adapter = hang === 'adapterStart' ? { ...real, start: never } : real;
+  const tracker = createStateTracker({ store, publish: () => undefined, now: Date.now });
   return createSessionService({
     paths,
     store,
@@ -216,7 +221,12 @@ function crashingService(store: Store, hang: 'createWorktree' | 'copyIntoWorktre
     whereCode: () => Promise.resolve(false),
     hookTokens: createHookTokens({ paths }),
     checks: failClosedChecks(),
-    git: hang === 'createWorktree' ? { createWorktree: never } : { copyIntoWorktree: never },
+    git:
+      hang === 'createWorktree'
+        ? { createWorktree: never }
+        : hang === 'copyIntoWorktree'
+          ? { copyIntoWorktree: never }
+          : {},
   });
 }
 
@@ -318,6 +328,53 @@ describe('restart sequence', { timeout: 60_000 }, () => {
     expect(getSession(app.store.db, sessionId)?.claudeSessionId).not.toBeNull();
     expect(getSessionState(app.store.db, sessionId)?.starting).toBe(false);
     expect(app.ctx.sessionView(sessionId)?.state).not.toBe('failed');
+  });
+
+  it('a continued start that the start checks refuse shows failed with the reason', async () => {
+    const requestId = 'request-refused-01';
+    await seed(async (store) => {
+      const projectId = await addProject(store);
+      void crashingService(store, 'copyIntoWorktree').start(startInput(projectId, requestId));
+      await untilStep(store, requestId, 'worktree');
+    });
+    // The guard install fails at this restart, so the continued start is refused.
+    const app = await start({ guardBuildDir: join(temp.dir, 'no-guard-build') });
+    expect(app.actions.get(requestId)?.status).toBe('failed');
+    const [session] = app.ctx.snapshot().sessions;
+    expect(session?.state).toBe('failed');
+    expect(session?.stateReason).toBe(
+      'The Orchtopus guard could not be installed when Orchtopus started, so sessions cannot start safely. Restart Orchtopus.',
+    );
+    expect(bgCalls()).toHaveLength(0);
+  });
+
+  it('a continued start writes the session files with its own mods plan', async () => {
+    const requestId = 'request-files-0001';
+    await seed(async (store) => {
+      const projectId = await addProject(store);
+      void crashingService(store, 'adapterStart').start(startInput(projectId, requestId));
+      await untilStep(store, requestId, 'takeover-check-1');
+    });
+    // A deciding mod installed before the restart: the continued start must turn it off.
+    const installPath = join(fake.root, 'plugins', 'acme-notes');
+    mkdirSync(installPath, { recursive: true });
+    mkdirSync(join(fake.root, 'cfg', 'fake'), { recursive: true });
+    writeFileSync(
+      join(fake.root, 'cfg', 'fake', 'plugins.json'),
+      JSON.stringify({
+        list: [{ id: 'acme-notes@synced', scope: 'synced', enabled: true, installPath }],
+        validate: { [installPath]: deciding },
+      }),
+    );
+    const app = await start();
+    const action = app.actions.get(requestId);
+    expect(action?.status).toBe('done');
+    const sessionId = (action?.result as { sessionId: string }).sessionId;
+    const settings = JSON.parse(readFileSync(sessionFiles(paths, sessionId).settings, 'utf8')) as {
+      enabledPlugins?: Record<string, boolean>;
+    };
+    expect(settings.enabledPlugins).toEqual({ 'acme-notes@synced': false });
+    expect(app.ctx.sessionView(sessionId)?.modsNotice?.chip).toBe('1 mod off');
   });
 
   it('gives up after two interrupted starts', async () => {

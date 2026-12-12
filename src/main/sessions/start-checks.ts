@@ -37,10 +37,14 @@ export interface SessionRules {
 /** What the session service asks of M2; without it, sessions start on the fail-closed defaults. */
 export interface SessionStartChecks {
   /**
-   * Guard hash check (restore or refuse), then fallback C in `cwd` (the folder whose project
-   * mods count). Throws the refusal text.
+   * Guard hash check (restore or refuse), then fallback C on the mods listed in each of `cwds`
+   * (the folders whose project mods count: a mod listed in any of them is planned). Throws the
+   * refusal text.
    */
-  prepareMods(session: { sessionId: string; cwd: string }): Promise<SessionMods>;
+  prepareMods(session: {
+    sessionId: string;
+    cwds: readonly [string, ...string[]];
+  }): Promise<SessionMods>;
   /** Shows (and keeps) the session's mods notice. */
   setNotice(sessionId: string, notice: SessionView['modsNotice']): void;
   rules(projectId: string): Promise<SessionRules>;
@@ -106,6 +110,29 @@ function withExtra(
   };
 }
 
+/**
+ * The deciding mods of several lists, one entry per id. An id listed twice is trusted only as
+ * far as both entries are: an unknown check or a scope other than the same one wins.
+ */
+export function mergeDeciding(lists: readonly (readonly DecidingMod[])[]): DecidingMod[] {
+  const byId = new Map<string, DecidingMod>();
+  for (const mod of lists.flat()) {
+    const seen = byId.get(mod.id);
+    if (seen === undefined) {
+      byId.set(mod.id, { ...mod, patterns: [...mod.patterns] });
+      continue;
+    }
+    byId.set(mod.id, {
+      id: mod.id,
+      // A different scope is never proven to load after the guard (only `user` is).
+      scope: seen.scope === mod.scope ? seen.scope : seen.scope === 'user' ? mod.scope : seen.scope,
+      patterns: [...new Set([...seen.patterns, ...mod.patterns])],
+      unknown: seen.unknown || mod.unknown,
+    });
+  }
+  return [...byId.values()];
+}
+
 export function createStartChecks(deps: StartChecksDeps): SessionStartChecks {
   const prepareGuard = async (): Promise<void> => {
     const bundle = deps.bundle();
@@ -122,7 +149,7 @@ export function createStartChecks(deps: StartChecksDeps): SessionStartChecks {
 
   const detect = async (cwd: string): Promise<DecidingMod[]> => {
     try {
-      // Run in the repository, so its project-scope mods are listed too.
+      // Run in the folder, so its project-scope mods are listed too.
       return await detectDecidingMods({
         listPlugins: () => deps.claude(['plugin', 'list', '--json'], cwd),
         validate: (installPath) => deps.claude(['plugin', 'validate', installPath, '--json'], cwd),
@@ -141,10 +168,13 @@ export function createStartChecks(deps: StartChecksDeps): SessionStartChecks {
   };
 
   return {
-    prepareMods: async ({ cwd }) => {
+    prepareMods: async ({ cwds }) => {
       await prepareGuard();
-      const deciding = await detect(cwd);
-      const [policy, loginText] = await Promise.all([deps.managedPolicy(), login(cwd)]);
+      const lists: DecidingMod[][] = [];
+      // One after the other: each list runs `claude`, and a refusal names the first that failed.
+      for (const cwd of cwds) lists.push(await detect(cwd));
+      const deciding = mergeDeciding(lists);
+      const [policy, loginText] = await Promise.all([deps.managedPolicy(), login(cwds[0])]);
       const plan = planFallbackC({ deciding, ...policy, login: parseLoginType(loginText) });
       const planned = plan.disabled.map((mod) => mod.id);
       const damaged = deps.chains.damaged();

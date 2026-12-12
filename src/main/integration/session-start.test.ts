@@ -1,6 +1,13 @@
 // Session start and resume on the M2 path (spec 2.3, 2.4, 2.7; plan Task 20c): the real startup
 // on the fake CLI; the M2 parts pass through recording mocks, so the test sees their order.
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CLAUDE_UPDATE_COMMAND } from '../../shared/claude-version';
@@ -17,9 +24,14 @@ import { aheadNotice } from '../sessions/chain-watch';
 import { MODS_UNREADABLE_MESSAGE } from '../sessions/start-checks';
 import type { RunningApp } from '../startup';
 import deciding from '../base-setup/fixtures/validate-deciding.json';
+import { git } from '../test-helpers/temp-repo';
 import { buildAppAssets, createAppRig, type AppAssets, type AppRig } from './testing';
 
-const record = vi.hoisted(() => ({ order: [] as string[] }));
+const record = vi.hoisted(() => ({
+  order: [] as string[],
+  /** Runs on each mods detection (a test acts between the start's checks). */
+  onDetect: null as (() => void) | null,
+}));
 
 vi.mock('../../shared/claude-version', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../shared/claude-version')>();
@@ -48,6 +60,7 @@ vi.mock('../base-setup/fallback-c', async (importOriginal) => {
     ...real,
     detectDecidingMods: (...args: Parameters<typeof real.detectDecidingMods>) => {
       record.order.push('detectDecidingMods');
+      record.onDetect?.();
       return real.detectDecidingMods(...args);
     },
     planFallbackC: (...args: Parameters<typeof real.planFallbackC>) => {
@@ -119,6 +132,7 @@ afterAll(() => {
 
 beforeEach(async () => {
   record.order.length = 0;
+  record.onDetect = null;
   rig = await createAppRig(assets);
 });
 
@@ -300,6 +314,52 @@ describe('session start', { timeout: 120_000 }, () => {
     expect(bgCalls()).toHaveLength(0);
   });
 
+  it('a deciding project mod that only the worktree enables is off in the session', async () => {
+    const lint = 'acme-lint@acme-market';
+    const installPath = join(rig.fake.root, 'plugins', 'acme-lint');
+    mkdirSync(installPath, { recursive: true });
+    rig.setMods({
+      // Listed only in a folder whose checkout holds the project settings that enable it.
+      list: [
+        {
+          id: lint,
+          scope: 'project',
+          enabled: true,
+          installPath,
+          fakeIfFile: '.claude/settings.json',
+        },
+      ],
+      validate: { [installPath]: deciding },
+    });
+    const settingsFile = join(rig.repo.root, '.claude', 'settings.json');
+    mkdirSync(join(rig.repo.root, '.claude'), { recursive: true });
+    writeFileSync(settingsFile, JSON.stringify({ enabledPlugins: { [lint]: true } }));
+    git(rig.repo.root, ['add', '.claude/settings.json']);
+    git(rig.repo.root, ['commit', '--quiet', '-m', 'enable acme-lint']);
+    // The base branch has it; the main folder's checkout does not any more.
+    rmSync(settingsFile);
+    const app = await rig.start();
+    const id = await startOne(app, await rig.addProject(app), 'upload-fix');
+    const settings = readJson(sessionFiles(rig.paths, id).settings) as ClaudeSettings;
+    expect(settings.enabledPlugins).toEqual({ [lint]: false });
+    expect(app.ctx.sessionView(id)?.modsNotice?.text).toContain(lint);
+  });
+
+  it('an allow rule added while the start runs reaches the session files', async () => {
+    const app = await rig.start();
+    const projectId = await rig.addProject(app);
+    let detections = 0;
+    record.onDetect = () => {
+      detections += 1;
+      // The second list is the worktree check: after the start read the allow rules.
+      if (detections === 2) app.rules.add(projectId, 'Bash(npm test:*)', 'case-seed');
+    };
+    const id = await startOne(app, projectId, 'upload-fix');
+    expect(detections).toBeGreaterThanOrEqual(2);
+    const settings = readJson(sessionFiles(rig.paths, id).settings) as ClaudeSettings;
+    expect(settings.permissions.allow).toContain('Bash(npm test:*)');
+  });
+
   it('the fallback notice survives an app restart while the session runs', async () => {
     const installPath = join(rig.fake.root, 'plugins', 'acme-notes');
     mkdirSync(installPath, { recursive: true });
@@ -334,9 +394,17 @@ describe('session start', { timeout: 120_000 }, () => {
       },
     };
     const app = await rig.start({ adapter });
-    const id = await startOne(app, await rig.addProject(app), 'upload-fix');
+    // A first prompt, so the session ends its turn and agents shows it idle (typing waits for it).
+    const input = { ...rig.startInput(await rig.addProject(app), 'upload-fix'), prompt: 'hello' };
+    const id = (await app.sessions.start(input)).id;
     expect(app.ctx.sessionView(id)?.terminal.status).toBe('none');
-    await app.ptyWrite(id, 'go on\r');
+    // The delivery the case service types with: it types once agents shows the session idle.
+    app.pty.enqueue('case-pty-1', id, 'go on');
+    await waitFor(async () => {
+      await app.poller.pollNow();
+      app.pty.tick();
+      return app.pty.stage('case-pty-1') === 'typed';
+    });
     const claudeSessionId = getSession(app.store.db, id)?.claudeSessionId ?? '';
     expect(attached).toEqual([claudeSessionId]);
     const terminalId = app.ctx.sessionView(id)?.terminal.id ?? '';
