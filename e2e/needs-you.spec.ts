@@ -3,6 +3,7 @@
 // never inherits the open cases of another. The toast click has no e2e: production code gets no
 // test-only entry point (Task 15 unit tests and the Task 23 contract run cover it).
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { caseCard, holdButton, selectSession } from './helpers/cards';
 import { createNeedsYouApp, type NeedsYouApp } from './helpers/needs-you-app';
 
 let env: NeedsYouApp;
@@ -11,21 +12,8 @@ function page(): Page {
   return env.page();
 }
 
-function row(task: string): Locator {
-  return page()
-    .getByRole('navigation', { name: 'Sessions' })
-    .getByRole('option', { name: new RegExp(task) });
-}
-
-/** The decision card above the selected session. */
-function card(): Locator {
-  return page().locator('.case-region .case-card');
-}
-
-async function openSession(task: string): Promise<void> {
-  await row(task).click();
-  await expect(page().getByRole('main').locator('.session-header')).toContainText(task);
-}
+const card = (): Locator => caseCard(page());
+const openSession = (task: string): Promise<void> => selectSession(page(), task);
 
 /** The decisions a session's hooks printed, in order. */
 function decisions(task: string): Record<string, unknown>[] {
@@ -233,15 +221,7 @@ function dangerScenario(times: number, command = FORCE_PUSH): { steps: object[] 
   };
 }
 
-/** Pointer down on the hold button, `ms` later up again. */
-async function hold(button: Locator, ms: number): Promise<void> {
-  const box = await button.boundingBox();
-  if (box === null) throw new Error('hold button not on screen');
-  await page().mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page().mouse.down();
-  await page().waitForTimeout(ms);
-  await page().mouse.up();
-}
+const hold = (button: Locator, ms: number): Promise<void> => holdButton(page(), button, ms);
 
 test.describe('danger hold', () => {
   test.describe.configure({ mode: 'serial' });
