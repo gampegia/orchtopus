@@ -95,16 +95,18 @@ export function forcedText(forced: readonly string[]): string {
   );
 }
 
-/** The notice with `extra` added; a red notice (a whole-session warning) keeps its own chip. */
+/**
+ * The notice with `extra` added. The chip counts the deciding mods that are off; on a red
+ * (whole-session) notice that count is its own chip already.
+ */
 function withExtra(
   notice: SessionView['modsNotice'],
   extra: string | null,
   offCount: number,
 ): SessionView['modsNotice'] {
   if (extra === null) return notice;
-  const red = notice?.severity === 'red';
   return {
-    chip: red ? notice.chip : offCount === 1 ? '1 mod off' : `${String(offCount)} mods off`,
+    chip: offCount === 1 ? '1 mod off' : `${String(offCount)} mods off`,
     text: notice === null ? extra : `${notice.text} ${extra}`,
     severity: notice?.severity ?? 'info',
   };
