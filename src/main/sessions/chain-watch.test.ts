@@ -116,6 +116,24 @@ describe('chain watch', () => {
     expect(r.notices.has('s1')).toBe(false);
   });
 
+  it('a failed claude stop answered as 409 still backs off; only "still starting" does not', async () => {
+    let at = 0;
+    const stops: number[] = [];
+    const r = rig({
+      now: () => at,
+      stop: () => {
+        stops.push(at);
+        // The session service answers every failed stop with HttpError(409, <reason>).
+        return Promise.reject(
+          Object.assign(new Error('Claude Code could not stop the session.'), { status: 409 }),
+        );
+      },
+    });
+    appendLog('s1', AHEAD_LINE);
+    for (; at <= 30_000; at += 1_000) await r.watch.check();
+    expect(stops).toEqual([0, 1_000, 3_000, 8_000, 18_000, 28_000]);
+  });
+
   it('a hit of a session that is stopped meanwhile ends without a stop', async () => {
     const r = rig({ stop: () => Promise.reject(new Error('busy')) });
     appendLog('s1', AHEAD_LINE);

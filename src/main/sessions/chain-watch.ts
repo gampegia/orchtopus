@@ -10,7 +10,11 @@
 import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import { StringDecoder } from 'node:string_decoder';
-import type { SessionStateWord, SessionView } from '../../shared/api-types';
+import {
+  STILL_STARTING_MESSAGE,
+  type SessionStateWord,
+  type SessionView,
+} from '../../shared/api-types';
 import { checkChain } from '../base-setup/chain-check';
 import { debugLogFile, sessionFiles, type DataPaths } from '../data-folder';
 import { writeFileAtomic } from '../fs-atomic';
@@ -27,7 +31,7 @@ export const READ_CHUNK_BYTES = 1024 * 1024;
 export const MAX_LINE_REST = 64 * 1024;
 /**
  * The waits before the next stop after a failed one, then the last again. A stop refused because
- * the start still runs (409) waits for nothing: it runs no `claude stop`, and the session must
+ * the start still runs (STILL_STARTING_MESSAGE) waits for nothing: it runs no `claude stop`, and the session must
  * stop as soon as its start is done.
  */
 export const STOP_RETRY_MS = [1_000, 2_000, 5_000, 10_000] as const;
@@ -246,7 +250,8 @@ export function createChainWatch(deps: ChainWatchDeps): ChainWatch {
       stopped(sessionId, hits);
     } catch (error) {
       // Kept: the next check tries again (a running start answers 409 until it is done).
-      if ((error as { status?: unknown } | null)?.status !== 409) {
+      // The session service answers every failed stop with 409; only this text ran no stop.
+      if (!(error instanceof Error && error.message === STILL_STARTING_MESSAGE)) {
         const failed = (retries.get(sessionId)?.failed ?? 0) + 1;
         const wait = STOP_RETRY_MS[Math.min(failed, STOP_RETRY_MS.length) - 1] ?? 0;
         retries.set(sessionId, { failed, at: now() + wait });
