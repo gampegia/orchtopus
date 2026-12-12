@@ -7,7 +7,8 @@
 // and PowerShell command lines well enough to find a program call at the start of every simple
 // command (after `&&`, `;`, `|`, `&`, a new line, `(`, `$(`, a backtick), with quotes removed, a
 // path or `.exe` on the program, leading variable assignments, shell keywords and wrappers like
-// `env`, `sudo -u x` or `timeout 30`, and inside `bash -c` / `cmd /c` / `pwsh -Command` strings.
+// `env`, `sudo -u x` or `timeout 30`, inside `bash -c` / `cmd /c` / `pwsh -Command` strings, and
+// as the program of PowerShell's `Start-Process` or .NET's `[Diagnostics.Process]::Start(...)`.
 // It errs toward blocking: a command nested deeper than it reads is blocked.
 
 /** `too-deep`: shells or substitutions nested deeper than the matcher reads. */
@@ -176,13 +177,65 @@ function detectProgram(words: readonly string[], i: number, depth: number): PrCo
   return null;
 }
 
-function detectSegment(words: readonly string[], depth: number): PrCommandKind | null {
+/** Index of the program word: leading assignments, keywords and empty words are skipped. */
+function commandStart(words: readonly string[]): number {
   let i = 0;
   while (i < words.length) {
     const word = words[i] ?? '';
     if (!(ASSIGNMENT.test(word) || KEYWORDS.has(word) || word === '.' || word === '')) break;
     i++;
   }
+  return i;
+}
+
+/** PowerShell `Start-Process` and its aliases; `start` is one too and also cmd's `start`. */
+const LAUNCHERS = new Set(['start-process', 'saps', 'start']);
+/** .NET `Process.Start` as a PowerShell static call; found anywhere in a command. */
+const PROCESS_START = /^\[(system\.)?diagnostics\.process\]::start$/i;
+/**
+ * Opens the parentheses of `@(...)` arrays and `::Start(...)` calls, so a launcher's whole
+ * argument list lexes as one segment. Used only for launcher segments: elsewhere `(` and `)`
+ * still separate commands.
+ */
+const LAUNCH_PARENS = /@\(|(\]::start)\s*\(|\)/gi;
+
+function launcherText(command: string): string {
+  return command.replace(LAUNCH_PARENS, (_match, call: string | undefined) =>
+    call === undefined ? ' ' : `${call} `,
+  );
+}
+
+/**
+ * Checks a program started through `Start-Process gh -ArgumentList pr,merge` or
+ * `[Diagnostics.Process]::Start('gh', 'pr merge 1')`. Argument lists arrive as comma lists or
+ * one string, and `-FilePath` can stand after `-ArgumentList`, so the words are split at commas
+ * and blanks and every tool or shell among them is checked with all other words as arguments.
+ */
+function detectLauncher(words: readonly string[], depth: number): PrCommandKind | null {
+  const start = commandStart(words);
+  const at = words.findIndex(
+    (word, i) =>
+      PROCESS_START.test(word) ||
+      programName(word) === 'start-process' ||
+      (i === start && LAUNCHERS.has(programName(word))),
+  );
+  if (at === -1) return null;
+  const rest = words
+    .slice(at + 1)
+    .flatMap((word) => word.split(/[\s,]+/))
+    .filter((word) => word !== '' && word !== '@');
+  for (let j = 0; j < rest.length; j++) {
+    const program = programName(rest[j] ?? '');
+    if (TOOLS[program] === undefined && !SHELLS.has(program)) continue;
+    const reordered = [rest[j] ?? '', ...rest.slice(0, j), ...rest.slice(j + 1)];
+    const kind = detectProgram(reordered, 0, depth);
+    if (kind !== null) return kind;
+  }
+  return null;
+}
+
+function detectSegment(words: readonly string[], depth: number): PrCommandKind | null {
+  const i = commandStart(words);
   if (i >= words.length) return null;
   if (!WRAPPERS.has(programName(words[i] ?? ''))) return detectProgram(words, i, depth);
   // Wrapper options may take values (`nice -n 10`, `sudo -u x`, `timeout 30`), so every later
@@ -206,6 +259,10 @@ function detect(command: string, depth: number): PrCommandKind | null {
   }
   for (const inner of nested) {
     const kind = detect(inner, depth + 1);
+    if (kind !== null) return kind;
+  }
+  for (const words of lex(launcherText(command)).segments) {
+    const kind = detectLauncher(words, depth);
     if (kind !== null) return kind;
   }
   return null;

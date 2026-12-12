@@ -70,6 +70,37 @@ describe('the guard PR lexer', () => {
     expect(misses).toEqual(KNOWN_MISSES);
   });
 
+  it('flags PR commands started through Start-Process or Process.Start', async () => {
+    const cases: [string, string][] = [
+      ['Start-Process gh -ArgumentList pr,merge,12 -NoNewWindow -Wait', 'gh-pr-merge'],
+      ["Start-Process gh -ArgumentList 'pr','create'", 'gh-pr-create'],
+      ["Start-Process gh -ArgumentList 'pr', 'create', '--fill'", 'gh-pr-create'],
+      ["Start-Process gh -ArgumentList @('pr','merge')", 'gh-pr-merge'],
+      ["Start-Process -FilePath gh -ArgumentList 'pr merge 1'", 'gh-pr-merge'],
+      ["Start-Process -ArgumentList 'mr','create' -FilePath glab.exe", 'glab-mr-create'],
+      ['saps glab -ArgumentList mr,merge,3', 'glab-mr-merge'],
+      ["Start-Process pwsh -ArgumentList '-Command','gh pr merge 1'", 'gh-pr-merge'],
+      ["[Diagnostics.Process]::Start('gh', 'pr create --fill')", 'gh-pr-create'],
+      ['[System.Diagnostics.Process]::Start("gh", "pr merge 1")', 'gh-pr-merge'],
+      ["$p = [System.Diagnostics.Process]::Start('gh','pr merge 1')", 'gh-pr-merge'],
+      ["[Diagnostics.Process]::Start ('C:\\tools\\gh.exe', 'pr create')", 'gh-pr-create'],
+    ];
+    for (const [cmd, kind] of cases) {
+      expect(await lexPrCommand(cmd), cmd).toEqual({ kind });
+    }
+  });
+
+  it('passes PR reads started through Start-Process or Process.Start', async () => {
+    for (const cmd of [
+      'Start-Process gh -ArgumentList pr,list',
+      "[Diagnostics.Process]::Start('gh','pr view 1')",
+      "Start-Process notepad -ArgumentList 'pr','merge'",
+      'Start-Process gh -ArgumentList @(pr,view,12); Get-Date',
+    ]) {
+      expect(await lexPrCommand(cmd), cmd).toBeNull();
+    }
+  });
+
   it('passes ordinary commands', async () => {
     for (const cmd of ['gh pr list', 'git push -u origin upload-fix', 'echo glab mr']) {
       expect(await lexPrCommand(cmd)).toBeNull();
