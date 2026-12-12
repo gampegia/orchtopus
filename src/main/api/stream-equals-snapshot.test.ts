@@ -10,7 +10,7 @@ import {
   type ClientState,
 } from '../../shared/client-state';
 import { hashToolInput } from '../../shared/hash';
-import { caseSnapshotFields } from '../cases/case-snapshot';
+import { caseSnapshotFields } from '../app-context';
 import { hookCaller, startTestApi, type TestApi } from './testing';
 import {
   makeCaseHarness,
@@ -57,14 +57,10 @@ async function fetchSnapshot(): Promise<AppSnapshot> {
   return (await res.json()) as AppSnapshot;
 }
 
-/** Notices: the stream appends, the snapshot lists newest first; compare them by id. */
-const byId = <T extends { id: string }>(items: T[]): T[] =>
-  [...items].sort((a, b) => (a.id < b.id ? -1 : 1));
-
 function expectEqual(client: ClientState, snapshot: AppSnapshot, label: string): void {
   expect(client.cases, `${label}: cases`).toEqual(snapshot.cases);
   expect(client.needsYou, `${label}: needsYou`).toEqual(snapshot.needsYou);
-  expect(byId(client.notices), `${label}: notices`).toEqual(byId(snapshot.notices));
+  expect(client.notices, `${label}: notices`).toEqual(snapshot.notices);
 }
 
 describe('stream equals snapshot', () => {

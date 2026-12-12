@@ -68,7 +68,7 @@ export interface CaseSource {
  * The case part of the snapshot, in one place: the stream builds the same lists with
  * `keepCases` and `keepNotices`, so a client on the stream equals `GET /v1/state`.
  */
-function caseSnapshotFields(
+export function caseSnapshotFields(
   source: CaseSource | null,
 ): Pick<AppSnapshot, 'cases' | 'needsYou' | 'notices'> {
   // Until the case service is attached no case is known.
