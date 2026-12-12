@@ -915,7 +915,11 @@ describe('fake claude M2 fixtures and scenarios', { timeout: 30_000 }, () => {
     );
     const debugFile = join(root, 'status-debug.log');
     const inline = {
-      steps: [{ at: 0, state: 'done', status: 'idle', statusline: { contextPct: 12 } }],
+      // `done` comes in a later step: the steps run in order, so the status line has printed.
+      steps: [
+        { at: 0, statusline: { contextPct: 12 } },
+        { at: 50, state: 'done', status: 'idle' },
+      ],
     };
     const started = await run(
       ['--bg', '--settings', settings, '--debug-file', debugFile, '--name', 'upload-fix', 'Go.'],
