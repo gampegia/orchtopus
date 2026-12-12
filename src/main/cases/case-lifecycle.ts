@@ -241,7 +241,10 @@ export function createCaseLifecycle(core: CaseCore) {
     });
     if (rejoinOver) rejoin = null;
     settle(effects);
-    memory.pruneAll((caseId) => getCase(db, caseId)?.state, now);
+    // Freed text and askers change what the view shows (the command turns redacted): the
+    // stream says so, or a client would keep the old view while a new snapshot shows the new.
+    const freed = memory.pruneAll((caseId) => getCase(db, caseId)?.state, now);
+    if (freed.length > 0) settle({ ...newEffects(), touched: freed });
     // A decision nobody will pick up any more (its askers are past their deadline) no longer
     // waits for delivery.
     for (const caseId of awaiting) {

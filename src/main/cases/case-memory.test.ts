@@ -41,6 +41,37 @@ describe('case memory (C2, X5)', () => {
     expect(memory.size()).toBe(0);
   });
 
+  it('pruneAll names the cases whose memory changed, so their view can be published again', () => {
+    const memory = createCaseMemories();
+    const answered = asker();
+    answered.answer = { status: 'closed' };
+    memory.set('shown', {
+      text: 'git push --force',
+      input: {},
+      decision: null,
+      askers: new Map([['n1', answered]]),
+    });
+    memory.set('empty', { text: null, input: undefined, decision: null, askers: new Map() });
+    memory.set('open', {
+      text: 'npm test',
+      input: {},
+      decision: null,
+      askers: new Map([['n2', asker()]]),
+    });
+    const states: Record<string, CaseState> = {
+      shown: 'closed-elsewhere',
+      empty: 'closed-elsewhere',
+      open: 'open',
+    };
+    const before = new Date('2026-12-01T09:00:00.000Z');
+    expect(memory.pruneAll((id) => states[id], before)).toEqual(['shown']);
+    // Nothing changes on the next sweep, so nothing is named.
+    expect(memory.pruneAll((id) => states[id], before)).toEqual([]);
+    // The asker of the open case goes past its deadline: its view (the deadline) changes.
+    const after = new Date('2026-12-01T10:00:00.000Z');
+    expect(memory.pruneAll((id) => states[id], after).sort()).toEqual(['open', 'shown']);
+  });
+
   it('a closed-elsewhere or unknown case drops everything', () => {
     const memory = createCaseMemories();
     memory.set('c1', { text: 'x', input: {}, decision: null, askers: new Map() });
