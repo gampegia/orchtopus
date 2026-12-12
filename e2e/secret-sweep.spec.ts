@@ -9,6 +9,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
@@ -17,7 +18,7 @@ import type { PreloadApi } from '../src/shared/preload-api';
 import { caseCard, holdButton, selectSession } from './helpers/cards';
 import { createNeedsYouApp, type NeedsYouApp } from './helpers/needs-you-app';
 import { sweepFolders, type SweepHit } from './helpers/sweep';
-import { makeSeeds, seedList, type Seeds } from './fixtures/seeds';
+import { makeSeeds, type Seeds } from './fixtures/seeds';
 
 const seeds: Seeds = makeSeeds();
 const FIRST_PROMPT = `Fix the upload. API_TOKEN=${seeds.prompt}`;
@@ -63,27 +64,8 @@ const SCENARIOS = {
 };
 
 let env: NeedsYouApp;
-/** Every token the app and its sessions used, collected while the app ran. */
+/** Every UI token the app handed to its page, one per app start. Dead once the app exits. */
 const uiTokens: string[] = [];
-
-interface Scan {
-  hits: SweepHit[];
-  unreadable: string[];
-}
-
-function scan(): Scan {
-  const unreadable: string[] = [];
-  const hits = sweepFolders([env.dataDir, env.stateDir], seedList(seeds), {
-    onUnreadable: (file) => unreadable.push(file),
-  });
-  return { hits, unreadable };
-}
-
-let running: Scan;
-let closed: Scan;
-/** What the token and key sweeps found, once with the app running and once after it closed. */
-let tokensRunning: TokenScan;
-let tokensClosed: TokenScan;
 /** The session ids of the sweep sessions, by task. */
 const sessionIds = new Map<string, string>();
 
@@ -97,11 +79,86 @@ const PRIVATE_KEY_MARKERS = [
   '0.\u0002\u0001\u00000\u0005\u0006\u0003+ep\u0004"\u0004 ',
 ];
 
-interface TokenScan {
-  /** Hook token of each session id, as read from its `secret\hook-<id>` file. */
-  hookTokens: Map<string, string>;
-  /** Hits of the app tokens, any hook token, and the key markers. */
-  hits: SweepHit[];
+/** What a sweep looks for. A failed assertion prints the label and the file, never the value. */
+interface Needle {
+  label: string;
+  value: string;
+  /** The one file the value may be in (a hook token in its own file); none for the others. */
+  allowedIn?: string;
+}
+
+interface Found {
+  /** The folder tag and the path below it, for messages. */
+  file: string;
+  label: string;
+  encoding: SweepHit['encoding'];
+  needle: Needle;
+  abs: string;
+}
+
+interface Scan {
+  hits: Found[];
+  unreadable: string[];
+}
+
+/** The folders a sweep covers: both app folders, the demo repository and its remote. */
+function roots(extra: Record<string, string> = {}): Record<string, string> {
+  return {
+    data: env.dataDir,
+    state: env.stateDir,
+    repo: env.repo.root,
+    remote: env.repo.remote,
+    ...extra,
+  };
+}
+
+function tagged(rootMap: Record<string, string>, file: string): string {
+  for (const [tag, root] of Object.entries(rootMap)) {
+    const rel = relative(root, file);
+    if (!rel.startsWith('..')) return `${tag}:${rel}`;
+  }
+  return file;
+}
+
+function sweep(rootMap: Record<string, string>, needles: Needle[]): Scan {
+  const byValue = new Map(needles.map((needle) => [needle.value, needle]));
+  const unreadable: string[] = [];
+  const hits = sweepFolders(Object.values(rootMap), [...byValue.keys()], {
+    onUnreadable: (file) => unreadable.push(file),
+  });
+  return {
+    unreadable,
+    hits: hits.map((hit) => {
+      const needle = byValue.get(hit.seed) as Needle;
+      return {
+        file: tagged(rootMap, hit.file),
+        label: needle.label,
+        encoding: hit.encoding,
+        needle,
+        abs: hit.file,
+      };
+    }),
+  };
+}
+
+/** What an assertion may print: where and which needle, in a stable order. */
+function shown(hits: Found[]): { file: string; label: string }[] {
+  return hits
+    .map(({ file, label }) => ({ file, label }))
+    .sort((x, y) => (x.file + x.label < y.file + y.label ? -1 : 1));
+}
+
+/** A seed in full and its random tail without the label (a log may cut the label off). */
+function seedNeedles(): Needle[] {
+  const entries: [string, string][] = [
+    ['prompt', seeds.prompt],
+    ['danger', seeds.danger],
+    ['perm', seeds.permission],
+  ];
+  return entries.flatMap(([name, value]) => [
+    { label: `seed:${name}`, value },
+    { label: `seed:${name}:tail`, value: value.slice(name.length + 1) },
+  ]);
 }
 
 function hookTokenFiles(): Map<string, string> {
@@ -114,11 +171,39 @@ function hookTokenFiles(): Map<string, string> {
   return tokens;
 }
 
-function scanTokens(): TokenScan {
+/** Each token in full and its first and last 16 characters, so a cut or wrapped copy is found. */
+function tokenNeedles(hookTokens: Map<string, string>): Needle[] {
+  const out: Needle[] = [];
+  const add = (label: string, token: string, allowedIn?: string): void => {
+    for (const [suffix, value] of [
+      ['', token],
+      [':head', token.slice(0, 16)],
+      [':end', token.slice(-16)],
+    ] as const) {
+      out.push({ label: label + suffix, value, ...(allowedIn === undefined ? {} : { allowedIn }) });
+    }
+  };
+  uiTokens.forEach((token, index) => {
+    add(`ui#${String(index)}`, token);
+  });
+  for (const [id, token] of hookTokens) {
+    add(`hook:${id.slice(0, 8)}`, token, join(env.stateDir, 'secret', `hook-${id}`));
+  }
+  PRIVATE_KEY_MARKERS.forEach((value, index) => {
+    out.push({ label: `key-marker#${String(index)}`, value });
+  });
+  return out;
+}
+
+function scanSeeds(): Scan {
+  return sweep(roots(), seedNeedles());
+}
+
+/** Tokens also look in the Claude home: the fake's hook output, status line and terminal log. */
+function scanTokens(): Scan & { hookTokens: Map<string, string> } {
   const hookTokens = hookTokenFiles();
-  const needles = [...uiTokens, ...hookTokens.values(), ...PRIVATE_KEY_MARKERS];
-  const hits = sweepFolders([env.dataDir, env.stateDir], needles, { onUnreadable: () => {} });
-  return { hookTokens, hits };
+  const scan = sweep(roots({ claude: env.claudeHome }), tokenNeedles(hookTokens));
+  return { ...scan, hookTokens };
 }
 
 async function rememberUiToken(): Promise<void> {
@@ -128,6 +213,12 @@ async function rememberUiToken(): Promise<void> {
   });
   uiTokens.push(token);
 }
+
+let running: Scan;
+let closed: Scan;
+/** What the token and key sweeps found, once with the app running and once after it closed. */
+let tokensRunning: Scan & { hookTokens: Map<string, string> };
+let tokensClosed: Scan & { hookTokens: Map<string, string> };
 
 test.describe('secret sweep', () => {
   test.describe.configure({ mode: 'serial' });
@@ -180,15 +271,18 @@ test.describe('secret sweep', () => {
       sessionIds.set(task, (await env.sessionByTask(task)).id);
     }
 
-    running = scan();
+    running = scanSeeds();
     tokensRunning = scanTokens();
     await env.close();
-    closed = scan();
+    closed = scanSeeds();
     tokensClosed = scanTokens();
   });
 
   test.afterAll(async () => {
-    await env.dispose();
+    // A beforeAll that failed before the app existed leaves `env` unset: dispose what there is.
+    const done = env as NeedsYouApp | undefined;
+    env = undefined as unknown as NeedsYouApp;
+    await done?.dispose();
   });
 
   const debugDir = (): string => join(env.stateDir, 'secret', 'debug');
@@ -196,83 +290,97 @@ test.describe('secret sweep', () => {
     dirname(file) === debugDir() && file.endsWith('.log');
   /** The Electron user data: the running app locks a few of its files. */
   const isElectronData = (file: string): boolean =>
-    relative(join(env.stateDir, 'electron'), file).split('\\')[0] !== '..';
+    !relative(join(env.stateDir, 'electron'), file).startsWith('..');
+
+  /** Only the files the running app locks may stay unread, and after the close none. */
+  function expectReadable(scan: Scan, appRunning: boolean, label: string): void {
+    const rootMap = roots({ claude: env.claudeHome });
+    const bad = scan.unreadable.filter((file) => !(appRunning && isElectronData(file)));
+    expect(
+      bad.map((file) => tagged(rootMap, file)),
+      `${label}: unreadable files`,
+    ).toEqual([]);
+  }
 
   test('no seed outside the allowed files', () => {
-    for (const [label, result] of [
-      ['app running', running],
-      ['app closed', closed],
+    for (const [label, result, appRunning] of [
+      ['app running', running, true],
+      ['app closed', closed, false],
     ] as const) {
       // The sweep is not blind: it finds the seeds in the debug logs, where they belong.
       expect(result.hits.length, `${label}: seeds in the debug logs`).toBeGreaterThan(0);
-      const outside = result.hits.filter((hit) => !isDebugLog(hit.file));
-      expect(outside, `${label}: seeds outside the debug logs`).toEqual([]);
-      // Only files the running app locks may stay unread, and only in its Electron user data.
-      expect(
-        result.unreadable.filter((file) => !isElectronData(file)),
-        `${label}: unreadable files`,
-      ).toEqual([]);
+      const outside = result.hits.filter((hit) => !isDebugLog(hit.abs));
+      expect(shown(outside), `${label}: seeds outside the debug logs`).toEqual([]);
+      expectReadable(result, appRunning, label);
     }
-    // After the close nothing is locked.
-    expect(closed.unreadable).toEqual([]);
   });
 
   test('no app token, no hook token outside its own hook-<id> file, no private key block or PKCS8 header anywhere', () => {
-    for (const [label, result] of [
-      ['app running', tokensRunning],
-      ['app closed', tokensClosed],
+    expect(uiTokens).toHaveLength(2);
+    for (const [label, result, appRunning] of [
+      ['app running', tokensRunning, true],
+      ['app closed', tokensClosed, false],
     ] as const) {
       expect(result.hookTokens.size, `${label}: hook tokens`).toBe(Object.keys(SCENARIOS).length);
-      expect(uiTokens.length).toBe(2);
-      const own = new Map([...result.hookTokens].map(([id, token]) => [token, id]));
-      // Each hook token is found in its own file, so the sweep sees the token files.
-      expect(new Set(result.hits.map((hit) => hit.seed))).toEqual(new Set(own.keys()));
-      for (const hit of result.hits) {
-        const ownerId = own.get(hit.seed);
-        // A hook token may only be found in the session's own token file.
-        expect(
-          ownerId !== undefined && hit.file === join(env.stateDir, 'secret', `hook-${ownerId}`),
-          `${label}: ${hit.seed.slice(0, 4)}... in ${hit.file}`,
-        ).toBe(true);
-      }
+      // The sweep sees the token files: each hook token is found in its own.
+      const found = new Set(
+        result.hits.filter((hit) => !hit.label.includes(':', 5)).map((hit) => hit.label),
+      );
+      expect([...found].sort(), `${label}: the sweep sees the token files`).toEqual(
+        [...result.hookTokens.keys()].map((id) => `hook:${id.slice(0, 8)}`).sort(),
+      );
+      // Every other hit is a leak: a token anywhere but its own file, or a key marker.
+      const leaks = result.hits.filter((hit) => hit.needle.allowedIn !== hit.abs);
+      expect(shown(leaks), `${label}: tokens and key markers outside their file`).toEqual([]);
+      expectReadable(result, appRunning, label);
     }
   });
 
   test('the debug log holds the seeded command secrets and no token', () => {
-    const logs = [...sessionIds.values()].map((id) => join(debugDir(), `${id}.log`));
     const text = (task: string): string =>
       readFileSync(join(debugDir(), `${sessionIds.get(task) ?? ''}.log`), 'utf8');
-    expect(text('sweep-perm')).toContain(seeds.permission);
-    expect(text('sweep-perm')).toContain(seeds.prompt);
-    expect(text('sweep-danger')).toContain(seeds.danger);
-    expect(text('sweep-parked')).toContain(seeds.danger);
-    const tokens = [...uiTokens, ...tokensClosed.hookTokens.values()];
-    for (const log of logs) {
-      expect(existsSync(log), log).toBe(true);
-      const content = readFileSync(log, 'utf8');
-      for (const token of tokens) expect(content.includes(token), `token in ${log}`).toBe(false);
+    expect(text('sweep-perm').includes(seeds.permission)).toBe(true);
+    expect(text('sweep-perm').includes(seeds.prompt)).toBe(true);
+    expect(text('sweep-danger').includes(seeds.danger)).toBe(true);
+    expect(text('sweep-parked').includes(seeds.danger)).toBe(true);
+    // The fake writes hook and status line output to the debug file as Claude Code does: a
+    // token that reached a hook's stdout would be here.
+    expect(text('sweep-perm')).toContain('hook output:');
+    for (const result of [tokensRunning, tokensClosed]) {
+      expect(shown(result.hits.filter((hit) => isDebugLog(hit.abs)))).toEqual([]);
     }
   });
 
   test('the debug folder and secret folder grant only the current user', () => {
-    const me = process.env['USERNAME'] ?? '';
-    expect(me).not.toBe('');
-    for (const folder of [join(env.stateDir, 'secret'), debugDir()]) {
-      const out = execFileSync('icacls', [folder], { encoding: 'utf8', windowsHide: true });
+    // The Windows tool by full path: Git Bash has its own `whoami` that prints the bare name.
+    const system = process.env['SystemRoot'] ?? 'C:\\Windows';
+    const me = execFileSync(join(system, 'System32', 'whoami.exe'), {
+      encoding: 'utf8',
+      windowsHide: true,
+    }).trim();
+    expect(me).toContain('\\');
+    const secret = join(env.stateDir, 'secret');
+    const targets = [
+      secret,
+      debugDir(),
+      ...(existsSync(join(secret, 'backup')) ? [join(secret, 'backup')] : []),
+      ...[...tokensClosed.hookTokens.keys()].map((id) => join(secret, `hook-${id}`)),
+    ];
+    expect(targets.length).toBeGreaterThan(Object.keys(SCENARIOS).length + 1);
+    for (const target of targets) {
+      const out = execFileSync('icacls', [target], { encoding: 'utf8', windowsHide: true });
       const principals = out
         .split(/\r?\n/)
-        .map((line) => /^\s*(?:\S+\s)?(.+?):\(/.exec(line)?.[1] ?? '')
+        .map((line) => (line.startsWith(target) ? line.slice(target.length) : line).trim())
+        .map((line) => /^(.+?):\(/.exec(line)?.[1] ?? '')
         .filter((name) => name !== '');
-      expect(principals.length, `ACL of ${folder}`).toBeGreaterThan(0);
-      for (const name of principals) {
-        expect(name, `ACL of ${folder}`).not.toMatch(
-          /^(Everyone|BUILTIN\\Users|NT AUTHORITY\\Authenticated Users)$/i,
-        );
-        expect(
-          name.toLowerCase().endsWith(`\\${me.toLowerCase()}`),
-          `ACL of ${folder}: ${name}`,
-        ).toBe(true);
-      }
+      const where = relative(env.stateDir, target);
+      expect(principals.length, `ACL of ${where}`).toBeGreaterThan(0);
+      // Not Everyone, Users, Authenticated Users, SYSTEM or Administrators: exactly this user.
+      expect(
+        principals.map((name) => name.toLowerCase()),
+        `ACL of ${where}`,
+      ).toEqual(principals.map(() => me.toLowerCase()));
     }
   });
 
@@ -293,23 +401,38 @@ test.describe('secret sweep', () => {
     const mainLog = join(env.stateDir, 'logs', 'main.log');
     mkdirSync(dirname(mainLog), { recursive: true });
     const before = existsSync(mainLog) ? readFileSync(mainLog) : null;
+    const outside = (): Found[] => scanSeeds().hits.filter((hit) => !isDebugLog(hit.abs));
     try {
       appendFileSync(mainLog, `planted ${seeds.prompt}\n`);
-      const planted = scan().hits.filter((hit) => !isDebugLog(hit.file));
-      expect(planted.map((hit) => [basename(hit.file), hit.seed, hit.encoding])).toEqual([
-        ['main.log', seeds.prompt, 'utf8'],
+      const planted = outside();
+      expect(planted.map((hit) => [basename(hit.abs), hit.encoding])).toEqual([
+        ['main.log', 'utf8'],
+        ['main.log', 'utf8'],
       ]);
+      // The full seed and its tail without the label.
+      expect(planted.map((hit) => hit.label).sort()).toEqual(['seed:prompt', 'seed:prompt:tail']);
       // The same seed as UTF-16LE (a PowerShell redirect) is reported too.
       writeFileSync(mainLog, Buffer.from(`planted ${seeds.danger}\n`, 'utf16le'));
-      expect(
-        scan()
-          .hits.filter((hit) => !isDebugLog(hit.file))
-          .map((hit) => hit.encoding),
-      ).toEqual(['utf16le']);
+      expect(outside().map((hit) => hit.encoding)).toEqual(['utf16le', 'utf16le']);
     } finally {
-      if (before === null) writeFileSync(mainLog, '');
-      else writeFileSync(mainLog, before);
+      writeFileSync(mainLog, before ?? '');
     }
-    expect(scan().hits.filter((hit) => !isDebugLog(hit.file))).toEqual([]);
+    expect(shown(outside())).toEqual([]);
+
+    // The token sweep looks into the Claude home and the repository as well: a token copied
+    // there (the fake's output files, a worktree) is reported, with the label and not the value.
+    const [firstId] = [...tokensClosed.hookTokens.keys()];
+    const token = tokensClosed.hookTokens.get(firstId ?? '') ?? '';
+    const planted = [join(env.claudeHome, 'planted.txt'), join(env.repo.root, 'planted.txt')];
+    try {
+      for (const file of planted) writeFileSync(file, `copy: ${token}\n`);
+      const leaks = scanTokens().hits.filter((hit) => hit.needle.allowedIn !== hit.abs);
+      expect(shown(leaks).map((hit) => hit.file)).toEqual(
+        expect.arrayContaining(['claude:planted.txt', 'repo:planted.txt']),
+      );
+    } finally {
+      for (const file of planted) rmSync(file, { force: true });
+    }
+    expect(shown(scanTokens().hits.filter((hit) => hit.needle.allowedIn !== hit.abs))).toEqual([]);
   });
 });
