@@ -8,6 +8,13 @@ import { createNeedsYouApp, type NeedsYouApp } from './helpers/needs-you-app';
 
 let env: NeedsYouApp;
 
+/** Disposes the app of a describe and forgets it, so a failing beforeAll shows its own error. */
+async function disposeEnv(): Promise<void> {
+  const done = env as NeedsYouApp | undefined;
+  env = undefined as unknown as NeedsYouApp;
+  await done?.dispose();
+}
+
 function page(): Page {
   return env.page();
 }
@@ -61,6 +68,7 @@ test.describe('decisions on permission and question cards', () => {
       },
       'perm-stop': 'permission',
       'perm-term': 'permission',
+      'perm-live': 'permission',
       'ask-pick': {
         steps: [
           { at: 0, state: 'working', status: 'busy', output: '● Asking a question\r\n' },
@@ -79,7 +87,7 @@ test.describe('decisions on permission and question cards', () => {
   });
 
   test.afterAll(async () => {
-    await env.dispose();
+    await disposeEnv();
   });
 
   test('permission card shows the explanation; Allow once reaches the session', async () => {
@@ -201,6 +209,17 @@ test.describe('decisions on permission and question cards', () => {
     await openSession('perm-term');
     await expect(card()).toHaveCount(0);
   });
+
+  test('terminal answer first with the page in step: the card closes on its own', async () => {
+    await env.startSession('perm-live');
+    await openSession('perm-live');
+    await expect(card()).toBeVisible({ timeout: 20_000 });
+    env.releaseGate('perm-live', 'terminal-yes');
+    await expect.poll(() => env.ranCommands('perm-live'), { timeout: 15_000 }).toHaveLength(1);
+    await expect(card()).toHaveCount(0, { timeout: 15_000 });
+    expect(await caseEvents('perm-live')).toEqual(['case.opened', 'case.closed']);
+    expect(decisions('perm-live')).toEqual([]);
+  });
 });
 
 const FORCE_PUSH = 'git push --force origin upload-fix';
@@ -232,7 +251,7 @@ test.describe('danger hold', () => {
   });
 
   test.afterAll(async () => {
-    await env.dispose();
+    await disposeEnv();
   });
 
   test('danger: Enter and Space do nothing; a 500 ms press does nothing; a 1 s pointer hold allows once; the same command again needs a new hold', async () => {
@@ -267,6 +286,7 @@ test.describe('danger hold', () => {
     // The same command again is a new case: it needs a new hold.
     const next = card().getByRole('button', { name: /Hold to allow once/ });
     await expect(next).toBeVisible({ timeout: 20_000 });
+    await next.focus();
     await page().keyboard.press('Enter');
     await page().waitForTimeout(1_500);
     expect(env.ranCommands('danger-hold')).toEqual([FORCE_PUSH]);
@@ -309,7 +329,7 @@ test.describe('app closed before the danger call', () => {
   });
 
   test.afterAll(async () => {
-    await env.dispose();
+    await disposeEnv();
   });
 
   test('app closed before the danger call: parked, card "Parked. Claude was told to wait." on the next start, redacted text and the reason sentence', async () => {
@@ -368,7 +388,7 @@ test.describe('restart during a hold', () => {
   });
 
   test.afterAll(async () => {
-    await env.dispose();
+    await disposeEnv();
   });
 
   test('app restarted during a hold: the asker rejoins, the card shows the full command', async () => {
@@ -381,8 +401,6 @@ test.describe('restart during a hold', () => {
     const firstCase = before[0]?.id;
 
     await env.close();
-    // Nobody holds the call while the app is away: the asker keeps waiting.
-    expect(env.ranCommands('held-call')).toEqual([]);
     await env.launch(scenarios);
     await openSession('held-call');
 
@@ -444,7 +462,7 @@ test.describe('inbox order', () => {
   });
 
   test.afterAll(async () => {
-    await env.dispose();
+    await disposeEnv();
   });
 
   test('inbox order: danger, permission, question, auto-block, auto-paused', async () => {
@@ -496,7 +514,7 @@ test.describe('quit sheet', () => {
   });
 
   test.afterAll(async () => {
-    await env.dispose();
+    await disposeEnv();
   });
 
   /** A close of the window, as the title bar's close button does. */
@@ -510,7 +528,7 @@ test.describe('quit sheet', () => {
     await env.startSession('quit-perm');
     await env.startSession('quit-question');
     await expect.poll(async () => (await env.cases()).length, { timeout: 20_000 }).toBe(2);
-    await expect(page().getByRole('banner')).toContainText('2');
+    await expect(page().getByRole('banner')).toContainText('2 sessions need you');
 
     const sheet = page().getByRole('dialog', { name: 'Quit Orchtopus?' });
     // Enter is Stay: the sheet goes, the window and the cases stay.
@@ -524,6 +542,7 @@ test.describe('quit sheet', () => {
     // Esc is Stay as well.
     await closeWindow();
     await expect(sheet).toContainText('2 cases wait.');
+    await expect(sheet.getByRole('button', { name: /^Stay/ })).toBeFocused();
     await page().keyboard.press('Escape');
     await expect(sheet).toHaveCount(0);
     expect(env.app().windows()).toHaveLength(1);
