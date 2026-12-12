@@ -98,6 +98,7 @@ Node.js 24, npm. Run from the repository root.
 | Only the unit project / only the process project | `npm run test:unit` / `npm run test:process` |
 | Install the pre-push gate (also runs on `npm ci` outside CI; needs gitleaks) | `npm run hooks:install` |
 | End-to-end test of the built app (Playwright) | `npm run e2e` |
+| Hook cold start: five fresh runs of the built launcher (Bash, PowerShell) against the bare Electron start; fails above twice the spec 3.7 ceiling (run `npm run build` first) | `npm run bench:hook` |
 | Native modules load in Electron (node-pty, better-sqlite3) | `npm run smoke:native` |
 | Packaged build keeps the fuse settings and the hook launcher works | `npm run smoke:packaged` |
 | Dependency audit | `npm run audit` |

@@ -30,6 +30,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+      - run: npm run bench:hook
       - run: npm run smoke:native
       - run: npm run smoke:packaged
       - run: npm run e2e

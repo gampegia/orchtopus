@@ -30,6 +30,7 @@
     "smoke:native": "electron scripts/smoke-native.js",
     "smoke:packaged": "npm run package && node scripts/smoke-packaged.mjs",
     "package": "npm run build && electron-builder --dir",
+    "bench:hook": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/bench-hook.mjs",
     "audit": "npm audit --audit-level=high",
     "hooks:install": "node scripts/install-git-hooks.mjs",
     "prepare": "node scripts/install-git-hooks.mjs --skip-in-ci"
