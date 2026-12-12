@@ -23,6 +23,7 @@ import {
   type PathWord,
 } from './path-words';
 import { isCommonValueParam } from './exempt';
+import { LISTING_PROGRAMS, METADATA_PROGRAMS, TEST_PROGRAMS } from './program-names';
 import { writesFile } from './shells';
 import { innerWords } from './wrappers';
 import { describePath, isInside, realPathOf, toWindowsPath, type RealPathCache } from './paths';
@@ -469,7 +470,7 @@ function namesSecret(text: string, paths: ProtectedPaths): boolean {
 }
 
 /** Programs that list names, not content: a dot glob they get reads no secret (N5). */
-const LISTERS = new Set(['ls', 'dir', 'gci', 'get-childitem']);
+const LISTERS = new Set(LISTING_PROGRAMS);
 
 /** Programs whose arguments are text they print, not files (lead decision, round 1). */
 const TEXT_ONLY = new Set(['echo', 'printf', 'write-output', 'write-host', 'write-information']);
@@ -777,17 +778,10 @@ function programTextWords(call: NormalCall): number[] {
  * `test -f .env`, `ls .env`).
  */
 const NAME_ONLY = new Set([
-  'test',
-  '[',
-  '[[',
-  'test-path',
+  ...TEST_PROGRAMS,
   'ls',
   // Metadata only (round 4): `stat .env`, `Get-Item dist\*`, `Resolve-Path src\*`.
-  'stat',
-  'get-item',
-  'gi',
-  'resolve-path',
-  'rvpa',
+  ...METADATA_PROGRAMS,
 ]);
 
 /**

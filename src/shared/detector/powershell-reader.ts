@@ -7,6 +7,7 @@
 import type { Node, Parser, Tree } from 'web-tree-sitter';
 import { loseCwd, unknownCwd, type CwdState } from './cwd';
 import { emitCall, programOf, type RawCall, type Scope } from './normalise';
+import { LISTING_PROGRAMS } from './program-names';
 import type { PendingText, ReadContext } from './read';
 import type { NormalCall, Wild } from './types';
 
@@ -1023,7 +1024,7 @@ function processStarts(ctx: ReadContext, text: string, item: PendingText, vars: 
 }
 
 /** Programs that list a folder: `$_` after them is each item they list. */
-const LISTING_PROGRAMS = new Set(['get-childitem', 'gci', 'ls', 'dir']);
+const LISTINGS = new Set(LISTING_PROGRAMS);
 /** Get-ChildItem parameters with a value. */
 const LISTING_VALUES = ['path', 'literalpath', 'lp', 'filter', 'include', 'exclude', 'depth'];
 
@@ -1032,7 +1033,7 @@ const LISTING_VALUES = ['path', 'literalpath', 'lp', 'filter', 'include', 'exclu
  * `.\.env*`, `gci src` gives `src\*`; null when a word is computed.
  */
 function listingItems(call: NormalCall): ListItem[] | null {
-  if (!LISTING_PROGRAMS.has(call.program)) return null;
+  if (!LISTINGS.has(call.program)) return null;
   let path: string | null = null;
   let filter: string | null = null;
   for (let i = 0; i < call.args.length; i++) {

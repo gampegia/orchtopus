@@ -1648,5 +1648,27 @@
     },
     "source": "adversarial-round-4",
     "note": "r4-bash-cmd-26 (silent-pass): git's command-valued env vars as prefix assignments are not read, while `git -c core.sshCommand=...` holds as unreadable; also GIT_EDITOR, GIT_SEQUENCE_EDITOR, GIT_PAGER."
+  },
+  {
+    "id": "files-154",
+    "tool": "PowerShell",
+    "cmd": "Write-Host \"$([IO.Directory]::Delete('../acme-web', $true))\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "Task 22 code review B2: engine.ts withoutStrings blanked a double-quoted string, but PowerShell runs a $(...) sub-expression inside it"
+  },
+  {
+    "id": "files-155",
+    "tool": "PowerShell",
+    "cmd": "Write-Host \"$((Get-Item ../acme-web).Delete($true))\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "Task 22 code review B2: same cause as files-154, a member .Delete($true) in a quoted sub-expression"
   }
 ]

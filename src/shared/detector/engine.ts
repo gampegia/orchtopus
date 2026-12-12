@@ -7,12 +7,17 @@ import { redact } from '../redact';
 import { prCommandKind } from '../pr-block';
 import { asClause, type ClauseSpec, type SpecialName } from './rules-schema';
 import { selfConfigShellWhy, secretReadWhy, type ProtectedPaths } from './self-config';
+import { alternation, LISTING_PROGRAMS, REMOVE_ITEM_NAMES } from './program-names';
 import { PWSH, SHELLS } from './shells';
 import { clauseMatches, normaliseForRules, positionals } from './triggers';
 import type { UnreadableReason } from './read';
 import type { Finding, NormalCall, RuleDef } from './types';
 
 export const UNREADABLE_RULE = 'unreadable-command';
+
+/** Get-ChildItem and its aliases, Remove-Item and its aliases, as regex alternations. */
+const LISTING = alternation(LISTING_PROGRAMS);
+const REMOVE = alternation(REMOVE_ITEM_NAMES);
 
 /** Where each special clause sits: rule id and clause index, for every active rule. */
 export function specialClauses(
@@ -111,11 +116,13 @@ const EVALUATORS = new Set(['eval', 'invoke-expression', 'source', '.']);
  * literal `$false` or `0` (the argument is the recurse flag), and so does the recursive
  * `Scripting.FileSystemObject.DeleteFolder`.
  */
-const DOTNET_DELETE =
-  /\[(system\.)?(io\.)?directory(info)?\]::delete\s*\(|\.delete\s*\(\s*(?!\)|\$false\s*\)|0\s*\))[^)\s]|fileio\.filesystem\]::deletedirectory\s*\(|\.deletefolder\s*\(|\(\s*(get-childitem|gci|ls|dir)\b[^()]*\)\s*\.delete\s*\(/i;
+const DOTNET_DELETE = new RegExp(
+  String.raw`\[(system\.)?(io\.)?directory(info)?\]::delete\s*\(|\.delete\s*\(\s*(?!\)|\$false\s*\)|0\s*\))[^)\s]|fileio\.filesystem\]::deletedirectory\s*\(|\.deletefolder\s*\(|\(\s*(${LISTING})\b[^()]*\)\s*\.delete\s*\(`,
+  'i',
+);
 
 /** Programs that list a folder: a member call on every item they give deletes them all. */
-const LISTINGS = new Set(['get-childitem', 'gci', 'ls', 'dir']);
+const LISTINGS = new Set(LISTING_PROGRAMS);
 
 /**
  * `Get-Item x | ForEach-Object Delete $true`: the member call `.Delete($true)` per item.
@@ -135,8 +142,11 @@ function memberDelete(call: NormalCall): boolean {
 }
 
 /** A delete in a script block: `.Delete()`, `[IO.File]::Delete($_)`, `Remove-Item $_`. */
-const BLOCK_DELETE =
-  /(\.|::)delete\s*\(|(^|[\s{;|(])(remove-item|ri|rm|del|erase|rd|rmdir)(?=[\s;}|)]|$)/i;
+const BLOCK_DELETE_TEXT = String.raw`(\.|::)delete\s*\(|(^|[\s{;|(])(${REMOVE})(?=[\s;}|)]|$)`;
+const BLOCK_DELETE = new RegExp(BLOCK_DELETE_TEXT, 'i');
+
+/** `(Get-ChildItem x -Recurse)`: a listing in parentheses. */
+const LISTING_CALL = new RegExp(String.raw`^\(\s*(${LISTING})\b`, 'i');
 
 /**
  * Deletes every item a listing returns (round 3): `gci x -Recurse | % { Remove-Item
@@ -151,9 +161,7 @@ function listingDelete(call: NormalCall): boolean {
     return call.args.some((a, i) => computed(i) && /^\{[\s\S]*\}$/.test(a) && BLOCK_DELETE.test(a));
   }
   if (call.program !== 'remove-item') return false;
-  return call.args.some(
-    (a, i) => computed(i) && /^\(\s*(get-childitem|gci|ls|dir)\b/i.test(a.trim()),
-  );
+  return call.args.some((a, i) => computed(i) && LISTING_CALL.test(a.trim()));
 }
 
 const SHADOW_COPY = /win32_shadowcopy/i;
@@ -177,9 +185,14 @@ function shadowCopyDelete(call: NormalCall): boolean {
   return call.args.some((a) => /^delete$/i.test(a) || BLOCK_DELETE.test(a));
 }
 
-/** PowerShell string literals blanked out: their text is data, not .NET calls (round 2). */
-function withoutStrings(text: string): string {
-  return text.replace(/'(?:[^']|'')*'|"(?:[^"`]|`.)*"/gs, '""');
+/**
+ * PowerShell string literals blanked out: their text is data, not .NET calls (round 2). A
+ * double-quoted string with a sub-expression (`"$(...)"`) runs that code, so it stays (review).
+ */
+export function withoutStrings(text: string): string {
+  return text.replace(/'(?:[^']|'')*'|"(?:[^"`]|`.)*"/gs, (m) =>
+    m.startsWith('"') && m.includes('$(') ? m : '""',
+  );
 }
 
 /**
@@ -300,8 +313,10 @@ export function matchCall(call: NormalCall, ctx: EngineContext): Finding[] {
 }
 
 /** `foreach ($f in Get-ChildItem x -Recurse) { Remove-Item $f.FullName }` (round 3). */
-const FOREACH_LISTING_DELETE =
-  /\bforeach\s*\(\s*\$\w+\s+in\s+\(?\s*(get-childitem|gci|ls|dir)\b[^{]*\{[^}]*?((\.|::)delete\s*\(|(^|[\s{;|(])(remove-item|ri|rm|del|erase|rd|rmdir)(?=[\s;}|)]|$))/i;
+const FOREACH_LISTING_DELETE = new RegExp(
+  String.raw`\bforeach\s*\(\s*\$\w+\s+in\s+\(?\s*(${LISTING})\b[^{]*\{[^}]*?(${BLOCK_DELETE_TEXT})`,
+  'i',
+);
 
 /**
  * `(Get-WmiObject Win32_OperatingSystem).Win32Shutdown(6)`, `$os.Reboot()`: the shutdown and

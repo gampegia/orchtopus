@@ -16,6 +16,7 @@
 // A project can turn it off, never extend the list. `find -delete`, `rsync --delete` and the
 // other clauses are never exempt: only plain deletes of named folders are.
 import { describePath, realPathOf, toWindowsPath } from './paths';
+import { LISTING_PROGRAMS, METADATA_PROGRAMS, TEST_PROGRAMS } from './program-names';
 import { positionalIndexes } from './triggers';
 import type { DetectorGit, Finding, NormalCall } from './types';
 
@@ -55,18 +56,10 @@ export function isCommonValueParam(word: string): boolean {
  * lead decision 1: listings and sizes too, before or after the delete).
  */
 const TESTS = new Set([
-  '[',
-  '[[',
-  'test',
-  'test-path',
-  'ls',
-  'dir',
+  ...TEST_PROGRAMS,
+  ...LISTING_PROGRAMS,
+  ...METADATA_PROGRAMS,
   'du',
-  'stat',
-  'get-childitem',
-  'gci',
-  'get-item',
-  'gi',
   '[io.directory]::exists',
   '[io.file]::exists',
 ]);

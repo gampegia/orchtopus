@@ -39,6 +39,8 @@ describe('triggers', () => {
     expect(hasFlag(call('git', ['--har']), '--hard')).toBe(true);
     // Any unique prefix, also one letter (round 4: `git reset --k` is `--keep`).
     expect(hasFlag(call('git', ['--k']), '--keep')).toBe(true);
+    expect(hasFlag(call('git', ['--h']), '--hard')).toBe(true);
+    expect(hasFlag(call('git', ['--h']), '--hard', false, true)).toBe(false);
     expect(hasFlag(call('git', ['--s']), '--hard')).toBe(false);
     expect(hasFlag(call('git', ['--k']), '--keep', false, true)).toBe(false);
     expect(hasFlag(call('rm', ['-rf']), '-r')).toBe(true);

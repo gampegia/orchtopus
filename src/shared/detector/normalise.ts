@@ -20,18 +20,14 @@ import {
   startProcess,
   trap,
 } from './shells';
+import { REMOVE_ITEM_ALIASES } from './program-names';
 import { findInners, innerOf, readOption, slashWord, WRAPPERS, type WrapperSpec } from './wrappers';
 import type { Cwd, NormalCall, ShellKind, Wild } from './types';
 
 // ---------- names ----------
 
 const PS_ALIASES: Readonly<Record<string, string>> = {
-  ri: 'remove-item',
-  rm: 'remove-item',
-  del: 'remove-item',
-  erase: 'remove-item',
-  rd: 'remove-item',
-  rmdir: 'remove-item',
+  ...Object.fromEntries(REMOVE_ITEM_ALIASES.map((a) => [a, 'remove-item'])),
   iex: 'invoke-expression',
   iwr: 'invoke-webrequest',
   irm: 'invoke-restmethod',
@@ -278,8 +274,17 @@ function literalOutput(call: NormalCall): string | null {
   if (['cat', 'tee'].includes(call.program) && call.stdinText !== null) return call.stdinText;
   if (call.program === 'echo') {
     let i = 0;
-    while (i < call.args.length && /^-[nE]+$/.test(call.args[i] ?? '')) i++;
-    return call.args.slice(i).join(' ');
+    let escapes = false;
+    for (; i < call.args.length && /^-[neE]+$/.test(call.args[i] ?? ''); i++) {
+      const flags = call.args[i] ?? '';
+      const on = flags.lastIndexOf('e');
+      const off = flags.lastIndexOf('E');
+      if (on !== off) escapes = on > off;
+    }
+    const text = call.args.slice(i).join(' ');
+    // `echo -e 'a\n.env'` prints two lines (review); `\c` ends the output early.
+    if (!escapes) return text;
+    return text.includes('\\c') ? null : printfEscapes(text);
   }
   if (call.program === 'printf') return printfOutput(call.args);
   return null;

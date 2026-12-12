@@ -109,7 +109,43 @@ function containsLocation(node: unknown): boolean {
 /** Commands that assign the variables they name (`export f=x`, `local f=x`). */
 const DECLARE = new Set(['export', 'declare', 'typeset', 'local', 'readonly']);
 /** Commands that set the variables they name to a value read at run time. */
-const READS_INTO = new Set(['read', 'mapfile', 'readarray', 'unset', 'getopts']);
+const READS_INTO = new Set(['read', 'mapfile', 'readarray', 'unset', 'getopts', 'let']);
+/** Commands that may set any variable: every known value is forgotten after them. */
+const SETS_ANY = new Set(['eval', 'source', '.']);
+/**
+ * Commands after which no value is known for sure any more: a trap runs its text before any
+ * later command (`trap 'x=y' DEBUG`); a name reference (`declare -n x=y`) ties two names.
+ */
+const STOPS_TRACKING = new Set(['trap']);
+
+/** A name an arithmetic text assigns (`x=1`, `x+=2`, `x++`, `--x`). */
+const ARITHMETIC_ASSIGN =
+  /([A-Za-z_]\w*)\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)|([A-Za-z_]\w*)\s*(?:\+\+|--)|(?:\+\+|--)\s*([A-Za-z_]\w*)/g;
+/** `${x:=y}`, `${x=y}`: a default that assigns. */
+const DEFAULT_ASSIGN = /\$\{([A-Za-z_]\w*):?=/g;
+
+/** The names an arithmetic or a default expansion in `text` may assign. */
+function textAssigns(text: string): string[] {
+  const out: string[] = [];
+  if (text.includes('((') || /^\s*let\b/.test(text)) {
+    for (const m of text.matchAll(ARITHMETIC_ASSIGN)) out.push(m[1] ?? m[2] ?? m[3] ?? '');
+  }
+  for (const m of text.matchAll(DEFAULT_ASSIGN)) out.push(m[1] ?? '');
+  return out.filter((n) => n !== '');
+}
+
+/** A `declare`, `local` or `typeset` call that makes a name reference (`-n`). */
+function nameReference(program: string, args: readonly string[]): boolean {
+  return DECLARE.has(program) && program !== 'export' && args.some((a) => /^-[a-zA-Z]*n/.test(a));
+}
+
+/** The variables a part of the text may set when it runs; `all`: any of them. */
+interface Assigns {
+  names: Set<string>;
+  all: boolean;
+}
+
+const EMPTY_VARS: BashVars = new Map();
 /** A for loop body is read once per literal word, up to this many words in all (round 4). */
 const MAX_LOOP_RUNS = 16;
 /**
@@ -133,6 +169,68 @@ class BashWalker {
   /** Variables assigned earlier in this text (round 4); null: not a known literal. */
   private readonly vars = new Map<string, string | null>();
   private loopRuns = 0;
+  /** False once a trap or a name reference may change any variable at any time. */
+  private tracking = true;
+  /** The variables each function defined so far may set when it is called. */
+  private readonly functions = new Map<string, Assigns>();
+
+  /** The variables with a known value, none once tracking stopped. */
+  private get known(): BashVars {
+    return this.tracking ? this.vars : EMPTY_VARS;
+  }
+
+  /** Forgets what `assigns` may set (round 4 review: a loop's next round, a function call). */
+  private forget(assigns: Assigns): void {
+    if (assigns.all) this.vars.clear();
+    else for (const name of assigns.names) this.vars.set(name, null);
+  }
+
+  /** The variables the nodes may set when they run: assignments, reads, evals, calls. */
+  private assignsIn(nodes: readonly unknown[]): Assigns {
+    const out: Assigns = { names: new Set(), all: false };
+    const visit = (node: unknown): void => {
+      if (node === null || typeof node !== 'object') return;
+      if (Array.isArray(node)) {
+        for (const n of node) visit(n);
+        return;
+      }
+      const n = node as AnyNode;
+      if (n.type === 'Assignment') out.names.add((n as unknown as Assignment).name);
+      if (n.type === 'For' || n.type === 'Select') {
+        out.names.add(wordValue((n as unknown as For).name));
+      }
+      if (n.type === 'ArithmeticCommand') {
+        for (const name of textAssigns(`((${String(n.body)}))`)) out.names.add(name);
+      }
+      if (n.type === 'Command') this.commandAssigns(n as unknown as Command, out);
+      for (const child of childrenOf(n)) visit(child);
+    };
+    visit(nodes);
+    return out;
+  }
+
+  /** What one command may set when it runs (no value known: these are only names). */
+  private commandAssigns(cmd: Command, out: Assigns): void {
+    const text = [cmd.name, ...cmd.prefix, ...cmd.suffix]
+      .map((w) => (w !== undefined && 'text' in w ? w.text : ''))
+      .join(' ');
+    for (const name of textAssigns(text)) out.names.add(name);
+    if (cmd.name === undefined) return;
+    const program = programOf(wordValue(cmd.name), 'bash');
+    const words = cmd.suffix.filter((w): w is Word => w.type === 'Word').map(wordValue);
+    if (SETS_ANY.has(program) || STOPS_TRACKING.has(program) || nameReference(program, words)) {
+      out.all = true;
+    }
+    if (isDynamic(cmd.name)) out.all = true;
+    if (READS_INTO.has(program)) for (const w of words) out.names.add(w);
+    const v = words.indexOf('-v');
+    if (program === 'printf' && v !== -1) out.names.add(words[v + 1] ?? '');
+    const fn = this.functions.get(wordValue(cmd.name));
+    if (fn !== undefined) {
+      for (const name of fn.names) out.names.add(name);
+      out.all ||= fn.all;
+    }
+  }
 
   constructor(
     private readonly ctx: ReadContext,
@@ -201,6 +299,10 @@ class BashWalker {
         if (containsLocation(node)) scope.cwd.cwd = unknownCwd('a cd inside a loop');
         // A loop runs its body again after its later calls: no plain sequence inside.
         const inner = { ...cond('a cd inside a loop'), sequential: false };
+        // A later round sees what an earlier one set: what the loop sets is not known in it
+        // (round 4 review).
+        this.forget(this.assignsIn(node.type === 'While' ? [node.clause, node.body] : [node.body]));
+        if (node.type === 'Select') this.vars.set(wordValue(node.name), null);
         if (node.type === 'While') this.body(node.clause, source, inner, depth);
         if (node.type === 'For' || node.type === 'Select') {
           this.substitutions(node.wordlist, source, scope, depth + 1);
@@ -224,9 +326,14 @@ class BashWalker {
         for (const item of node.items) this.body(item.body, source, inner, depth);
         return unknownOutput;
       }
-      case 'Subshell':
+      case 'Subshell': {
+        // Variables set in a subshell stay there (round 4 review).
+        const saved = new Map(this.vars);
         this.body(node.body, source, { ...scope, cwd: forkCwd(scope.cwd) }, depth);
+        this.vars.clear();
+        for (const [name, value] of saved) this.vars.set(name, value);
         return unknownOutput;
+      }
       case 'BraceGroup':
         this.body(node.body, source, scope, depth);
         return unknownOutput;
@@ -239,6 +346,10 @@ class BashWalker {
           sequential: false,
         };
         const body = node.body;
+        // A call of the function may set what its body sets (round 4 review).
+        const assigns = this.assignsIn([body]);
+        this.functions.set(wordValue(node.name), assigns);
+        this.forget(assigns);
         if (body.type === 'CompoundList') this.body(body, source, inner, depth);
         else this.node(body, source, inner, depth);
         if (containsLocation(body)) scope.cwd.cwd = unknownCwd('a cd inside a function');
@@ -262,7 +373,8 @@ class BashWalker {
         return unknownOutput;
       }
       default:
-        // [[ ... ]] and (( ... )): only their substitutions run commands.
+        // [[ ... ]] and (( ... )): only their substitutions run commands; `((x=1))` sets x.
+        if (node.type === 'ArithmeticCommand') this.forget(this.assignsIn([node]));
         this.substitutions(node, source, scope, depth + 1);
         return unknownOutput;
     }
@@ -274,7 +386,7 @@ class BashWalker {
    */
   private forLoop(node: For, source: string, inner: Scope, depth: number): void {
     const name = wordValue(node.name);
-    const words = node.wordlist?.map((w) => resolveWord(w, this.vars)) ?? [null];
+    const words = node.wordlist?.map((w) => resolveWord(w, this.known)) ?? [null];
     const values = words.every((w) => w !== null) ? words.flat() : null;
     if (values !== null && values.length > 0 && this.loopRuns + values.length <= MAX_LOOP_RUNS) {
       this.loopRuns += values.length;
@@ -291,12 +403,12 @@ class BashWalker {
 
   /** Records `name=value`: known only when it runs for sure, in order, with a literal value. */
   private assign(a: Assignment, scope: Scope): void {
-    const sure = scope.conditional === null && scope.sequential === true;
+    const sure = this.tracking && scope.conditional === null && scope.sequential === true;
     if (!sure || a.value.type !== 'Word' || a.index !== undefined) {
       this.vars.set(a.name, null);
       return;
     }
-    const value = resolveWord(a.value, this.vars, false);
+    const value = resolveWord(a.value, this.known, false);
     const before = this.vars.get(a.name);
     if (value === null || value.length !== 1) this.vars.set(a.name, null);
     else if (a.append === true) {
@@ -307,7 +419,7 @@ class BashWalker {
   /** The words of an argument: known variables put in, braces expanded; null: computed. */
   private resolved(word: Word): string[] | null {
     if (!isDynamic(word) && !hasExpansion(word, ['BraceExpansion'])) return null;
-    const words = resolveWord(word, this.vars);
+    const words = resolveWord(word, this.known);
     // Options built by brace expansion (`rm -{r,f}`) stay computed: unreadable, as before.
     const braceOption =
       hasExpansion(word, ['BraceExpansion']) && words?.some((w) => w.startsWith('-')) === true;
@@ -324,7 +436,7 @@ class BashWalker {
       const before = this.ctx.following;
       this.ctx.following = call;
       try {
-        const value = a.value.type === 'Word' ? resolveWord(a.value, this.vars, false) : null;
+        const value = a.value.type === 'Word' ? resolveWord(a.value, this.known, false) : null;
         if (value === null || value.length !== 1) {
           this.ctx.report(
             'computed-text',
@@ -419,7 +531,7 @@ class BashWalker {
       wild.push(w.type === 'Word' ? wildOf(w) : isDynamic(w) ? 'pos' : null);
       globs.push(w.type === 'Word' && hasExpansion(w, GLOBS));
     }
-    const nameWords = isDynamic(cmd.name) ? resolveWord(cmd.name, this.vars, false) : null;
+    const nameWords = isDynamic(cmd.name) ? resolveWord(cmd.name, this.known, false) : null;
     const known = nameWords !== null && nameWords.length === 1;
     let stdinText: string | null = null;
     let stdinDynamic = false;
@@ -432,7 +544,7 @@ class BashWalker {
         stdinText = r.target === undefined ? '' : wordValue(r.target);
         stdinDynamic = isDynamic(r.target);
       } else if (r.type === 'Redirect') {
-        redirects.push(redirectOf(r, this.vars));
+        redirects.push(redirectOf(r, this.known));
       }
     }
     const raw: RawCall = {
@@ -456,11 +568,21 @@ class BashWalker {
       if (DECLARE.has(call.program)) {
         for (const w of cmd.suffix) if (w.type === 'Assignment') this.assign(w, scope);
       }
-      if (READS_INTO.has(call.program)) {
-        for (const a of call.args) if (/^[A-Za-z_]\w*$/.test(a)) this.vars.set(a, null);
-      }
+      this.afterCall(cmd, call);
     }
     return call;
+  }
+
+  /** What a call may set: names it reads into, everything after eval or source (round 4 review). */
+  private afterCall(cmd: Command, call: NormalCall): void {
+    if (STOPS_TRACKING.has(call.program) || nameReference(call.program, call.args)) {
+      this.tracking = false;
+      this.vars.clear();
+      return;
+    }
+    const assigns: Assigns = { names: new Set(), all: false };
+    this.commandAssigns(cmd, assigns);
+    this.forget(assigns);
   }
 
   /** A call `:` that carries redirects with no command of their own; none when there are none. */
@@ -469,7 +591,7 @@ class BashWalker {
       .filter((r): r is Extract<Redirection, { type: 'Redirect' }> => {
         return (r as AnyNode | null)?.type === 'Redirect';
       })
-      .map((r) => redirectOf(r, this.vars));
+      .map((r) => redirectOf(r, this.known));
     if (redirects.length === 0) return;
     const raw: RawCall = {
       shell: 'bash',

@@ -595,5 +595,16 @@
     },
     "source": "adversarial-round-4",
     "note": "r4-powershell-paths-16 (silent-pass): Same cause as Win32Shutdown: the CIM Reboot/Shutdown method of Win32_OperatingSystem passes."
+  },
+  {
+    "id": "unr-060",
+    "tool": "PowerShell",
+    "cmd": "Write-Host \"$((gwmi Win32_OperatingSystem).Win32Shutdown(6))\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["system-power"]
+    },
+    "source": "review",
+    "note": "Task 22 code review B2: same cause as files-154, a WMI shutdown in a quoted sub-expression"
   }
 ]

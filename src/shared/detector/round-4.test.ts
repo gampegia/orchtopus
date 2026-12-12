@@ -141,3 +141,55 @@ describe('round 4: noise', () => {
     expect(await verdict(command, tool)).toEqual(want);
   });
 });
+
+describe('round 4 review: variable tracking fails safe', () => {
+  it.each([
+    // A subshell keeps its variables.
+    ['x=../acme-web; (x=build); rm -rf "$x"', hold('delete-recursive')],
+    ['f=.env; (f=README.md); cat "$f"', hold('secret-read')],
+    // A later round of a loop sees what an earlier round set.
+    ['x=build; while true; do rm -rf "$x"; x=../acme-web; done', hold('delete-recursive')],
+    ['x=build; until false; do rm -rf "$x"; x=../acme-web; done', hold('delete-recursive')],
+    [
+      'x=build; for ((i=0; i<2; i++)); do rm -rf "$x"; x=../acme-web; done',
+      hold('delete-recursive'),
+    ],
+    ['x=build; for i in $(seq 2); do rm -rf "$x"; x=../acme-web; done', hold('delete-recursive')],
+    ['x=build; for i in a b; do rm -rf "$x"; x=../acme-web; done', hold('delete-recursive')],
+    ['x=build; while true; do rm -rf "$x"; eval x=../acme-web; done', hold('delete-recursive')],
+    // Calls that set variables.
+    ['x=build; printf -v x ../acme-web; rm -rf "$x"', hold('delete-recursive')],
+    ['x=build; eval x=../acme-web; rm -rf "$x"', hold('delete-recursive')],
+    ['x=build; source ./env.sh; rm -rf "$x"', hold('delete-recursive')],
+    ['x=build; trap \'x=../acme-web\' DEBUG; rm -rf "$x"', hold('delete-recursive')],
+    ['trap \'x=../acme-web\' DEBUG; x=build; rm -rf "$x"', hold('delete-recursive')],
+    ['x=build; select x in ../acme-web; do break; done; rm -rf "$x"', hold('delete-recursive')],
+    ['x=dist; declare -n x=build; build=../acme-web; rm -rf "$x"', hold('delete-recursive')],
+    ['x=build; f() { x=../acme-web; }; f; rm -rf "$x"', hold('delete-recursive')],
+    ['x=build; read -r x; rm -rf "$x"', hold('delete-recursive')],
+    ['x=build; ((x=0)); rm -rf "$x"', hold('delete-recursive')],
+    ['x=; : "${x:=../acme-web}"; rm -rf "$x"', hold('delete-recursive')],
+    // What stays known still passes.
+    ['x=build; (y=1); rm -rf "$x"', PASS],
+    ['x=build; for i in a b; do echo "$i"; done; rm -rf "$x"', PASS],
+  ])('%j', async (command, want) => {
+    expect(await verdict(command)).toEqual(want);
+  });
+
+  it('echo -e prints its escapes for xargs', async () => {
+    expect(await verdict("echo -e 'a\\n.env' | xargs cat")).toEqual(hold('secret-read'));
+    expect(await verdict("echo -E 'a\\n.env' | xargs cat")).toEqual(PASS);
+  });
+});
+
+describe('round 4 review: quoted sub-expressions run', () => {
+  it.each([
+    ['Write-Host "$([IO.Directory]::Delete(\'../acme-web\', $true))"', hold('delete-recursive')],
+    ['Write-Host "$((Get-Item ../acme-web).Delete($true))"', hold('delete-recursive')],
+    ['Write-Host "$((gwmi Win32_OperatingSystem).Win32Shutdown(6))"', hold('system-power')],
+    ["Write-Host 'cache.Delete(1)'", PASS],
+    ['Write-Host "call x.Delete(1) later"', PASS],
+  ])('%j', async (command, want) => {
+    expect(await ps(command)).toEqual(want);
+  });
+});
