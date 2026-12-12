@@ -1259,7 +1259,11 @@
                 "--package=http://",
                 "--package=https://",
                 "--package=github:",
-                "--package=git+"
+                "--package=git+",
+                "-p=http://",
+                "-p=https://",
+                "-p=github:",
+                "-p=git+"
               ]
             }
           ]

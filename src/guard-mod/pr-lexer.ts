@@ -11,7 +11,10 @@
 // as the program of PowerShell's `Start-Process` or .NET's `[Diagnostics.Process]::Start(...)`.
 // It errs toward blocking: a command nested deeper than it reads is blocked.
 
-/** `too-deep`: shells or substitutions nested deeper than the matcher reads. */
+/**
+ * `too-deep`: shells or substitutions nested deeper than the matcher reads, or a launcher of a
+ * PR tool in a text too long for the launcher scan.
+ */
 export type PrCommandKind =
   'gh-pr-create' | 'gh-pr-merge' | 'glab-mr-create' | 'glab-mr-merge' | 'too-deep';
 
@@ -32,6 +35,9 @@ const MAX_DEPTH = 4;
  * launchers. The detector holds any text longer than its `maxTextLength` (10,000) as `too-long`.
  */
 export const LAUNCHER_SCAN_LIMIT = 10_000;
+/** A launcher and a PR tool anywhere in a text too long to scan: blocked (linear checks). */
+const LONG_LAUNCHER = /start-process|\bsaps\b|::start|\bstart\b/i;
+const LONG_TOOL = /\b(?:gh|glab|hub)\b/i;
 
 /** Index of the `)` that closes the `(` before `start`, or the end of the text. */
 function closingParen(text: string, start: number): number {
@@ -266,7 +272,9 @@ function detect(command: string, depth: number): PrCommandKind | null {
     const kind = detect(inner, depth + 1);
     if (kind !== null) return kind;
   }
-  if (command.length > LAUNCHER_SCAN_LIMIT) return null;
+  if (command.length > LAUNCHER_SCAN_LIMIT) {
+    return LONG_LAUNCHER.test(command) && LONG_TOOL.test(command) ? 'too-deep' : null;
+  }
   for (const words of lex(launcherText(command)).segments) {
     const kind = detectLauncher(words, depth);
     if (kind !== null) return kind;

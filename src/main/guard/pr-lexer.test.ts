@@ -103,17 +103,19 @@ describe('the guard PR lexer', () => {
     }
   });
 
-  it('skips the launcher scan for a text longer than the limit (the detector holds it)', async () => {
-    const launch = "Start-Process gh -ArgumentList 'pr','create'";
-    const long = `${launch}; ${'Get-Date '.repeat(100_000 / 9)}`;
-    expect(long.length).toBeGreaterThan(LAUNCHER_SCAN_LIMIT);
+  it('skips the launcher scan for a text longer than the limit, blocking a PR tool launcher', async () => {
+    const padding = 'Get-Date '.repeat(100_000 / 9);
+    expect(padding.length).toBeGreaterThan(LAUNCHER_SCAN_LIMIT);
     expect(LAUNCHER_SCAN_LIMIT).toBe(DEFAULT_READER_SETTINGS.maxTextLength);
-    expect(await lexPrCommand(`${launch}; Get-Date`)).toEqual({ kind: 'gh-pr-create' });
-    expect(await lexPrCommand(long)).toBeNull();
-    // A plain call still counts in a long text: only the launcher scan is skipped.
-    expect(await lexPrCommand(`gh pr create; ${'Get-Date '.repeat(100_000 / 9)}`)).toEqual({
-      kind: 'gh-pr-create',
-    });
+    // A launcher of a PR tool in a long text is blocked without the scan.
+    const launch = 'Start-Process gh -ArgumentList pr,merge';
+    expect(await lexPrCommand(`# ${'x'.repeat(10_100)}\n${launch}`)).toEqual({ kind: 'too-deep' });
+    expect(await lexPrCommand(`${launch}; ${padding}`)).toEqual({ kind: 'too-deep' });
+    // A launcher of anything else, or no launcher, passes the long text on (100 KB, no scan).
+    expect(await lexPrCommand(`Start-Process notepad; ${padding}`)).toBeNull();
+    expect(await lexPrCommand(padding)).toBeNull();
+    // A plain call still counts in a long text.
+    expect(await lexPrCommand(`gh pr create; ${padding}`)).toEqual({ kind: 'gh-pr-create' });
   });
 
   it('passes ordinary commands', async () => {
