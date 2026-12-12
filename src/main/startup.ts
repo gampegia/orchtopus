@@ -43,7 +43,7 @@ import { createDecisionKeys } from './cases/decision-keys';
 import { createPtyDelivery } from './cases/pty-delivery';
 import { createRuleStore } from './cases/rules';
 import { createCaseSignals } from './cases/signals';
-import type { CaseService, CaseServiceDeps, RuleStore } from './cases/types';
+import type { CaseService, CaseServiceDeps, PtyDelivery, RuleStore } from './cases/types';
 import { AgentsListError } from './claude/agents';
 import type { ClaudeConfigPaths } from './claude/claude-home';
 import { readClaudeVersion, runClaude, type ClaudeCommand } from './claude/cli';
@@ -215,8 +215,8 @@ export interface RunningApp {
   cases: CaseService;
   rules: RuleStore;
   chains: ChainWatch;
-  /** The PTY delivery's write (the session service's `write`). */
-  ptyWrite: (sessionId: string, text: string) => Promise<void>;
+  /** The PTY delivery the case service types decisions with (spec 1.5). */
+  pty: PtyDelivery;
   /** Settles once the after-ready parts ran (rejoin, backup scrub, toast hygiene, watch). */
   afterReady: Promise<void>;
   /** Stops polling, ends the app's PTYs (sessions keep running), closes the API and the store. */
@@ -753,7 +753,7 @@ async function runSequence(deps: StartupDeps, progress: StartupProgress): Promis
     cases,
     rules,
     chains,
-    ptyWrite: (sessionId, text) => sessions.write(sessionId, text),
+    pty,
     afterReady,
     close: async () => {
       if (life.closed) return;
