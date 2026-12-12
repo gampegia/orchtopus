@@ -27,6 +27,11 @@ interface Lexed {
 const SEPARATORS = new Set(['&', '|', ';', '(', ')', '{', '}', '`', '<', '>', '\n', '\r']);
 const BLANKS = new Set([' ', '\t']);
 const MAX_DEPTH = 4;
+/**
+ * The launcher scan is quadratic in the number of words; a longer text is not scanned for
+ * launchers. The detector holds any text longer than its `maxTextLength` (10,000) as `too-long`.
+ */
+export const LAUNCHER_SCAN_LIMIT = 10_000;
 
 /** Index of the `)` that closes the `(` before `start`, or the end of the text. */
 function closingParen(text: string, start: number): number {
@@ -261,6 +266,7 @@ function detect(command: string, depth: number): PrCommandKind | null {
     const kind = detect(inner, depth + 1);
     if (kind !== null) return kind;
   }
+  if (command.length > LAUNCHER_SCAN_LIMIT) return null;
   for (const words of lex(launcherText(command)).segments) {
     const kind = detectLauncher(words, depth);
     if (kind !== null) return kind;

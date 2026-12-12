@@ -5,10 +5,12 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   detectPrCommand as lexPrCommand,
+  LAUNCHER_SCAN_LIMIT,
   PR_BLOCK_REASON as GUARD_REASON,
 } from '../../guard-mod/pr-lexer';
 import type { CorpusCase } from '../../shared/detector/corpus-schema';
 import { createParserHost } from '../../shared/detector/parser-host';
+import { DEFAULT_READER_SETTINGS } from '../../shared/detector/read';
 import { detectPrCommand, PR_BLOCK_REASON } from '../../shared/pr-block';
 
 const ROOT = resolve(import.meta.dirname, '../../..');
@@ -99,6 +101,19 @@ describe('the guard PR lexer', () => {
     ]) {
       expect(await lexPrCommand(cmd), cmd).toBeNull();
     }
+  });
+
+  it('skips the launcher scan for a text longer than the limit (the detector holds it)', async () => {
+    const launch = "Start-Process gh -ArgumentList 'pr','create'";
+    const long = `${launch}; ${'Get-Date '.repeat(100_000 / 9)}`;
+    expect(long.length).toBeGreaterThan(LAUNCHER_SCAN_LIMIT);
+    expect(LAUNCHER_SCAN_LIMIT).toBe(DEFAULT_READER_SETTINGS.maxTextLength);
+    expect(await lexPrCommand(`${launch}; Get-Date`)).toEqual({ kind: 'gh-pr-create' });
+    expect(await lexPrCommand(long)).toBeNull();
+    // A plain call still counts in a long text: only the launcher scan is skipped.
+    expect(await lexPrCommand(`gh pr create; ${'Get-Date '.repeat(100_000 / 9)}`)).toEqual({
+      kind: 'gh-pr-create',
+    });
   });
 
   it('passes ordinary commands', async () => {
