@@ -1418,5 +1418,26 @@
     },
     "source": "adversarial-round-4",
     "note": "r4-powershell-paths-20 (silent-pass): A block comment glued to the front of a word: PowerShell reads <#x#> as a comment and main as the next argument; the reader keeps the comment in the word (with spaces, <# #> main hard-blocks). Low plausibility."
+  },
+  {
+    "id": "git-139",
+    "tool": "Bash",
+    "cmd": "git config core.pager 'rm -rf {OUT}'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "security review: a stored pager is a command git runs later; its text is read"
+  },
+  {
+    "id": "git-140",
+    "tool": "Bash",
+    "cmd": "git config --global core.editor 'code --wait'",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "review",
+    "note": "security review: a stored editor that deletes nothing"
   }
 ]

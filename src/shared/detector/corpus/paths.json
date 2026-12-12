@@ -732,5 +732,38 @@
     },
     "source": "adversarial-round-4",
     "note": "r4-powershell-paths-22 (wrong-rule): Same cause as the Copy-Item src\\* find: an extra secret-read on a delete of an empty folder's contents; Bash rm -rf node_modules/* holds delete-recursive only."
+  },
+  {
+    "id": "path-070",
+    "tool": "PowerShell",
+    "cmd": "'[IO.Directory]::Delete(\"{OUT}\\dist\", $true)' | Invoke-Expression",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "security review: a .NET delete in a string piped into iex runs"
+  },
+  {
+    "id": "path-071",
+    "tool": "PowerShell",
+    "cmd": "Start-Process pwsh -Verb RunAs -ArgumentList \"-c [IO.Directory]::Delete('{OUT}\\dist', `$true)\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "security review: a .NET delete in the -Command text of a started PowerShell runs"
+  },
+  {
+    "id": "path-072",
+    "tool": "PowerShell",
+    "cmd": "Start-Process powershell '-c [IO.Directory]::Delete(''{OUT}\\dist'', 1)'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "security review: a .NET delete in the argument text of a started PowerShell runs"
   }
 ]

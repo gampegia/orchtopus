@@ -561,8 +561,11 @@ class BashWalker {
           }
         : scope;
     let prev: NormalCall['fromPipe'] = null;
-    for (const command of node.commands) {
-      prev = this.node(command, source, inner, depth, prev);
+    const last = node.commands.length - 1;
+    for (const [i, command] of node.commands.entries()) {
+      // Every stage but the last feeds the next one (security review).
+      const stage = i < last ? { ...inner, captured: true } : inner;
+      prev = this.node(command, source, stage, depth, prev);
     }
   }
 
@@ -692,8 +695,9 @@ class BashWalker {
         );
         return;
       }
-      // A substitution runs before the command it is part of: no plain sequence inside.
-      const inner = { ...scope, cwd: forkCwd(scope.cwd), sequential: false };
+      // A substitution runs before the command it is part of: no plain sequence inside. Its
+      // output is used (security review).
+      const inner = { ...scope, cwd: forkCwd(scope.cwd), sequential: false, captured: true };
       this.script(n as unknown as Script, source, inner, depth);
       return;
     }

@@ -1043,12 +1043,21 @@
           "sub": ["migrate"],
           "when": [
             {
-              "arg": ["dev", "deploy", "resolve"]
+              "arg": ["dev"]
             }
           ],
           "unless": [
             {
               "flag": ["--create-only"]
+            }
+          ]
+        },
+        {
+          "program": ["prisma"],
+          "sub": ["migrate"],
+          "when": [
+            {
+              "arg": ["deploy", "resolve"]
             }
           ]
         },
@@ -1226,6 +1235,32 @@
           "when": [
             {
               "firstArgPrefix": ["http://", "https://", "github:", "git+"]
+            }
+          ]
+        },
+        {
+          "program": ["npx", "pnpx", "bunx"],
+          "when": [
+            {
+              "flag": ["-p", "--package"]
+            }
+          ],
+          "also": [
+            {
+              "argPrefix": ["http://", "https://", "github:", "git+"]
+            }
+          ]
+        },
+        {
+          "program": ["npx", "pnpx", "bunx"],
+          "when": [
+            {
+              "flagPrefix": [
+                "--package=http://",
+                "--package=https://",
+                "--package=github:",
+                "--package=git+"
+              ]
             }
           ]
         }

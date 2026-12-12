@@ -786,5 +786,16 @@
     },
     "source": "adversarial-round-4",
     "note": "r4-bash-cmd-20 (silent-pass): The global tool's executable `dotnet-ef` is not mapped to the `dotnet ef` clause; also `dotnet tool run dotnet-ef database drop -f`."
+  },
+  {
+    "id": "db-076",
+    "tool": "Bash",
+    "cmd": "npx prisma migrate deploy --create-only",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "review",
+    "note": "security review: --create-only only applies to migrate dev"
   }
 ]

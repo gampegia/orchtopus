@@ -522,7 +522,17 @@ interface Frame {
   loose: boolean;
   /** The pipe this node is a stage of: its stages share one place in the sequence (round 3). */
   group: number | null;
+  /** Another command uses the output here (see `NormalCall.captured`, security review). */
+  captured: boolean;
 }
+
+/** Nodes whose commands' output is used: `(...)`, `$(...)`, `@(...)`, `$x = ...`. */
+const CAPTURING = new Set([
+  'parenthesized_expression',
+  'sub_expression',
+  'array_expression',
+  'assignment_expression',
+]);
 
 /** Commands whose script block runs in a folder of its own (`-WorkingDirectory`, 5.1 jobs). */
 const JOBS = new Set(['start-job', 'sajb', 'start-threadjob']);
@@ -538,6 +548,7 @@ function childFrames(f: Frame): Frame[] {
     elsewhere: f.elsewhere,
     loose: f.loose,
     group: f.group,
+    captured: f.captured,
   };
   switch (n.type) {
     case 'program':
@@ -581,6 +592,8 @@ function childFrames(f: Frame): Frame[] {
         conditional: f.conditional ?? (piped ? 'a cd inside a pipeline' : null),
         prev: stages[i - 1] ?? null,
         group: piped ? (f.group ?? n.id) : f.group,
+        // Every stage but the last feeds the next one.
+        captured: f.captured || i < stages.length - 1,
       }));
     }
     case 'command': {
@@ -596,6 +609,7 @@ function childFrames(f: Frame): Frame[] {
         elsewhere: job ? 'a job runs in a folder of its own' : f.elsewhere,
         loose: f.loose,
         group: null,
+        captured: f.captured,
       }));
     }
     default:
@@ -605,6 +619,7 @@ function childFrames(f: Frame): Frame[] {
         conditional: f.conditional ?? 'a cd inside a block',
         top: false,
         andEnd: null,
+        captured: f.captured || CAPTURING.has(n.type),
       }));
   }
 }
@@ -1135,6 +1150,7 @@ export function readPowerShell(ctx: ReadContext, item: PendingText, parser: Tree
     elsewhere: null,
     loose: false,
     group: null,
+    captured: false,
   };
   const stack: Frame[] = [root];
   const groups = new Map<number, number>();
@@ -1154,6 +1170,7 @@ export function readPowerShell(ctx: ReadContext, item: PendingText, parser: Tree
       wrappers: item.wrappers,
       sequential,
       ...(seqGroup === undefined ? {} : { seqGroup }),
+      ...(f.captured ? { captured: true } : {}),
     };
   };
   for (let f = stack.pop(); f !== undefined; f = stack.pop()) {

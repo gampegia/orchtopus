@@ -21,6 +21,7 @@ import {
   trap,
 } from './shells';
 import { REMOVE_ITEM_ALIASES } from './program-names';
+import { gitGlobalCount } from './triggers';
 import { findInners, innerOf, readOption, slashWord, WRAPPERS, type WrapperSpec } from './wrappers';
 import type { Cwd, NormalCall, ShellKind, Wild } from './types';
 
@@ -116,6 +117,8 @@ export interface Scope {
    * calls before the pipeline and before the calls after it (round 3, lead decision 3).
    */
   seqGroup?: number;
+  /** Another command uses the output of the calls here (see `NormalCall.captured`). */
+  captured?: boolean;
 }
 
 /**
@@ -356,7 +359,10 @@ export function emitCall(ctx: ReadContext, given: RawCall, scope: Scope): Normal
     wrappers: [...scope.wrappers],
     seq: scope.sequential === true && ctx.atRoot ? (scope.seqGroup ?? ctx.nextSeq()) : null,
     ...(ctx.outers.length > 0 ? { outers: [...ctx.outers] } : {}),
+    ...(scope.captured === true ? { captured: true } : {}),
   };
+  // The previous stage of a pipe gives this call its output (security review).
+  if (raw.fromPipe !== null && 'program' in raw.fromPipe) raw.fromPipe.captured = true;
   ctx.calls.push(call);
   const expanding = scope.wrappers.includes(`alias ${raw.name}`);
   if (raw.shell === 'bash' && ctx.aliases.bash.has(raw.name) && !expanding) {
@@ -464,6 +470,7 @@ function followCall(ctx: ReadContext, call: NormalCall, scope: Scope): void {
   const p = call.program;
   if (p === 'git') {
     checkGitAlias(ctx, call);
+    storedGitCommand(ctx, call, scope);
     followGit(ctx, call, scope);
   }
   if (SHELLS.has(p)) posixShell(ctx, call);
@@ -516,6 +523,43 @@ function checkGitAlias(ctx: ReadContext, call: NormalCall): void {
   else if (runs) {
     ctx.report('inline-git-alias', 'sets a git config key that runs a command', call.text);
   }
+}
+
+/** `git config` options whose next word is their value, not the key. */
+const GIT_CONFIG_VALUE_OPTIONS = new Set(['-f', '--file', '--blob', '--type', '--default']);
+
+/**
+ * `git config core.pager 'rm -rf x'`: a stored key whose value git runs as a command later
+ * (security review). The value is read as a command; alias keys have their own check, and a
+ * plain pager is no command.
+ */
+function storedGitCommand(ctx: ReadContext, call: NormalCall, scope: Scope): void {
+  const at = gitGlobalCount(call.args);
+  if ((call.args[at] ?? '').toLowerCase() !== 'config') return;
+  const words: number[] = [];
+  for (let i = at + 1; i < call.args.length; i++) {
+    const a = call.args[i] ?? '';
+    if (GIT_CONFIG_VALUE_OPTIONS.has(a)) i++;
+    else if (!a.startsWith('-') || call.wild[i] != null) words.push(i);
+  }
+  // `git config set key value` (git 2.46) names its action first.
+  if (call.args[words[0] ?? -1] === 'set') words.shift();
+  const [key, value] = words;
+  if (key === undefined || value === undefined) return;
+  const name = call.args[key] ?? '';
+  if (!RUNS_COMMAND.test(name) || /^alias\./i.test(name)) return;
+  const text = call.args[value] ?? '';
+  if (call.wild[key] != null || call.wild[value] != null) {
+    ctx.report('computed-text', 'stores a command git runs, built at run time', call.text);
+    return;
+  }
+  if (/^(core\.pager|pager\..+)$/i.test(name) && PLAIN_PAGER_VALUE.test(text)) return;
+  if (/^core\.hookspath$/i.test(name)) {
+    ctx.report('inline-git-alias', 'sets a git config key that runs a command', call.text);
+    return;
+  }
+  const cwd: CwdState = { cwd: unknownCwd('git runs it later'), stack: [], moves: 0 };
+  ctx.nested(text, 'bash', call.depth + 1, cwd, [...scope.wrappers, 'git']);
 }
 
 /** Text and programs git itself runs (`submodule foreach`, `rebase --exec`, `bisect run`). */

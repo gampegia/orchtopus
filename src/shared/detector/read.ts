@@ -38,6 +38,11 @@ export interface ReadResult {
   unreadable: UnreadableReason[];
   /** Hidden characters of the top-level text (indexes into it). */
   hidden: HiddenChar[];
+  /**
+   * The nested texts read (`iex`, `pwsh -c`, `Start-Process` argument text): the text checks
+   * run on them too (security review).
+   */
+  nested: { text: string; shell: ShellKind }[];
 }
 
 export const DEFAULT_READER_SETTINGS: ReaderSettings = { maxDepth: 6, maxTextLength: 10_000 };
@@ -94,6 +99,7 @@ class Reading implements ReadContext {
   readonly calls: NormalCall[] = [];
   readonly unreadable: UnreadableReason[] = [];
   readonly queue: PendingText[] = [];
+  readonly nestedTexts: { text: string; shell: ShellKind }[] = [];
   gitEnv = false;
   cdPath = false;
   following: NormalCall | null = null;
@@ -179,6 +185,7 @@ class Reading implements ReadContext {
     if (GIT_CONFIG_ENV.test(item.text) && /\bgit\b/i.test(item.text)) {
       this.report('git-config-env', 'sets git config through the environment', item.text);
     }
+    if (!this.atRoot) this.nestedTexts.push({ text: item.text, shell: item.shell });
     return true;
   }
 
@@ -225,5 +232,6 @@ export async function readCommand(input: {
     calls: reading.calls,
     unreadable: reading.unreadable,
     hidden: findHiddenChars(input.text, input.shell),
+    nested: reading.nestedTexts,
   };
 }

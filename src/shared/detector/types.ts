@@ -34,6 +34,11 @@ export interface NormalCall {
   seq?: number | null;
   /** The calls whose nested text this call came from, outermost first (`cmd /c ...`). */
   outers?: NormalCall[];
+  /**
+   * Another command uses the call's output: a later pipe stage, a substitution (`$(...)`,
+   * `(...)`), an assignment (`$f = ...`). Set by the readers (security review).
+   */
+  captured?: boolean;
 }
 
 export interface ReaderSettings {

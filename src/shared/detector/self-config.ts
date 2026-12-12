@@ -474,6 +474,8 @@ const LISTERS = new Set(LISTING_PROGRAMS);
 
 /** Programs whose arguments are text they print, not files (lead decision, round 1). */
 const TEXT_ONLY = new Set(['echo', 'printf', 'write-output', 'write-host', 'write-information']);
+/** The TEXT_ONLY programs that print to the output another command can read. */
+const OUTPUT_TEXT = new Set(['echo', 'printf', 'write-output']);
 
 /** Options with a value of grep-like tools; the value is not the search pattern. */
 const SEARCH_VALUES: Readonly<Record<string, ReadonlySet<string>>> = {
@@ -532,13 +534,20 @@ function sedScript(call: NormalCall): number[] {
       first ??= i + 1;
       break;
     }
-    if (a === '-e' || a === '--expression') out.push(++i);
-    else if (a.startsWith('--expression=') || /^-e./.test(a)) out.push(i);
-    else if (a === '-f' || a === '--file' || a === '-l' || a === '--line-length') {
-      if (a === '-f' || a === '--file') file = true;
+    if (a === '--expression') out.push(++i);
+    else if (a.startsWith('--expression=')) out.push(i);
+    else if (a === '--file' || a === '--line-length') {
+      if (a === '--file') file = true;
       i++;
-    } else if (a.startsWith('--file=') || /^-f./.test(a)) file = true;
-    else if (!a.startsWith('-') || a === '-') first ??= i;
+    } else if (a.startsWith('--file=')) file = true;
+    else if (/^-[^-]/.test(a)) {
+      // A cluster of short options (`-ne'/KEY/p'`, security review): `e` and `f` take the
+      // rest of the word or the next word, `l` a number, `i` an optional suffix.
+      const short = shortOption(a, 'efl', 'i');
+      if (short?.option === 'e') out.push(short.glued ? i : ++i);
+      else if (short?.option === 'f') file = true;
+      if (short !== null && !short.glued && short.option !== 'e') i++;
+    } else if (!a.startsWith('-') || a === '-') first ??= i;
   }
   if (out.length === 0 && !file && first !== null) out.push(first);
   return out;
@@ -567,6 +576,32 @@ function awkProgram(call: NormalCall): number[] {
   return out;
 }
 
+/**
+ * The first option of a short-option cluster (`-ne'/KEY/p'`) that takes a value: `withValue`
+ * take the rest of the word or else the next word, `optional` only the rest of the word.
+ * `glued`: the value is in this word. Null when no option of the cluster takes a value.
+ */
+function shortOption(
+  word: string,
+  withValue: string,
+  optional: string,
+): { option: string; glued: boolean } | null {
+  for (let k = 1; k < word.length; k++) {
+    const c = word.charAt(k);
+    if (optional.includes(c)) return null;
+    if (withValue.includes(c)) return { option: c, glued: k + 1 < word.length };
+  }
+  return null;
+}
+
+/** The letters of the one-letter options in `values` (`-A`, `-m`). */
+function shortValues(values: ReadonlySet<string>): string {
+  return [...values]
+    .filter((v) => /^-[A-Za-z]$/.test(v))
+    .map((v) => v.charAt(1))
+    .join('');
+}
+
 /** The indexes of the search patterns of a grep-like call, from word `start` on. */
 function grepPattern(call: NormalCall, start: number, kind: string): number[] {
   const values = SEARCH_VALUES[kind] ?? new Set<string>();
@@ -584,6 +619,14 @@ function grepPattern(call: NormalCall, start: number, kind: string): number[] {
         out.push(i + 1);
         explicit = true;
         i++;
+        continue;
+      }
+      // A cluster of short options (`-eKEY`, `-ie KEY`, security review).
+      const short = /^-[^-]/.test(a) ? shortOption(a, `ef${shortValues(values)}`, '') : null;
+      if (short !== null) {
+        if (short.option === 'e' || short.option === 'f') explicit = true;
+        if (short.option === 'e') out.push(short.glued ? i : i + 1);
+        if (!short.glued) i++;
         continue;
       }
       if (a.startsWith('--regexp=')) {
@@ -833,11 +876,17 @@ function homeGlobNamesSsh(text: string, paths: ProtectedPaths): boolean {
 
 /** Why a shell call names a secret path; null when it does not. */
 export function secretReadWhy(call: NormalCall, paths: ProtectedPaths): string | null {
-  if (NAME_ONLY.has(call.program)) return null;
+  // A name-only call whose output another command uses can hand that command the secret file
+  // (`cat $(ls .env)`, `Get-Item .env | Get-Content`, security review); a test prints no name.
+  const captured = call.captured === true;
+  if (TEST_PROGRAMS.includes(call.program)) return null;
+  if (NAME_ONLY.has(call.program) && !captured) return null;
   const sub = call.program === 'git' ? call.args[gitGlobalCount(call.args)] : undefined;
-  if (sub !== undefined && GIT_NAME_ONLY.has(sub)) return null;
+  if (sub !== undefined && GIT_NAME_ONLY.has(sub) && !captured) return null;
   const lists = LISTERS.has(call.program);
-  const text = new Set([...textWords(call), ...innerWords(call)]);
+  // Printed text another command reads (`Write-Output .env | Get-Content`) can be a file name.
+  const printed = captured && OUTPUT_TEXT.has(call.program);
+  const text = new Set([...(printed ? [] : textWords(call)), ...innerWords(call)]);
   const files = onlyArgs(
     call,
     call.args.flatMap((_a, i) => (text.has(i) ? [] : [i])),

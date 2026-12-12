@@ -308,6 +308,8 @@ async function analyzeShell(
   const matched = [
     ...exp.calls.flatMap((c) => matchCall(c, ctx)),
     ...matchText(command, shell, ctx),
+    // A .NET delete in a text PowerShell runs (`'...' | iex`, `Start-Process pwsh -c '...'`).
+    ...read.nested.flatMap((t) => matchText(t.text, t.shell === 'pwsh' ? 'pwsh' : 'bash', ctx)),
   ];
   let findings = [
     ...matched,
