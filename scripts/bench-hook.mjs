@@ -12,7 +12,7 @@
 // Needs `npm run build` first (out/main/hook-helper.js and the two wasm files).
 //
 //   node scripts/bench-hook.mjs     (or npm run bench:hook)
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -58,6 +58,19 @@ function median(values) {
 
 const round = (ms) => Math.round(ms);
 
+/** Ends cmd.exe and everything it started: `child.kill()` would leave Electron running. */
+function killTree(pid) {
+  if (pid === undefined) return;
+  try {
+    execFileSync('taskkill', ['/T', '/F', '/PID', String(pid)], {
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+  } catch {
+    // Already gone.
+  }
+}
+
 /** One fresh process through cmd.exe. Resolves with the wall time, the exit code and the output. */
 function run(commandLine, { env, input }) {
   return new Promise((done) => {
@@ -79,14 +92,15 @@ function run(commandLine, { env, input }) {
     child.stdin.on('error', () => undefined);
     child.stdin.end(input ?? '');
     const timer = setTimeout(() => {
-      child.kill();
+      killTree(child.pid);
       done({ ms: Infinity, code: null, stdout, stderr: `${stderr}timeout` });
     }, TIMEOUT_MS);
     child.on('error', (error) => {
       clearTimeout(timer);
       done({ ms: Infinity, code: null, stdout, stderr: String(error) });
     });
-    child.on('exit', (code) => {
+    // `close`, not `exit`: the output is complete, and the stdio of a hook child is closed.
+    child.on('close', (code) => {
       clearTimeout(timer);
       done({ ms: performance.now() - started, code, stdout, stderr });
     });
@@ -273,7 +287,13 @@ async function main() {
       GUARD_CEILING_MS,
     );
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    // A temp folder that cannot be removed (a process still holds it) must not hide the result
+    // or the error of the run above: it is only reported.
+    try {
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    } catch (error) {
+      console.log(`WARN bench-hook: could not remove ${tmp}: ${String(error)}`);
+    }
   }
 }
 
