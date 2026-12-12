@@ -67,7 +67,13 @@ function notifyCase(overrides: Partial<NotifyCase> = {}): NotifyCase {
   return { id: 'c-1', kind: 'permission', projectId: 'acme-app', live: true, ...overrides };
 }
 
-function setup(options: { entries?: ToastRecordEntry[]; windows?: { focused: boolean }[] } = {}) {
+function setup(
+  options: {
+    entries?: ToastRecordEntry[];
+    windows?: { focused: boolean }[];
+    env?: Record<string, string>;
+  } = {},
+) {
   const logs: string[] = [];
   const { store, state } = memoryStore(options.entries);
   const service = createToastService({
@@ -77,6 +83,8 @@ function setup(options: { entries?: ToastRecordEntry[]; windows?: { focused: boo
     enabled: (kind) => kind !== 'auto-block' && kind !== 'auto-paused',
     urgentForDanger: false,
     log: (message) => logs.push(message),
+    // Not the test process's own env: the check runs with ORCHTOPUS_BACKGROUND_WINDOW=1.
+    env: options.env ?? {},
   });
   return { service, logs, state };
 }
@@ -85,7 +93,7 @@ const flush = async (): Promise<void> => {
   await vi.advanceTimersByTimeAsync(0);
 };
 
-// Electron's real class must fit the narrow class the service takes (Task 20 passes it).
+// Electron's real class must fit the narrow class the service takes (index.ts passes it).
 const electronFits: typeof import('electron').Notification extends NotificationClass
   ? true
   : never = true;
@@ -107,6 +115,19 @@ afterEach(() => {
 describe('createToastService', () => {
   it('accepts the Electron Notification class', () => {
     expect(electronFits).toBe(true);
+  });
+
+  it('shows nothing with ORCHTOPUS_BACKGROUND_WINDOW=1, not even the start hygiene', async () => {
+    const entries = [
+      { caseId: 'c-old', kind: 'permission' as const, groupId: groupIdFor('acme-app') },
+    ];
+    const { service, logs } = setup({ entries, env: { ORCHTOPUS_BACKGROUND_WINDOW: '1' } });
+    service.onCaseOpened(notifyCase());
+    const hygiene = service.hygiene(() => true);
+    await vi.advanceTimersByTimeAsync(600);
+    await hygiene;
+    expect(FakeNotification.instances).toHaveLength(0);
+    expect(logs).toEqual(['Background window mode: no toasts.']);
   });
 
   it('shows one toast with the XML, the case id and the opaque group id', async () => {
@@ -319,6 +340,7 @@ describe('createToastService', () => {
         enabled: () => true,
         urgentForDanger: false,
         log: (message) => logs.push(message),
+        env: {},
       });
       for (let i = 0; i < 5; i++) service.onCaseOpened(notifyCase({ id: `c-${String(i)}` }));
       await flush();
