@@ -9,18 +9,28 @@
 // Known limit: spec 2.4 names no way to take an id off the list again.
 import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
+import { StringDecoder } from 'node:string_decoder';
 import type { SessionStateWord, SessionView } from '../../shared/api-types';
 import { checkChain } from '../base-setup/chain-check';
 import { debugLogFile, sessionFiles, type DataPaths } from '../data-folder';
 import { writeFileAtomic } from '../fs-atomic';
 
-/** Read per session and check; a longer log is read on the next checks. */
-const MAX_READ_BYTES = 1024 * 1024;
+/**
+ * One read of a debug log. A check reads a log to its end in pieces of this size, so a long log
+ * (after an app restart) never delays a stop by more than one check, and memory stays bounded.
+ */
+export const READ_CHUNK_BYTES = 1024 * 1024;
 /**
  * The longest unfinished line kept between reads. A chain line is short, and the pattern is
  * anchored at the line start, so a longer one is never a chain line and is dropped.
  */
 export const MAX_LINE_REST = 64 * 1024;
+/**
+ * The waits before the next stop after a failed one, then the last again. A stop refused because
+ * the start still runs (409) waits for nothing: it runs no `claude stop`, and the session must
+ * stop as soon as its start is done.
+ */
+export const STOP_RETRY_MS = [1_000, 2_000, 5_000, 10_000] as const;
 
 export interface ChainWatch {
   /** Reads what the debug logs gained since the last check and acts on it. Never throws. */
@@ -48,13 +58,19 @@ export interface ChainWatchDeps {
   log(message: string): void;
   /** Replaces writeFileAtomic (tests). */
   write?: (file: string, text: string) => Promise<void>;
+  /** The clock of the stop retries (tests); Date.now by default. */
+  now?: () => number;
 }
 
 interface Cursor {
   offset: number;
   /** The start of a line that was not complete yet. */
   rest: string;
+  /** Keeps a UTF-8 character cut at a piece's edge for the next piece. */
+  decoder: StringDecoder;
 }
+
+const newCursor = (): Cursor => ({ offset: 0, rest: '', decoder: new StringDecoder('utf8') });
 
 function names(ids: readonly string[]): string {
   if (ids.length <= 1) return ids.join('');
@@ -93,30 +109,35 @@ function disabledIn(paths: DataPaths, sessionId: string): Set<string> {
   }
 }
 
-async function readNew(file: string, cursor: Cursor): Promise<string | null> {
+/** Reads what the log gained since `cursor`, to its end; `onLines` gets the complete lines. */
+async function readNew(
+  file: string,
+  cursor: Cursor,
+  onLines: (text: string) => void,
+): Promise<void> {
   let size: number;
   try {
     size = (await stat(file)).size;
   } catch {
-    return null;
+    return;
   }
   // A shorter file was replaced (a resumed session after a remove of the old one).
-  if (size < cursor.offset) {
-    cursor.offset = 0;
-    cursor.rest = '';
-  }
-  if (size === cursor.offset) return null;
-  const length = Math.min(size - cursor.offset, MAX_READ_BYTES);
+  if (size < cursor.offset) Object.assign(cursor, newCursor());
+  if (size === cursor.offset) return;
   const handle = await open(file, 'r');
   try {
-    const buffer = Buffer.alloc(length);
-    const { bytesRead } = await handle.read(buffer, 0, length, cursor.offset);
-    cursor.offset += bytesRead;
-    const text = cursor.rest + buffer.subarray(0, bytesRead).toString('utf8');
-    const cut = text.lastIndexOf('\n');
-    const rest = cut < 0 ? text : text.slice(cut + 1);
-    cursor.rest = rest.length > MAX_LINE_REST ? '' : rest;
-    return cut < 0 ? null : text.slice(0, cut + 1);
+    const buffer = Buffer.alloc(Math.min(size - cursor.offset, READ_CHUNK_BYTES));
+    while (cursor.offset < size) {
+      const length = Math.min(size - cursor.offset, buffer.length);
+      const { bytesRead } = await handle.read(buffer, 0, length, cursor.offset);
+      if (bytesRead === 0) break;
+      cursor.offset += bytesRead;
+      const text = cursor.rest + cursor.decoder.write(buffer.subarray(0, bytesRead));
+      const cut = text.lastIndexOf('\n');
+      const rest = cut < 0 ? text : text.slice(cut + 1);
+      cursor.rest = rest.length > MAX_LINE_REST ? '' : rest;
+      if (cut >= 0) onLines(text.slice(0, cut + 1));
+    }
   } finally {
     await handle.close();
   }
@@ -172,6 +193,9 @@ export function createChainWatch(deps: ChainWatchDeps): ChainWatch {
   // Hits whose session is not stopped yet, and the sessions whose stop already failed once.
   const pending = new Map<string, Set<string>>();
   const stopFailed = new Set<string>();
+  // After a failed stop (not a 409): how many failed, and when the next one may run.
+  const retries = new Map<string, { failed: number; at: number }>();
+  const now = deps.now ?? Date.now;
   let running: Promise<void> | null = null;
 
   const save = async (): Promise<void> => {
@@ -186,15 +210,16 @@ export function createChainWatch(deps: ChainWatchDeps): ChainWatch {
   };
 
   const readSession = async (sessionId: string): Promise<void> => {
-    const cursor = cursors.get(sessionId) ?? { offset: 0, rest: '' };
+    const cursor = cursors.get(sessionId) ?? newCursor();
     cursors.set(sessionId, cursor);
-    const text = await readNew(debugLogFile(deps.paths, sessionId), cursor);
-    if (text === null) return;
-    const { aheadOfGuard } = checkChain(text);
+    const aheadOfGuard: string[] = [];
+    await readNew(debugLogFile(deps.paths, sessionId), cursor, (text) => {
+      aheadOfGuard.push(...checkChain(text).aheadOfGuard);
+    });
     if (aheadOfGuard.length === 0) return;
     // A mod this session already runs without cannot be ahead of the guard in it any more.
     const off = disabledIn(deps.paths, sessionId);
-    const ahead = aheadOfGuard.filter((id) => !off.has(id));
+    const ahead = [...new Set(aheadOfGuard)].filter((id) => !off.has(id));
     if (ahead.length === 0) return;
     for (const id of ahead) {
       if (!forced.has(id)) {
@@ -210,6 +235,7 @@ export function createChainWatch(deps: ChainWatchDeps): ChainWatch {
   const stopped = (sessionId: string, hits: ReadonlySet<string>): void => {
     pending.delete(sessionId);
     stopFailed.delete(sessionId);
+    retries.delete(sessionId);
     deps.setModsNotice(sessionId, aheadNotice([...hits]));
   };
 
@@ -220,6 +246,11 @@ export function createChainWatch(deps: ChainWatchDeps): ChainWatch {
       stopped(sessionId, hits);
     } catch (error) {
       // Kept: the next check tries again (a running start answers 409 until it is done).
+      if ((error as { status?: unknown } | null)?.status !== 409) {
+        const failed = (retries.get(sessionId)?.failed ?? 0) + 1;
+        const wait = STOP_RETRY_MS[Math.min(failed, STOP_RETRY_MS.length) - 1] ?? 0;
+        retries.set(sessionId, { failed, at: now() + wait });
+      }
       if (!stopFailed.has(sessionId)) {
         stopFailed.add(sessionId);
         deps.log(
@@ -234,6 +265,7 @@ export function createChainWatch(deps: ChainWatchDeps): ChainWatch {
     const known = new Set(sessions.map((s) => s.id));
     for (const id of [...cursors.keys()]) if (!known.has(id)) cursors.delete(id);
     for (const id of [...pending.keys()]) if (!known.has(id)) pending.delete(id);
+    for (const id of [...retries.keys()]) if (!known.has(id)) retries.delete(id);
     for (const session of sessions) {
       if (session.word === 'stopped' || session.word === 'failed') {
         const hits = pending.get(session.id);
@@ -248,7 +280,8 @@ export function createChainWatch(deps: ChainWatchDeps): ChainWatch {
     }
     // Each part on its own: a failed save never skips a stop, and the other way round.
     await save();
-    await Promise.all([...pending].map(([id, hits]) => tryStop(id, hits)));
+    const due = [...pending].filter(([id]) => (retries.get(id)?.at ?? 0) <= now());
+    await Promise.all(due.map(([id, hits]) => tryStop(id, hits)));
   };
 
   return {

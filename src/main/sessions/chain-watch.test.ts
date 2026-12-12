@@ -7,7 +7,14 @@ import type { SessionStateWord, SessionView } from '../../shared/api-types';
 import { GUARD_ID } from '../base-setup/chain-check';
 import { debugLogFile, resolveDataPaths, type DataPaths } from '../data-folder';
 import { makeTempDir, type TempDir } from '../store/testing';
-import { aheadNotice, createChainWatch, MAX_LINE_REST, type ChainWatchDeps } from './chain-watch';
+import {
+  aheadNotice,
+  createChainWatch,
+  MAX_LINE_REST,
+  READ_CHUNK_BYTES,
+  STOP_RETRY_MS,
+  type ChainWatchDeps,
+} from './chain-watch';
 
 const MOD = 'acme-probe@acme-market';
 const AHEAD_LINE = `2026-12-12T10:00:00.000Z [DEBUG] hooks module ${MOD}, ${GUARD_ID} tool.call settled in 3.1ms\n`;
@@ -69,7 +76,10 @@ describe('chain watch', () => {
         stops.push(sessionId);
         if (refuse > 0) {
           refuse -= 1;
-          return Promise.reject(new Error('This session is still starting.'));
+          // The session service's HttpError(409) while the start runs.
+          return Promise.reject(
+            Object.assign(new Error('This session is still starting.'), { status: 409 }),
+          );
         }
         return Promise.resolve();
       },
@@ -86,6 +96,24 @@ describe('chain watch', () => {
     // Done: no fourth stop.
     await r.watch.check();
     expect(stops).toHaveLength(3);
+  });
+
+  it('a stop that keeps failing is tried again after 1, 2, 5 and then every 10 seconds', async () => {
+    let at = 0;
+    const stops: number[] = [];
+    const r = rig({
+      now: () => at,
+      stop: () => {
+        stops.push(at);
+        return Promise.reject(new Error('claude stop failed'));
+      },
+    });
+    appendLog('s1', AHEAD_LINE);
+    // A check every second for 30 seconds.
+    for (; at <= 30_000; at += 1_000) await r.watch.check();
+    expect(STOP_RETRY_MS).toEqual([1_000, 2_000, 5_000, 10_000]);
+    expect(stops).toEqual([0, 1_000, 3_000, 8_000, 18_000, 28_000]);
+    expect(r.notices.has('s1')).toBe(false);
   });
 
   it('a hit of a session that is stopped meanwhile ends without a stop', async () => {
@@ -154,6 +182,27 @@ describe('chain watch', () => {
     appendLog('s1', `\n${AHEAD_LINE}`);
     await r.watch.check();
     expect(r.stops).toEqual(['s1']);
+  });
+
+  it('a log longer than one read is read to its end in one check, so the stop is not delayed', async () => {
+    const r = rig();
+    const filler = `${'x'.repeat(1000)}\n`;
+    appendLog('s1', filler.repeat(Math.ceil((3 * READ_CHUNK_BYTES) / filler.length)));
+    appendLog('s1', AHEAD_LINE);
+    await r.watch.check();
+    expect(r.stops).toEqual(['s1']);
+  });
+
+  it('a character cut at the edge of a read is decoded whole', async () => {
+    const r = rig();
+    const id = 'acme-\u00fcber@acme-market';
+    const line = `2026-12-12T10:00:00.000Z [DEBUG] hooks module ${id}, ${GUARD_ID} tool.call settled in 3.1ms\n`;
+    // The two bytes of the u-umlaut sit on both sides of the first read's end.
+    const before = Buffer.byteLength(line.slice(0, line.indexOf('\u00fc')), 'utf8');
+    const pad = READ_CHUNK_BYTES - before - 1;
+    appendLog('s1', `${'x'.repeat(pad - 1)}\n${line}`);
+    await r.watch.check();
+    expect([...r.watch.forcedOff()]).toEqual([id]);
   });
 
   it('reset reads the log of a resumed session from the start again', async () => {
