@@ -67,6 +67,14 @@ const TREE_SITTER_WASM = join(NODE_MODULES, 'web-tree-sitter', 'web-tree-sitter.
 const POWERSHELL_WASM = join(NODE_MODULES, 'tree-sitter-powershell', 'tree-sitter-powershell.wasm');
 const HELPER_ENTRY = join(REPO_ROOT, 'src', 'hook-helper', 'index.ts');
 const CASES = loadCorpus();
+/**
+ * Budget of the every-corpus-case parity test. It runs each case through four hosts, so its time
+ * grows with the corpus: measured locally at 270 s for 607 cases and 339 s for 819 cases (about
+ * 0.42 s per case with 2 workers). One second per case leaves room for slower CI machines and
+ * grows with the corpus, so no case has to be dropped to fit.
+ */
+const PARITY_TIMEOUT_MS = Math.max(300_000, CASES.length * 1_000);
+const EVERY_CASE_PARITY = 'helper, app route and guard give the same verdict for every corpus case';
 const DEFAULT_SETTINGS: RuleSettings = {
   disabled: [],
   enabled: [],
@@ -732,7 +740,7 @@ describe('detector hosts parity', () => {
     }
   });
 
-  it('helper, app route and guard give the same verdict for every corpus case', async () => {
+  it(EVERY_CASE_PARITY, { timeout: PARITY_TIMEOUT_MS }, async () => {
     harness = await startAppHarness();
     const h = harness;
     const workers = 2;
@@ -923,7 +931,7 @@ describe('detector hosts parity', () => {
     }
 
     expect(mismatches).toEqual([]);
-  }, 300_000);
+  });
 
   it("the helper's verdict on push-target cases (bare git push on main and on upload-fix) and regenerable-exemption cases equals the app's", async () => {
     harness = await startAppHarness();
