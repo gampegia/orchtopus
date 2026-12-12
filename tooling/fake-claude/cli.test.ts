@@ -6,7 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ranFile } from './store.mjs';
+import { checkChain } from '../../src/main/base-setup/chain-check';
+import { loadFixture } from './fixtures.mjs';
+import { hookOutFile, logFile, ranFile } from './store.mjs';
 
 const CLI = fileURLToPath(new URL('./cli.mjs', import.meta.url));
 const NODE = process.execPath;
@@ -657,5 +659,430 @@ describe('fake claude CLI', { timeout: 30_000 }, () => {
     expect((await run(['--bg', 'Export the report.'], { cwd: dir })).code).toBe(0);
     expect((await run(['--fake-cleanup'])).code).toBe(0);
     await expect(fs.stat(join(cfg, 'fake'))).rejects.toThrow();
+  });
+});
+
+describe('fake claude M2 fixtures and scenarios', { timeout: 30_000 }, () => {
+  async function replyHook(name: string, payload: unknown): Promise<string> {
+    const file = join(root, `${name}.mjs`);
+    const out = join(root, `${name}.jsonl`);
+    const reply = payload === null ? '' : JSON.stringify(payload);
+    await fs.writeFile(
+      file,
+      [
+        "import { appendFileSync } from 'node:fs';",
+        'let input = "";',
+        "process.stdin.on('data', (d) => (input += d));",
+        "process.stdin.on('end', () => {",
+        `  appendFileSync(${JSON.stringify(out)}, input.replace(/^\\uFEFF/, '').trim() + '\\n');`,
+        `  process.stdout.write(${JSON.stringify(reply)});`,
+        '});',
+      ].join('\n'),
+    );
+    return file;
+  }
+
+  async function readHookOut(id: string): Promise<Record<string, unknown>[]> {
+    const text = await fs.readFile(hookOutFile(join(cfg, 'fake'), id), 'utf8');
+    return text
+      .split('\n')
+      .filter((l) => l.trim() !== '')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+  }
+
+  async function readRan(id: string): Promise<Record<string, unknown>[]> {
+    const text = await fs.readFile(ranFile(join(cfg, 'fake'), id), 'utf8');
+    return text
+      .split('\n')
+      .filter((l) => l.trim() !== '')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+  }
+
+  it('loadFixture applies the BOM and CRLF variants', () => {
+    const cwd = 'C:\\work\\acme-app';
+    const sessionId = '33333333-3333-4333-8333-333333333333';
+    const plain = loadFixture('PermissionRequest.bash-print', { sessionId, cwd, variant: 'plain' });
+    const bom = loadFixture('PermissionRequest.bash-print', { sessionId, cwd, variant: 'bom' });
+    const crlf = loadFixture('PermissionRequest.bash-print', { sessionId, cwd, variant: 'crlf' });
+
+    expect(plain.startsWith('\uFEFF')).toBe(false);
+    expect(plain.includes('\r\n')).toBe(false);
+    const parsed = JSON.parse(plain) as Record<string, unknown>;
+    expect(parsed['session_id']).toBe(sessionId);
+    expect(parsed['cwd']).toBe(cwd);
+    expect(parsed['tool_name']).toBe('Bash');
+    expect(parsed).not.toHaveProperty('tool_use_id');
+
+    expect(bom.startsWith('\uFEFF')).toBe(true);
+    expect(JSON.parse(bom.slice(1))).toEqual(parsed);
+
+    expect(crlf.startsWith('\uFEFF')).toBe(false);
+    expect(crlf.includes('\r\n')).toBe(true);
+    expect(JSON.parse(crlf)).toEqual(parsed);
+
+    const pre = loadFixture('PreToolUse.bash', {
+      sessionId,
+      cwd,
+      toolUseId: 'toolu_99TEST',
+      variant: 'plain',
+    });
+    expect((JSON.parse(pre) as Record<string, unknown>)['tool_use_id']).toBe('toolu_99TEST');
+
+    const interactive = loadFixture('PermissionRequest.bash-interactive', {
+      sessionId,
+      cwd,
+      variant: 'plain',
+    });
+    const parsedInteractive = JSON.parse(interactive) as Record<string, unknown>;
+    expect(String(parsedInteractive['transcript_path'])).toContain(sessionId);
+    expect(String(parsedInteractive['transcript_path'])).not.toContain(
+      '11111111-1111-4111-8111-111111111111',
+    );
+    expect(String(parsedInteractive['scratchpad_dir'])).toContain(sessionId);
+    expect(String(parsedInteractive['scratchpad_dir'])).not.toContain(
+      '11111111-1111-4111-8111-111111111111',
+    );
+  });
+
+  it('stopping a session parked at blocked/waiting runs SessionEnd promptly', async () => {
+    const dir = await makeRepo('acme-app');
+    const sessionEnd = await replyHook('stop-end', null);
+    const permHold = join(root, 'perm-hold.mjs');
+    await fs.writeFile(permHold, 'process.stdin.resume(); setInterval(() => {}, 1000);');
+    const settings = join(root, 'settings.json');
+    await fs.writeFile(
+      settings,
+      JSON.stringify({
+        hooks: {
+          PermissionRequest: [{ hooks: [{ type: 'command', command: NODE, args: [permHold] }] }],
+          SessionEnd: [{ hooks: [{ type: 'command', command: NODE, args: [sessionEnd] }] }],
+        },
+      }),
+    );
+    const id = await startBg(
+      dir,
+      ['--settings', settings, '--name', 'upload-fix', 'Run node.'],
+      'permission',
+    );
+    await waitFor(async () => {
+      const [entry] = await agents();
+      return entry?.state === 'blocked' && entry.status === 'waiting' ? entry : undefined;
+    });
+
+    const startedStop = Date.now();
+    const stopped = await run(['stop', id]);
+    const elapsedMs = Date.now() - startedStop;
+    expect(stopped.code).toBe(0);
+    // Cooperative stop aborts the pending ask immediately instead of hitting STOP_TIMEOUT_MS (3s).
+    expect(elapsedMs).toBeLessThan(2000);
+
+    const ended = await readJsonl('stop-end');
+    expect(ended).toHaveLength(1);
+    expect(ended[0]?.['hook_event_name']).toBe('SessionEnd');
+  });
+
+  it('a permission scenario waits at blocked/waiting until a terminal gate or an answer', async () => {
+    const dir = await makeRepo('acme-app');
+    const id = await startBg(dir, ['--name', 'upload-fix', 'Run node.'], 'permission');
+    await waitFor(async () => {
+      const [entry] = await agents();
+      return entry?.state === 'blocked' && entry.status === 'waiting' ? entry : undefined;
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    const [still] = await agents();
+    expect(still?.state).toBe('blocked');
+    expect(still?.status).toBe('waiting');
+    await expect(fs.stat(ranFile(join(cfg, 'fake'), id))).rejects.toThrow();
+
+    expect((await run(['--fake-release', 'upload-fix', 'terminal-yes'])).code).toBe(0);
+    await waitFor(async () => ((await agents())[0]?.state === 'done' ? true : undefined));
+    const ran = await readRan(id);
+    expect(ran).toHaveLength(1);
+    expect(JSON.stringify(ran[0])).toContain('K7_PERM');
+
+    const deniedId = await startBg(dir, ['--name', 'report-export', 'Run node.'], 'permission');
+    await waitFor(async () => {
+      const entry = (await agents()).find((a) => a.id === deniedId);
+      return entry?.state === 'blocked' && entry.status === 'waiting' ? entry : undefined;
+    });
+    expect((await run(['--fake-release', 'report-export', 'terminal-no'])).code).toBe(0);
+    await waitFor(async () => {
+      const entry = (await agents()).find((a) => a.id === deniedId);
+      return entry?.state === 'done' ? entry : undefined;
+    });
+    await expect(fs.stat(ranFile(join(cfg, 'fake'), deniedId))).rejects.toThrow();
+  });
+
+  it('allow runs the tool call and records it', async () => {
+    const dir = await makeRepo('acme-app');
+    const hook = await replyHook('allow', {
+      hookSpecificOutput: {
+        hookEventName: 'PermissionRequest',
+        decision: { behavior: 'allow' },
+      },
+    });
+    const settings = join(root, 'settings.json');
+    await fs.writeFile(
+      settings,
+      JSON.stringify({
+        hooks: {
+          PermissionRequest: [{ hooks: [{ type: 'command', command: NODE, args: [hook] }] }],
+        },
+      }),
+    );
+    const id = await startBg(
+      dir,
+      ['--settings', settings, '--name', 'upload-fix', 'Run node.'],
+      'permission',
+    );
+    await waitFor(async () => ((await agents())[0]?.state === 'done' ? true : undefined));
+    const ran = await readRan(id);
+    expect(ran).toHaveLength(1);
+    expect(JSON.stringify(ran[0])).toContain('K7_PERM');
+    const outs = await readHookOut(id);
+    expect(outs).toHaveLength(1);
+    expect(outs[0]).toMatchObject({
+      hookSpecificOutput: {
+        hookEventName: 'PermissionRequest',
+        decision: { behavior: 'allow' },
+      },
+    });
+  });
+
+  it('deny records the hook output with interrupt', async () => {
+    const dir = await makeRepo('acme-app');
+    const hook = await replyHook('deny-stop', {
+      hookSpecificOutput: {
+        hookEventName: 'PermissionRequest',
+        decision: { behavior: 'deny', message: 'Not now.', interrupt: true },
+      },
+    });
+    const stopRecord = await replyHook('deny-stop-event', null);
+    const settings = join(root, 'settings.json');
+    await fs.writeFile(
+      settings,
+      JSON.stringify({
+        hooks: {
+          PermissionRequest: [{ hooks: [{ type: 'command', command: NODE, args: [hook] }] }],
+          Stop: [{ hooks: [{ type: 'command', command: NODE, args: [stopRecord] }] }],
+        },
+      }),
+    );
+    const id = await startBg(
+      dir,
+      ['--settings', settings, '--name', 'upload-fix', 'Run node.'],
+      'permission',
+    );
+    await waitFor(async () => ((await agents())[0]?.state === 'done' ? true : undefined));
+    await expect(fs.stat(ranFile(join(cfg, 'fake'), id))).rejects.toThrow();
+    const outs = await readHookOut(id);
+    expect(outs).toHaveLength(1);
+    expect(outs[0]).toMatchObject({
+      hookSpecificOutput: {
+        hookEventName: 'PermissionRequest',
+        decision: { behavior: 'deny', message: 'Not now.', interrupt: true },
+      },
+    });
+    const stops = await readJsonl('deny-stop-event');
+    expect(stops).toHaveLength(1);
+    expect(stops[0]?.['last_assistant_message']).toBe('');
+    const sessionLog = await fs.readFile(logFile(join(cfg, 'fake'), id), 'utf8');
+    expect(sessionLog).not.toContain('Done.');
+  });
+
+  it('--plugin-dir and --debug-file are accepted', async () => {
+    const dir = await makeRepo('acme-app');
+    const guardDir = join(root, 'orchtopus-guard');
+    await fs.mkdir(join(guardDir, '.claude-plugin'), { recursive: true });
+    await fs.writeFile(
+      join(guardDir, '.claude-plugin', 'plugin.json'),
+      JSON.stringify({ name: 'orchtopus-guard', version: '1.0.0' }),
+    );
+    // Folder basename differs from plugin.json name so we verify plugin.json takes precedence.
+    const otherModDir = join(root, 'custom-dir-name');
+    await fs.mkdir(join(otherModDir, '.claude-plugin'), { recursive: true });
+    await fs.writeFile(
+      join(otherModDir, '.claude-plugin', 'plugin.json'),
+      JSON.stringify({ name: 'extra-mod', version: '1.0.0' }),
+    );
+    const debugFile = join(root, 'debug.log');
+    const allow = await replyHook('pre-allow', {
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow' },
+    });
+    const settings = join(root, 'settings.json');
+    await fs.writeFile(
+      settings,
+      JSON.stringify({
+        hooks: {
+          PreToolUse: [
+            { matcher: 'Bash', hooks: [{ type: 'command', command: NODE, args: [allow] }] },
+          ],
+        },
+      }),
+    );
+    const id = await startBg(
+      dir,
+      [
+        '--settings',
+        settings,
+        '--plugin-dir',
+        guardDir,
+        '--plugin-dir',
+        otherModDir,
+        '--debug-file',
+        debugFile,
+        '--name',
+        'upload-fix',
+        'Force push.',
+      ],
+      'danger',
+    );
+    await waitFor(async () => ((await agents())[0]?.state === 'done' ? true : undefined));
+    const logText = await fs.readFile(debugFile, 'utf8');
+    expect(logText).toContain(
+      'hooks module orchtopus-guard@inline, extra-mod@inline tool.call settled',
+    );
+    expect(checkChain(logText)).toEqual({ aheadOfGuard: [], linesSeen: 1 });
+    expect(logText).toContain('git push --force origin upload-fix');
+    const ran = await readRan(id);
+    expect(ran.map((r) => (r['tool_input'] as Record<string, unknown>)['command'])).toEqual([
+      'git push --force origin upload-fix',
+    ]);
+
+    const aheadDebugFile = join(root, 'ahead-debug.log');
+    await startBg(
+      dir,
+      [
+        '--settings',
+        settings,
+        '--plugin-dir',
+        otherModDir,
+        '--plugin-dir',
+        guardDir,
+        '--debug-file',
+        aheadDebugFile,
+        '--name',
+        'docs-site',
+        'Force push again.',
+      ],
+      'danger',
+    );
+    await waitFor(async () => {
+      const entry = (await agents()).find((a) => a.name === 'docs-site');
+      return entry?.state === 'done' ? entry : undefined;
+    });
+    const aheadLog = await fs.readFile(aheadDebugFile, 'utf8');
+    expect(aheadLog).toContain(
+      'hooks module extra-mod@inline, orchtopus-guard@inline tool.call settled',
+    );
+    expect(checkChain(aheadLog)).toEqual({ aheadOfGuard: ['extra-mod@inline'], linesSeen: 1 });
+  });
+
+  it('question, danger, auto-block, auto-paused and text-question scenarios play their hooks and states', async () => {
+    const dir = await makeRepo('acme-app');
+    const record = await replyHook('all', null);
+    const settings = join(root, 'settings.json');
+    await fs.writeFile(
+      settings,
+      JSON.stringify({
+        hooks: {
+          PermissionRequest: [{ hooks: [{ type: 'command', command: NODE, args: [record] }] }],
+          PreToolUse: [{ hooks: [{ type: 'command', command: NODE, args: [record] }] }],
+          PermissionDenied: [{ hooks: [{ type: 'command', command: NODE, args: [record] }] }],
+          Stop: [{ hooks: [{ type: 'command', command: NODE, args: [record] }] }],
+        },
+      }),
+    );
+
+    // question
+    await startBg(dir, ['--settings', settings, '--name', 'report-export', 'Ask.'], 'question');
+    await waitFor(async () => {
+      const entry = (await agents()).find((a) => a.name === 'report-export');
+      return entry?.state === 'blocked' && entry.status === 'waiting' ? entry : undefined;
+    });
+    expect((await run(['--fake-release', 'report-export', 'terminal-yes'])).code).toBe(0);
+    await waitFor(async () => {
+      const entry = (await agents()).find((a) => a.name === 'report-export');
+      return entry?.state === 'done' ? entry : undefined;
+    });
+
+    // auto-block
+    await startBg(dir, ['--settings', settings, '--name', 'image-resize', 'Upload.'], 'auto-block');
+    await waitFor(async () => {
+      const entry = (await agents()).find((a) => a.name === 'image-resize');
+      return entry?.state === 'done' ? entry : undefined;
+    });
+
+    // auto-paused (three PermissionDenied in a row)
+    await startBg(dir, ['--settings', settings, '--name', 'i18n-de', 'Upload 3.'], 'auto-paused');
+    await waitFor(async () => {
+      const entry = (await agents()).find((a) => a.name === 'i18n-de');
+      return entry?.state === 'done' ? entry : undefined;
+    });
+
+    // text-question (Stop then blocked / idle)
+    await startBg(
+      dir,
+      ['--settings', settings, '--name', 'docs-site', 'Question.'],
+      'text-question',
+    );
+    await waitFor(async () => {
+      const entry = (await agents()).find((a) => a.name === 'docs-site');
+      return entry?.state === 'blocked' && entry.status === 'idle' ? entry : undefined;
+    });
+
+    const recorded = await readJsonl('all');
+    const qHook = recorded.find(
+      (r) => r['tool_name'] === 'AskUserQuestion' && r['hook_event_name'] === 'PermissionRequest',
+    );
+    expect(qHook).toBeDefined();
+    const denied = recorded.filter((r) => r['hook_event_name'] === 'PermissionDenied');
+    expect(denied).toHaveLength(4);
+    expect(new Set(denied.map((d) => d['tool_use_id'])).size).toBe(4);
+    const tqStop = recorded.find(
+      (r) =>
+        r['hook_event_name'] === 'Stop' &&
+        typeof r['last_assistant_message'] === 'string' &&
+        r['last_assistant_message'].includes('?'),
+    );
+    expect(tqStop).toBeDefined();
+
+    // danger denied by PreToolUse hook does not run the command and records hookout
+    const dangerDeny = await replyHook('danger-deny', {
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: 'Parked for user.',
+      },
+    });
+    const dangerSettings = join(root, 'danger-settings.json');
+    await fs.writeFile(
+      dangerSettings,
+      JSON.stringify({
+        hooks: {
+          PreToolUse: [
+            { matcher: 'Bash', hooks: [{ type: 'command', command: NODE, args: [dangerDeny] }] },
+          ],
+        },
+      }),
+    );
+    const dangerId = await startBg(
+      dir,
+      ['--settings', dangerSettings, '--name', 'changelog', 'Push force.'],
+      'danger',
+    );
+    await waitFor(async () => {
+      const entry = (await agents()).find((a) => a.id === dangerId);
+      return entry?.state === 'done' ? entry : undefined;
+    });
+    await expect(fs.stat(ranFile(join(cfg, 'fake'), dangerId))).rejects.toThrow();
+    const dangerOut = await readHookOut(dangerId);
+    expect(dangerOut[0]).toMatchObject({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: 'Parked for user.',
+      },
+    });
   });
 });

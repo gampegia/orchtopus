@@ -26,6 +26,8 @@ export type MainView = 'sessions' | 'inbox';
 export interface AppStore {
   connection: ConnectionState;
   state: ClientState;
+  /** Incremented whenever a `snapshot` message replaces `state`, so view-local caches reset. */
+  snapshotEpoch: number;
   selectedSessionId: string | null;
   /** The id of a session just started, selected before its `session` message arrives. */
   pendingSessionId: string | null;
@@ -101,6 +103,7 @@ export function nextConnection(
 export const useAppStore = create<AppStore>()((set) => ({
   connection: 'connecting',
   state: initialClientState(),
+  snapshotEpoch: 0,
   selectedSessionId: null,
   pendingSessionId: null,
   view: 'sessions',
@@ -186,6 +189,8 @@ export const useAppStore = create<AppStore>()((set) => ({
         state.sessions.some((item) => item.id === current.pendingSessionId);
       return {
         state,
+        snapshotEpoch:
+          message.kind === 'snapshot' ? current.snapshotEpoch + 1 : current.snapshotEpoch,
         selectedSessionId,
         pendingSessionId: arrived ? null : current.pendingSessionId,
       };

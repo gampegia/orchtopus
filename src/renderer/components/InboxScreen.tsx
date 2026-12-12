@@ -20,18 +20,20 @@ export function InboxScreen(): React.JSX.Element {
   const notices = useAppStore((store) => store.state.notices);
   const needsYou = useAppStore((store) => store.state.needsYou);
   const ready = useAppStore((store) => store.state.ready);
+  const snapshotEpoch = useAppStore((store) => store.snapshotEpoch);
   const connection = useAppStore((store) => store.connection);
   const selectedCaseId = useAppStore((store) => store.selectedCaseId);
   const selectCase = useAppStore((store) => store.selectCase);
   const showSessions = useAppStore((store) => store.showSessions);
-  const [fetched, setFetched] = useState<InboxResponse | null>(null);
+  const [fetched, setFetched] = useState<{ epoch: number; view: InboxResponse } | null>(null);
 
   useEffect(() => {
+    if (connection !== 'connected') return;
     let current = true;
     apiClient()
       .get<InboxResponse>('/v1/inbox')
       .then((view) => {
-        if (current) setFetched(view);
+        if (current) setFetched({ epoch: snapshotEpoch, view });
       })
       .catch(() => {
         // The live state already holds the lists; a failed fetch changes nothing on screen.
@@ -39,9 +41,13 @@ export function InboxScreen(): React.JSX.Element {
     return () => {
       current = false;
     };
-  }, []);
+  }, [connection, snapshotEpoch]);
 
-  const data = useMemo(() => buildInbox(cases, notices, fetched), [cases, notices, fetched]);
+  const liveFetched = fetched?.epoch === snapshotEpoch ? fetched.view : null;
+  const data = useMemo(
+    () => buildInbox(cases, notices, liveFetched),
+    [cases, notices, liveFetched],
+  );
   const now = useNow(CLOCK_TICK_MS, cases.length);
   const actions = useMemo(
     () => createCaseActions(apiClient(), { openTerminal: openSessionTerminal }),
