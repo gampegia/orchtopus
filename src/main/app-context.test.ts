@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { InboxView, NoticeView, StreamMessage } from '../shared/api-types';
 import { applyStreamMessage } from '../shared/client-state';
@@ -178,5 +178,15 @@ describe('app context', () => {
     restarted.setModsNotice('s1', null);
     await restarted.flush();
     expect(createAppContext({ paths, store }).sessionView('s1')?.modsNotice).toBeNull();
+  });
+  it('a late mods notice of a removed session writes nothing (no orphan folder)', async () => {
+    const paths = resolveDataPaths({ env: { ORCHTOPUS_DATA_DIR: temp.dir }, appData: temp.dir });
+    ctx.setModsNotice('gone', {
+      chip: '1 mod off',
+      text: 'acme-notes@synced is off.',
+      severity: 'info',
+    });
+    await ctx.flush();
+    expect(existsSync(sessionFiles(paths, 'gone').dir)).toBe(false);
   });
 });

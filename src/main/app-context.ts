@@ -136,7 +136,11 @@ export function createAppContext(deps: {
   let ready = initial.ready;
   let status: AppStatus = initial.status;
   const terminals = new Map<string, TerminalState>();
-  const modsNotices = createModsNoticeStore({ paths, ...(deps.log ? { log: deps.log } : {}) });
+  const modsNotices = createModsNoticeStore({
+    paths,
+    exists: (sessionId) => getSession(store.db, sessionId) !== undefined,
+    ...(deps.log ? { log: deps.log } : {}),
+  });
   let cases: CaseSource | null = null;
   let publisher: ((message: StreamMessage) => void) | null = null;
 

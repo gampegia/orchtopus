@@ -37,6 +37,8 @@ function parseNotice(text: string): ModsNotice | undefined {
 export function createModsNoticeStore(deps: {
   paths: DataPaths;
   log?: (message: string) => void;
+  /** False once the session is removed: a late write then never recreates its folder. */
+  exists?: (sessionId: string) => boolean;
 }): ModsNoticeStore {
   const notices = new Map<string, ModsNotice>();
   const writes = new Map<string, Promise<void>>();
@@ -70,6 +72,7 @@ export function createModsNoticeStore(deps: {
           await rm(file, { force: true });
           return;
         }
+        if (deps.exists?.(sessionId) === false) return;
         await mkdir(dirname(file), { recursive: true });
         await writeFileAtomic(file, `${JSON.stringify({ v: 1, notice: kept }, null, 2)}\n`);
       };
