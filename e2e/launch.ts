@@ -9,6 +9,12 @@ import { _electron as electron, type ElectronApplication, type Page } from '@pla
 export interface LaunchOptions {
   /** Data folder (ORCHTOPUS_DATA_DIR); a new temp folder when omitted. */
   dataDir?: string;
+  /**
+   * The state folder (ORCHTOPUS_STATE_DIR), kept apart from the data folder so a test can scan
+   * both. `true`: a new temp folder of its own, removed by `cleanup`. A path: that folder, left
+   * alone. Omitted: no variable is set and the state lives in the data folder, as by default.
+   */
+  stateDir?: true | string;
   /** Claude home (CLAUDE_CONFIG_DIR); a new temp folder when omitted. */
   claudeHome?: string;
   /** Extra variables, applied last (for example ELECTRON_RENDERER_URL for the dev server test). */
@@ -25,13 +31,16 @@ export interface LaunchedApp {
   app: ElectronApplication;
   page: Page;
   dataDir: string;
+  /** Where the state lives: the folder of the `stateDir` option, else the data folder. */
+  stateDir: string;
   claudeHome: string;
   /** Removes the temp folders launchApp made itself (not ones passed in). Call after closeApp. */
   cleanup: () => void;
 }
 
 // ORCHTOPUS_STATE_DIR from the shell would point the app at a real state folder (state.db, the
-// Electron profile, api.json); e2e runs keep their state under the temp data folder.
+// Electron profile, api.json); e2e runs keep their state under the temp data folder, or under
+// their own temp folder when the test asks for one (the `stateDir` option).
 const BLOCKED = new Set(['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'ORCHTOPUS_STATE_DIR']);
 
 const FAKE_CLAUDE = resolve(__dirname, '..', 'tooling', 'fake-claude', 'cli.mjs');
@@ -58,13 +67,18 @@ export function removeTempDir(dir: string): void {
 export async function launchApp(options: LaunchOptions = {}): Promise<LaunchedApp> {
   const dataDir = options.dataDir ?? makeTempDir('orchtopus-e2e-data-');
   const claudeHome = options.claudeHome ?? makeTempDir('orchtopus-e2e-claude-');
+  const stateDir =
+    options.stateDir === true ? makeTempDir('orchtopus-e2e-state-') : options.stateDir;
   const owned = [
     ...(options.dataDir === undefined ? [dataDir] : []),
     ...(options.claudeHome === undefined ? [claudeHome] : []),
+    ...(options.stateDir === true && stateDir !== undefined ? [stateDir] : []),
   ];
   const env = {
     ...baseEnv(),
     ORCHTOPUS_DATA_DIR: dataDir,
+    // STATE_DIR_ENV in src/main/data-folder.ts; without it the state folder is the data folder.
+    ...(stateDir === undefined ? {} : { ORCHTOPUS_STATE_DIR: stateDir }),
     CLAUDE_CONFIG_DIR: claudeHome,
     // BACKGROUND_WINDOW_ENV in src/main/show-window.ts: the window opens off screen, out of the
     // taskbar, and never takes focus.
@@ -85,7 +99,7 @@ export async function launchApp(options: LaunchOptions = {}): Promise<LaunchedAp
   const cleanup = (): void => {
     for (const dir of owned) removeTempDir(dir);
   };
-  return { app, page, dataDir, claudeHome, cleanup };
+  return { app, page, dataDir, stateDir: stateDir ?? dataDir, claudeHome, cleanup };
 }
 
 /** Ends every fake background worker of this Claude home and removes the fake's state. */

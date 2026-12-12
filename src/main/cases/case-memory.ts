@@ -48,9 +48,10 @@ export interface CaseMemories {
   prune(caseId: string, state: CaseState | undefined): void;
   /**
    * `prune` for every case in memory, after dropping askers whose deadline passed by `now`
-   * (Task 5b's sweep calls it).
+   * (Task 5b's sweep calls it). Returns the ids whose memory changed in a way the case view
+   * shows (text, blast radius, deadline): the stream must publish the view again.
    */
-  pruneAll(stateOf: (caseId: string) => CaseState | undefined, now?: Date): void;
+  pruneAll(stateOf: (caseId: string) => CaseState | undefined, now?: Date): string[];
   /** How many cases have memory. */
   size(): number;
 }
@@ -101,14 +102,25 @@ export function createCaseMemories(): CaseMemories {
     },
     prune,
     pruneAll: (stateOf, now) => {
+      const changed: string[] = [];
       for (const [caseId, mem] of [...memory.entries()]) {
+        const shown = (): string =>
+          JSON.stringify([
+            mem.text !== null,
+            mem.blast !== undefined,
+            mem.lastAssistantMessage !== undefined,
+            [...mem.askers.values()].map((a) => a.deadlineAt),
+          ]);
+        const before = shown();
         if (now !== undefined) {
           for (const [nonce, asker] of [...mem.askers]) {
             if (Date.parse(asker.deadlineAt) <= now.getTime()) mem.askers.delete(nonce);
           }
         }
         prune(caseId, stateOf(caseId));
+        if (shown() !== before) changed.push(caseId);
       }
+      return changed;
     },
     size: () => memory.size,
   };

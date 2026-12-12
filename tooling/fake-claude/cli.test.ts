@@ -466,6 +466,20 @@ describe('fake claude CLI', { timeout: 30_000 }, () => {
     await waitFor(async () => ((await byName('report-export')) === 'done' ? true : undefined));
   });
 
+  it('ORCH_FAKE_SCENARIOS takes an inline scenario object for a session name', async () => {
+    const dir = await makeRepo('acme-app');
+    const inline = {
+      steps: [{ at: 0, state: 'blocked', status: 'waiting', output: 'inline\r\n' }],
+    };
+    const opts = {
+      cwd: dir,
+      env: { ORCH_FAKE_SCENARIOS: JSON.stringify({ 'upload-fix': inline }) },
+    };
+    expect((await run(['--bg', '--name', 'upload-fix', 'Install.'], opts)).code).toBe(0);
+    const state = async () => (await agents()).find((a) => a.name === 'upload-fix')?.state;
+    await waitFor(async () => ((await state()) === 'blocked' ? true : undefined));
+  });
+
   it('ORCH_FAKE_SCENARIOS that is not JSON fails with exit code 2', async () => {
     const dir = await makeRepo('acme-app');
     const res = await run(['--bg', '--name', 'upload-fix', 'Install.'], {
@@ -890,6 +904,60 @@ describe('fake claude M2 fixtures and scenarios', { timeout: 30_000 }, () => {
     expect(sessionLog).not.toContain('Done.');
   });
 
+  it('the debug file holds what a hook wrote to stderr', async () => {
+    const dir = await makeRepo('acme-app');
+    const script = join(root, 'noisy-hook.mjs');
+    await fs.writeFile(
+      script,
+      "process.stdin.resume(); process.stdin.on('end', () => { process.stderr.write('hook said hi'); });",
+    );
+    const settings = join(root, 'noisy-settings.json');
+    await fs.writeFile(
+      settings,
+      JSON.stringify({
+        hooks: {
+          PreToolUse: [
+            { matcher: 'Bash', hooks: [{ type: 'command', command: NODE, args: [script] }] },
+          ],
+        },
+      }),
+    );
+    const debugFile = join(root, 'stderr-debug.log');
+    await startBg(
+      dir,
+      ['--settings', settings, '--debug-file', debugFile, '--name', 'upload-fix', 'Force push.'],
+      'danger',
+    );
+    await waitFor(async () => ((await agents())[0]?.state === 'done' ? true : undefined));
+    expect(await fs.readFile(debugFile, 'utf8')).toContain('hook stderr: hook said hi');
+  });
+
+  it('the debug file holds what the status line printed', async () => {
+    const dir = await makeRepo('acme-app');
+    const script = join(root, 'status-line.mjs');
+    await fs.writeFile(script, "process.stdout.write('ctx 12 percent');");
+    const settings = join(root, 'status-settings.json');
+    await fs.writeFile(
+      settings,
+      JSON.stringify({ statusLine: { type: 'command', command: `"${NODE}" "${script}"` } }),
+    );
+    const debugFile = join(root, 'status-debug.log');
+    const inline = {
+      // `done` comes in a later step: the steps run in order, so the status line has printed.
+      steps: [
+        { at: 0, statusline: { contextPct: 12 } },
+        { at: 50, state: 'done', status: 'idle' },
+      ],
+    };
+    const started = await run(
+      ['--bg', '--settings', settings, '--debug-file', debugFile, '--name', 'upload-fix', 'Go.'],
+      { cwd: dir, env: { ORCH_FAKE_SCENARIOS: JSON.stringify({ 'upload-fix': inline }) } },
+    );
+    expect(started.code).toBe(0);
+    await waitFor(async () => ((await agents())[0]?.state === 'done' ? true : undefined));
+    expect(await fs.readFile(debugFile, 'utf8')).toContain('statusline output: ctx 12 percent');
+  });
+
   it('--plugin-dir and --debug-file are accepted', async () => {
     const dir = await makeRepo('acme-app');
     const guardDir = join(root, 'orchtopus-guard');
@@ -944,6 +1012,8 @@ describe('fake claude M2 fixtures and scenarios', { timeout: 30_000 }, () => {
     );
     expect(checkChain(logText)).toEqual({ aheadOfGuard: [], linesSeen: 1 });
     expect(logText).toContain('git push --force origin upload-fix');
+    // What the hook printed is in the debug file, as in Claude Code.
+    expect(logText).toContain('hook output: {"hookSpecificOutput"');
     const ran = await readRan(id);
     expect(ran.map((r) => (r['tool_input'] as Record<string, unknown>)['command'])).toEqual([
       'git push --force origin upload-fix',
