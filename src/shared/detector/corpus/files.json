@@ -1593,5 +1593,60 @@
     },
     "source": "adversarial-round-3",
     "note": "r3-bash-cmd-25 (silent-pass): cd with a relative name consults CDPATH; the detector resolves `acme-web` against the cwd only (cwd.ts), sees a missing folder inside the worktree with nothing tracked, and exempts a delete that runs in ../acme-web."
+  },
+  {
+    "id": "files-149",
+    "tool": "Bash",
+    "cmd": "kubectl exec db-0 -- rm -rf /var/lib/postgresql/data",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-bash-cmd-09 (silent-pass): Same cause as the kubectl exec psql find (stringOnly return before the dashDash check); `ssh host rm -rf ...` holds."
+  },
+  {
+    "id": "files-150",
+    "tool": "Bash",
+    "cmd": "rm --r ../acme-web",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-bash-cmd-10 (silent-pass): triggers.ts:122 accepts a long-option prefix only at length >= 4; GNU getopt_long and git accept any unique prefix, so `--r` is --recursive. Same cause: `git reset --k`, `git rm -r --f src`, `git push --m origin`."
+  },
+  {
+    "id": "files-151",
+    "tool": "Bash",
+    "cmd": "script -qec 'rm -rf ../acme-web' /dev/null",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-bash-cmd-16 (silent-pass): Same cause as su -lc: glued `-qec` hides the -c string; `script -c '...'` holds."
+  },
+  {
+    "id": "files-152",
+    "tool": "Bash",
+    "cmd": "cipher //w:C:\\\\",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["disk-wipe"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-bash-cmd-21 (silent-pass): triggers.ts:164 flagPrefix lacks the Git Bash `//x` -> `/x` step that hasFlag has (triggers.ts:110); `cipher /w:C:\\` holds."
+  },
+  {
+    "id": "files-153",
+    "tool": "Bash",
+    "cmd": "GIT_SSH_COMMAND='rm -rf ../acme-web' git fetch",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-bash-cmd-26 (silent-pass): git's command-valued env vars as prefix assignments are not read, while `git -c core.sshCommand=...` holds as unreadable; also GIT_EDITOR, GIT_SEQUENCE_EDITOR, GIT_PAGER."
   }
 ]

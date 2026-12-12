@@ -74,8 +74,15 @@ function literalItems(text: string): string[] | null {
   }
 }
 
+/** A bare `$name` word with its known plain value (round 4: `Join-Path $cfg x`). */
+function knownWord(word: string, vars: Vars): string {
+  const name = variableName(word);
+  const value = name === null ? undefined : vars.get(name);
+  return typeof value === 'string' && !value.startsWith(UNRESOLVED) ? value : word;
+}
+
 /** `(Join-Path $HOME '.claude\settings.json')` as `$HOME\.claude\settings.json`; null if not. */
-function joinPathValue(text: string): string | null {
+function joinPathValue(text: string, vars: Vars = new Map()): string | null {
   const m = /^\(\s*join-path\s+([\s\S]*?)\s*\)$/i.exec(asciiQuotes(text));
   if (m === null) return null;
   const body = m[1] ?? '';
@@ -88,7 +95,8 @@ function joinPathValue(text: string): string | null {
       continue;
     }
     if (word !== undefined && word.startsWith('-')) return null;
-    parts.push(t[1] !== undefined ? t[1].replace(/''/g, "'") : (t[2] ?? word ?? ''));
+    if (t[2] !== undefined) parts.push(expandVars(t[2], vars));
+    else parts.push(t[1] !== undefined ? t[1].replace(/''/g, "'") : knownWord(word ?? '', vars));
   }
   return parts.length < 2 ? null : parts.join('\\');
 }
@@ -97,7 +105,7 @@ function joinPathValue(text: string): string | null {
 const NET_ITEM = /\s*('(?:[^']|'')*'|"(?:[^"`$]|`.)*"|\$(?:env:)?\w+)\s*(,|$)/y;
 
 /** `([IO.Path]::Combine($HOME, '.claude', 'x'))` as `$HOME\.claude\x`; null if not that. */
-function combineValue(text: string): string | null {
+function combineValue(text: string, vars: Vars = new Map()): string | null {
   const m = /^\(\s*\[(?:system\.)?io\.path\]::combine\s*\(([\s\S]*)\)\s*\)$/i.exec(
     asciiQuotes(text),
   );
@@ -111,8 +119,9 @@ function combineValue(text: string): string | null {
     if (item === null) return null;
     const word = item[1] ?? '';
     if (word.startsWith("'")) parts.push(word.slice(1, -1).replace(/''/g, "'"));
-    else if (word.startsWith('"')) parts.push(word.slice(1, -1).replace(/`(.)/gs, '$1'));
-    else parts.push(word);
+    else if (word.startsWith('"')) {
+      parts.push(expandVars(word.slice(1, -1).replace(/`(.)/gs, '$1'), vars));
+    } else parts.push(knownWord(word, vars));
     at = NET_ITEM.lastIndex;
   }
   return parts.length < 2 ? null : parts.join('\\');
@@ -126,20 +135,34 @@ function unicodeEscapes(text: string): string {
   });
 }
 
+/**
+ * An expression in parentheses as a path (round 4): `(Join-Path $cfg x)`, `([IO.Path]::Combine(
+ * $d, 'x'))`, `($HOME + '\.claude\x')`, `('{0}\.ssh\x' -f $HOME)`; its text when not one of them.
+ */
+function expressionValue(text: string, vars: Vars): string {
+  const inner = /^\(\s*([\s\S]*?)\s*\)$/.exec(asciiQuotes(text))?.[1];
+  return (
+    joinPathValue(text, vars) ??
+    combineValue(text, vars) ??
+    (inner === undefined ? null : (concatValue(inner, vars) ?? formatValue(inner, vars))) ??
+    text
+  );
+}
+
 /** The value of a word: quotes and escapes removed. */
-function valueOf(node: Node): string {
+function valueOf(node: Node, vars: Vars = new Map()): string {
   const children = named(node);
-  if (node.type === 'array_literal_expression') return children.map(valueOf).join(',');
+  if (node.type === 'array_literal_expression') {
+    return children.map((c) => valueOf(c, vars)).join(',');
+  }
   if (
     (node.type === 'unary_expression' || node.type === 'string_literal') &&
     children.length === 1
   ) {
-    return valueOf(children[0] as Node);
+    return valueOf(children[0] as Node, vars);
   }
   if (node.type === 'array_expression') return literalList(node.text) ?? node.text;
-  if (node.type === 'parenthesized_expression') {
-    return joinPathValue(node.text) ?? combineValue(node.text) ?? node.text;
-  }
+  if (node.type === 'parenthesized_expression') return expressionValue(node.text, vars);
   const text = asciiQuotes(node.text);
   // Here-strings: `@'` or `@"`, a new line, the text, a new line, `'@` or `"@`.
   const here = /^@(['"])\r?\n([\s\S]*?)\r?\n?\1@$/.exec(text);
@@ -165,20 +188,26 @@ type Vars = ReadonlyMap<string, string | null>;
 
 /** The name of a plain variable word (`$p`, `${p}`), lower case; null when not one. */
 function variableName(text: string): string | null {
-  // `$using:f` in a remote or parallel script block is the caller's `$f` (round 3).
-  const m = /^\$(?:\{([^}]+)\}|(?:using:)?((?:env:)?\w+))$/i.exec(text.trim());
-  return m === null ? null : (m[1] ?? m[2] ?? '').toLowerCase();
+  // `$using:f` in a remote or parallel script block is the caller's `$f` (round 3); `$script:f`
+  // and `$global:f` are `$f` too, and `$alias:g` names the alias `g` (round 4).
+  const m = /^\$(?:\{([^}]+)\}|((?:\w+:)?\w+))$/i.exec(text.trim());
+  if (m === null) return null;
+  return (m[1] ?? m[2] ?? '').toLowerCase().replace(SCOPE, '');
 }
 
+/** A scope modifier in front of a variable name. */
+const SCOPE = /^(?:using|script|global|local|private):/;
+
 /** A variable reference inside an expandable string (`"$cfg\x"`, `"${cfg}x"`). */
-const STRING_VARIABLE = /\$\{([^}]+)\}|\$(?:using:)?((?:env:)?\w+)/gi;
+const STRING_VARIABLE =
+  /\$\{([^}]+)\}|\$(?:(?:using|script|global|local|private):)?((?:env:)?\w+)/gi;
 
 /** Replaces the variables with a plain value inside an expandable string's value (round 3). */
 function expandVars(value: string, vars: Vars): string {
   return value.replace(
     STRING_VARIABLE,
     (match, braced: string | undefined, plain: string | undefined) => {
-      const known = vars.get((braced ?? plain ?? '').toLowerCase());
+      const known = vars.get((braced ?? plain ?? '').toLowerCase().replace(SCOPE, ''));
       return typeof known === 'string' && !known.startsWith(UNRESOLVED) ? known : match;
     },
   );
@@ -196,7 +225,7 @@ function valueWithVars(node: Node, vars: Vars): string {
   const name = variableName(node.text);
   const value = name === null ? undefined : vars.get(name);
   if (value != null) return value;
-  const plain = valueOf(node);
+  const plain = valueOf(node, vars);
   // An expandable string (`"$f"`, `"$cfg\settings.json"`): its plain variables too.
   return /^\s*(?:"|@")/.test(asciiQuotes(node.text)) && plain.includes('$')
     ? expandVars(plain, vars)
@@ -220,9 +249,53 @@ export interface SplatEntry {
 }
 type Splats = ReadonlyMap<string, SplatEntry[] | null>;
 
+/** One value of a variable that holds several (a list, a loop variable, `$_`), round 4. */
+export interface ListItem {
+  value: string;
+  /** The value stands for the items a listing returns (`$_` after `Get-ChildItem x`). */
+  glob: boolean;
+}
+type Lists = ReadonlyMap<string, ListItem[]>;
+
+/** `$_`, `$PSItem` and their path members (`$_.FullName`). */
+const PIPE_ITEM = /^\$(?:_|psitem)(?:\.(?:fullname|name|pspath|path))?$/i;
+
+/**
+ * The words of an argument that uses a variable with several values (round 4): `$files` after
+ * `$files = '.env', 'x'`, `$f` in `foreach ($f in 'a', 'b')`, `".claude\$_"` in a ForEach-Object
+ * block fed a literal list. Each value is its own word; null when the argument has none.
+ */
+function listVariableWords(n: Node, vars: Vars, lists: Lists): ListItem[] | null {
+  if (lists.size === 0) return null;
+  const text = asciiQuotes(n.text.trim());
+  const name = PIPE_ITEM.test(text) ? '_' : variableName(text);
+  const direct = name === null ? undefined : lists.get(name === 'psitem' ? '_' : name);
+  if (direct !== undefined) return direct;
+  if (!/^@?"/.test(text)) return null;
+  const plain = valueOf(n, vars);
+  const key = (m: (string | undefined)[]): string => {
+    const k = (m[1] || m[2] || '').toLowerCase().replace(SCOPE, '');
+    return k === 'psitem' ? '_' : k;
+  };
+  const used = new Set([...plain.matchAll(STRING_VARIABLE)].map(key).filter((k) => lists.has(k)));
+  const [only] = used;
+  const items = only === undefined ? undefined : lists.get(only);
+  if (used.size !== 1 || only === undefined || items === undefined) return null;
+  return items.map((item) => ({
+    value: expandVars(
+      plain.replace(STRING_VARIABLE, (m: string, braced?: string, bare?: string) =>
+        key([m, braced, bare]) === only ? item.value : m,
+      ),
+      vars,
+    ),
+    glob: item.glob,
+  }));
+}
+
 /** `@{ Path = 'x'; Value = "$HOME\y"; Force = $true }`; null when an entry is not plain. */
 function hashEntries(text: string, vars: Vars): SplatEntry[] | null {
-  const m = /^@\{([\s\S]*)\}$/.exec(asciiQuotes(text.trim()));
+  // `[ordered]@{ ... }` is a hashtable that keeps its order (round 4).
+  const m = /^(?:\[ordered\]\s*)?@\{([\s\S]*)\}$/i.exec(asciiQuotes(text.trim()));
   if (m === null) return null;
   const out: SplatEntry[] = [];
   for (const raw of (m[1] ?? '').split(/;|\r?\n/)) {
@@ -259,6 +332,7 @@ function argsOf(
   vars: Vars = new Map(),
   cmdlet = false,
   splats: Splats = new Map(),
+  lists: Lists = new Map(),
 ): Args {
   const out: Args = { args: [], wild: [], globs: [], redirects: [] };
   if (elements === undefined) return out;
@@ -312,6 +386,15 @@ function argsOf(
       }
       continue;
     }
+    const several = glue ? null : listVariableWords(n, vars, lists);
+    if (several !== null) {
+      for (const item of several) {
+        out.args.push(item.value);
+        out.wild.push('pos');
+        out.globs.push(item.glob);
+      }
+      continue;
+    }
     const list = glue ? null : listWords(n, vars);
     if (list !== null && list.length > 0) {
       const previous = out.args.at(-1);
@@ -322,7 +405,11 @@ function argsOf(
       }
       continue;
     }
-    const value = valueWithVars(n, vars);
+    // `<#x#>main`: a block comment glued to a word is no part of it (round 4).
+    const value =
+      n.type === 'generic_token'
+        ? valueWithVars(n, vars).replace(/<#[\s\S]*?#>/g, '')
+        : valueWithVars(n, vars);
     const wild: Wild = /^@\w/.test(n.text) ? 'any' : isDynamic(n) ? 'pos' : null;
     if (glue) {
       const last = out.args.length - 1;
@@ -355,6 +442,7 @@ function rawCall(
   fromPipe: NormalCall['fromPipe'],
   vars: Vars,
   splats: Splats,
+  lists: Lists,
 ): RawCall {
   const children = named(cmd);
   const nameNode = children.find(
@@ -367,6 +455,7 @@ function rawCall(
     vars,
     cmdlet,
     splats,
+    lists,
   );
   const cdTarget = CD_FUNCTIONS[name.toLowerCase()];
   if (cdTarget !== undefined) {
@@ -662,6 +751,32 @@ function concatValue(text: string, vars: Vars): string | null {
   return parts.length < 2 || at < text.length ? null : parts.join('');
 }
 
+/** One item of a `-f` argument list: a string or a variable. */
+const FORMAT_ITEM = /\s*('(?:[^']|'')*'|"(?:[^"`]|`.)*"|\$\{[^}]+\}|\$(?:\w+:)?\w+)\s*(,|$)/y;
+
+/** `'{0}\.ssh\id_rsa' -f $HOME` as `$HOME\.ssh\id_rsa`; null when not that (round 4). */
+function formatValue(text: string, vars: Vars): string | null {
+  const m = /^('(?:[^']|'')*'|"(?:[^"`]|`.)*")\s+-f\s+([\s\S]+)$/i.exec(text.trim());
+  const format = m === null ? null : assignedValue(m[1] ?? '', vars);
+  if (m === null || format === null) return null;
+  const body = m[2] ?? '';
+  const items: string[] = [];
+  let at = 0;
+  while (at < body.length) {
+    FORMAT_ITEM.lastIndex = at;
+    const item = FORMAT_ITEM.exec(body);
+    const value = item === null ? null : assignedValue(item[1] ?? '', vars);
+    if (item === null || value === null) return null;
+    items.push(value);
+    at = FORMAT_ITEM.lastIndex;
+    if (item[2] === '') break;
+  }
+  if (at < body.length) return null;
+  const slots = [...format.matchAll(/\{(\d+)(?:[,:][^}]*)?\}/g)];
+  if (slots.some((m) => items[Number(m[1])] === undefined)) return null;
+  return format.replace(/\{(\d+)(?:[,:][^}]*)?\}/g, (_m, n: string) => items[Number(n)] ?? '');
+}
+
 /** The plain value of an assignment's right side (`'.env'`, `Join-Path a b`); null if not. */
 function assignedValue(text: string, vars: Vars = new Map()): string | null {
   const t = asciiQuotes(text.trim());
@@ -686,10 +801,12 @@ function assignedValue(text: string, vars: Vars = new Map()): string | null {
  * computed; only its text is the value.
  */
 function recordAssignment(
+  ctx: ReadContext,
   node: Node,
   vars: Map<string, string | null>,
   seen: Set<string>,
   splats: Map<string, SplatEntry[] | null>,
+  lists: Map<string, ListItem[]>,
 ): void {
   const children = named(node);
   const left = children[0];
@@ -702,7 +819,25 @@ function recordAssignment(
   const name = variableName(left.text.replace(/^\s*(?:\[[^\]]+\]\s*)+/, ''));
   if (name === null) return;
   const plain = op?.text.trim() === '=' && !seen.has(name);
+  if (name.startsWith('alias:')) {
+    // `${alias:g} = 'git'` defines the alias `g` (round 4).
+    ctx.aliases.pwsh.set(
+      name.slice('alias:'.length),
+      plain ? assignedValue(right.text, vars) : null,
+    );
+    return;
+  }
   seen.add(name);
+  // `$files = '.env', 'x'`, `$files = @('a', 'b')`: one word per item where it is used (round 4).
+  const items = plain
+    ? (literalItems(`@(${right.text.trim()})`) ?? literalItems(right.text))
+    : null;
+  if (items !== null && items.length > 1) {
+    lists.set(
+      name,
+      items.map((value) => ({ value, glob: false })),
+    );
+  } else lists.delete(name);
   splats.set(name, plain ? hashEntries(right.text, vars) : null);
   const value = plain ? assignedValue(right.text, vars) : null;
   // Not plain: the assignment's text, marked, so its names are still checked (round 3).
@@ -887,6 +1022,88 @@ function processStarts(ctx: ReadContext, text: string, item: PendingText, vars: 
   }
 }
 
+/** Programs that list a folder: `$_` after them is each item they list. */
+const LISTING_PROGRAMS = new Set(['get-childitem', 'gci', 'ls', 'dir']);
+/** Get-ChildItem parameters with a value. */
+const LISTING_VALUES = ['path', 'literalpath', 'lp', 'filter', 'include', 'exclude', 'depth'];
+
+/**
+ * The items a listing gives, as one glob word (round 4): `Get-ChildItem -Filter '.env*'` gives
+ * `.\.env*`, `gci src` gives `src\*`; null when a word is computed.
+ */
+function listingItems(call: NormalCall): ListItem[] | null {
+  if (!LISTING_PROGRAMS.has(call.program)) return null;
+  let path: string | null = null;
+  let filter: string | null = null;
+  for (let i = 0; i < call.args.length; i++) {
+    if (call.wild[i] != null) return null;
+    const a = call.args[i] ?? '';
+    const m = /^-([a-z]+)(?::([\s\S]*))?$/i.exec(a);
+    if (m === null) {
+      if (path === null) path = a;
+      else filter ??= a;
+      continue;
+    }
+    const param = (m[1] ?? '').toLowerCase();
+    const takes = LISTING_VALUES.find((v) => v.startsWith(param));
+    if (takes === undefined) continue;
+    const value = m[2] ?? call.args[++i] ?? '';
+    if (m[2] === undefined && call.wild[i] != null) return null;
+    if (takes === 'path' || takes === 'literalpath' || takes === 'lp') path = value;
+    else if (takes === 'filter' || takes === 'include') filter = value.split(',')[0] ?? value;
+  }
+  const base = (path ?? '.').split(',')[0] ?? '.';
+  const value = filter === null ? (/[*?[]/.test(base) ? base : `${base}\\*`) : `${base}\\${filter}`;
+  return [{ value, glob: true }];
+}
+
+/** The items the previous stage of a pipe gives a ForEach-Object block; null: not known. */
+function pipeItems(
+  prev: Node | null,
+  emitted: Map<number, NormalCall | null>,
+  vars: Vars,
+  lists: Lists,
+): ListItem[] | null {
+  if (prev === null) return null;
+  if (prev.type === 'command') {
+    const call = emitted.get(prev.id);
+    return call == null ? null : listingItems(call);
+  }
+  return literalValues(prev, vars, lists);
+}
+
+/** The values of a list expression (`'a', 'b'`, `@('a')`, `$files`); null: not literal. */
+function literalValues(node: Node, vars: Vars, lists: Lists): ListItem[] | null {
+  const text = node.text.trim();
+  const name = variableName(text);
+  if (name !== null) {
+    const listed = lists.get(name);
+    if (listed !== undefined) return listed;
+    const value = vars.get(name);
+    return typeof value === 'string' && !value.startsWith(UNRESOLVED)
+      ? [{ value, glob: false }]
+      : null;
+  }
+  const items = literalItems(`@(${text})`) ?? literalItems(text);
+  return items === null ? null : items.map((value) => ({ value, glob: false }));
+}
+
+/** Sets `$_` and `$PSItem` for the block of the ForEach-Object call being read. */
+function bindPipeItem(lists: Map<string, ListItem[]>, items: ListItem[] | null): void {
+  if (items === null || items.length === 0) lists.delete('_');
+  else lists.set('_', items);
+}
+
+/** `foreach ($f in '.env', 'x') { ... }`: the loop variable takes each literal value (round 4). */
+function bindLoopVariable(node: Node, vars: Vars, lists: Map<string, ListItem[]>): void {
+  const [variable, collection] = named(node);
+  const name = variable?.type === 'variable' ? variableName(variable.text) : null;
+  if (name === null) return;
+  const items = collection === undefined ? null : literalValues(collection, vars, lists);
+  if (items === null || items.length === 0) lists.delete(name);
+  else lists.set(name, items);
+}
+
 /**
  * Walks the tree once, top down, with an explicit stack: `.parent` and sibling lookups cost
  * O(depth) each in web-tree-sitter, which made deep nesting quadratic.
@@ -902,6 +1119,7 @@ export function readPowerShell(ctx: ReadContext, item: PendingText, parser: Tree
   const emitted = new Map<number, NormalCall | null>();
   const vars = new Map<string, string | null>();
   const splats = new Map<string, SplatEntry[] | null>();
+  const lists = new Map<string, ListItem[]>();
   const assigned = new Set<string>();
   const defaults = defaultParameters(ctx, text);
   // End of the `&&` chain a location move ran in; after it the move may not have run.
@@ -950,9 +1168,12 @@ export function readPowerShell(ctx: ReadContext, item: PendingText, parser: Tree
         continue;
       }
       const raw = withDefaults(
-        rawCall(cmd, depth, fromPipeOf(f.prev, emitted, vars), vars, splats),
+        rawCall(cmd, depth, fromPipeOf(f.prev, emitted, vars), vars, splats, lists),
         defaults,
       );
+      if (programOf(raw.name, 'pwsh') === 'foreach-object') {
+        bindPipeItem(lists, pipeItems(f.prev, emitted, vars, lists));
+      }
       const scope = scopeOf(f);
       const moves = item.cwd.moves;
       // `& { ... }`, `. { ... }`: a literal script block runs its commands, which are read as
@@ -968,7 +1189,10 @@ export function readPowerShell(ctx: ReadContext, item: PendingText, parser: Tree
       const depth = item.depth + f.nesting;
       emitCall(ctx, expressionWrite(cmd, depth, vars), scopeOf(f));
     }
-    if (cmd.type === 'assignment_expression') recordAssignment(cmd, vars, assigned, splats);
+    if (cmd.type === 'assignment_expression') {
+      recordAssignment(ctx, cmd, vars, assigned, splats, lists);
+    }
+    if (cmd.type === 'foreach_statement') bindLoopVariable(cmd, vars, lists);
     if (cmd.type === 'invokation_expression') {
       const move = engineLocation(cmd, item.depth + f.nesting, vars);
       if (move !== null) emitCall(ctx, move, scopeOf(f));

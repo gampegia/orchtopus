@@ -8,6 +8,7 @@ import type {
   Assignment,
   Command,
   CompoundList,
+  For,
   Pipeline,
   PipelineNode,
   Redirection,
@@ -16,8 +17,9 @@ import type {
   SyntaxNode,
   Word,
 } from 'unbash';
+import { hasGlobPart, resolveWord, type BashVars } from './bash-words';
 import { forkCwd, loseCwd, unknownCwd } from './cwd';
-import { emitCall, programOf, type RawCall, type Scope } from './normalise';
+import { emitCall, PLAIN_PAGER_VALUE, programOf, type RawCall, type Scope } from './normalise';
 import type { PendingText, ReadContext } from './read';
 import type { NormalCall, Wild } from './types';
 
@@ -104,8 +106,33 @@ function containsLocation(node: unknown): boolean {
   return childrenOf(node).some(containsLocation);
 }
 
+/** Commands that assign the variables they name (`export f=x`, `local f=x`). */
+const DECLARE = new Set(['export', 'declare', 'typeset', 'local', 'readonly']);
+/** Commands that set the variables they name to a value read at run time. */
+const READS_INTO = new Set(['read', 'mapfile', 'readarray', 'unset', 'getopts']);
+/** A for loop body is read once per literal word, up to this many words in all (round 4). */
+const MAX_LOOP_RUNS = 16;
+/**
+ * Variables whose value git (or a program that runs git) runs as a command (round 4):
+ * `GIT_SSH_COMMAND='...' git fetch`. EDITOR, VISUAL and PAGER count when the program is git.
+ */
+const GIT_COMMAND_ENV = new Set([
+  'GIT_SSH_COMMAND',
+  'GIT_SSH',
+  'GIT_EDITOR',
+  'GIT_SEQUENCE_EDITOR',
+  'GIT_PAGER',
+  'GIT_ASKPASS',
+  'GIT_EXTERNAL_DIFF',
+  'GIT_PROXY_COMMAND',
+]);
+const GIT_ONLY_ENV = new Set(['EDITOR', 'VISUAL', 'PAGER']);
+
 class BashWalker {
   private readonly maxDepth: number;
+  /** Variables assigned earlier in this text (round 4); null: not a known literal. */
+  private readonly vars = new Map<string, string | null>();
+  private loopRuns = 0;
 
   constructor(
     private readonly ctx: ReadContext,
@@ -182,6 +209,10 @@ class BashWalker {
           const header = [node.initialize, node.test, node.update];
           this.substitutions(header, source, scope, depth + 1);
         }
+        if (node.type === 'For') {
+          this.forLoop(node, source, inner, depth);
+          return unknownOutput;
+        }
         this.body(node.body, source, inner, depth);
         return unknownOutput;
       }
@@ -237,6 +268,82 @@ class BashWalker {
     }
   }
 
+  /**
+   * `for f in .env .env.local; do cat "$f"; done`: the body is read once per literal word, with
+   * the loop variable set to it (round 4); with words not known, once with the variable unknown.
+   */
+  private forLoop(node: For, source: string, inner: Scope, depth: number): void {
+    const name = wordValue(node.name);
+    const words = node.wordlist?.map((w) => resolveWord(w, this.vars)) ?? [null];
+    const values = words.every((w) => w !== null) ? words.flat() : null;
+    if (values !== null && values.length > 0 && this.loopRuns + values.length <= MAX_LOOP_RUNS) {
+      this.loopRuns += values.length;
+      for (const value of values) {
+        this.vars.set(name, value);
+        this.body(node.body, source, inner, depth);
+      }
+    } else {
+      this.vars.set(name, null);
+      this.body(node.body, source, inner, depth);
+    }
+    this.vars.set(name, null);
+  }
+
+  /** Records `name=value`: known only when it runs for sure, in order, with a literal value. */
+  private assign(a: Assignment, scope: Scope): void {
+    const sure = scope.conditional === null && scope.sequential === true;
+    if (!sure || a.value.type !== 'Word' || a.index !== undefined) {
+      this.vars.set(a.name, null);
+      return;
+    }
+    const value = resolveWord(a.value, this.vars, false);
+    const before = this.vars.get(a.name);
+    if (value === null || value.length !== 1) this.vars.set(a.name, null);
+    else if (a.append === true) {
+      this.vars.set(a.name, typeof before === 'string' ? before + (value[0] ?? '') : null);
+    } else this.vars.set(a.name, value[0] ?? '');
+  }
+
+  /** The words of an argument: known variables put in, braces expanded; null: computed. */
+  private resolved(word: Word): string[] | null {
+    if (!isDynamic(word) && !hasExpansion(word, ['BraceExpansion'])) return null;
+    const words = resolveWord(word, this.vars);
+    // Options built by brace expansion (`rm -{r,f}`) stay computed: unreadable, as before.
+    const braceOption =
+      hasExpansion(word, ['BraceExpansion']) && words?.some((w) => w.startsWith('-')) === true;
+    return braceOption ? null : words;
+  }
+
+  /** `GIT_SSH_COMMAND='rm -rf x' git fetch`: git runs the variable's text (round 4). */
+  private commandEnv(cmd: Command, call: NormalCall, scope: Scope, depth: number): void {
+    for (const a of cmd.prefix) {
+      if (a.type !== 'Assignment') continue;
+      const git =
+        GIT_COMMAND_ENV.has(a.name) || (GIT_ONLY_ENV.has(a.name) && call.program === 'git');
+      if (!git) continue;
+      const before = this.ctx.following;
+      this.ctx.following = call;
+      try {
+        const value = a.value.type === 'Word' ? resolveWord(a.value, this.vars, false) : null;
+        if (value === null || value.length !== 1) {
+          this.ctx.report(
+            'computed-text',
+            `${a.name} holds a command built at run time`,
+            call.text,
+          );
+          continue;
+        }
+        const text = value[0] ?? '';
+        // A plain pager (`GIT_PAGER=cat`) is no command (round 4, lead decision 2).
+        if (PLAIN_PAGER_VALUE.test(text)) continue;
+        const wrappers = [...this.wrappers, 'git'];
+        this.ctx.nested(text, 'bash', depth + 1, forkCwd(scope.cwd), wrappers);
+      } finally {
+        this.ctx.following = before;
+      }
+    }
+  }
+
   private andOr(node: AndOr, source: string, scope: Scope, depth: number) {
     let afterOr = false;
     let movedAfterAnd = false;
@@ -288,11 +395,32 @@ class BashWalker {
       // (`> file`, `$(< file)`) opens its file like `: > file`.
       this.redirectOnly(all, source.slice(cmd.pos, cmd.end), scope, depth);
       this.substitutions(all, source, scope, depth + 1);
+      for (const a of cmd.prefix) if (a.type === 'Assignment') this.assign(a, scope);
       return null;
     }
     const argWords = cmd.suffix.filter(
       (w): w is Word | Assignment => w.type === 'Word' || w.type === 'Assignment',
     );
+    const args: string[] = [];
+    const wild: Wild[] = [];
+    const globs: boolean[] = [];
+    for (const w of argWords) {
+      const words = w.type === 'Word' ? this.resolved(w) : null;
+      if (w.type === 'Word' && words !== null) {
+        const glob = hasGlobPart(w);
+        for (const v of words) {
+          args.push(v);
+          wild.push(null);
+          globs.push(glob);
+        }
+        continue;
+      }
+      args.push(w.type === 'Word' ? wordValue(w) : assignmentValue(w));
+      wild.push(w.type === 'Word' ? wildOf(w) : isDynamic(w) ? 'pos' : null);
+      globs.push(w.type === 'Word' && hasExpansion(w, GLOBS));
+    }
+    const nameWords = isDynamic(cmd.name) ? resolveWord(cmd.name, this.vars, false) : null;
+    const known = nameWords !== null && nameWords.length === 1;
     let stdinText: string | null = null;
     let stdinDynamic = false;
     const redirects: NormalCall['redirects'] = [];
@@ -304,16 +432,16 @@ class BashWalker {
         stdinText = r.target === undefined ? '' : wordValue(r.target);
         stdinDynamic = isDynamic(r.target);
       } else if (r.type === 'Redirect') {
-        redirects.push(redirectOf(r));
+        redirects.push(redirectOf(r, this.vars));
       }
     }
     const raw: RawCall = {
       shell: 'bash',
-      name: wordValue(cmd.name),
-      computedName: isDynamic(cmd.name) || hasExpansion(cmd.name, NAME_EXPANSIONS),
-      args: argWords.map((w) => (w.type === 'Word' ? wordValue(w) : assignmentValue(w))),
-      wild: argWords.map((w) => (w.type === 'Word' ? wildOf(w) : isDynamic(w) ? 'pos' : null)),
-      globs: argWords.map((w) => w.type === 'Word' && hasExpansion(w, GLOBS)),
+      name: known ? (nameWords[0] ?? '') : wordValue(cmd.name),
+      computedName: (isDynamic(cmd.name) && !known) || hasExpansion(cmd.name, NAME_EXPANSIONS),
+      args,
+      wild,
+      globs,
       text: source.slice(cmd.pos, cmd.end),
       fromPipe,
       stdinText,
@@ -323,6 +451,15 @@ class BashWalker {
     };
     const call = emitCall(this.ctx, raw, { ...scope, wrappers: this.wrappers });
     this.substitutions([cmd.name, ...all], source, scope, depth + 1);
+    if (call !== null) {
+      this.commandEnv(cmd, call, scope, depth);
+      if (DECLARE.has(call.program)) {
+        for (const w of cmd.suffix) if (w.type === 'Assignment') this.assign(w, scope);
+      }
+      if (READS_INTO.has(call.program)) {
+        for (const a of call.args) if (/^[A-Za-z_]\w*$/.test(a)) this.vars.set(a, null);
+      }
+    }
     return call;
   }
 
@@ -332,7 +469,7 @@ class BashWalker {
       .filter((r): r is Extract<Redirection, { type: 'Redirect' }> => {
         return (r as AnyNode | null)?.type === 'Redirect';
       })
-      .map(redirectOf);
+      .map((r) => redirectOf(r, this.vars));
     if (redirects.length === 0) return;
     const raw: RawCall = {
       shell: 'bash',
@@ -384,8 +521,17 @@ function assignmentValue(w: Assignment): string {
   return `${w.name}${w.append === true ? '+' : ''}=${wordValue(w.value)}`;
 }
 
-function redirectOf(r: Extract<Redirection, { type: 'Redirect' }>): NormalCall['redirects'][0] {
+function redirectOf(
+  r: Extract<Redirection, { type: 'Redirect' }>,
+  vars: BashVars,
+): NormalCall['redirects'][0] {
   const fd = r.descriptor?.type === 'FileDescriptor' ? String(r.descriptor.value) : '';
+  // `> "$S"` after `S=~/.claude/settings.json` (round 4).
+  const known =
+    r.target !== undefined && isDynamic(r.target) ? resolveWord(r.target, vars, false) : null;
+  if (known !== null && known.length === 1) {
+    return { op: fd + r.operator, target: known[0] ?? '', wild: false };
+  }
   return {
     op: fd + r.operator,
     target: r.target === undefined ? '' : wordValue(r.target),

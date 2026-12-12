@@ -23,6 +23,7 @@ import {
   type PathWord,
 } from './path-words';
 import { isCommonValueParam } from './exempt';
+import { writesFile } from './shells';
 import { innerWords } from './wrappers';
 import { describePath, isInside, realPathOf, toWindowsPath, type RealPathCache } from './paths';
 import { gitGlobalCount, positionalIndexes } from './triggers';
@@ -758,6 +759,7 @@ function programTextWords(call: NormalCall): number[] {
     return options === undefined ? [] : optionValues(call, sub + 1, options, options === MESSAGE);
   }
   if (p === 'pytest') return optionValues(call, 0, ['-k', '-m']);
+  if (p === 'find') return call.args.flatMap((a, i) => (FIND_PATTERNS.has(a) ? [i + 1] : []));
   if (p === 'kubectl' || p === 'oc') return kubectlText(call);
   if (p === 'set-content' || p === 'add-content') return contentValue(call);
   if (p === 'select-string' || p === 'sls') return selectStringPattern(call);
@@ -774,7 +776,54 @@ function programTextWords(call: NormalCall): number[] {
  * Programs that test or list a path and read none of its content (round 3, lead decision 2:
  * `test -f .env`, `ls .env`).
  */
-const NAME_ONLY = new Set(['test', '[', '[[', 'test-path', 'ls']);
+const NAME_ONLY = new Set([
+  'test',
+  '[',
+  '[[',
+  'test-path',
+  'ls',
+  // Metadata only (round 4): `stat .env`, `Get-Item dist\*`, `Resolve-Path src\*`.
+  'stat',
+  'get-item',
+  'gi',
+  'resolve-path',
+  'rvpa',
+]);
+
+/**
+ * Git sub-commands that name a path and print no content of it (round 4): `git status --short
+ * .env`, `git ls-files --error-unmatch .env`. `git rm --cached .env` still holds (corpus git-036).
+ */
+const GIT_NAME_ONLY = new Set(['check-ignore', 'check-attr', 'status', 'ls-files']);
+
+/**
+ * PowerShell programs that move, pack or delete items without printing their content: a `*`
+ * glob there is not taken to match a dot name (round 4: `Copy-Item src\* backup`). A glob that
+ * starts with a dot still counts.
+ */
+const NO_CONTENT = new Set([
+  'copy-item',
+  'move-item',
+  'remove-item',
+  'rename-item',
+  'compress-archive',
+  'new-item',
+  'get-filehash',
+]);
+
+/** The values of find's name tests (`-name secrets`, `-path './x/*'`): patterns, not paths. */
+const FIND_PATTERNS = new Set([
+  '-name',
+  '-iname',
+  '-path',
+  '-ipath',
+  '-wholename',
+  '-iwholename',
+  '-regex',
+  '-iregex',
+  '-lname',
+  '-ilname',
+]);
 
 /** `~\*\id_rsa` in PowerShell: a wildcard right below the home folder can be `.ssh`. */
 function homeGlobNamesSsh(text: string, paths: ProtectedPaths): boolean {
@@ -792,7 +841,7 @@ function homeGlobNamesSsh(text: string, paths: ProtectedPaths): boolean {
 export function secretReadWhy(call: NormalCall, paths: ProtectedPaths): string | null {
   if (NAME_ONLY.has(call.program)) return null;
   const sub = call.program === 'git' ? call.args[gitGlobalCount(call.args)] : undefined;
-  if (sub === 'check-ignore') return null;
+  if (sub !== undefined && GIT_NAME_ONLY.has(sub)) return null;
   const lists = LISTERS.has(call.program);
   const text = new Set([...textWords(call), ...innerWords(call)]);
   const files = onlyArgs(
@@ -800,8 +849,14 @@ export function secretReadWhy(call: NormalCall, paths: ProtectedPaths): string |
     call.args.flatMap((_a, i) => (text.has(i) ? [] : [i])),
   );
   // PowerShell wildcards match dot names too (`Get-Content *.env`, round 3).
-  const anyDot = call.shell === 'pwsh';
-  for (const word of pathWordsOf(files, true, rootsOf(paths.home, paths.stateDir))) {
+  const anyDot = call.shell === 'pwsh' && !NO_CONTENT.has(call.program);
+  // An append (`echo x >> .env`) reads nothing and keeps what is there (round 4); `> .env`
+  // still holds (it replaces the secrets), and so does `< .env`.
+  const reading = {
+    ...files,
+    redirects: files.redirects.filter((r) => !(writesFile(r.op, r.target) && r.op.endsWith('>>'))),
+  };
+  for (const word of pathWordsOf(reading, true, rootsOf(paths.home, paths.stateDir))) {
     if (word.url === true) continue;
     const secret =
       ENV_NAME.test(lastPartOf(word.text)) ||

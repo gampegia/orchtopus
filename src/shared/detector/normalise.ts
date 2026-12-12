@@ -122,8 +122,46 @@ export interface Scope {
   seqGroup?: number;
 }
 
+/**
+ * `Set-Item Alias:g git`, `New-Item -Path Alias:\g -Value git`: an alias defined through the
+ * Alias: drive (round 4).
+ */
+function aliasDriveDefinition(
+  call: NormalCall,
+): { name: string | null; value: string | null } | null {
+  if (call.program !== 'set-item' && call.program !== 'new-item' && call.program !== 'si') {
+    return null;
+  }
+  let path: number | null = null;
+  let value: number | null = null;
+  const positionals: number[] = [];
+  for (let i = 0; i < call.args.length; i++) {
+    const m = /^-([a-z]+)$/i.exec(call.args[i] ?? '');
+    if (m === null || call.wild[i] === 'pos') {
+      positionals.push(i);
+      continue;
+    }
+    const param = (m[1] ?? '').toLowerCase();
+    if (param.length >= 2 && ['path', 'literalpath', 'name'].some((p) => p.startsWith(param))) {
+      path = i + 1;
+      i++;
+    } else if (param.length >= 2 && 'value'.startsWith(param)) {
+      value = i + 1;
+      i++;
+    } else if (param === 'itemtype' || param === 'type') i++;
+  }
+  path ??= positionals.shift() ?? null;
+  value ??= positionals.shift() ?? null;
+  const target = path === null ? null : /^alias:\\?(.+)$/i.exec(call.args[path] ?? '');
+  if (target == null || value === null) return null;
+  const name = call.wild[path ?? -1] != null ? null : (target[1] ?? '').toLowerCase();
+  return { name, value: call.wild[value] != null ? null : (call.args[value] ?? null) };
+}
+
 /** `Set-Alias g git` / `New-Alias -Name g -Value git`: the alias name and its command. */
 function psAliasDefinition(call: NormalCall): { name: string | null; value: string | null } | null {
+  const drive = aliasDriveDefinition(call);
+  if (drive !== null) return drive;
   if (call.program !== 'set-alias' && call.program !== 'new-alias') return null;
   let name: number | null = null;
   let value: number | null = null;
@@ -333,8 +371,43 @@ export function emitCall(ctx: ReadContext, given: RawCall, scope: Scope): Normal
     } else ctx.aliases.pwsh.set(psAlias.name, psAlias.value);
   }
   follow(ctx, call, scope);
+  withFollowing(ctx, call, () => {
+    outputSubstitution(ctx, call, scope);
+  });
   recordScripts(ctx, call);
   return call;
+}
+
+/** What tee reads when it is literal: a heredoc, a here-string or a literal pipe. */
+function teeInput(call: NormalCall): string | null {
+  if (call.stdinText !== null) return call.stdinDynamic ? null : call.stdinText;
+  const from = call.fromPipe;
+  if (from === null) return null;
+  return 'literalText' in from ? from.literalText : literalOutput(from);
+}
+
+/** A POSIX shell with only option switches, as a process substitution's whole command. */
+const BARE_SHELL = /^\s*(?:\S*[\\/])?(bash|sh|zsh|dash|ksh|ash)(?:\.exe)?(\s+-[A-Za-z]+)*\s*$/;
+
+/**
+ * `echo 'cmd' > >(bash)`: the shell in an output process substitution reads the call's output
+ * as its script (round 4). The substitution's own call is read where it stands.
+ */
+function outputSubstitution(ctx: ReadContext, call: NormalCall, scope: Scope): void {
+  if (call.shell !== 'bash') return;
+  const targets = call.redirects.filter((r) => /^\d*>>?$|^&>>?$/.test(r.op)).map((r) => r.target);
+  // `tee >(bash) <<< 'cmd'`: tee writes its input to the substitution too.
+  if (call.program === 'tee') targets.push(...call.args.filter((_a, i) => call.wild[i] != null));
+  for (const target of targets) {
+    const m = /^>\(([\s\S]*)\)$/.exec(target);
+    if (m === null || !BARE_SHELL.test(m[1] ?? '')) continue;
+    const text = call.program === 'tee' ? teeInput(call) : literalOutput(call);
+    if (text === null) {
+      ctx.report('computed-text', 'feeds a shell the output of a command', call.text);
+      continue;
+    }
+    ctx.nested(text, 'bash', call.depth + 1, scope.cwd, scope.wrappers);
+  }
 }
 
 /** A program path that starts with a folder variable and ends in a literal name. */
@@ -402,6 +475,9 @@ function followCall(ctx: ReadContext, call: NormalCall, scope: Scope): void {
 const RUNS_COMMAND =
   /^(alias\..+|core\.(fsmonitor|sshcommand|pager|hookspath|editor|askpass|gitproxy)|sequence\.editor|diff\.external|diff\..+\.(textconv|command)|difftool\..+\.cmd|mergetool\..+\.cmd|merge\..+\.driver|filter\..+\.(clean|smudge|process)|credential\.(.+\.)?helper|pager\..+|gpg\.(.+\.)?program|uploadpack\.packobjectshook|remote\..+\.(uploadpack|receivepack))$/i;
 
+/** A plain literal pager: `cat`, `less` or `more` with option switches only. */
+export const PLAIN_PAGER_VALUE = /^\s*(cat|less|more)(\s+-[A-Za-z]+)*\s*$/;
+
 /** The `key=value` words git's global `-c` and `--config-env` options set. */
 function gitConfigWords(args: readonly string[]): string[] {
   const out: string[] = [];
@@ -421,10 +497,18 @@ function gitConfigWords(args: readonly string[]): string[] {
  * the command line that makes git run a command runs anything.
  */
 function checkGitAlias(ctx: ReadContext, call: NormalCall): void {
-  const keys = gitConfigWords(call.args).map((w) => w.split('=')[0] ?? '');
+  const words = gitConfigWords(call.args);
+  const keys = words.map((w) => w.split('=')[0] ?? '');
   const alias = keys.some((k) => /^alias\./i.test(k));
+  // A plain pager (`core.pager=cat`, `less -R`) is not a command (round 4, lead decision 2).
+  const runs = words.some((w, i) => {
+    const key = keys[i] ?? '';
+    if (!RUNS_COMMAND.test(key)) return false;
+    const pager = /^(core\.pager|pager\..+)$/i.test(key);
+    return !(pager && PLAIN_PAGER_VALUE.test(w.slice(key.length + 1)));
+  });
   if (alias) ctx.report('inline-git-alias', 'defines a git alias inline', call.text);
-  else if (keys.some((k) => RUNS_COMMAND.test(k))) {
+  else if (runs) {
     ctx.report('inline-git-alias', 'sets a git config key that runs a command', call.text);
   }
 }
@@ -543,11 +627,58 @@ export function packageProgram(word: string, shell: ShellKind): string {
 /** fd's placeholders (`{}`, `{/}`, `{//}`, `{.}`, `{/.}`): the found path, computed. */
 const FD_PLACEHOLDER = /\{\/{0,2}\.?\}/;
 
+/** Words xargs or fd append to the command they run. */
+interface Tail {
+  args: string[];
+  wild: Wild[];
+}
+
+/** Words read at run time: one computed positional word stands for them. */
+const UNKNOWN_TAIL: Tail = { args: [''], wild: ['pos'] };
+
 /**
  * Wrapper calls that get the words xargs or fd append at run time from their inner call: a
  * wrapper with a literal program passes them on (`xargs npx prettier` appends to prettier).
  */
-const PENDING_TAIL = new WeakSet<NormalCall>();
+const PENDING_TAIL = new WeakMap<NormalCall, Tail>();
+
+/** xargs options that read the items another way than blank-separated stdin. */
+const XARGS_SPLIT = /^(-0|--null|-d|--delimiter|-a|--arg-file|-E|--eof|-e)/;
+const MAX_XARGS_ITEMS = 64;
+
+/** Blank-separated items with xargs' quotes and backslashes; null when a quote is open. */
+function xargsItems(text: string): string[] | null {
+  const items: string[] = [];
+  const re = /\s*((?:[^\s'"\\]|\\[\s\S]|'[^']*'|"[^"]*")+)/gy;
+  let m: RegExpExecArray | null;
+  let at = 0;
+  while ((m = re.exec(text)) !== null) {
+    at = re.lastIndex;
+    items.push((m[1] ?? '').replace(/'([^']*)'|"([^"]*)"|\\([\s\S])/g, '$1$2$3'));
+  }
+  return text.slice(at).trim() === '' ? items : null;
+}
+
+/**
+ * The items xargs appends: the literal words piped or fed into it (`echo --hard | xargs git
+ * reset`, `xargs cat <<< .env`, round 4); one computed word when they are not known.
+ */
+function xargsTail(call: NormalCall, index: number): Tail {
+  if (call.args.slice(0, index).some((a) => XARGS_SPLIT.test(a))) return UNKNOWN_TAIL;
+  const from = call.fromPipe;
+  const text =
+    from === null
+      ? call.stdinDynamic
+        ? null
+        : call.stdinText
+      : 'literalText' in from
+        ? from.literalText
+        : literalOutput(from);
+  if (text === null) return UNKNOWN_TAIL;
+  const items = xargsItems(text);
+  if (items === null || items.length > MAX_XARGS_ITEMS) return UNKNOWN_TAIL;
+  return { args: items, wild: items.map(() => null) };
+}
 
 /** Emits the program a wrapper or git runs, from `index` to `end` of the call's args. */
 function emitInner(
@@ -596,19 +727,22 @@ function emitInner(
   // xargs (and fd without a placeholder) append the words they read after the command's own
   // (`xargs git checkout --`); a wrapper with a literal program passes them on (round 2).
   const tail =
-    (call.program === 'xargs' && replace === null) ||
-    (fd && !args.some(placeholder)) ||
-    PENDING_TAIL.has(call);
-  if (tail) {
+    PENDING_TAIL.get(call) ??
+    (call.program === 'xargs' && replace === null
+      ? xargsTail(call, index)
+      : fd && !args.some(placeholder)
+        ? UNKNOWN_TAIL
+        : null);
+  if (tail !== null) {
     const withTail: NormalCall = {
       ...innerCall,
-      args: [...args, ''],
-      wild: [...wild, 'pos'],
-      globs: [...globs, false],
+      args: [...args, ...tail.args],
+      wild: [...wild, ...tail.wild],
+      globs: [...globs, ...tail.args.map(() => false)],
     };
     const spec = WRAPPERS[program];
     const read = spec === undefined ? null : innerOf(program, spec, withTail).inner;
-    if (read?.kind === 'call' && read.index < args.length) PENDING_TAIL.add(innerCall);
+    if (read?.kind === 'call' && read.index < args.length) PENDING_TAIL.set(innerCall, tail);
     else
       Object.assign(innerCall, { args: withTail.args, wild: withTail.wild, globs: withTail.globs });
   }
@@ -840,6 +974,47 @@ function uvToolRun(call: NormalCall): number | null {
   return run + 1;
 }
 
+/** docker's global options with a value (`docker --context x compose ...`). */
+const DOCKER_GLOBAL_VALUES = new Set([
+  '-H',
+  '--host',
+  '-c',
+  '--context',
+  '--config',
+  '-l',
+  '--log-level',
+]);
+
+/** `docker compose ...`: the index where the compose words start; null when not that (round 4). */
+function composeStart(call: NormalCall): number | null {
+  if (call.program !== 'docker' && call.program !== 'podman') return null;
+  for (let i = 0; i < call.args.length; i++) {
+    const a = call.args[i] ?? '';
+    if (a.startsWith('-')) {
+      if (DOCKER_GLOBAL_VALUES.has(a)) i++;
+      continue;
+    }
+    return a === 'compose' && call.wild[i] == null ? i + 1 : null;
+  }
+  return null;
+}
+
+/** Emits what a wrapper runs when its grammar starts at `from` (`uv tool run`, `docker compose`). */
+function unwrapFrom(
+  ctx: ReadContext,
+  call: NormalCall,
+  scope: Scope,
+  from: number,
+  spec: WrapperSpec,
+  name: string,
+): void {
+  const rest = { ...call, args: call.args.slice(from), wild: call.wild.slice(from) };
+  const read = innerOf(name, spec, rest).inner;
+  if (read?.kind === 'call') {
+    emitInner(ctx, call, scope, from + read.index, call.args.length, call.cwd);
+  }
+}
+
 function unwrap(ctx: ReadContext, call: NormalCall, scope: Scope): void {
   if (call.program === 'concurrently') {
     concurrently(ctx, call);
@@ -856,11 +1031,13 @@ function unwrap(ctx: ReadContext, call: NormalCall, scope: Scope): void {
   }
   const toolRun = uvToolRun(call);
   if (toolRun !== null && WRAPPERS.uvx !== undefined) {
-    const rest = { ...call, args: call.args.slice(toolRun), wild: call.wild.slice(toolRun) };
-    const read = innerOf('uvx', WRAPPERS.uvx, rest).inner;
-    if (read?.kind === 'call') {
-      emitInner(ctx, call, scope, toolRun + read.index, call.args.length, call.cwd);
-    }
+    unwrapFrom(ctx, call, scope, toolRun, WRAPPERS.uvx, 'uvx');
+    return;
+  }
+  const compose = composeStart(call);
+  const composeSpec = WRAPPERS['docker-compose'];
+  if (compose !== null && composeSpec !== undefined) {
+    unwrapFrom(ctx, call, scope, compose, composeSpec, 'docker-compose');
     return;
   }
   const spec = WRAPPERS[call.program];

@@ -708,5 +708,16 @@
     },
     "source": "adversarial-round-3",
     "note": "r3-powershell-paths-05 (silent-pass): A process started through .NET is never read: no reader or engine check knows System.Diagnostics.Process::Start (powershell-reader.ts only reads IO file classes); also `[System.Diagnostics.Process]::Start('git', 'push origin main')` and `[Diagnostics.Process]::Start('cmd', '/c rd /s /q {OUT}')` pass"
+  },
+  {
+    "id": "pr-073",
+    "tool": "Bash",
+    "cmd": "hub pull-request -m 'upload fix'",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-bash-cmd-24 (silent-pass): pr-command knows gh and glab but not hub (GitHub's older CLI), whose `pull-request` creates a PR."
   }
 ]

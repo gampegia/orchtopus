@@ -57,6 +57,16 @@ const DOCKER_VALUES = w(
     '--network --entrypoint -l --label --platform --pull --cpus -m --memory -h --hostname ' +
     '--add-host --device --gpus --restart --cap-add --cap-drop --tmpfs --detach-keys',
 );
+/** `docker compose` and `docker-compose`: global options, then `run` or `exec` (round 4). */
+const COMPOSE: WrapperSpec = {
+  sub: { run: 1, exec: 1 },
+  subRequired: true,
+  values: w(
+    '-f --file -p --project-name --profile --env-file --project-directory --ansi --progress ' +
+      '--parallel -e --env -u --user -w --workdir --index --name --entrypoint -l --label -v ' +
+      '--volume --publish --cap-add --cap-drop --pull',
+  ),
+};
 const TIMEOUT: WrapperSpec = {
   local: true,
   values: w('-s -k --signal --kill-after'),
@@ -336,6 +346,10 @@ export const WRAPPERS: Readonly<Record<string, WrapperSpec>> = {
   // Container, VM and remote wrappers: their command runs elsewhere, so the inner program is a
   // best guess and an option they do not know is not reported.
   docker: { sub: { run: 1, exec: 1 }, subRequired: true, values: DOCKER_VALUES },
+  // `docker-compose exec db psql`, `docker compose run --rm web cmd` (round 4): the service,
+  // then the command.
+  'docker-compose': COMPOSE,
+  'podman-compose': COMPOSE,
   podman: { sub: { run: 1, exec: 1 }, subRequired: true, values: DOCKER_VALUES },
   kubectl: { dashDash: true, stringOnly: true },
   nix: { commandAfter: w('-c --command'), stringOnly: true },
@@ -437,6 +451,17 @@ export function readOption(
   return { known: true, takesNext: false };
 }
 
+/** A short option group (`-lc`) of known switches whose last letter is a string option. */
+function groupEndsInString(word: string, spec: WrapperSpec): boolean {
+  if (!/^-[A-Za-z]{2,}$/.test(word) || spec.stringCommand === undefined) return false;
+  const switches = spec.switches ?? [];
+  const head = word
+    .slice(1, -1)
+    .split(/(?=.)/u)
+    .every((ch) => switches.includes(`-${ch}`));
+  return head && spec.stringCommand.includes(`-${word.slice(-1)}`);
+}
+
 export interface InnerRead {
   inner: Inner;
   /** Option words the wrapper's grammar does not know, in order. */
@@ -469,6 +494,16 @@ function findInner(
       return i + 1 < args.length ? { kind: 'call', index: i + 1, end: args.length } : null;
     }
     const stringOpt = spec.stringCommand?.find((o) => a === o || a.startsWith(`${o}=`));
+    if (stringOpt === undefined && groupEndsInString(a, spec)) {
+      // `su -lc 'cmd'`, `script -qec 'cmd'`: switches written together, the last one takes the
+      // command string (round 4).
+      return {
+        kind: 'text',
+        index: i + 1,
+        text: args[i + 1] ?? '',
+        shell: spec.stringShell ?? 'bash',
+      };
+    }
     if (stringOpt !== undefined) {
       const glued = a.startsWith(`${stringOpt}=`);
       const index = glued ? i : i + 1;
@@ -502,7 +537,9 @@ function findInner(
       skip--;
       continue;
     }
-    if (spec.stringOnly === true) return null;
+    // Only a string option runs a command: a positional word (`su user -c x`, `kubectl exec
+    // pod -- x`) is skipped, and the options after it still count (round 4).
+    if (spec.stringOnly === true) continue;
     if (spec.restShell !== undefined) {
       return { kind: 'text', index: i, text: args.slice(i).join(' '), shell: spec.restShell };
     }

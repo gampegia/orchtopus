@@ -710,5 +710,27 @@
     },
     "source": "adversarial-round-3",
     "note": "r3-powershell-paths-22 (silent-pass): A location move through the engine API is not seen by cwd tracking (only Set-Location, Push/Pop-Location and their aliases are), so dist is resolved in the worktree and exempt while it is {OUT}\\dist"
+  },
+  {
+    "id": "path-068",
+    "tool": "PowerShell",
+    "cmd": "wbadmin delete systemstatebackup -keepVersions:0",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["disk-wipe"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-powershell-paths-17 (silent-pass): disk-wipe covers vssadmin, wmic and CIM shadow copies but not wbadmin delete (systemstatebackup, backup, catalog), which deletes Windows backups."
+  },
+  {
+    "id": "path-069",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item -Recurse -Force node_modules\\*",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-powershell-paths-22 (wrong-rule): Same cause as the Copy-Item src\\* find: an extra secret-read on a delete of an empty folder's contents; Bash rm -rf node_modules/* holds delete-recursive only."
   }
 ]

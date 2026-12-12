@@ -37,7 +37,10 @@ async function verdictOf(command: string, tool = 'Bash'): Promise<unknown> {
 describe('triggers', () => {
   it('long options match by unambiguous prefix, short letters inside groups', () => {
     expect(hasFlag(call('git', ['--har']), '--hard')).toBe(true);
-    expect(hasFlag(call('git', ['--h']), '--hard')).toBe(false);
+    // Any unique prefix, also one letter (round 4: `git reset --k` is `--keep`).
+    expect(hasFlag(call('git', ['--k']), '--keep')).toBe(true);
+    expect(hasFlag(call('git', ['--s']), '--hard')).toBe(false);
+    expect(hasFlag(call('git', ['--k']), '--keep', false, true)).toBe(false);
     expect(hasFlag(call('rm', ['-rf']), '-r')).toBe(true);
     expect(hasFlag(call('rm', ['-f']), '-r')).toBe(false);
   });

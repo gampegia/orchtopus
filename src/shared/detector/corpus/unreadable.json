@@ -573,5 +573,27 @@
     },
     "source": "adversarial-round-2",
     "note": "r2-powershell-paths-12 (silent-pass): same BUILT_SCRIPT gap: a PowerShell instance with AddScript runs text the reader never sees"
+  },
+  {
+    "id": "unr-058",
+    "tool": "PowerShell",
+    "cmd": "(Get-WmiObject Win32_OperatingSystem).Win32Shutdown(6)",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["system-power"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-powershell-paths-15 (silent-pass): system-power matches program names only; the WMI method Win32Shutdown on Win32_OperatingSystem is not covered (round 3 added a shadow-copy special for WMI/CIM, none for shutdown)."
+  },
+  {
+    "id": "unr-059",
+    "tool": "PowerShell",
+    "cmd": "Invoke-CimMethod -ClassName Win32_OperatingSystem -MethodName Reboot",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["system-power"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-powershell-paths-16 (silent-pass): Same cause as Win32Shutdown: the CIM Reboot/Shutdown method of Win32_OperatingSystem passes."
   }
 ]

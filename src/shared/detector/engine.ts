@@ -258,8 +258,10 @@ export function matchCall(call: NormalCall, ctx: EngineContext): Finding[] {
   }
 
   if (SQL_CLIENTS.has(c.program)) {
-    const text = [...c.args, c.stdinText ?? '', literalPipeText(c) ?? ''].join(' ');
-    if (SQL_DANGER.test(text)) {
+    // Each word on its own too: a later word (the database name) must not hide the end of a
+    // `DELETE FROM x` (round 4).
+    const texts = [...c.args, c.stdinText ?? '', literalPipeText(c) ?? ''];
+    if (SQL_DANGER.test(texts.join(' ')) || texts.some((t) => SQL_DANGER.test(t))) {
       reportSpecial(out, ctx.rules, 'sql-text', 'SQL that drops or empties data', call);
     }
   }
@@ -301,6 +303,13 @@ export function matchCall(call: NormalCall, ctx: EngineContext): Finding[] {
 const FOREACH_LISTING_DELETE =
   /\bforeach\s*\(\s*\$\w+\s+in\s+\(?\s*(get-childitem|gci|ls|dir)\b[^{]*\{[^}]*?((\.|::)delete\s*\(|(^|[\s{;|(])(remove-item|ri|rm|del|erase|rd|rmdir)(?=[\s;}|)]|$))/i;
 
+/**
+ * `(Get-WmiObject Win32_OperatingSystem).Win32Shutdown(6)`, `$os.Reboot()`: the shutdown and
+ * restart methods of the operating system's WMI or CIM object (round 4).
+ */
+const WMI_POWER = /\.(win32shutdown|win32shutdowntracker|reboot|shutdown)\s*\(/i;
+const WMI_OS = /\bwin32_operatingsystem\b/i;
+
 /** A text that starts PowerShell: its script may arrive by heredoc, pipe or cmd (round 3). */
 const NAMES_POWERSHELL = /\b(pwsh|powershell)(\.exe)?\b/i;
 
@@ -313,6 +322,9 @@ export function matchText(text: string, shell: 'bash' | 'pwsh', ctx: EngineConte
   const out: Finding[] = [];
   const powershell = shell === 'pwsh' || NAMES_POWERSHELL.test(text);
   const code = shell === 'pwsh' ? withoutStrings(text) : text;
+  if (shell === 'pwsh' && WMI_POWER.test(code) && WMI_OS.test(text)) {
+    reportSpecial(out, ctx.rules, 'wmi-power', 'shuts down or restarts through WMI', null);
+  }
   if (powershell && (DOTNET_DELETE.test(code) || FOREACH_LISTING_DELETE.test(code))) {
     reportSpecial(
       out,

@@ -264,7 +264,7 @@ describe('bash reader', () => {
       const result = await read(text);
       expect(call(result, 'rm').args, text).toEqual(['-rf', 'build']);
     }
-    expect(codes(await read('echo x | xargs sh -c'))).toEqual(['computed-text']);
+    expect(codes(await read('cat list.txt | xargs sh -c'))).toEqual(['computed-text']);
   });
 
   it('I9: trap, git submodule foreach, rebase --exec, bisect run and filter-branch are read', async () => {

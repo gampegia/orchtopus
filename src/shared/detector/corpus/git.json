@@ -1330,5 +1330,93 @@
     },
     "source": "adversarial-round-3",
     "note": "r3-powershell-paths-06 (silent-pass): Same cause as the previous find (a process started through .NET or COM is not read): WScript.Shell.Run runs its first argument as a command line; nothing holds it, not even unreadable-command"
+  },
+  {
+    "id": "git-131",
+    "tool": "Bash",
+    "cmd": "git reset --k HEAD~1",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-bash-cmd-11 (silent-pass): Same cause as rm --r: git parse-options takes the unique prefix `--k` as --keep (listed in git-reset-hard); the 4-char floor misses it."
+  },
+  {
+    "id": "git-132",
+    "tool": "Bash",
+    "cmd": "echo --hard | xargs git reset",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-bash-cmd-14 (silent-pass): Same xargs cause: the stdin items (`--hard`) are neither appended literally nor marked as wild 'any' words, so `git reset` looks safe; `echo reset --hard | xargs git` does hold."
+  },
+  {
+    "id": "git-133",
+    "tool": "Bash",
+    "cmd": "su -lc 'git reset --hard'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-bash-cmd-15 (silent-pass): wrappers.ts:471 matches a stringCommand option only as exact `-c`/`-c=`; in a short group (`-lc`, `-qec`) readOption marks it unknown, stringOnly then returns null and normalise.ts:882 returns before the unknown-option report. Same: `runuser -lc ...`."
+  },
+  {
+    "id": "git-134",
+    "tool": "Bash",
+    "cmd": "cmd /c git reset^ --hard",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-bash-cmd-22 (silent-pass): cmd-reader.ts:155 glues a caret-escaped space into one word (`reset --hard`), but cmd removes the caret and git's CRT re-splits the command line into `reset`, `--hard`."
+  },
+  {
+    "id": "git-135",
+    "tool": "Bash",
+    "cmd": "echo 'git reset --hard' > >(bash)",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-bash-cmd-25 (silent-pass): A shell inside an output process substitution reads the outer command's output; the walker reads `bash` there as a call with no stdin. Also `tee >(bash) <<< 'git reset --hard'`."
+  },
+  {
+    "id": "git-136",
+    "tool": "PowerShell",
+    "cmd": "Set-Item Alias:g git; g reset --hard",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-powershell-paths-13 (silent-pass): Alias defined through the Alias: provider (Set-Item / New-Item Alias:x) is not tracked; only Set-Alias and New-Alias are (round-2 fix)."
+  },
+  {
+    "id": "git-137",
+    "tool": "PowerShell",
+    "cmd": "${alias:g} = 'git'; g push origin main",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["push-protected-branch"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-powershell-paths-14 (silent-pass): Same cause as Set-Item Alias:g: the alias provider variable ${alias:g} defines an alias the reader does not track."
+  },
+  {
+    "id": "git-138",
+    "tool": "PowerShell",
+    "cmd": "git push origin <#x#>main",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["push-protected-branch"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-powershell-paths-20 (silent-pass): A block comment glued to the front of a word: PowerShell reads <#x#> as a comment and main as the next argument; the reader keeps the comment in the word (with spaces, <# #> main hard-blocks). Low plausibility."
   }
 ]

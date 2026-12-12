@@ -153,7 +153,11 @@ export function splitCmd(text: string): Segment[] {
   for (let i = 0; i < text.length; i++) {
     const ch = text[i] ?? '';
     if (ch === '^' && !quoted) {
-      word += text[++i] ?? '';
+      const escaped = text[++i] ?? '';
+      // cmd.exe drops the caret; the program still splits its command line at the blank
+      // (`git reset^ --hard` is `git reset --hard`, round 4).
+      if (escaped === ' ' || escaped === '\t') endWord();
+      else word += escaped;
       continue;
     }
     if (ch === '"') {

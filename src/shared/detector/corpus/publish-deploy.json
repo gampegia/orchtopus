@@ -786,5 +786,27 @@
     },
     "source": "adversarial-round-3",
     "note": "r3-bash-cmd-11 (silent-pass): hasFlag strips `=value` (triggers.ts:70), so `--dry-run=false` satisfies the `unless --dry-run` exception although npm then publishes for real."
+  },
+  {
+    "id": "pub-076",
+    "tool": "PowerShell",
+    "cmd": "New-AzResourceGroupDeployment -ResourceGroupName rg -TemplateFile main.bicep",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-powershell-paths-18 (silent-pass): deploy lists the az CLI but no Az PowerShell module cmdlets; the PowerShell form of an Azure deployment passes."
+  },
+  {
+    "id": "pub-077",
+    "tool": "PowerShell",
+    "cmd": "Publish-AzWebApp -ResourceGroupName rg -Name acme-web -ArchivePath app.zip",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-powershell-paths-19 (silent-pass): Same cause as New-AzResourceGroupDeployment: Az cmdlets missing from deploy."
   }
 ]

@@ -30,6 +30,7 @@ export const SPECIALS = [
   'network-exec',
   'dotnet-delete',
   'shadow-copy',
+  'wmi-power',
   'script-name',
   'protected-branch',
   'pr-command',

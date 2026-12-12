@@ -416,6 +416,15 @@
           "special": "shadow-copy"
         },
         {
+          "program": ["wbadmin"],
+          "sub": ["delete"],
+          "when": [
+            {
+              "arg": ["systemstatebackup", "backup", "catalog"]
+            }
+          ]
+        },
+        {
           "program": ["cipher"],
           "when": [
             {
@@ -442,6 +451,17 @@
             "stop-computer",
             "restart-computer"
           ]
+        },
+        {
+          "program": ["invoke-cimmethod", "invoke-wmimethod"],
+          "when": [
+            {
+              "argRegex": "^(reboot|shutdown|win32shutdown|win32shutdowntracker)$"
+            }
+          ]
+        },
+        {
+          "special": "wmi-power"
         }
       ]
     },
@@ -774,6 +794,19 @@
           ]
         },
         {
+          "program": [
+            "new-azresourcegroupdeployment",
+            "new-azdeployment",
+            "new-azsubscriptiondeployment",
+            "new-azmanagementgroupdeployment",
+            "new-aztenantdeployment",
+            "publish-azwebapp",
+            "remove-azresourcegroup",
+            "remove-azwebapp",
+            "remove-azresource"
+          ]
+        },
+        {
           "program": ["gcloud"],
           "when": [
             {
@@ -860,7 +893,7 @@
           ]
         },
         {
-          "program": ["django-admin"],
+          "program": ["django-admin", "django"],
           "when": [
             {
               "arg": ["flush"]
@@ -980,6 +1013,19 @@
           ]
         },
         {
+          "program": ["docker-compose", "podman-compose"],
+          "when": [
+            {
+              "arg": ["down"]
+            }
+          ],
+          "also": [
+            {
+              "flag": ["-v", "--volumes"]
+            }
+          ]
+        },
+        {
           "special": "script-name",
           "names": "^db:(drop|reset|wipe|fresh)"
         }
@@ -998,6 +1044,11 @@
           "when": [
             {
               "arg": ["dev", "deploy", "resolve"]
+            }
+          ],
+          "unless": [
+            {
+              "flag": ["--create-only"]
             }
           ]
         },
@@ -1023,13 +1074,23 @@
         },
         {
           "program": ["python", "python3", "py"],
-          "sub": ["manage.py", "migrate"]
+          "sub": ["manage.py", "migrate"],
+          "unless": [
+            {
+              "flag": ["--plan"]
+            }
+          ]
         },
         {
-          "program": ["django-admin"],
+          "program": ["django-admin", "django"],
           "when": [
             {
               "arg": ["migrate"]
+            }
+          ],
+          "unless": [
+            {
+              "flag": ["--plan"]
             }
           ]
         },

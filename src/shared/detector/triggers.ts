@@ -115,11 +115,13 @@ export function hasFlag(call: NormalCall, flag: string, optimistic = false, sure
     }
     if (flag.startsWith('--')) {
       // GNU getopt_long, git and npm accept any unambiguous prefix of a long option
-      // (`--har` is `--hard`); an ambiguous prefix fails, so matching it errs safely.
+      // (`--har` is `--hard`, `--r` is rm's `--recursive`, round 4); an ambiguous prefix fails,
+      // so matching it errs safely. An exception must hold for sure: there a one-letter prefix
+      // is too short to be sure of.
       const eq = a.indexOf('=');
       const name = eq === -1 ? a : a.slice(0, eq);
       if (sure && eq !== -1 && /^(false|0|no|off)$/i.test(a.slice(eq + 1))) return false;
-      return name.length >= 4 && flag.startsWith(name);
+      return name.length >= (sure ? 4 : 3) && flag.startsWith(name);
     }
     if (/^-[A-Za-z0-9]$/.test(flag)) {
       return /^-[A-Za-z0-9]+$/.test(a) && a.includes(flag.charAt(1));
@@ -163,9 +165,11 @@ function trigger(
   if (t.psFlag) return t.psFlag.some((f) => hasPsFlag(call, f, optimistic, sure));
   if (t.flagPrefix) {
     const prefixes = t.flagPrefix.map((p) => p.toLowerCase());
-    return options(call, optimistic).some(
-      (a) => a === WILD_ANY || prefixes.some((p) => a.toLowerCase().startsWith(p)),
-    );
+    // Git Bash passes `//w:` on as `/w:` (round 4), as for `flag`.
+    return options(call, optimistic).some((a) => {
+      const word = /^\/\/[^/]/.test(a) ? a.slice(1) : a;
+      return a === WILD_ANY || prefixes.some((p) => word.toLowerCase().startsWith(p));
+    });
   }
   if (t.arg) {
     const list = t.arg;
@@ -285,6 +289,40 @@ export function gitGlobalCount(args: readonly string[]): number {
   return Math.min(i, args.length);
 }
 
+/** The call with `words` put in front of its arguments, as literal words. */
+function withLeading(call: NormalCall, program: string, words: readonly string[]): NormalCall {
+  return {
+    ...call,
+    program,
+    args: [...words, ...call.args],
+    wild: [...words.map(() => null), ...call.wild],
+    globs: [...words.map(() => false), ...call.globs],
+  };
+}
+
+/**
+ * Programs that are another program's command under their own name (round 4): a Python script
+ * run by its `#!` line (`./manage.py`), Laravel's `./artisan`, the `dotnet-ef` global tool.
+ */
+function scriptIdentity(call: NormalCall): NormalCall {
+  const p = call.program;
+  if (p.endsWith('.py') && p.length > 3) return withLeading(call, 'python', [p]);
+  if (p === 'artisan') return withLeading(call, 'php', ['artisan']);
+  if (p === 'dotnet-ef') return withLeading(call, 'dotnet', ['ef']);
+  // `dotnet tool run dotnet-ef database drop` is `dotnet ef database drop`.
+  if (p === 'dotnet' && /^tool run dotnet-ef$/i.test(call.args.slice(0, 3).join(' '))) {
+    return withLeading(sliceArgs(call, 3), 'dotnet', ['ef']);
+  }
+  // hub, GitHub's older CLI: `hub pull-request` creates a pull request like `gh pr create`.
+  if (p === 'hub') {
+    const first = positionalIndexes(call, false)[0];
+    if (first !== undefined && call.args[first]?.toLowerCase() === 'pull-request') {
+      return withLeading(sliceArgs(call, first + 1), 'gh', ['pr', 'create']);
+    }
+  }
+  return call;
+}
+
 /** `git -C x -c k=v reset --hard` → `git reset --hard`; `python -m twine` → `twine`. */
 export function normaliseForRules(call: NormalCall): NormalCall {
   if (call.program === 'git') return sliceArgs(call, gitGlobalCount(call.args));
@@ -294,5 +332,5 @@ export function normaliseForRules(call: NormalCall): NormalCall {
       return { ...sliceArgs(call, i + 2), program: programOf(call.args[i + 1] ?? '', call.shell) };
     }
   }
-  return call;
+  return scriptIdentity(call);
 }
