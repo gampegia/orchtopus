@@ -1,5 +1,5 @@
 // The hash check of the guard, the launcher, the helper and the key (spec 2.3, 5.1), and the
-// restore before every session start and resume (Task 20c calls prepareGuardForStart).
+// restore before every session start and resume (the start checks call prepareGuardForStart).
 import { readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { GuardRestoredPayload, IntegrityChangedPayload } from '../../shared/events';

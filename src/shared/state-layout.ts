@@ -24,6 +24,7 @@ export const STATE_LAYOUT = {
   sessionsDir: ['sessions'],
   electronUserData: ['electron'],
   toastRecordFile: ['toasts.json'],
+  modsAheadFile: ['mods-ahead-of-guard.json'],
 } as const satisfies Record<string, readonly string[]>;
 
 export type StateLayoutKey = keyof typeof STATE_LAYOUT;

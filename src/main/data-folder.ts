@@ -43,6 +43,8 @@ export interface StatePaths {
   sessionsDir: string;
   electronUserData: string;
   toastRecordFile: string;
+  /** Mods a session's debug log showed ahead of the guard; later starts turn them off (2.4). */
+  modsAheadFile: string;
 }
 
 export interface DataPaths extends StatePaths {

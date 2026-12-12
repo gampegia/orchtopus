@@ -1,5 +1,5 @@
 // Test helper: a GitExec that runs the real git for the runner, detector-git and blast tests.
-// The product builds its GitExec from the spawn registry (Task 20); this one spawns directly, with
+// The product's GitExec is git/spawn-exec.ts (the spawn registry); this one spawns directly, with
 // the registry's git environment plus the runner's extraEnv and an own global config file, so a
 // test never reads the shared file of git-isolation.global-setup.ts that parallel workers use.
 import { execFile } from 'node:child_process';

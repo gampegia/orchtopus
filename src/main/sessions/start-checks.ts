@@ -1,0 +1,153 @@
+// The M2 checks of a session start and resume (spec 2.3, 2.4, 3): the guard's hash check and
+// restore, fallback C (detection, plan, notice), the project's danger rules and allow rules, and
+// the per-session launch flags. The session service runs them before it writes the files.
+import type { SessionView } from '../../shared/api-types';
+import type { RuleDef, RuleSettings } from '../../shared/detector/types';
+import {
+  detectDecidingMods,
+  parseLoginType,
+  planFallbackC,
+  type AllowedMod,
+  type DecidingMod,
+} from '../base-setup/fallback-c';
+import { sessionLaunchFlags } from '../base-setup/launch-flags';
+import type { RuleStore } from '../cases/types';
+import type { AppDetector } from '../danger/app-detector';
+import type { DataPaths } from '../data-folder';
+import { GuardIntegrityError, prepareGuardForStart, type EventSink } from '../guard/integrity';
+import type { GuardBundle } from '../guard/manifest';
+
+/** The mod inputs of one session's files. */
+export interface SessionMods {
+  allowedMods: AllowedMod[];
+  disabledPluginIds: string[];
+}
+
+/** The danger rules of a project as the app detector loaded them. */
+export interface SessionRules {
+  /** True when they differ from the last load (the app's copy changed). */
+  changed: boolean;
+  ruleSettings: RuleSettings;
+  projectRules: RuleDef[];
+}
+
+/** What the session service asks of M2; without it, sessions start on the fail-closed defaults. */
+export interface SessionStartChecks {
+  /** Guard hash check (restore or refuse), then fallback C; sets the session's mods notice. */
+  prepareMods(session: { sessionId: string; worktree: string }): Promise<SessionMods>;
+  rules(projectId: string): Promise<SessionRules>;
+  allowRules(projectId: string): readonly string[];
+  launchFlags(sessionId: string): string[];
+  onResumed(sessionId: string): void;
+}
+
+export interface StartChecksDeps {
+  paths: DataPaths;
+  /** The guard bundle installed at app start; null when that install failed. */
+  bundle: () => GuardBundle | null;
+  emit: EventSink;
+  /** Runs `claude <args>` in `cwd` and returns stdout; throws on a failed run. */
+  claude: (args: readonly string[], cwd: string) => Promise<string>;
+  managedPolicy: () => Promise<{ managedSettings: boolean; managedMcp: boolean }>;
+  detector: Pick<AppDetector, 'loadRules'>;
+  rules: Pick<RuleStore, 'listForProject'>;
+  /** Mods the chain check saw ahead of the guard: off in every later session. */
+  forcedOff: () => ReadonlySet<string>;
+  setModsNotice: (sessionId: string, notice: SessionView['modsNotice']) => void;
+  onResumed: (sessionId: string) => void;
+}
+
+export const GUARD_MISSING_MESSAGE =
+  'The Orchtopus guard could not be installed when Orchtopus started, so sessions cannot start safely. Restart Orchtopus.';
+export const GUARD_CHANGED_MESSAGE =
+  'The Orchtopus guard files were changed and could not be restored, so the session cannot start safely. Restart Orchtopus.';
+/** Lead decision (Task 20c): an unreadable mods list refuses the start (fail closed). */
+export const MODS_UNREADABLE_MESSAGE =
+  'Orchtopus could not read your Claude Code mods (claude plugin list), so it cannot check that its guard runs first. Try again; if this keeps happening, check that claude plugin list --json works.';
+
+function names(ids: readonly string[]): string {
+  if (ids.length <= 1) return ids.join('');
+  return `${ids.slice(0, -1).join(', ')} and ${ids[ids.length - 1] ?? ''}`;
+}
+
+/** The notice with the mods the chain check turned off added (spec 2.4 has no text for it). */
+function withForced(
+  notice: SessionView['modsNotice'],
+  forced: readonly string[],
+  offCount: number,
+): SessionView['modsNotice'] {
+  if (forced.length === 0) return notice;
+  const one = forced.length === 1;
+  const text =
+    `${names(forced)} ran ahead of the Orchtopus guard in an earlier session, so ` +
+    `${one ? 'it is' : 'they are'} off in this session.`;
+  return {
+    chip: offCount === 1 ? '1 mod off' : `${String(offCount)} mods off`,
+    text: notice === null ? text : `${notice.text} ${text}`,
+    severity: notice?.severity ?? 'info',
+  };
+}
+
+export function createStartChecks(deps: StartChecksDeps): SessionStartChecks {
+  const prepareGuard = async (): Promise<void> => {
+    const bundle = deps.bundle();
+    if (bundle === null) throw new Error(GUARD_MISSING_MESSAGE);
+    try {
+      await prepareGuardForStart(deps.paths, bundle, deps.emit);
+    } catch (error) {
+      if (error instanceof GuardIntegrityError) {
+        throw new Error(GUARD_CHANGED_MESSAGE, { cause: error });
+      }
+      throw error;
+    }
+  };
+
+  const detect = async (worktree: string): Promise<DecidingMod[]> => {
+    try {
+      // Run in the worktree, so the project-scope mods of that repository are listed too.
+      return await detectDecidingMods({
+        listPlugins: () => deps.claude(['plugin', 'list', '--json'], worktree),
+        validate: (installPath) =>
+          deps.claude(['plugin', 'validate', installPath, '--json'], worktree),
+      });
+    } catch (error) {
+      throw new Error(MODS_UNREADABLE_MESSAGE, { cause: error });
+    }
+  };
+
+  const login = async (worktree: string): Promise<string | null> => {
+    try {
+      return await deps.claude(['auth', 'status', '--json'], worktree);
+    } catch {
+      return null;
+    }
+  };
+
+  return {
+    prepareMods: async ({ sessionId, worktree }) => {
+      await prepareGuard();
+      const deciding = await detect(worktree);
+      const [policy, loginText] = await Promise.all([deps.managedPolicy(), login(worktree)]);
+      const plan = planFallbackC({ deciding, ...policy, login: parseLoginType(loginText) });
+      const planned = plan.disabled.map((mod) => mod.id);
+      const forced = [...deps.forcedOff()].filter((id) => !planned.includes(id));
+      const disabledPluginIds = [...planned, ...forced];
+      const allowedMods = plan.allowed.filter((mod) => !forced.includes(mod.id));
+      deps.setModsNotice(sessionId, withForced(plan.notice, forced, disabledPluginIds.length));
+      return { allowedMods, disabledPluginIds };
+    },
+    rules: async (projectId) => {
+      const loaded = await deps.detector.loadRules(projectId);
+      return {
+        changed: loaded.changed,
+        ruleSettings: loaded.ruleSettings,
+        projectRules: loaded.projectRules,
+      };
+    },
+    allowRules: (projectId) => deps.rules.listForProject(projectId),
+    launchFlags: (sessionId) => sessionLaunchFlags(deps.paths, sessionId),
+    onResumed: (sessionId) => {
+      deps.onResumed(sessionId);
+    },
+  };
+}

@@ -20,6 +20,11 @@ export interface StartInput {
   prompt: string | null;
   agentsJson: string | null;
   pluginDirs: readonly string[];
+  /**
+   * The per-session flags (`sessionLaunchFlags`: the guard as first --plugin-dir and the
+   * --debug-file), passed ahead of every other mod folder; none in M1-only callers.
+   */
+  launchFlags?: readonly string[];
 }
 
 export interface StartedSession {
@@ -62,7 +67,8 @@ export interface TerminalHandle {
 export interface AgentAdapter {
   start(input: StartInput): Promise<StartedSession>;
   list(): Promise<AgentEntry[]>;
-  resume(ref: SessionRef): Promise<void>;
+  /** `launchFlags` as in `StartInput`: the guard and the debug log load again on resume. */
+  resume(ref: SessionRef, launchFlags?: readonly string[]): Promise<void>;
   stop(ref: SessionRef): Promise<void>;
   attach(ref: SessionRef, size: TerminalSize): Promise<TerminalHandle>;
   /** Plain `claude` in a folder, for the trust step. */

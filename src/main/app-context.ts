@@ -15,12 +15,13 @@ import {
 import type {
   AppSnapshot,
   AppStatus,
+  InboxView,
   ProjectView,
   SessionView,
   StreamMessage,
   TerminalStatus,
 } from '../shared/api-types';
-import { initialClientState } from '../shared/client-state';
+import { initialClientState, keepCases } from '../shared/client-state';
 
 export interface TerminalState {
   id: string | null;
@@ -39,6 +40,10 @@ export interface AppContext {
   setStatus: (change: Partial<AppStatus>) => void;
   /** Records a session's terminal state (kept in memory) and publishes the session. */
   setTerminal: (sessionId: string, terminal: TerminalState) => void;
+  /** Records a session's fallback C notice (kept in memory, spec 2.4) and publishes the session. */
+  setModsNotice: (sessionId: string, notice: SessionView['modsNotice']) => void;
+  /** Where the snapshot reads cases, the needs-you count and the notices (the case service). */
+  attachCases: (source: { inbox: () => InboxView }) => void;
   /** Sends a message to every event stream; does nothing before the API is attached. */
   publish: (message: StreamMessage) => void;
   attachPublisher: (publish: (message: StreamMessage) => void) => void;
@@ -68,6 +73,7 @@ export function toSessionView(
   row: SessionRow,
   state: SessionStateRow | undefined,
   terminal: TerminalState = NO_TERMINAL,
+  modsNotice: SessionView['modsNotice'] = null,
 ): SessionView {
   return {
     id: row.id,
@@ -85,7 +91,7 @@ export function toSessionView(
     terminal: { ...terminal },
     createdAt: row.createdAt,
     notice: state?.notice ?? null,
-    modsNotice: null,
+    modsNotice: modsNotice === null ? null : { ...modsNotice },
   };
 }
 
@@ -95,6 +101,8 @@ export function createAppContext(deps: { paths: DataPaths; store: Store }): AppC
   let ready = initial.ready;
   let status: AppStatus = initial.status;
   const terminals = new Map<string, TerminalState>();
+  const modsNotices = new Map<string, NonNullable<SessionView['modsNotice']>>();
+  let cases: { inbox: () => InboxView } | null = null;
   let publisher: ((message: StreamMessage) => void) | null = null;
 
   const publish = (message: StreamMessage): void => {
@@ -103,7 +111,12 @@ export function createAppContext(deps: { paths: DataPaths; store: Store }): AppC
   const sessionView = (sessionId: string): SessionView | undefined => {
     const row = getSession(store.db, sessionId);
     if (!row) return undefined;
-    return toSessionView(row, getSessionState(store.db, sessionId), terminals.get(sessionId));
+    return toSessionView(
+      row,
+      getSessionState(store.db, sessionId),
+      terminals.get(sessionId),
+      modsNotices.get(sessionId) ?? null,
+    );
   };
   const publishStatus = (): void => {
     publish({ v: 1, kind: 'status', status, ready });
@@ -112,18 +125,33 @@ export function createAppContext(deps: { paths: DataPaths; store: Store }): AppC
   return {
     paths,
     store,
-    snapshot: () => ({
-      ready,
-      status: { ...status, cli: { ...status.cli } },
-      projects: listProjects(store.db).map(toProjectView),
-      sessions: listSessions(store.db).map((row) =>
-        toSessionView(row, getSessionState(store.db, row.id), terminals.get(row.id)),
-      ),
-      // Cases arrive with the case service (M2 lane A); until then none are known.
-      cases: [],
-      needsYou: { known: false, count: 0 },
-      notices: [],
-    }),
+    snapshot: () => {
+      // Until the case service is attached no case is known.
+      const inbox = cases?.inbox() ?? null;
+      return {
+        ready,
+        status: { ...status, cli: { ...status.cli } },
+        projects: listProjects(store.db).map(toProjectView),
+        sessions: listSessions(store.db).map((row) =>
+          toSessionView(
+            row,
+            getSessionState(store.db, row.id),
+            terminals.get(row.id),
+            modsNotices.get(row.id) ?? null,
+          ),
+        ),
+        cases:
+          inbox === null
+            ? []
+            : keepCases([
+                ...new Map(
+                  [...inbox.needsYou, ...inbox.fyi, ...inbox.recent].map((c) => [c.id, c]),
+                ).values(),
+              ]),
+        needsYou: inbox?.count ?? { known: false, count: 0 },
+        notices: inbox?.notices ?? [],
+      };
+    },
     sessionView,
     setReady: (value) => {
       ready = value;
@@ -137,6 +165,15 @@ export function createAppContext(deps: { paths: DataPaths; store: Store }): AppC
       terminals.set(sessionId, { ...terminal });
       const view = sessionView(sessionId);
       if (view) publish({ v: 1, kind: 'session', session: view });
+    },
+    setModsNotice: (sessionId, notice) => {
+      if (notice === null) modsNotices.delete(sessionId);
+      else modsNotices.set(sessionId, { ...notice });
+      const view = sessionView(sessionId);
+      if (view) publish({ v: 1, kind: 'session', session: view });
+    },
+    attachCases: (source) => {
+      cases = source;
     },
     publish,
     attachPublisher: (next) => {

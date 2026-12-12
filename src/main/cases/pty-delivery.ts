@@ -15,7 +15,7 @@ export interface PtyDeliveryDeps {
   observed(sessionId: string): ObservedTriple | 'missing' | 'unknown';
   /** The last keystroke from the session's attached terminal (`createKeystrokeClock`). */
   lastKeystroke(sessionId: string): Keystroke | null;
-  /** Writes into the session's terminal; Task 20 builds it on `AgentAdapter.attach`. */
+  /** Writes into the session's terminal (the session service's `write`, on `AgentAdapter.attach`). */
   write(sessionId: string, text: string): Promise<void>;
 }
 

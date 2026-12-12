@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentAdapter } from './adapter/agent-adapter';
 import { createBackgroundAdapter } from './adapter/background-adapter';
 import { createTerminalRegistry } from './adapter/terminals';
@@ -17,7 +17,7 @@ import {
 } from './base-setup/building-blocks';
 import { hookInvocation } from './base-setup/settings';
 import { claudeConfigPaths } from './claude/claude-home';
-import { resolveDataPaths, sessionFiles, type DataPaths } from './data-folder';
+import { hookTokenFile, resolveDataPaths, sessionFiles, type DataPaths } from './data-folder';
 import { createProjectService } from './projects/project-service';
 import { createSessionService, type StartSessionInput } from './sessions/session-service';
 import { createStateTracker } from './sessions/state-tracker';
@@ -25,6 +25,8 @@ import { createActionRunner } from './store/actions';
 import { openStore, readEvents, type Store } from './store/event-log';
 import { getSession, getSessionState } from './store/projections';
 import { makeTempDir, type TempDir } from './store/testing';
+import { buildAppAssets, type AppAssets } from './integration/testing';
+import { GUARD_MISSING_MESSAGE } from './sessions/start-checks';
 import { createTempRepo, type TempRepo } from './test-helpers/temp-repo';
 import {
   runStartup,
@@ -60,7 +62,16 @@ let temp: TempDir;
 let paths: DataPaths;
 let repo: TempRepo;
 let running: RunningApp | null;
-let helperBundle: string;
+// The built guard and a helper with its wasm files: a session start checks the guard (Task 20c).
+let assets: AppAssets;
+
+beforeAll(async () => {
+  assets = await buildAppAssets();
+}, 120_000);
+
+afterAll(() => {
+  assets.dir.remove();
+});
 
 beforeEach(async () => {
   fake = setupFakeClaude();
@@ -73,8 +84,6 @@ beforeEach(async () => {
       projects: { [repo.root.replace(/\\/g, '/')]: { hasTrustDialogAccepted: true } },
     }),
   );
-  helperBundle = join(fake.root, 'hook-helper.js');
-  writeFileSync(helperBundle, '// test helper\n');
   running = null;
 });
 
@@ -94,7 +103,8 @@ function realAdapter(): AgentAdapter {
 function startupDeps(overrides: Partial<StartupDeps> = {}): StartupDeps {
   return {
     paths,
-    hookSource: { exePath: process.execPath, helperBundle },
+    hookSource: { exePath: process.execPath, helperBundle: assets.helperBundle },
+    guardBuildDir: assets.guardBuildDir,
     claude: fake.cmd,
     buildingBlocksDir: BLOCKS,
     claudePaths: claudeConfigPaths({ CLAUDE_CONFIG_DIR: join(fake.root, 'cfg') }, fake.root),
@@ -355,6 +365,46 @@ describe('restart sequence', { timeout: 60_000 }, () => {
     expect(existsSync(paths.launcher)).toBe(true);
   });
 
+  it('a failed guard install still starts the app, and a session start is refused with the reason', async () => {
+    const lines: string[] = [];
+    const app = await start({
+      guardBuildDir: join(temp.dir, 'no-guard-build'),
+      log: (line) => lines.push(line),
+    });
+    expect(app.ctx.snapshot().ready).toBe(true);
+    expect(lines.some((line) => line.startsWith('Guard install failed'))).toBe(true);
+    const project = await app.projects.add({
+      path: repo.root,
+      checkCommands: { test: null, lint: null, typecheck: null },
+      copyList: [],
+      branchPrefix: 'orch/',
+    });
+    const projectId = project.id;
+    // The start answers at once; its steps run on and fail before Claude Code starts.
+    const view = await app.sessions.start(startInput(projectId, 'request-no-guard-01'));
+    await vi.waitFor(
+      () => {
+        expect(app.ctx.sessionView(view.id)?.state).toBe('failed');
+      },
+      { timeout: 20_000 },
+    );
+    expect(app.ctx.sessionView(view.id)?.stateReason).toBe(GUARD_MISSING_MESSAGE);
+    expect(bgCalls()).toHaveLength(0);
+  });
+
+  it('a restart issues the missing hook token of a stored session', async () => {
+    await seed(async (store) => {
+      addSession(store, await addProject(store), 's1', '11111111-aaaa-bbbb-cccc-000000000001');
+    });
+    await start({ adapter: realAdapter() });
+    const token = readFileSync(hookTokenFile(paths, 's1'), 'utf8');
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
+    // The file holds the token the app loaded: a fresh load keeps it.
+    const tokens = createHookTokens({ paths });
+    await tokens.load(['s1']);
+    expect(tokens.sessionFor(token)).toBe('s1');
+  });
+
   it('deletes the M1 api-token, and a failed delete logs one line and still starts', async () => {
     writeFileSync(paths.tokenFile, 'old');
     await start();
@@ -383,7 +433,7 @@ describe('restart sequence', { timeout: 60_000 }, () => {
     expect(app.ctx.snapshot().ready).toBe(true);
   });
 
-  it('a throw after step spool-again is reported as step claude-version', async () => {
+  it('a throw after step spool-again is reported as step poller', async () => {
     const error = await runStartup(
       startupDeps({
         onStep: (step) => {
@@ -396,7 +446,7 @@ describe('restart sequence', { timeout: 60_000 }, () => {
     );
     expect(error).toBeInstanceOf(StartupError);
     const failure = error as StartupError;
-    expect(failure.step).toBe('claude-version');
+    expect(failure.step).toBe('poller');
     expect((failure.cause as Error).message).toBe('boom');
   });
 

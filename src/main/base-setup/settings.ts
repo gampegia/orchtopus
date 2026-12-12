@@ -130,7 +130,7 @@ export const DEFAULT_SSH_DENY = 'Read(~/.ssh/**)';
  * Variables that switch hooks off (safe, bare or restricted mode). A settings `env` block in the
  * user, project or local settings writes into the process environment, and `env` follows settings
  * precedence, so the same names emptied here (--settings wins) cancel them. An empty value counts
- * as unset. Another lane drops the same names from the inherited environment.
+ * as unset. `child-env.ts` drops the same names from the inherited environment.
  * CLAUDE_CODE_PERSONAL_HOOKS_OFF and CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG are not in the public
  * env-vars docs; they come from the strings of the installed CLI 2.1.332 binary.
  */
