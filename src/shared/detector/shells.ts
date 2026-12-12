@@ -6,15 +6,45 @@ import { loseCwd, resolveCwd, unknownCwd, type CwdState } from './cwd';
 import type { ReadContext } from './read';
 import type { NormalCall, ShellKind } from './types';
 
-export const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish']);
+export const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'ash']);
 export const PWSH = new Set(['pwsh', 'powershell', 'pwsh-preview']);
 const ECHO = new Set(['echo', 'write-output', 'write-host']);
 const FILE_READERS = new Set(['cat', 'type', 'get-content']);
 const STDIN_FILES = new Set(['/dev/stdin', '/proc/self/fd/0', '/dev/fd/0', '-']);
 
 /** A word that moves the cwd when the text runs in this shell (cheap and broad on purpose). */
-const LOCATION_WORD =
+export const LOCATION_WORD =
   /(^|[^\w-])(cd|chdir|pushd|popd|sl|set-location|push-location|pop-location)\b/i;
+
+/** Redirect operators that write a file (`>`, `>>`, `&>`, `>&` to a file, `<>`). */
+export function writesFile(op: string, target: string): boolean {
+  if (!op.includes('>')) return false;
+  return !(op.endsWith('&') && /^(\d+-?|-)$/.test(target));
+}
+
+/** A script path as the key of `ReadContext.scripts`. */
+export function scriptKey(word: string): string {
+  return word
+    .replace(/\\/g, '/')
+    .replace(/^(\.\/)+/, '')
+    .toLowerCase();
+}
+
+/** Runs a script file written earlier in the same command; false when none was. */
+export function runWrittenScript(
+  ctx: ReadContext,
+  word: string,
+  call: NormalCall,
+  cwd: CwdState,
+): boolean {
+  const key = scriptKey(word);
+  if (!ctx.scripts.has(key)) return false;
+  const text = ctx.scripts.get(key) ?? null;
+  if (text === null) {
+    ctx.report('computed-text', 'runs a script written earlier in this command', call.text);
+  } else ctx.nested(text, 'bash', call.depth + 1, cwd);
+  return true;
+}
 
 export function isComputed(call: NormalCall, from: number, to?: number): boolean {
   return call.wild.slice(from, to).some((w) => w !== null);
@@ -96,6 +126,22 @@ function stdinOfShell(
     ctx.nested(call.stdinText, shell, call.depth + 1, cwd);
     return call.stdinText;
   }
+  // `bash < <(echo 'cmd')`, `sh < <(curl ...)`: the output of a process substitution is the
+  // script. It is read as that command piped into the shell (round 2).
+  const redirect = call.redirects.find((r) => /^0?<$/.test(r.op));
+  const subst = redirect === undefined ? null : /^<\(([\s\S]*)\)$/.exec(redirect.target);
+  if (subst !== null && call.shell === 'bash') {
+    const into = shell === 'pwsh' ? `${call.program} -Command -` : call.program;
+    ctx.nested(`${subst[1] ?? ''} | ${into}`, 'bash', call.depth + 1, cwd);
+    return null;
+  }
+  if (
+    redirect !== undefined &&
+    !redirect.wild &&
+    runWrittenScript(ctx, redirect.target, call, cwd)
+  ) {
+    return null;
+  }
   if (call.fromPipe === null) return null; // an interactive shell
   const piped = pipeText(call.fromPipe);
   if (piped.kind === 'file') return null; // a script file, like `bash file.sh`: not read here
@@ -140,24 +186,45 @@ export function posixShell(ctx: ReadContext, call: NormalCall): void {
     ctx.report('computed-text', 'runs the output of another command', call.text);
     return;
   }
+  const { first, stdin } = shellOperands(call);
   // `bash -s -- a b`: the script comes from stdin, the words after it are $1, $2, ...
-  if (readsStdinScript(call)) {
+  if (stdin) {
     stdinOfShell(ctx, call, 'bash');
     return;
   }
-  const firstFile = positionalsOf(call)[0];
-  // A script file is not read here; /dev/stdin is stdin.
-  if (firstFile !== undefined && !STDIN_FILES.has(firstFile)) return;
+  const firstFile = call.args[first];
+  if (firstFile !== undefined && !STDIN_FILES.has(firstFile)) {
+    // A script file is not read here, unless this command wrote it (round 2); /dev/stdin is
+    // stdin.
+    if (call.wild[first] == null) runWrittenScript(ctx, firstFile, call, cwdState(call));
+    return;
+  }
   stdinOfShell(ctx, call, 'bash');
 }
 
-/** The option words before the first positional hold `-s` (alone or in a group like `-xs`). */
-function readsStdinScript(call: NormalCall): boolean {
-  for (const a of call.args) {
-    if (a === '--' || !/^-/.test(a)) return false;
-    if (/^-[a-zA-Z]*s[a-zA-Z]*$/.test(a)) return true;
+/** POSIX shell options with a value as the next word. */
+const SHELL_VALUE_OPTIONS = new Set(['--rcfile', '--init-file']);
+
+/**
+ * The index of a shell's first operand (its script file) and whether an option group before it
+ * holds `-s`. `-o name`, `+o name`, `-O name` and a group ending in them (`-euo pipefail`) take
+ * the next word as a value (round 2).
+ */
+function shellOperands(call: NormalCall): { first: number; stdin: boolean } {
+  let stdin = false;
+  for (let i = 0; i < call.args.length; i++) {
+    const a = call.args[i] ?? '';
+    if (a === '--') return { first: i + 1, stdin };
+    if (SHELL_VALUE_OPTIONS.has(a)) {
+      i++;
+      continue;
+    }
+    if (a.startsWith('--')) continue;
+    if (!/^[-+][a-zA-Z]+$/.test(a)) return { first: i, stdin };
+    if (a.startsWith('-') && a.includes('s')) stdin = true;
+    i += (a.slice(1).match(/[oO]/g) ?? []).length;
   }
-  return false;
+  return { first: call.args.length, stdin };
 }
 
 /** `eval` and `iex` run their text in this shell: its cwd moves leak out. */
@@ -194,9 +261,12 @@ export function source(ctx: ReadContext, call: NormalCall, scope: CwdState): voi
     ctx.report('computed-text', 'runs the output of another command', call.text);
   }
   // `source /dev/stdin <<EOF`: the script is the heredoc, the here-string or the pipe.
-  const file = call.args[0] === '--' ? call.args[1] : call.args[0];
+  const at = call.args[0] === '--' ? 1 : 0;
+  const file = call.args[at];
   if (file !== undefined && STDIN_FILES.has(file) && file !== '-') {
     stdinOfShell(ctx, call, 'bash', scope);
+  } else if (file !== undefined && call.wild[at] == null) {
+    runWrittenScript(ctx, file, call, scope);
   }
   if (call.args.length > 0) loseCwd(scope, 'a sourced script may change the folder');
 }
@@ -384,6 +454,12 @@ export function pwshExe(ctx: ReadContext, call: NormalCall): void {
       // `-File -` reads the script from stdin; any other file is not read here.
       if (call.args[i + 1] === '-') stdinOfShell(ctx, call, 'pwsh', cwd);
       return;
+    }
+    if (call.program === 'powershell' && name.length >= 1 && 'version'.startsWith(name)) {
+      // powershell.exe -Version 5.1 picks the engine and runs the rest (round 2); pwsh -v only
+      // prints its version.
+      i++;
+      continue;
     }
     if (name === 'v' || name === 'version' || name === 'help' || name === '?') return;
     if (name === 'wd' || (name.length >= 3 && 'workingdirectory'.startsWith(name))) {

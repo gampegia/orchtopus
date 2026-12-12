@@ -132,7 +132,47 @@ describe('regenerable exemption', () => {
 
   it('rm -rf build && rm -rf build holds (no other call names the path)', async () => {
     expect((await run('rm -rf build && rm -rf build')).verdict).toEqual(HOLD);
-    expect((await run('rm -rf build && echo done > build')).verdict).toEqual(HOLD);
+    expect((await run('echo done > build && rm -rf build')).verdict).toEqual(HOLD);
+  });
+
+  it('a call strictly after the delete in a plain sequence does not count (round 2)', async () => {
+    expect((await run('rm -rf build && echo done > build')).verdict).toEqual(PASS);
+    expect((await run('rm -rf build; mkdir build')).verdict).toEqual(PASS);
+    expect((await run('rm -rf build\nmkdir -p build')).verdict).toEqual(PASS);
+    expect((await run('rm -rf build || mkdir build')).verdict).toEqual(PASS);
+    // In a pipeline, in background, in a loop or in a substitution the order is not plain.
+    expect((await run('rm -rf build | tee build')).verdict).toEqual(HOLD);
+    expect((await run('rm -rf build & mv src build')).verdict).toEqual(HOLD);
+    expect((await run('for i in 1 2; do rm -rf build; mv src build; done')).verdict).toEqual(HOLD);
+    expect((await run('rm -rf build 2>$(mv src build; echo x)')).verdict).toEqual(HOLD);
+    expect((await run('rm -rf build && bash -c "mv src build"')).verdict).toEqual(HOLD);
+    expect(
+      (
+        await run('Remove-Item -Recurse -Force build; New-Item -ItemType Directory build', {
+          tool: 'PowerShell',
+        })
+      ).verdict,
+    ).toEqual(PASS);
+    expect(
+      (await run('Move-Item src build; Remove-Item -Recurse -Force build', { tool: 'PowerShell' }))
+        .verdict,
+    ).toEqual(HOLD);
+    expect(
+      (await run('Remove-Item -Recurse -Force build & Move-Item src build', { tool: 'PowerShell' }))
+        .verdict,
+    ).toEqual(HOLD);
+  });
+
+  it('the shell call around a nested delete does not count (round 2)', async () => {
+    expect((await run('cmd /c rmdir /s /q build', { tool: 'PowerShell' })).verdict).toEqual(PASS);
+    expect(
+      (await run('pwsh -NoProfile -Command Remove-Item -Recurse -Force build')).verdict,
+    ).toEqual(PASS);
+    expect((await run('timeout 60 pwsh -Command Remove-Item -Recurse build')).verdict).toEqual(
+      PASS,
+    );
+    // Another call that names the folder still counts.
+    expect((await run('mv src build; cmd //c rmdir //s //q build')).verdict).toEqual(HOLD);
   });
 
   it('a wrapper around the delete does not count as another call', async () => {

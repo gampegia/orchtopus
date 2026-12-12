@@ -56,8 +56,10 @@ export function hasFlag(call: NormalCall, flag: string, optimistic = false): boo
   return options(call, optimistic).some((a) => {
     if (a === WILD_ANY) return true;
     if (flag.startsWith('/')) {
-      // cmd.exe tools accept switches written together (`/s/q`).
-      return splitSwitches(a).some((s) => {
+      // cmd.exe tools accept switches written together (`/s/q`); Git Bash passes `//s` on as
+      // `/s` (round 2).
+      const word = /^\/\/[^/]/.test(a) ? a.slice(1) : a;
+      return splitSwitches(word).some((s) => {
         const lower = s.toLowerCase();
         return lower === flag || lower.startsWith(`${flag}:`);
       });
@@ -75,20 +77,39 @@ export function hasFlag(call: NormalCall, flag: string, optimistic = false): boo
   });
 }
 
-export function hasPsFlag(call: NormalCall, name: string, optimistic = false): boolean {
+/**
+ * A PowerShell switch is set. `-WhatIf:$x` counts as set unless its value is `$false`; with
+ * `sure` (an exception, which must hold for sure) only a literal `$true` or `1` does (round 2:
+ * `-WhatIf:$dryRun`, `-WhatIf:0`).
+ */
+export function hasPsFlag(
+  call: NormalCall,
+  name: string,
+  optimistic = false,
+  sure = false,
+): boolean {
   return options(call, optimistic).some((a) => {
     if (a === WILD_ANY) return true;
     const m = /^-([A-Za-z]+)(:.*)?$/.exec(a);
     if (m === null) return false;
-    return name.startsWith((m[1] ?? '').toLowerCase()) && !/^:\$false$/i.test(m[2] ?? '');
+    if (!name.startsWith((m[1] ?? '').toLowerCase())) return false;
+    const value = m[2];
+    if (value === undefined) return true;
+    return sure ? /^:\s*(\$true|1)$/i.test(value) : !/^:\s*\$false$/i.test(value);
   });
 }
 
-function trigger(t: Trigger, call: NormalCall, pos: number[], optimistic: boolean): boolean {
+function trigger(
+  t: Trigger,
+  call: NormalCall,
+  pos: number[],
+  optimistic: boolean,
+  sure = false,
+): boolean {
   const args = argsOf(call, optimistic);
   const words = pos.map((i) => args[i] ?? '');
   if (t.flag) return t.flag.some((f) => hasFlag(call, f, optimistic));
-  if (t.psFlag) return t.psFlag.some((f) => hasPsFlag(call, f, optimistic));
+  if (t.psFlag) return t.psFlag.some((f) => hasPsFlag(call, f, optimistic, sure));
   if (t.flagPrefix) {
     const prefixes = t.flagPrefix.map((p) => p.toLowerCase());
     return options(call, optimistic).some(
@@ -153,7 +174,7 @@ export function clauseMatches(clause: ClauseSpec, call: NormalCall, optimistic: 
   if (clause.when && !clause.when.some((t) => trigger(t, call, rest, optimistic))) return false;
   if (clause.also && !clause.also.every((t) => trigger(t, call, rest, optimistic))) return false;
   const literalRest = positionalIndexes(call, false).slice(sub.length);
-  if (clause.unless?.some((t) => trigger(t, call, literalRest, false))) return false;
+  if (clause.unless?.some((t) => trigger(t, call, literalRest, false, true))) return false;
   return true;
 }
 

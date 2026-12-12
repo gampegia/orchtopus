@@ -5,7 +5,9 @@
 //   target or above it inside the worktree (Review Focus 4);
 // - `git ls-files` lists nothing below it;
 // - no other call in the same command names the same path (stops `mv src dist && rm -rf dist`);
-//   a read-only test (`[ -d dist ]`, `test`, `Test-Path`) does not count;
+//   a read-only test (`[ -d dist ]`, `test`, `Test-Path`) does not count, nor does a call that
+//   runs strictly after the delete in a plain sequence (`rm -rf dist && mkdir dist`), nor the
+//   shell call whose nested text holds the delete (`cmd /c rmdir /s /q dist`) (round 2);
 // - no call in the same command creates a link (`ln -s`, `mklink`, `New-Item -ItemType
 //   Junction`): a folder made a link before the delete runs is not a folder on disk yet;
 // - the word is no PowerShell provider path (`FileSystem::x`, `Temp:\x`).
@@ -36,7 +38,7 @@ const PS_COMMON_VALUES = [
 ];
 const PS_COMMON_ALIASES = new Set(['ea', 'wa', 'ia', 'ev', 'wv', 'iv', 'ov', 'ob', 'pv', 'proga']);
 
-function isCommonValueParam(word: string): boolean {
+export function isCommonValueParam(word: string): boolean {
   const m = /^-([a-z]+)$/i.exec(word);
   if (m === null) return false;
   const name = (m[1] ?? '').toLowerCase();
@@ -52,9 +54,11 @@ const TESTS = new Set(['[', 'test', 'test-path']);
 /** `FileSystem::x`, `Microsoft.PowerShell.Core\FileSystem::x`, `Temp:\x`: a provider path. */
 const PROVIDER_PATH = /::|^[a-z][\w.-]+:/i;
 
-/** The call makes a symbolic link, junction or hard link. */
+/** The call makes a symbolic link, junction or hard link (also .NET's, round 2). */
 function createsLink(call: NormalCall): boolean {
   if (call.program === 'ln' || call.program === 'mklink' || call.program === 'fsutil') return true;
+  if (/^\[io\.(file|directory)(info)?\]::create(symbolic|hard)link$/.test(call.program))
+    return true;
   if (call.program !== 'new-item') return false;
   return call.args.some((a) => /^(sym|junc|hard)/i.test(a) || /:(sym|junc|hard)/i.test(a));
 }
@@ -96,11 +100,26 @@ function lastPart(word: string): string {
   return (parts[parts.length - 1] ?? '').toLowerCase();
 }
 
-/** The calls a wrapper chain made around `call` (`timeout 60 rm -rf x` → `timeout`). */
+/**
+ * The calls a wrapper chain made around `call` (`timeout 60 rm -rf x` → `timeout`), and the
+ * shell calls whose nested text holds it (`cmd /c rmdir /s /q x` → `cmd`, round 2).
+ */
 function isWrapperOf(other: NormalCall, call: NormalCall): boolean {
-  return (
-    other.text === call.text && other.depth < call.depth && call.wrappers.includes(other.program)
-  );
+  if (
+    other.text === call.text &&
+    other.depth < call.depth &&
+    call.wrappers.includes(other.program)
+  ) {
+    return true;
+  }
+  return (call.outers ?? []).some((o) => o === other || isWrapperOf(other, o));
+}
+
+/** `other` runs strictly after `call` in the plain sequence of the top-level text. */
+function runsAfter(other: NormalCall, call: NormalCall): boolean {
+  const a = call.seq ?? null;
+  const b = other.seq ?? null;
+  return a !== null && b !== null && b > a;
 }
 
 /** Every literal path word another call names, with the folder it is relative to. */
@@ -159,6 +178,7 @@ async function notExemptWhy(call: NormalCall, ctx: ExemptContext): Promise<strin
   for (const target of targets) {
     for (const other of ctx.calls) {
       if (other === call || isWrapperOf(other, call) || TESTS.has(other.program)) continue;
+      if (runsAfter(other, call)) continue;
       if (namesSamePath(other, target, ctx)) return 'another call names the same path';
     }
   }

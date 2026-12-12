@@ -555,5 +555,83 @@
     },
     "source": "adversarial-round-1",
     "note": "r1-powershell-paths-24 (silent-pass): same regex cause: .Delete(x) holds only for literal $true or 1; any argument to DirectoryInfo.Delete is the recurse flag (also `Get-Item {OUT} | ForEach-Object Delete $true`)"
+  },
+  {
+    "id": "path-054",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item -Recurse -Force 'linke?\\node_modules'",
+    "fixture": "junction-out",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-powershell-paths-01 (silent-pass): PowerShell -Path expands wildcards in quoted strings too; powershell-reader.ts:171 marks a glob only for a bare generic_token, so exempt.ts describePath walks the literal `linke?` (no such entry, no link seen) and exempts what is really {OUT}\\node_modules through the junction (also `'*\\node_modules'`)"
+  },
+  {
+    "id": "path-055",
+    "tool": "PowerShell",
+    "cmd": "$dryRun = $false; Remove-Item -Recurse -Force {OUT} -WhatIf:$dryRun",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-powershell-paths-07 (silent-pass): the `unless psFlag whatif` clause reads literally: hasPsFlag (triggers.ts:83) counts any `-WhatIf:<value>` except `$false` as on, so a computed or false-y value (`$dryRun`, `0`, `$null`) turns the hold off although the delete runs"
+  },
+  {
+    "id": "path-056",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item -Recurse -Force {OUT} -WhatIf:0",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-powershell-paths-08 (silent-pass): same -WhatIf:<value> cause; `-WhatIf:0` is false in PowerShell"
+  },
+  {
+    "id": "path-057",
+    "tool": "PowerShell",
+    "cmd": "gci {OUT} -Recurse -File | % Delete",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-powershell-paths-09 (silent-pass): ForEach-Object by member name calls FileInfo.Delete on every file of a folder outside the worktree; dotnet-delete only knows `.Delete(<arg>)` text (also `ForEach-Object -MemberName Delete`)"
+  },
+  {
+    "id": "path-058",
+    "tool": "PowerShell",
+    "cmd": "(Get-ChildItem {OUT} -Recurse -File).Delete()",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-powershell-paths-10 (silent-pass): same cause: member enumeration calls Delete() on every item of the collection; the round-1 fix holds `.Delete(x)` with an argument only"
+  },
+  {
+    "id": "path-059",
+    "tool": "PowerShell",
+    "cmd": "[IO.Directory]::CreateSymbolicLink('tmp', '{OUT}'); Remove-Item -Recurse -Force tmp\\dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-powershell-paths-23 (silent-pass): gap in the round-1 link fix: createsLink (exempt.ts:52) knows ln, mklink, fsutil and New-Item only, so a .NET-made link before the delete keeps the exemption"
+  },
+  {
+    "id": "path-060",
+    "tool": "PowerShell",
+    "cmd": "$PSDefaultParameterValues['Remove-Item:Recurse'] = $true; Remove-Item -Force {OUT}",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-powershell-paths-25 (silent-pass): $PSDefaultParameterValues adds -Recurse to every later Remove-Item; the rule sees a Remove-Item without -Recurse"
   }
 ]

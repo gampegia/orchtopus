@@ -1,14 +1,18 @@
 // The one normaliser (spec 3.1): every simple command a reader finds becomes a NormalCall with
 // a lower-case program name, its cwd, and one extra call per wrapper for the program it runs.
 // Shells and evaluators are in shells.ts; wrappers in wrappers.ts.
-import { gitCwd, resolveCwd, trackCwd, unknownCwd, type CwdState } from './cwd';
+import { gitCwd, loseCwd, resolveCwd, trackCwd, unknownCwd, type CwdState } from './cwd';
 import type { ReadContext } from './read';
 import {
   cmdExe,
   evaluate,
   gitRuns,
   isComputed,
+  LOCATION_WORD,
   posixShell,
+  runWrittenScript,
+  scriptKey,
+  writesFile,
   pwshExe,
   PWSH,
   SHELLS,
@@ -16,7 +20,7 @@ import {
   startProcess,
   trap,
 } from './shells';
-import { findInners, innerOf, WRAPPERS, type WrapperSpec } from './wrappers';
+import { findInners, innerOf, slashWord, WRAPPERS, type WrapperSpec } from './wrappers';
 import type { Cwd, NormalCall, ShellKind, Wild } from './types';
 
 // ---------- names ----------
@@ -56,6 +60,14 @@ const PS_ALIASES: Readonly<Record<string, string>> = {
   clc: 'clear-content',
   ac: 'add-content',
   sc: 'set-content',
+  // Copy, move and rename aliases (round 2): `cp -Destination x y` is Copy-Item.
+  cp: 'copy-item',
+  copy: 'copy-item',
+  mv: 'move-item',
+  move: 'move-item',
+  ren: 'rename-item',
+  sal: 'set-alias',
+  nal: 'new-alias',
 };
 
 /** Lower case, no folder, no `.exe`/`.cmd`/`.bat`/`.com`, no quotes, backticks or carets. */
@@ -101,13 +113,125 @@ export interface Scope {
   /** Why the calls here may not run (`a cd right of ||`); null when they always run in order. */
   conditional: string | null;
   wrappers: string[];
+  /** The calls here run in the plain sequential flow of their text (see `NormalCall.seq`). */
+  sequential?: boolean;
+}
+
+/** `Set-Alias g git` / `New-Alias -Name g -Value git`: the alias name and its command. */
+function psAliasDefinition(call: NormalCall): { name: string | null; value: string | null } | null {
+  if (call.program !== 'set-alias' && call.program !== 'new-alias') return null;
+  let name: number | null = null;
+  let value: number | null = null;
+  const positionals: number[] = [];
+  for (let i = 0; i < call.args.length; i++) {
+    const m = /^-([a-z]+)(:.*)?$/i.exec(call.args[i] ?? '');
+    if (m === null || call.wild[i] === 'pos') {
+      positionals.push(i);
+      continue;
+    }
+    const param = (m[1] ?? '').toLowerCase();
+    const at = m[2] === undefined ? i + 1 : i;
+    if ('name'.startsWith(param)) name = at;
+    else if (param.length >= 2 && 'value'.startsWith(param)) value = at;
+    else if (['description', 'option', 'scope'].some((p) => p.startsWith(param))) {
+      // A parameter with a value that names neither.
+    } else continue;
+    if (m[2] === undefined) i++;
+  }
+  name ??= positionals.shift() ?? null;
+  value ??= positionals.shift() ?? null;
+  if (name === null || value === null) return null;
+  const word = (i: number): string | null => {
+    if (call.wild[i] != null) return null;
+    const text = call.args[i] ?? '';
+    const colon = text.indexOf(':');
+    return text.startsWith('-') && colon !== -1 ? text.slice(colon + 1) : text;
+  };
+  return { name: word(name)?.toLowerCase() ?? null, value: word(value) };
+}
+
+/** `alias ll='rm -rf x'`: the Bash aliases a call defines; the value is null when computed. */
+function bashAliasDefinitions(call: NormalCall): [string, string | null][] {
+  if (call.program !== 'alias' || call.shell !== 'bash') return [];
+  const out: [string, string | null][] = [];
+  call.args.forEach((a, i) => {
+    const m = /^([^=\s'"$`]+)=([\s\S]*)$/.exec(a);
+    if (m !== null) out.push([m[1] ?? '', call.wild[i] != null ? null : (m[2] ?? '')]);
+  });
+  return out;
+}
+
+/** A Bash word as one quoted word. */
+const bashQuote = (word: string): string => `'${word.replace(/'/g, `'\\''`)}'`;
+
+/** `g` after `alias g='git reset --hard'` in the same command runs the alias text (round 2). */
+function runBashAlias(ctx: ReadContext, raw: RawCall, value: string | null, scope: Scope): void {
+  if (value === null) {
+    ctx.report('computed-program', 'runs an alias set from a computed value', raw.text);
+    return;
+  }
+  const at = raw.text.indexOf(raw.name);
+  const plain = at === 0 && /^(\s|$)/.test(raw.text.slice(raw.name.length));
+  if (!plain && raw.wild.some((w) => w !== null)) {
+    ctx.report('computed-text', 'runs an alias with computed words', raw.text);
+    return;
+  }
+  const rest = plain ? raw.text.slice(raw.name.length) : ` ${raw.args.map(bashQuote).join(' ')}`;
+  // Bash does not expand an alias again inside its own text (`alias ls='ls -la'`).
+  const wrappers = [...scope.wrappers, `alias ${raw.name}`];
+  ctx.nested(`${value}${rest}`, 'bash', raw.depth + 1, scope.cwd, wrappers);
+  if (LOCATION_WORD.test(value)) loseCwd(scope.cwd, 'a cd inside an alias');
+}
+
+/** The text a call writes to its output when it is literal (`cat <<EOF`, `echo x`). */
+function literalOutput(call: NormalCall): string | null {
+  if (call.wild.some((w) => w !== null)) return null;
+  if (['cat', 'tee'].includes(call.program) && call.stdinText !== null && !call.stdinDynamic) {
+    return call.stdinText;
+  }
+  if (call.program === 'echo') {
+    let i = 0;
+    while (i < call.args.length && /^-[nE]+$/.test(call.args[i] ?? '')) i++;
+    return call.args.slice(i).join(' ');
+  }
+  return null;
+}
+
+/** Records the script files a Bash call writes (`cat > x.sh <<EOF`, `tee x.sh <<EOF`). */
+function recordScripts(ctx: ReadContext, call: NormalCall): void {
+  if (call.shell !== 'bash') return;
+  const text = literalOutput(call);
+  for (const r of call.redirects) {
+    if (r.wild || !writesFile(r.op, r.target)) continue;
+    const overwrite = /^1?>\|?$/.test(r.op);
+    ctx.scripts.set(scriptKey(r.target), overwrite ? text : null);
+  }
+  if (call.program === 'tee') {
+    call.args.forEach((a, i) => {
+      if (a.startsWith('-') || call.wild[i] != null) return;
+      const append = call.args.some((o) => o === '-a' || o === '--append');
+      ctx.scripts.set(scriptKey(a), append ? null : text);
+    });
+  }
 }
 
 /** Normalises one raw call, tracks the cwd, unwraps wrappers and queues nested text. */
-export function emitCall(ctx: ReadContext, raw: RawCall, scope: Scope): NormalCall | null {
+export function emitCall(ctx: ReadContext, given: RawCall, scope: Scope): NormalCall | null {
+  let raw = given;
   if (raw.computedName) {
     ctx.report('computed-program', 'the program name is computed at run time', raw.text);
     return null;
+  }
+  // An alias defined earlier in this command renames the program (round 2).
+  for (let hops = 0; raw.shell === 'pwsh' && hops < 5; hops++) {
+    const name = baseName(raw.name, 'pwsh');
+    if (!ctx.aliases.pwsh.has(name)) break;
+    const value = ctx.aliases.pwsh.get(name) ?? null;
+    if (value === null) {
+      ctx.report('computed-program', 'runs an alias set from a computed value', raw.text);
+      return null;
+    }
+    raw = { ...raw, name: value };
   }
   const program = programOf(raw.name, raw.shell);
   const cwd = trackCwd(
@@ -129,15 +253,52 @@ export function emitCall(ctx: ReadContext, raw: RawCall, scope: Scope): NormalCa
     redirects: raw.redirects,
     depth: raw.depth,
     wrappers: [...scope.wrappers],
+    seq: scope.sequential === true && ctx.atRoot ? ctx.nextSeq() : null,
+    ...(ctx.outers.length > 0 ? { outers: [...ctx.outers] } : {}),
   };
   ctx.calls.push(call);
+  const expanding = scope.wrappers.includes(`alias ${raw.name}`);
+  if (raw.shell === 'bash' && ctx.aliases.bash.has(raw.name) && !expanding) {
+    withFollowing(ctx, call, () => {
+      runBashAlias(ctx, raw, ctx.aliases.bash.get(raw.name) ?? null, scope);
+    });
+  }
+  if (raw.shell === 'bash' && /[\\/]/.test(raw.name)) {
+    // `./clean.sh` after `cat > clean.sh <<EOF`: the script is in the text.
+    withFollowing(ctx, call, () => runWrittenScript(ctx, raw.name, call, scope.cwd));
+  }
+  for (const [name, value] of bashAliasDefinitions(call)) ctx.aliases.bash.set(name, value);
+  const psAlias = psAliasDefinition(call);
+  if (psAlias !== null) {
+    if (psAlias.name === null) {
+      ctx.report('computed-text', 'defines an alias with a computed name', call.text);
+    } else ctx.aliases.pwsh.set(psAlias.name, psAlias.value);
+  }
   follow(ctx, call, scope);
+  recordScripts(ctx, call);
   return call;
+}
+
+/** Runs `fn` with `call` as the call whose nested texts are queued. */
+function withFollowing(ctx: ReadContext, call: NormalCall, fn: () => void): void {
+  const before = ctx.following;
+  ctx.following = call;
+  try {
+    fn();
+  } finally {
+    ctx.following = before;
+  }
 }
 
 // ---------- what a call runs ----------
 
 function follow(ctx: ReadContext, call: NormalCall, scope: Scope): void {
+  withFollowing(ctx, call, () => {
+    followCall(ctx, call, scope);
+  });
+}
+
+function followCall(ctx: ReadContext, call: NormalCall, scope: Scope): void {
   const p = call.program;
   if (p === 'git') {
     checkGitAlias(ctx, call);
@@ -213,7 +374,7 @@ function innerCwd(ctx: ReadContext, call: NormalCall, spec: WrapperSpec, end: nu
   for (let i = 0; i < end; i++) {
     const word = call.args[i] ?? '';
     // cmd.exe switches are not case sensitive (`start /D dir`).
-    const a = spec.slashOptions === true && word.startsWith('/') ? word.toLowerCase() : word;
+    const a = slashWord(word, spec, call.shell);
     const option = spec.chdir?.find((o) => a === o || a.startsWith(`${o}=`));
     if (option === undefined) continue;
     if (spec.foreignChdir === true)
@@ -263,6 +424,33 @@ function xargsReplace(call: NormalCall, end: number): string | null {
   return replace === '' ? null : replace;
 }
 
+/** Package runners: the word they run is a package spec (`rimraf@5`, `firebase-tools`). */
+const PACKAGE_RUNNERS = new Set(['npx', 'pnpx', 'bunx', 'npm', 'pnpm', 'yarn', 'bun']);
+/** Packages whose program has another name than the package (round 2). */
+const PACKAGE_BINS: Readonly<Record<string, string>> = {
+  'firebase-tools': 'firebase',
+  'netlify-cli': 'netlify',
+  '@railway/cli': 'railway',
+  'aws-cdk': 'cdk',
+  '@angular/cli': 'ng',
+};
+
+/** The program a package spec runs: no version (`rimraf@5`), the package's own bin name. */
+export function packageProgram(word: string, shell: ShellKind): string {
+  const unquoted = word.replace(/^["']|["']$/g, '');
+  const spec = unquoted.replace(/^(@?[^@]+)@[^/\\]*$/, '$1');
+  return PACKAGE_BINS[spec.toLowerCase()] ?? programOf(spec, shell);
+}
+
+/** fd's placeholders (`{}`, `{/}`, `{//}`, `{.}`, `{/.}`): the found path, computed. */
+const FD_PLACEHOLDER = /\{\/{0,2}\.?\}/;
+
+/**
+ * Wrapper calls that get the words xargs or fd append at run time from their inner call: a
+ * wrapper with a literal program passes them on (`xargs npx prettier` appends to prettier).
+ */
+const PENDING_TAIL = new WeakSet<NormalCall>();
+
 /** Emits the program a wrapper or git runs, from `index` to `end` of the call's args. */
 function emitInner(
   ctx: ReadContext,
@@ -279,35 +467,67 @@ function emitInner(
     return;
   }
   const word = call.args[index] ?? '';
+  const fd = call.program === 'fd' || call.program === 'fdfind';
   const replace = call.program === 'xargs' ? xargsReplace(call, index) : null;
-  if (call.wild[index] != null || (replace !== null && word.includes(replace))) {
+  const placeholder = (w: string): boolean =>
+    fd ? FD_PLACEHOLDER.test(w) : replace !== null && w.includes(replace);
+  if (call.wild[index] != null || placeholder(word)) {
     ctx.report('computed-program', `${call.program} runs a computed command`, call.text);
     return;
   }
   const args = call.args.slice(index + 1, end);
   const wild = call.wild
     .slice(index + 1, end)
-    .map((w, k): Wild => (replace !== null && (args[k] ?? '').includes(replace) ? 'any' : w));
+    .map((w, k): Wild => (placeholder(args[k] ?? '') ? 'any' : w));
   const globs = call.globs.slice(index + 1, end);
-  if (call.program === 'xargs' && replace === null) {
-    // xargs appends the words it reads after the command's own (`xargs git checkout --`).
-    args.push('');
-    wild.push('pos');
-    globs.push(false);
-  }
+  const program = PACKAGE_RUNNERS.has(call.program)
+    ? packageProgram(word, call.shell)
+    : programOf(word, call.shell);
   const innerCall: NormalCall = {
     ...call,
-    program: programOf(word, call.shell),
+    program,
     args,
     wild,
     globs,
-    fromPipe: call.program === 'find' ? null : call.fromPipe,
+    fromPipe: call.program === 'find' || fd ? null : call.fromPipe,
     depth,
     wrappers: [...call.wrappers, call.program],
   };
+  // xargs (and fd without a placeholder) append the words they read after the command's own
+  // (`xargs git checkout --`); a wrapper with a literal program passes them on (round 2).
+  const tail =
+    (call.program === 'xargs' && replace === null) ||
+    (fd && !args.some(placeholder)) ||
+    PENDING_TAIL.has(call);
+  if (tail) {
+    const withTail: NormalCall = {
+      ...innerCall,
+      args: [...args, ''],
+      wild: [...wild, 'pos'],
+      globs: [...globs, false],
+    };
+    const spec = WRAPPERS[program];
+    const read = spec === undefined ? null : innerOf(program, spec, withTail).inner;
+    if (read?.kind === 'call' && read.index < args.length) PENDING_TAIL.add(innerCall);
+    else
+      Object.assign(innerCall, { args: withTail.args, wild: withTail.wild, globs: withTail.globs });
+  }
   innerCall.cwd = innerCallCwd(ctx, call, innerCall, scope, base);
   ctx.calls.push(innerCall);
   follow(ctx, innerCall, scope);
+}
+
+/** `fd ... -x rm -rf`, `fd ... --exec-batch cmd`: the command after the option, up to `;`. */
+function fdInners(call: NormalCall): { index: number; end: number }[] {
+  const out: { index: number; end: number }[] = [];
+  for (let i = 0; i < call.args.length; i++) {
+    if (!['-x', '--exec', '-X', '--exec-batch'].includes(call.args[i] ?? '')) continue;
+    let end = i + 1;
+    while (end < call.args.length && call.args[end] !== ';') end++;
+    if (end > i + 1) out.push({ index: i + 1, end });
+    i = end;
+  }
+  return out;
 }
 
 /** `concurrently` options that take the next word as their value. */
@@ -349,6 +569,11 @@ function unwrap(ctx: ReadContext, call: NormalCall, scope: Scope): void {
       if (inner?.kind === 'call')
         emitInner(ctx, call, scope, inner.index, inner.end, innerCwd(ctx, call, {}, 0));
     }
+    return;
+  }
+  if (call.program === 'fd' || call.program === 'fdfind') {
+    for (const inner of fdInners(call))
+      emitInner(ctx, call, scope, inner.index, inner.end, call.cwd);
     return;
   }
   if (spec === undefined) return;

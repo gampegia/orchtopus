@@ -632,5 +632,16 @@
     },
     "source": "spec",
     "note": "clause coverage"
+  },
+  {
+    "id": "db-062",
+    "tool": "Bash",
+    "cmd": "npx -y prisma@5 migrate reset --force",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-bash-cmd-02 (silent-pass): same cause as R-A (`pkg@version` after npx not stripped to the bin name); very common pinned-version form"
   }
 ]

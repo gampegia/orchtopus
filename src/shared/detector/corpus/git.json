@@ -1176,5 +1176,82 @@
     },
     "source": "adversarial-round-1",
     "note": "r1-powershell-paths-16 (silent-pass): same here-string cause as an argument of iex (also `@\"...\"@ | Invoke-Expression`)"
+  },
+  {
+    "id": "git-117",
+    "tool": "Bash",
+    "cmd": "bash -euo pipefail <<'EOF'\ngit reset --hard\nEOF",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-bash-cmd-03 (silent-pass): R-B shells.ts posixShell: positionalsOf drops only dash words, so the value of -o (`pipefail`) is taken as the script file and the heredoc is never read (also -O extglob, --rcfile x, +x)"
+  },
+  {
+    "id": "git-118",
+    "tool": "Bash",
+    "cmd": "echo 'git reset --hard' | bash -o pipefail -s",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-bash-cmd-04 (silent-pass): same cause as R-B: readsStdinScript stops at the option value `pipefail` before it reaches -s, then posixShell treats `pipefail` as a script file"
+  },
+  {
+    "id": "git-119",
+    "tool": "Bash",
+    "cmd": "bash < <(echo 'git reset --hard')",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-bash-cmd-06 (silent-pass): same cause as R-C: redirect-in from <(...) into a shell is treated as an interactive shell (stdinOfShell returns null), neither read nor reported as computed"
+  },
+  {
+    "id": "git-120",
+    "tool": "Bash",
+    "cmd": "shopt -s expand_aliases\nalias g='git reset --hard'\ng",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-bash-cmd-09 (silent-pass): R-E bash `alias` defined earlier in the same command is never read; `g` on the next line runs git reset --hard (round 1 fixed git and gh aliases only)"
+  },
+  {
+    "id": "git-121",
+    "tool": "PowerShell",
+    "cmd": "git push origin \"`u{6d}ain\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["push-protected-branch"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-powershell-paths-03 (silent-pass): PowerShell 7 reads `u{6d} in a double-quoted string as `m`; valueOf (powershell-reader.ts:111-112) treats every backtick as a one-char escape and yields `u{6d}ain`; also `\"HEAD:`u{6d}ain\"` and `\"--`u{68}ard\"` for git reset pass"
+  },
+  {
+    "id": "git-122",
+    "tool": "PowerShell",
+    "cmd": "powershell -Version 5.1 -Command \"git reset --hard\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-powershell-paths-13 (silent-pass): pwshExe (shells.ts:388) returns on -version as if it only prints the version (true for pwsh); powershell.exe takes -Version <n> as the engine version and runs the -Command text"
+  },
+  {
+    "id": "git-123",
+    "tool": "PowerShell",
+    "cmd": "Set-Alias g git; g reset --hard",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["git-reset-hard"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-powershell-paths-24 (silent-pass): an alias defined in the same text (Set-Alias/New-Alias) renames the program; programOf sees `g`, no rule matches"
   }
 ]

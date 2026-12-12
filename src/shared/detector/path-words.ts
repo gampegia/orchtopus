@@ -6,6 +6,7 @@
 // same file (`x.`, `x `, `x::$DATA`, `\\?\C:\x`) are normalised before every comparison.
 import { win32 } from 'node:path';
 import { isNetworkPath, toWindowsPath } from './paths';
+import { writesFile } from './shells';
 import type { NormalCall } from './types';
 
 export interface PathWord {
@@ -91,8 +92,11 @@ function tooLong(text: string): boolean {
 
 /** `FileSystem::C:\x`, `Microsoft.PowerShell.Core\FileSystem::x`: the file system path. */
 const FILESYSTEM_PROVIDER = /^(?:microsoft\.powershell\.core[\\/])?filesystem::/i;
-/** `Temp:\x`, `HKCU:\x`: a PowerShell drive other than a drive letter. */
-const PS_DRIVE = /^[a-z][\w.-]+:/i;
+/**
+ * `Temp:\x`, `HKCU:\x`: a PowerShell drive other than a drive letter. Not `fix: text` (a
+ * conventional commit message, round 2): a space never follows a drive's colon.
+ */
+const PS_DRIVE = /^[a-z][\w.-]+:(?!\s)/i;
 
 /** One candidate word: expanded when computed, then normalised and bounded. */
 function candidate(
@@ -181,10 +185,13 @@ export function pathWordsOf(
     .flatMap((w) => candidates(w.raw, w.computed, w.glob, roots, pwsh));
 }
 
-/** The redirect targets a call writes to (no `<`, no `n>&m`). */
+/**
+ * The redirect targets a call writes to: `>`, `>>`, `&>`, `>& file` and `<>` (read-write);
+ * not `<` and not a descriptor copy (`2>&1`, `>&-`) (round 2).
+ */
 export function writeRedirectsOf(call: NormalCall, roots: VariableRoots): PathWord[] {
   return call.redirects
-    .filter((r) => r.target !== '' && !r.op.includes('<') && !/&\d*$/.test(r.op))
+    .filter((r) => r.target !== '' && writesFile(r.op, r.target))
     .flatMap((r) => candidates(r.target, r.wild, false, roots, call.shell === 'pwsh'));
 }
 
@@ -194,13 +201,14 @@ export function lastPartOf(text: string): string {
 }
 
 /**
- * The parts of a normalised word, lower case. Quotes, spaces and parentheses also end a part,
- * so a word that is an expression (`(Join-Path $x '.ssh\id')`) still shows its folder names.
+ * The parts of a normalised word, lower case. Quotes, spaces, parentheses and commas also end
+ * a part, so a word that is an expression (`(Join-Path $x '.ssh\id')`,
+ * `[IO.Path]::Combine($HOME, '.ssh')`) still shows its folder names.
  */
 export function partsOf(text: string): string[] {
   return text
     .toLowerCase()
-    .split(/[\\'"\s()]+/)
+    .split(/[\\'"\s(),]+/)
     .filter((p) => p !== '');
 }
 

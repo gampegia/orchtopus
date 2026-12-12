@@ -127,7 +127,8 @@ async function expand(exp: Expansion, deps: DetectorDeps, reader: ReaderDeps): P
     wrap: (c: NormalCall) => NormalCall,
   ): Promise<void> => {
     const read = await readCommand({ text, shell, cwd, deps: reader });
-    exp.calls.push(...read.calls.map(wrap));
+    // A separate read has its own sequence: its calls have no place in this one's (round 2).
+    exp.calls.push(...read.calls.map((c) => ({ ...wrap(c), seq: null })));
     exp.reasons.push(...read.unreadable.map((u) => ({ ...u, detail: `${label}: ${u.detail}` })));
   };
 

@@ -112,16 +112,43 @@ const EVALUATORS = new Set(['eval', 'invoke-expression', 'source', '.']);
  * `Scripting.FileSystemObject.DeleteFolder`.
  */
 const DOTNET_DELETE =
-  /\[(system\.)?(io\.)?directory(info)?\]::delete\s*\(|\.delete\s*\(\s*(?!\)|\$false\s*\)|0\s*\))[^)\s]|fileio\.filesystem\]::deletedirectory\s*\(|\.deletefolder\s*\(/i;
+  /\[(system\.)?(io\.)?directory(info)?\]::delete\s*\(|\.delete\s*\(\s*(?!\)|\$false\s*\)|0\s*\))[^)\s]|fileio\.filesystem\]::deletedirectory\s*\(|\.deletefolder\s*\(|\(\s*(get-childitem|gci|ls|dir)\b[^()]*\)\s*\.delete\s*\(/i;
 
-/** `Get-Item x | ForEach-Object Delete $true`: the member call `.Delete($true)` per item. */
+/** Programs that list a folder: a member call on every item they give deletes them all. */
+const LISTINGS = new Set(['get-childitem', 'gci', 'ls', 'dir']);
+
+/**
+ * `Get-Item x | ForEach-Object Delete $true`: the member call `.Delete($true)` per item.
+ * `Get-ChildItem x -Recurse | % Delete` calls `.Delete()` on every listed item (round 2).
+ */
 function memberDelete(call: NormalCall): boolean {
   if (call.program !== 'foreach-object') return false;
   const at = call.args.findIndex((a) => /^delete(folder)?$/i.test(a));
   if (at === -1) return false;
   const rest = call.args.slice(at + 1).filter((a) => !a.startsWith('-'));
   if (/^deletefolder$/i.test(call.args[at] ?? '')) return true;
+  const from = call.fromPipe;
+  if (rest.length === 0 && from !== null && 'program' in from && LISTINGS.has(from.program)) {
+    return true;
+  }
   return rest.some((a) => !/^(\$false|0)$/i.test(a));
+}
+
+/** PowerShell string literals blanked out: their text is data, not .NET calls (round 2). */
+function withoutStrings(text: string): string {
+  return text.replace(/'(?:[^']|'')*'|"(?:[^"`]|`.)*"/gs, '""');
+}
+
+/**
+ * The arguments of a call that are PowerShell code: every argument of a PowerShell host or of
+ * Invoke-Expression, and a script block given to any PowerShell command. Other arguments are
+ * data (`git commit -m "cache.delete(id)"`, `node -e "m.delete(1)"`, round 2).
+ */
+function powershellCode(call: NormalCall): string[] {
+  if (PWSH.has(call.program)) return call.args;
+  if (call.shell !== 'pwsh') return [];
+  if (call.program === 'invoke-expression') return call.args;
+  return call.args.filter((a, i) => call.wild[i] != null && /^\{[\s\S]*\}$/.test(a));
 }
 
 /** Text a pipe feeds into this call when it is literal (echo, a quoted expression). */
@@ -195,10 +222,9 @@ export function matchCall(call: NormalCall, ctx: EngineContext): Finding[] {
   }
   const network = networkExecWhy(c);
   if (network !== null) reportSpecial(out, ctx.rules, 'network-exec', network, call);
-  // PowerShell text only: a call in PowerShell, or a PowerShell started with its script as an
-  // argument. `.delete(1)` in Bash, cmd or node text is something else (re-review N2).
-  const powershellText = call.shell === 'pwsh' || PWSH.has(c.program);
-  if (powershellText && (call.args.some((a) => DOTNET_DELETE.test(a)) || memberDelete(c))) {
+  // PowerShell code only: `.delete(1)` in Bash, cmd or node text, or in a string a PowerShell
+  // command only prints or passes on, is something else (re-review N2, round 2).
+  if (powershellCode(c).some((a) => DOTNET_DELETE.test(a)) || memberDelete(c)) {
     reportSpecial(
       out,
       ctx.rules,
@@ -233,7 +259,8 @@ const NAMES_POWERSHELL = /\b(pwsh|powershell)(\.exe)?\b/i;
 export function matchText(text: string, shell: 'bash' | 'pwsh', ctx: EngineContext): Finding[] {
   const out: Finding[] = [];
   const powershell = shell === 'pwsh' || NAMES_POWERSHELL.test(text);
-  if (powershell && DOTNET_DELETE.test(text)) {
+  const code = shell === 'pwsh' ? withoutStrings(text) : text;
+  if (powershell && DOTNET_DELETE.test(code)) {
     reportSpecial(
       out,
       ctx.rules,

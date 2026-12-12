@@ -50,6 +50,8 @@ export interface PendingText {
   cwd: CwdState;
   /** Wrappers whose command string this text is (`ssh host "..."`); prefixed to every call. */
   wrappers: string[];
+  /** The call that queued this text (`cmd /c ...`, `bash -c ...`); null for the top text. */
+  outer?: NormalCall | null;
 }
 
 /** What a reader needs from the read in progress. */
@@ -61,6 +63,18 @@ export interface ReadContext {
   report(code: UnreadableCode, detail: string, text: string): void;
   /** Queues `text` for its reader; the cwd is copied, so moves inside do not leak out. */
   nested(text: string, shell: ShellKind, depth: number, cwd: CwdState, wrappers?: string[]): void;
+  /** The call whose nested texts are being queued now (set while a call is followed). */
+  following: NormalCall | null;
+  /** The calls the text being read now came from, outermost first. */
+  readonly outers: readonly NormalCall[];
+  /** The text being read now is the top-level text (not nested). */
+  readonly atRoot: boolean;
+  /** The next place in the sequential flow of the top-level text. */
+  nextSeq(): number;
+  /** Aliases defined earlier in this read (`alias g='...'`, `Set-Alias g git`); null: computed. */
+  readonly aliases: { bash: Map<string, string | null>; pwsh: Map<string, string | null> };
+  /** Script files written earlier in this read, with their text (null: not known). */
+  readonly scripts: Map<string, string | null>;
 }
 
 /** Git config set through the environment can define aliases for the git call that follows. */
@@ -73,6 +87,15 @@ class Reading implements ReadContext {
   readonly unreadable: UnreadableReason[] = [];
   readonly queue: PendingText[] = [];
   gitEnv = false;
+  following: NormalCall | null = null;
+  outers: readonly NormalCall[] = [];
+  atRoot = true;
+  readonly aliases = {
+    bash: new Map<string, string | null>(),
+    pwsh: new Map<string, string | null>(),
+  };
+  readonly scripts = new Map<string, string | null>();
+  private seq = 0;
   private parser: Promise<TreeParser | null> | null = null;
 
   constructor(readonly deps: ReaderDeps) {}
@@ -83,7 +106,11 @@ class Reading implements ReadContext {
   }
 
   nested(text: string, shell: ShellKind, depth: number, cwd: CwdState, wrappers: string[] = []) {
-    this.queue.push({ text, shell, depth, cwd: forkCwd(cwd), wrappers });
+    this.queue.push({ text, shell, depth, cwd: forkCwd(cwd), wrappers, outer: this.following });
+  }
+
+  nextSeq(): number {
+    return ++this.seq;
   }
 
   /** The PowerShell parser, loaded on first use; null when the host cannot load it. */
@@ -108,6 +135,9 @@ class Reading implements ReadContext {
     if (findHiddenChars(item.text, item.shell).some((h) => !h.quoted)) {
       this.report('hidden-characters', 'an invisible character outside quotes', item.text);
     }
+    const outer = item.outer ?? null;
+    this.outers = outer === null ? [] : [...(outer.outers ?? []), outer];
+    this.atRoot = item.depth === 0 && outer === null && item.wrappers.length === 0;
     if (GIT_REPO_ENV.test(item.text)) this.gitEnv = true;
     if (GIT_CONFIG_ENV.test(item.text) && /\bgit\b/i.test(item.text)) {
       this.report('git-config-env', 'sets git config through the environment', item.text);

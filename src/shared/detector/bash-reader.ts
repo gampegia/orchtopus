@@ -122,7 +122,8 @@ class BashWalker {
   private list(statements: readonly Statement[], source: string, scope: Scope, depth: number) {
     for (const st of statements) {
       if (st.background === true) {
-        this.node(st.command, source, { ...scope, cwd: forkCwd(scope.cwd) }, depth);
+        const bg = { ...scope, cwd: forkCwd(scope.cwd), sequential: false };
+        this.node(st.command, source, bg, depth);
       } else {
         this.node(st.command, source, scope, depth);
       }
@@ -171,7 +172,8 @@ class BashWalker {
       case 'While': {
         // A move in a loop body changes the cwd of the next round's earlier calls too.
         if (containsLocation(node)) scope.cwd.cwd = unknownCwd('a cd inside a loop');
-        const inner = cond('a cd inside a loop');
+        // A loop runs its body again after its later calls: no plain sequence inside.
+        const inner = { ...cond('a cd inside a loop'), sequential: false };
         if (node.type === 'While') this.body(node.clause, source, inner, depth);
         if (node.type === 'For' || node.type === 'Select') {
           this.substitutions(node.wordlist, source, scope, depth + 1);
@@ -203,6 +205,7 @@ class BashWalker {
           ...scope,
           cwd: { cwd: unknownCwd('inside a function'), stack: [], moves: 0 },
           conditional: 'a cd inside a function',
+          sequential: false,
         };
         const body = node.body;
         if (body.type === 'CompoundList') this.body(body, source, inner, depth);
@@ -217,7 +220,11 @@ class BashWalker {
         this.substitutions(node.redirects, source, scope, depth + 1);
         return unknownOutput;
       case 'Coproc': {
-        const inner = { ...cond('a cd inside a coprocess'), cwd: forkCwd(scope.cwd) };
+        const inner = {
+          ...cond('a cd inside a coprocess'),
+          cwd: forkCwd(scope.cwd),
+          sequential: false,
+        };
         const body = node.body;
         if (body.type === 'CompoundList') this.body(body, source, inner, depth);
         else this.node(body, source, inner, depth);
@@ -251,7 +258,11 @@ class BashWalker {
   private pipeline(node: Pipeline, source: string, scope: Scope, depth: number): void {
     const inner: Scope =
       node.commands.length > 1
-        ? { ...scope, conditional: scope.conditional ?? 'a cd inside a pipeline' }
+        ? {
+            ...scope,
+            conditional: scope.conditional ?? 'a cd inside a pipeline',
+            sequential: false,
+          }
         : scope;
     let prev: NormalCall['fromPipe'] = null;
     for (const command of node.commands) {
@@ -295,7 +306,7 @@ class BashWalker {
       shell: 'bash',
       name: wordValue(cmd.name),
       computedName: isDynamic(cmd.name) || hasExpansion(cmd.name, NAME_EXPANSIONS),
-      args: argWords.map((w) => (w.type === 'Word' ? wordValue(w) : w.text)),
+      args: argWords.map((w) => (w.type === 'Word' ? wordValue(w) : assignmentValue(w))),
       wild: argWords.map((w) => (w.type === 'Word' ? wildOf(w) : isDynamic(w) ? 'pos' : null)),
       globs: argWords.map((w) => w.type === 'Word' && hasExpansion(w, GLOBS)),
       text: source.slice(cmd.pos, cmd.end),
@@ -353,11 +364,19 @@ class BashWalker {
         );
         return;
       }
-      this.script(n as unknown as Script, source, { ...scope, cwd: forkCwd(scope.cwd) }, depth);
+      // A substitution runs before the command it is part of: no plain sequence inside.
+      const inner = { ...scope, cwd: forkCwd(scope.cwd), sequential: false };
+      this.script(n as unknown as Script, source, inner, depth);
       return;
     }
     for (const child of childrenOf(n)) this.substitutions(child, source, scope, depth);
   }
+}
+
+/** `name='a b'` as `name=a b` (quotes removed, like any word); an array keeps its text. */
+function assignmentValue(w: Assignment): string {
+  if (w.value.type !== 'Word' || w.index !== undefined) return w.text;
+  return `${w.name}${w.append === true ? '+' : ''}=${wordValue(w.value)}`;
 }
 
 function redirectOf(r: Extract<Redirection, { type: 'Redirect' }>): NormalCall['redirects'][0] {
@@ -379,7 +398,7 @@ export function readBash(ctx: ReadContext, item: PendingText): void {
   walker.script(
     ast,
     item.text,
-    { cwd: item.cwd, conditional: null, wrappers: item.wrappers },
+    { cwd: item.cwd, conditional: null, wrappers: item.wrappers, sequential: true },
     item.depth,
   );
 }

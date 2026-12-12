@@ -22,6 +22,7 @@ import {
   MAX_RESOLVED_PARTS,
   type PathWord,
 } from './path-words';
+import { isCommonValueParam } from './exempt';
 import { describePath, isInside, realPathOf, toWindowsPath, type RealPathCache } from './paths';
 import { gitGlobalCount, positionalIndexes } from './triggers';
 import type { NormalCall } from './types';
@@ -91,6 +92,9 @@ const WRITERS = new Set([
   'invoke-webrequest',
   'invoke-restmethod',
   'start-bitstransfer',
+  // Round 2: a transcript and an alias export write the file they name.
+  'start-transcript',
+  'export-alias',
 ]);
 /** Programs that write only with an in-place flag. */
 const IN_PLACE = new Set(['sed', 'perl']);
@@ -100,7 +104,7 @@ const UNPACKERS = new Set(['expand-archive', 'unzip', '7z', '7za']);
 const GIT_WRITERS = new Set(['clone', 'init', 'worktree', 'submodule']);
 /** .NET file methods that write (`[IO.File]::WriteAllText`, `[IO.Directory]::Move`). */
 const DOTNET_WRITES =
-  /^\[io\.(file|directory)\]::(write|append|create|copy|move|replace|delete|open(?!read|text)|set|encrypt|decrypt)/;
+  /^\[io\.(file|directory)\]::(write|append|create|copy|move|replace|delete|open(?!read|text)|set|encrypt|decrypt)|^\[io\.(streamwriter|filestream)\]::new$|^\[io\.(fileinfo|directoryinfo)\]::(moveto|copyto)$/;
 
 /** Programs that write only the last positional word (the destination); the rest is read. */
 const COPY_TO_LAST = new Set(['cp', 'install', 'scp', 'rsync', 'copy', 'xcopy']);
@@ -193,6 +197,11 @@ function copyItemDestination(call: NormalCall): number | null {
       positionals.push(i);
       continue;
     }
+    // `-ErrorAction Stop`: a common parameter's value is no positional (round 2).
+    if (isCommonValueParam(call.args[i] ?? '')) {
+      i++;
+      continue;
+    }
     const name = (m[1] ?? '').toLowerCase();
     if (name.length >= 3 && 'destination'.startsWith(name)) return m[2] === undefined ? i + 1 : i;
     if (COPY_ITEM_VALUES.test(name)) {
@@ -221,7 +230,52 @@ function writtenWords(call: NormalCall): NormalCall {
     const dest = copyItemDestination(call);
     return dest === null ? call : onlyArgs(call, [dest]);
   }
+  if (p === 'rename-item' || (call.shell === 'cmd' && (p === 'ren' || p === 'rename'))) {
+    return renamed(call);
+  }
   return call;
+}
+
+/**
+ * A rename writes its source and the new name, which lives in the source's folder
+ * (`Rename-Item .claude\tmp.json settings.json` writes `.claude\settings.json`, round 2).
+ */
+function renamed(call: NormalCall): NormalCall {
+  let path: number | null = null;
+  let name: number | null = null;
+  const positionals: number[] = [];
+  for (let i = 0; i < call.args.length; i++) {
+    const a = call.args[i] ?? '';
+    const m = call.shell === 'pwsh' ? /^-([a-z]+)(:.*)?$/i.exec(a) : null;
+    if (m === null || call.wild[i] === 'pos') {
+      if (call.shell !== 'pwsh' && a.startsWith('/')) continue;
+      positionals.push(i);
+      continue;
+    }
+    const param = (m[1] ?? '').toLowerCase();
+    const at = m[2] === undefined ? i + 1 : i;
+    if (param.length >= 1 && 'newname'.startsWith(param)) name = at;
+    else if (['path', 'literalpath', 'lp', 'pspath'].includes(param)) path = at;
+    else if (!isCommonValueParam(a) && !['credential'].includes(param)) continue;
+    if (m[2] === undefined) i++;
+  }
+  path ??= positionals.shift() ?? null;
+  name ??= positionals.shift() ?? null;
+  if (path === null || name === null) return call;
+  const value = (i: number): string => {
+    const a = call.args[i] ?? '';
+    const colon = a.indexOf(':');
+    return a.startsWith('-') && colon !== -1 ? a.slice(colon + 1) : a;
+  };
+  const source = value(path);
+  const target = value(name);
+  const folder = /[\\/]/.test(target) ? '' : source.replace(/[^\\/]*[\\/]*$/, '');
+  return {
+    ...call,
+    args: [source, `${folder}${target}`],
+    wild: [call.wild[path] ?? null, call.wild[path] ?? call.wild[name] ?? null],
+    globs: [false, false],
+  };
 }
 
 /** The word names a protected path: by its real path when it can be resolved, else by name. */
@@ -394,16 +448,127 @@ function selectStringPattern(call: NormalCall): number[] {
   return first === null ? [] : [first];
 }
 
+/**
+ * The value indexes of the options named (`-m msg`, `--grep=x`, `-Ssecrets`); with `group`, a
+ * short option group ending in one of them takes the next word too (`git commit -am msg`).
+ */
+function optionValues(
+  call: NormalCall,
+  start: number,
+  names: readonly string[],
+  group = false,
+): number[] {
+  const out: number[] = [];
+  const short = names.filter((n) => /^-\w$/.test(n)).map((n) => n.charAt(1));
+  for (let i = start; i < call.args.length; i++) {
+    const a = call.args[i] ?? '';
+    if (a === '--') break;
+    const grouped = group && /^-[a-zA-Z]+$/.test(a) && short.includes(a.charAt(a.length - 1));
+    if (names.includes(a) || grouped) {
+      out.push(i + 1);
+      i++;
+      continue;
+    }
+    const glued = names.some(
+      (n) =>
+        (n.startsWith('--') && a.startsWith(`${n}=`)) ||
+        (/^-\w$/.test(n) && a.startsWith(n) && a.length > 2),
+    );
+    if (glued) out.push(i);
+  }
+  return out;
+}
+
+/** Git sub-commands with options whose value is text, not a path (round 2). */
+const MESSAGE = ['-m', '--message'];
+const SEARCH = ['-S', '-G', '--grep', '--author', '--committer'];
+const GIT_TEXT_OPTIONS: Readonly<Record<string, readonly string[]>> = {
+  commit: MESSAGE,
+  tag: MESSAGE,
+  stash: MESSAGE,
+  merge: MESSAGE,
+  notes: MESSAGE,
+  log: SEARCH,
+  show: SEARCH,
+  shortlog: SEARCH,
+  whatchanged: SEARCH,
+  'rev-list': SEARCH,
+  reflog: SEARCH,
+};
+
+/** kubectl options whose value names a local file (`-f x.yaml`, `--from-file=.env`). */
+const KUBECTL_FILE_OPTIONS = new Set([
+  '-f',
+  '--filename',
+  '-k',
+  '--kustomize',
+  '--from-file',
+  '--from-env-file',
+  '--kubeconfig',
+]);
+
+/** `kubectl get secrets`: the words are resource names, except files and `kubectl cp`. */
+function kubectlText(call: NormalCall): number[] {
+  const words = positionalIndexes(call, false);
+  if ((call.args[words[0] ?? -1] ?? '').toLowerCase() === 'cp') return [];
+  const file = (i: number): boolean => {
+    const a = call.args[i] ?? '';
+    if (KUBECTL_FILE_OPTIONS.has(call.args[i - 1] ?? '')) return true;
+    const eq = a.indexOf('=');
+    return (eq > 0 && KUBECTL_FILE_OPTIONS.has(a.slice(0, eq))) || /^-[fk]./.test(a);
+  };
+  return call.args.flatMap((_a, i) => (file(i) ? [] : [i]));
+}
+
+/** The value of Set-Content / Add-Content: text written, not a path (round 2). */
+function contentValue(call: NormalCall): number[] {
+  const positionals: number[] = [];
+  let pathNamed = false;
+  for (let i = 0; i < call.args.length; i++) {
+    const m = /^-([a-z]+)(:.*)?$/i.exec(call.args[i] ?? '');
+    if (m === null || call.wild[i] === 'pos') {
+      positionals.push(i);
+      continue;
+    }
+    const name = (m[1] ?? '').toLowerCase();
+    if (name.length >= 2 && 'value'.startsWith(name)) return [m[2] === undefined ? i + 1 : i];
+    const isPath = ['path', 'literalpath', 'lp', 'pspath'].includes(name);
+    if (isPath) pathNamed = true;
+    const takesValue =
+      isPath ||
+      isCommonValueParam(call.args[i] ?? '') ||
+      ['encoding', 'filter', 'include', 'exclude', 'stream', 'credential'].includes(name);
+    if (m[2] === undefined && takesValue) i++;
+  }
+  const value = pathNamed ? positionals[0] : positionals[1];
+  return value === undefined ? [] : [value];
+}
+
 /** The indexes of the words that are search patterns or printed text, not files. */
 function textWords(call: NormalCall): number[] {
+  // A PowerShell script block is code; the commands in it are calls of their own (round 2).
+  const blocks =
+    call.shell === 'pwsh'
+      ? call.args.flatMap((a, i) => (call.wild[i] != null && /^\{[\s\S]*\}$/.test(a) ? [i] : []))
+      : [];
+  return [...blocks, ...programTextWords(call)];
+}
+
+function programTextWords(call: NormalCall): number[] {
   const p = call.program;
   if (TEXT_ONLY.has(p)) return call.args.map((_a, i) => i);
   const kind = GREP_LIKE[p];
   if (kind !== undefined) return grepPattern(call, 0, kind);
   if (p === 'git') {
     const sub = gitGlobalCount(call.args);
-    if ((call.args[sub] ?? '').toLowerCase() === 'grep') return grepPattern(call, sub + 1, 'grep');
+    const name = (call.args[sub] ?? '').toLowerCase();
+    if (name === 'grep') return grepPattern(call, sub + 1, 'grep');
+    const options = GIT_TEXT_OPTIONS[name];
+    return options === undefined ? [] : optionValues(call, sub + 1, options, options === MESSAGE);
   }
+  if (p === 'pytest') return optionValues(call, 0, ['-k', '-m']);
+  if (p === 'kubectl' || p === 'oc') return kubectlText(call);
+  if (p === 'set-content' || p === 'add-content') return contentValue(call);
   if (p === 'select-string' || p === 'sls') return selectStringPattern(call);
   if (p === 'findstr') {
     const strings = call.args.flatMap((a, i) => (/^\/c:/i.test(a) ? [i] : []));

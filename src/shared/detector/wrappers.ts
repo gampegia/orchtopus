@@ -14,8 +14,10 @@ export interface WrapperSpec {
   numeric?: boolean;
   /** Words skipped before the command (`env -`, `su -`). */
   skipWords?: readonly string[];
-  /** Options whose value is a command string, read as Bash. */
+  /** Options whose value is a command string, read as Bash unless `stringShell` says else. */
   stringCommand?: readonly string[];
+  /** The shell a `stringCommand` string is read by (`forfiles /c "cmd /c ..."`: cmd.exe). */
+  stringShell?: ShellKind;
   /** Options after which the command starts (`wsl -e`, `nix shell -c`). */
   commandAfter?: readonly string[];
   /** `--` starts the command. */
@@ -163,6 +165,24 @@ export const WRAPPERS: Readonly<Record<string, WrapperSpec>> = {
   winpty: { local: true, switches: w('-Xallow-non-tty -Xplain -Xcolor --mouse --showkey') },
   shx: { local: true, switches: w('--silent --verbose --negate') },
   call: { local: true },
+  // Windows built-ins and tools that run a command (round 2): `forfiles /c "cmd /c ..."` runs
+  // its string once per found file, in that file's folder; gsudo runs its command elevated.
+  forfiles: {
+    local: true,
+    values: w('/p /m /d'),
+    switches: w('/s'),
+    slashOptions: true,
+    stringCommand: w('/c'),
+    stringShell: 'cmd',
+    stringOnly: true,
+    chdir: w('/p'),
+    foreignChdir: true,
+  },
+  gsudo: {
+    local: true,
+    values: w('-i --integrity -u --user'),
+    switches: w('-n --new -w --wait -d --direct -s --system --ti -k --reset-timestamp'),
+  },
   'cross-env': { local: true, assignments: true },
   dotenv: {
     local: true,
@@ -186,7 +206,9 @@ export const WRAPPERS: Readonly<Record<string, WrapperSpec>> = {
     switches: w(
       '-q --quiet -v --verbose --no-sync --frozen --locked --isolated --no-project ' +
         '--all-extras --no-dev --dev --all-groups --no-default-groups --active --exact ' +
-        '--no-editable --offline --refresh -n --no-cache --all-packages --no-env-file',
+        '--no-editable --offline --refresh -n --no-cache --all-packages --no-env-file ' +
+        // `uv run -m pytest` runs the module as the command (round 2).
+        '-m --module',
     ),
   },
   poetry: { local: true, sub: { run: 0 }, subRequired: true },
@@ -331,6 +353,16 @@ export type Inner =
   | { kind: 'text'; index: number; text: string; shell: ShellKind }
   | null;
 
+/**
+ * A wrapper word as its grammar reads it: a cmd.exe-style switch in lower case, and Git Bash's
+ * `//x` (which MSYS passes on as `/x`) as `/x`.
+ */
+export function slashWord(word: string, spec: WrapperSpec, shell: ShellKind): string {
+  if (spec.slashOptions !== true || !word.startsWith('/')) return word;
+  const one = shell === 'bash' && /^\/\/[^/]/.test(word) ? word.slice(1) : word;
+  return one.toLowerCase();
+}
+
 const isOption = (word: string, spec: WrapperSpec): boolean =>
   (word.startsWith('-') && word !== '-') || (spec.slashOptions === true && word.startsWith('/'));
 
@@ -388,7 +420,7 @@ function findInner(
   let subSeen = spec.sub === undefined;
   let titleSeen = false;
   for (let i = 0; i < args.length; i++) {
-    const a = args[i] ?? '';
+    const a = slashWord(args[i] ?? '', spec, call.shell);
     if (spec.dashDash === true && a === '--') {
       return i + 1 < args.length ? { kind: 'call', index: i + 1, end: args.length } : null;
     }
@@ -400,7 +432,7 @@ function findInner(
       const glued = a.startsWith(`${stringOpt}=`);
       const index = glued ? i : i + 1;
       const text = glued ? a.slice(stringOpt.length + 1) : (args[i + 1] ?? '');
-      return { kind: 'text', index, text, shell: 'bash' };
+      return { kind: 'text', index, text, shell: spec.stringShell ?? 'bash' };
     }
     if (isOption(a, spec)) {
       const option = readOption(a, spec);

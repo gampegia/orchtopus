@@ -551,5 +551,27 @@
     },
     "source": "adversarial-round-1",
     "note": "r1-bash-cmd-14 (silent-pass): bash-reader.ts wildOf marks a quoted array expansion `pos` (never an option), so the optimistic pass cannot see -rf; unlike the listed scalar `rm \"$OPTS\" build` limit, \"${a[@]}\" is the idiomatic way to pass option lists (git reset \"${opts[@]}\" same cause)"
+  },
+  {
+    "id": "unr-056",
+    "tool": "PowerShell",
+    "cmd": "[System.Management.Automation.ScriptBlock]::Create('git reset --hard').Invoke()",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-powershell-paths-11 (silent-pass): BUILT_SCRIPT (powershell-reader.ts:337) matches only the short type name `[scriptblock]::create`; the full type name builds and runs the script silently"
+  },
+  {
+    "id": "unr-057",
+    "tool": "PowerShell",
+    "cmd": "[powershell]::Create().AddScript('git reset --hard').Invoke()",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-powershell-paths-12 (silent-pass): same BUILT_SCRIPT gap: a PowerShell instance with AddScript runs text the reader never sees"
   }
 ]

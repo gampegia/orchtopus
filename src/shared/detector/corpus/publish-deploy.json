@@ -698,5 +698,27 @@
     },
     "source": "adversarial-round-1",
     "note": "fix pass round 1: vercel with options only still deploys; only --version and --help pass (noise-046)"
+  },
+  {
+    "id": "pub-068",
+    "tool": "Bash",
+    "cmd": "npx firebase-tools deploy",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-bash-cmd-15 (silent-pass): R-H npx package name differs from its bin (firebase-tools -> firebase, netlify-cli -> netlify); the inner program keeps the package name and no rule matches"
+  },
+  {
+    "id": "pub-069",
+    "tool": "Bash",
+    "cmd": "npx netlify-cli deploy --prod",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-bash-cmd-16 (silent-pass): same cause as R-H"
   }
 ]
