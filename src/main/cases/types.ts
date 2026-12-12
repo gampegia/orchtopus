@@ -85,12 +85,11 @@ export interface RuleStore {
 }
 
 /**
- * Case facts as stored in SQLite JSON (`cases.facts`). Extends the shared `CaseFacts` with
- * service-owned fields (`noVerdict`, `terminalOnly`, `stall`, `pauseLimits`, `alwaysAllowRefusal`,
- * `allowRefused`).
+ * Case facts as stored in SQLite JSON (`cases.facts`). Extends the shared `CaseFacts` (which
+ * carries `noVerdict`) with service-owned fields (`openedParked`, `terminalOnly`, `stall`,
+ * `pauseLimits`, `alwaysAllowRefusal`, `allowRefused`).
  */
 export type StoredFacts = CaseFacts & {
-  noVerdict?: true;
   openedParked?: true;
   terminalOnly?: boolean;
   stall?: CaseView['stall'];

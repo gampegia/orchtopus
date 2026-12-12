@@ -136,6 +136,11 @@ export interface CaseFacts {
   shellFlags: { sandboxOff: boolean; background: boolean } | null;
   /** When the asker stops waiting, or null. */
   waitUntil: string | null;
+  /**
+   * A danger case opened parked because the danger check failed (fail closed, X4): nobody waits
+   * for it and its answer is a signed park. Left out on every other case.
+   */
+  noVerdict?: true;
 }
 
 /** Where a case came from: a hook asker, the guard, the app's own signals, or a spool record. */
