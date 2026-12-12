@@ -775,9 +775,12 @@ describe('a closed answer on a danger case', () => {
       'idle-without-stop',
       'session-gone',
     ];
+    let sawParked = false;
     for (let i = 0; i < 500; i++) {
-      ms += Math.floor(rand() * 20) * 1000;
-      h.advance(0);
+      // The harness clock moves with `ms`, so a sweep crosses the hold deadline and the park.
+      const step = Math.floor(rand() * 20);
+      ms += step * 1000;
+      h.advance(step);
       const choice = rand();
       if (choice < 0.55) {
         const hook = pick(hooks);
@@ -811,8 +814,12 @@ describe('a closed answer on a danger case', () => {
       } else {
         h.service.sweep();
       }
-      expect(h.service.get(caseId)?.state, `step ${String(i)}`).not.toBe('closed-elsewhere');
+      const state = h.service.get(caseId)?.state;
+      expect(state, `step ${String(i)}`).not.toBe('closed-elsewhere');
+      if (state === 'parked') sawParked = true;
     }
+    // The clock really crossed the hold deadline: the case was parked at some point.
+    expect(sawParked).toBe(true);
     expect(
       h.events('case.closed').filter((e) => (e.payload as { caseId: string }).caseId === caseId),
     ).toHaveLength(0);

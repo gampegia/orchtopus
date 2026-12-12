@@ -11,6 +11,7 @@ import {
 } from '../../shared/client-state';
 import { hashToolInput } from '../../shared/hash';
 import { caseSnapshotFields } from '../app-context';
+import { HttpError } from './router';
 import { hookCaller, startTestApi, type TestApi } from './testing';
 import {
   makeCaseHarness,
@@ -171,8 +172,12 @@ describe('stream equals snapshot', () => {
             cwd: WORKTREE,
           });
         }
-      } catch {
-        // A refused decision (409, 422) is a legal step too; nothing it did may differ.
+      } catch (error) {
+        // A refused decision (409, 422) is a legal step too; nothing it did may differ. Any
+        // other failure is a bug of the code under test, not a step.
+        if (!(error instanceof HttpError) || (error.status !== 409 && error.status !== 422)) {
+          throw error;
+        }
       }
       const fresh = follow();
       published += fresh.length;
