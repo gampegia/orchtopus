@@ -2,7 +2,7 @@
 // is sent at all; Windows then decides whether a banner appears. Pure.
 import type { CaseKind } from '../../shared/cases';
 
-/** The narrow view of a case the notification service needs (Task 20 maps the case service to it). */
+/** The narrow view of a case the notification service needs (the startup maps case views to it). */
 export interface NotifyCase {
   id: string;
   kind: CaseKind;

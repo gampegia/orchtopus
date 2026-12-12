@@ -57,6 +57,7 @@ import { createTempRepo, git, type TempRepo } from '../test-helpers/temp-repo';
 import { sha256Hex } from '../../shared/hash';
 import { splitStartParams } from './start-params';
 import { createStateTracker, type StateTracker } from './state-tracker';
+import { failClosedChecks } from './testing';
 import {
   createSessionService,
   INTERRUPTED_TWICE,
@@ -168,6 +169,7 @@ function deps(overrides: Partial<SessionServiceDeps> = {}): SessionServiceDeps {
     shell: { openPath: () => Promise.resolve(''), openExternal: () => Promise.resolve() },
     whereCode: () => Promise.resolve(false),
     hookTokens,
+    checks: failClosedChecks(),
     ...overrides,
   };
 }
@@ -880,14 +882,12 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(existsSync(debugLog)).toBe(false);
   });
 
-  it('rewriteSessionFiles issues missing tokens for live sessions', async () => {
+  it('rewriteSessionFiles leaves the hook tokens to the startup (Task 20c)', async () => {
     const view = await service().start(input());
     rmSync(hookTokenFile(paths, view.id));
-    // A restart: a fresh token set that knows nothing yet.
-    const restarted = createHookTokens({ paths });
-    await service({ hookTokens: restarted }).rewriteSessionFiles();
-    const token = readFileSync(hookTokenFile(paths, view.id), 'utf8');
-    expect(restarted.sessionFor(token)).toBe(view.id);
+    // A restart: the startup loads the tokens (or rewrites them all) before the files.
+    await service({ hookTokens: createHookTokens({ paths }) }).rewriteSessionFiles();
+    expect(existsSync(hookTokenFile(paths, view.id))).toBe(false);
   });
 
   it('a pending start on the same branch refuses another task with that branch (422, field branch)', async () => {

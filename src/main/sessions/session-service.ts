@@ -8,10 +8,9 @@
 // onStartBegun, onProcessStarted, onStartFailed and clearStarting.
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
-// Task 20c: the home folder for the session files.
+import { readFile, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
-// Task 20c: `dirname` gives the Claude Code config folder from its settings path.
+// `dirname` gives the Claude Code config folder from its settings path.
 import { dirname, win32 } from 'node:path';
 import {
   STILL_STARTING_MESSAGE,
@@ -20,7 +19,8 @@ import {
   type SessionView,
   type StreamMessage,
 } from '../../shared/api-types';
-import { MIN_CLAUDE_VERSION } from '../../shared/claude-version';
+import { assertSupportedClaudeVersion } from '../../shared/claude-version';
+import type { RuleDef, RuleSettings } from '../../shared/detector/types';
 import { sha256Hex } from '../../shared/hash';
 import { validateTaskName } from '../../shared/task-name';
 import type { AgentAdapter, SessionRef, TerminalSize } from '../adapter/agent-adapter';
@@ -39,9 +39,9 @@ import type { ClaudeConfigPaths } from '../claude/claude-home';
 import { filterByCwd, type AgentEntry } from '../claude/agents';
 import { debugLogFile, sessionFiles, type DataPaths } from '../data-folder';
 import * as worktrees from '../git/worktrees';
-// Task 20c: resolve git the way the git runner does.
+// Git is resolved the way the git runner does.
 import { findGitOnPath } from '../git/git';
-// Task 20c: the version floor before every resume.
+import type { AllowedMod } from '../base-setup/fallback-c';
 import { gateClaudeVersion } from '../base-setup/version-gate';
 import { projectConfigSchema, type ProjectConfig } from '../projects/project-config';
 import { checkDotClaudeFolder } from '../projects/dot-claude-check';
@@ -61,6 +61,7 @@ import {
   type SessionRow,
 } from '../store/projections';
 import { splitStartParams, type StoredStartParams } from './start-params';
+import type { SessionMods, SessionStartChecks } from './start-checks';
 import type { StateTracker } from './state-tracker';
 
 export interface StartSessionInput {
@@ -121,6 +122,8 @@ export interface SessionServiceDeps {
   hookTokens: HookTokens;
   /** True when `where code` finds VS Code; defaults to running `where code`. */
   whereCode?: () => Promise<boolean>;
+  /** The M2 checks of every start and resume (guard, fallback C, rules, launch flags). */
+  checks: SessionStartChecks;
   git?: Partial<GitOps>;
   sleep?: (ms: number) => Promise<void>;
   log?: (message: string) => void;
@@ -152,15 +155,27 @@ export interface SessionService {
   reveal(sessionId: string, target: RevealTarget): Promise<void>;
   vscodeAvailable(): Promise<boolean>;
   /**
-   * Writes the settings and system prompt file of every stored session again (app start) and
-   * reads their hook tokens back, issuing the missing ones.
+   * Writes the files of every stored session again (app start). The hook tokens are the
+   * startup's: it loads them (or rewrites them all) before this runs.
    */
   rewriteSessionFiles(): Promise<void>;
+  /**
+   * Loads the project's danger rules; when they changed since the last load, the files of the
+   * project's running sessions are written again before this resolves (spec 3, Task 8).
+   */
+  refreshRules(projectId: string): Promise<void>;
+  /** Writes the files of the project's running sessions again (an allow rule was added). */
+  rewriteProject(projectId: string): Promise<void>;
+  /**
+   * Types into the session's terminal, attaching one through the adapter when none is open
+   * (the PTY delivery's `write`, spec 1.5).
+   */
+  write(sessionId: string, text: string): Promise<void>;
   /** Continues or ends the session actions a crash left pending (restart sequence). */
   resumePending(): Promise<void>;
 }
 
-// Task 20c: the absolute git the app runs (git.ts lookup). On Windows never '' or a bare name;
+// The absolute git the app runs (git.ts lookup). On Windows never '' or a bare name;
 // other platforms keep git.ts's bare 'git' (Orchtopus targets Windows).
 function requireGitExe(): string {
   if (process.platform !== 'win32') return 'git';
@@ -169,7 +184,7 @@ function requireGitExe(): string {
   return git;
 }
 
-// Task 20c: the resume gate's reason when this app run could not rewrite the session files.
+// The resume gate's reason when this app run could not rewrite the session files (F6).
 const REWRITE_FAILED_MESSAGE =
   'The settings of this session could not be rewritten when Orchtopus started, so it cannot resume safely. Restart Orchtopus; if this happens again, start a new session.';
 
@@ -222,6 +237,54 @@ export const FIRST_PROMPT_NOT_SENT =
 const BUSY_RETRY_MS = 250;
 const BUSY_RETRY_TRIES = 20;
 const WHERE_TIMEOUT_MS = 5_000;
+/** The size of a terminal the PTY delivery attaches; the UI sends its own size when it connects. */
+const DELIVERY_TERMINAL_SIZE: TerminalSize = { cols: 120, rows: 30 };
+/** A project's rules as one load returned them; `load` counts the project's loads. */
+interface LoadedRules {
+  ruleSettings: RuleSettings;
+  projectRules: RuleDef[];
+  load: number;
+}
+
+/** The M2 inputs of one session's files. */
+interface SessionPrep {
+  /** Set by a start or resume; a rewrite keeps the shown notice. */
+  notice?: SessionView['modsNotice'];
+  projectAllowRules: readonly string[];
+  allowedMods: readonly AllowedMod[];
+  disabledPluginIds: readonly string[];
+  ruleSettings: RuleSettings;
+  projectRules: readonly RuleDef[];
+  /** The rules load the files were written with (a start or resume; a rewrite has none). */
+  rulesLoad?: number;
+}
+
+/** The mod inputs a session's files hold now; a missing or damaged file reads as none. */
+async function modsInFiles(
+  paths: DataPaths,
+  sessionId: string,
+): Promise<{ allowedMods: AllowedMod[]; disabledPluginIds: string[] }> {
+  const files = sessionFiles(paths, sessionId);
+  const read = async (file: string): Promise<unknown> => {
+    try {
+      return JSON.parse(await readFile(file, 'utf8')) as unknown;
+    } catch {
+      return null;
+    }
+  };
+  const allowed = (await read(files.modsAllowed)) as { mods?: unknown } | null;
+  const settings = (await read(files.settings)) as { enabledPlugins?: unknown } | null;
+  const plugins = settings?.enabledPlugins;
+  return {
+    allowedMods: Array.isArray(allowed?.mods) ? (allowed.mods as AllowedMod[]) : [],
+    disabledPluginIds:
+      typeof plugins === 'object' && plugins !== null
+        ? Object.entries(plugins)
+            .filter(([, on]) => on === false)
+            .map(([id]) => id)
+        : [],
+  };
+}
 
 const defaultGit: GitOps = {
   checkNewWorktree: worktrees.checkNewWorktree,
@@ -345,13 +408,14 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
   /** Checks a new start before anything is logged; throws 4xx with the field. */
   const validateNew = async (input: StartSessionInput): Promise<StartPlan> => {
     const cli = deps.cliStatus();
-    if (!cli.supported) {
-      throw new HttpError(
-        409,
-        cli.found
-          ? `Claude Code ${MIN_CLAUDE_VERSION} or newer is needed. Update it with: claude update`
-          : 'Claude Code was not found. Install it, then restart Orchtopus.',
-      );
+    if (!cli.found) {
+      throw new HttpError(409, 'Claude Code was not found. Install it, then restart Orchtopus.');
+    }
+    // The version floor (spec 2.7): refused with the update command before anything is logged.
+    try {
+      assertSupportedClaudeVersion(cli.version);
+    } catch (error) {
+      throw new HttpError(409, message(error));
     }
     const dataProblem = checkDataFolderPath(paths);
     if (dataProblem !== null) throw new HttpError(409, dataProblem);
@@ -420,14 +484,19 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     });
   };
 
-  // Task 20c: sessions whose files this app run could not rewrite; the resume gate refuses them.
+  // Sessions whose files this app run could not rewrite; the resume gate refuses them (F6).
   const rewriteFailed = new Set<string>();
+  // The mod inputs each session's files were last written with (this app run).
+  const modsBySession = new Map<
+    string,
+    { allowedMods: AllowedMod[]; disabledPluginIds: string[] }
+  >();
 
   const filesInput = (
     config: ProjectConfig,
     branch: string,
-    // Task 20c: the session the files belong to (stopgap until Task 12/20 wire the M2 inputs).
     session: { sessionId: string; worktree: string; projectId: string },
+    prep: SessionPrep,
   ): SessionFilesInput => ({
     launcher: deps.launcher(),
     remotes: config.remotes,
@@ -436,28 +505,165 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     instruction: deps.instruction(),
     branch,
     defaultBranch: config.defaultBranch,
-    // Task 20c: real values the service has.
     sessionId: session.sessionId,
     worktree: session.worktree,
     projectId: session.projectId,
     home: homedir(),
-    // Task 20c: the folder of Claude Code's user settings (CLAUDE_CONFIG_DIR aware).
+    // The folder of Claude Code's user settings (CLAUDE_CONFIG_DIR aware).
     claudeConfigDir: dirname(deps.claudePaths.userSettings),
     claudeVersion: deps.cliStatus().version,
     dataDir: paths.root,
-    // Task 20c: fail-closed defaults until the owning tasks pass real values.
     // The default branch is the protected branch of spec 3 (push-protected-branch).
     protectedBranches: [config.defaultBranch],
     // The git the app itself runs; no git means no session (the worktree needs it).
     gitExe: requireGitExe(),
-    // No "always allow" rules and no admitted deciding mods: the guard refuses every one.
-    projectAllowRules: [],
-    allowedMods: [],
-    disabledPluginIds: [],
-    // Every built-in rule at its default, nothing disabled, no regenerable-folder exemption.
-    ruleSettings: { disabled: [], enabled: [], exemptRegenerable: false },
-    projectRules: [],
+    projectAllowRules: prep.projectAllowRules,
+    allowedMods: prep.allowedMods,
+    disabledPluginIds: prep.disabledPluginIds,
+    ruleSettings: prep.ruleSettings,
+    projectRules: prep.projectRules,
   });
+
+  /** The rules part of a prep: the project's allow rules and danger rules. */
+  const rulesPrep = (
+    projectId: string,
+    rules: LoadedRules,
+  ): Pick<SessionPrep, 'projectAllowRules' | 'ruleSettings' | 'projectRules' | 'rulesLoad'> => ({
+    projectAllowRules: deps.checks.allowRules(projectId),
+    ruleSettings: rules.ruleSettings,
+    projectRules: rules.projectRules,
+    rulesLoad: rules.load,
+  });
+
+  /** The prep of a rewrite: the mods the session's files were written with, the rules now. */
+  const rewritePrep = async (row: SessionRow, rules: LoadedRules): Promise<SessionPrep> => {
+    const mods = modsBySession.get(row.id) ?? (await modsInFiles(paths, row.id));
+    return { ...mods, ...rulesPrep(row.projectId, rules) };
+  };
+
+  const writeFilesOf = async (row: SessionRow, prep: SessionPrep): Promise<void> => {
+    await writeSessionFiles(
+      paths,
+      filesInput(
+        projectConfig(row.projectId),
+        row.branch,
+        { sessionId: row.id, worktree: row.worktreePath, projectId: row.projectId },
+        prep,
+      ),
+    );
+    rewriteFailed.delete(row.id);
+  };
+
+  /** Writes the files of the project's running sessions (not `except`) with `rules`. */
+  const rewriteRunning = async (
+    projectId: string,
+    rules: LoadedRules,
+    except: string | null,
+  ): Promise<void> => {
+    for (const row of listSessions(db)) {
+      if (row.projectId !== projectId || row.id === except) continue;
+      const word = getSessionState(db, row.id)?.word;
+      if (word === 'stopped' || word === 'failed') continue;
+      // A start that has not written its files yet writes them itself.
+      if (!existsSync(sessionFiles(paths, row.id).settings)) continue;
+      try {
+        await writeFilesOf(row, await rewritePrep(row, rules));
+      } catch (error) {
+        rewriteFailed.add(row.id);
+        log(`Could not rewrite the session files of ${row.id}: ${message(error)}`);
+      }
+    }
+  };
+
+  // The last rules each project's files were written with, for a rewrite after an allow rule.
+  const rulesByProject = new Map<string, LoadedRules>();
+  let rulesLoads = 0;
+
+  /** Loads the project's rules (the app detector's copy). */
+  const fetchRules = async (projectId: string) => {
+    const loaded = await deps.checks.rules(projectId);
+    rulesLoads += 1;
+    const rules: LoadedRules = {
+      ruleSettings: loaded.ruleSettings,
+      projectRules: loaded.projectRules,
+      load: rulesLoads,
+    };
+    rulesByProject.set(projectId, rules);
+    return { rules, changed: loaded.changed };
+  };
+
+  // One rules job per project at a time (a load, a rewrite, a session's own write): a second
+  // caller waits until the first one's files are written, so no classify answers before a changed
+  // file reached every running session, and no older write lands after a newer one.
+  const projectQueues = new Map<string, Promise<unknown>>();
+  const inProjectQueue = <T>(projectId: string, run: () => Promise<T>): Promise<T> => {
+    const previous = projectQueues.get(projectId) ?? Promise.resolve();
+    const next = previous.then(run, run);
+    projectQueues.set(projectId, next);
+    const cleanup = (): void => {
+      if (projectQueues.get(projectId) === next) projectQueues.delete(projectId);
+    };
+    next.then(cleanup, cleanup);
+    return next;
+  };
+
+  /** Loads the project's rules; a change reaches the other running sessions first. */
+  const loadRules = (projectId: string, except: string | null): Promise<LoadedRules> =>
+    inProjectQueue(projectId, async () => {
+      const fetched = await fetchRules(projectId);
+      if (fetched.changed) await rewriteRunning(projectId, fetched.rules, except);
+      return fetched.rules;
+    });
+
+  /**
+   * After a session wrote its own files with `used`: when a newer rules load landed meanwhile, or
+   * an allow rule was added or removed, the files are written again (in the queue, so nothing
+   * older lands after it).
+   */
+  const catchUpRules = (row: SessionRow, used: SessionPrep): Promise<void> =>
+    inProjectQueue(row.projectId, async () => {
+      const latest = rulesByProject.get(row.projectId);
+      if (latest === undefined) return;
+      const allow = deps.checks.allowRules(row.projectId);
+      const sameAllow =
+        allow.length === used.projectAllowRules.length &&
+        allow.every((rule, i) => rule === used.projectAllowRules[i]);
+      if (latest.load === used.rulesLoad && sameAllow) return;
+      await writeFilesOf(row, await rewritePrep(row, latest));
+    });
+
+  /**
+   * Before the files of a start or resume: the version floor, the guard and fallback C, and the
+   * project's rules (spec 2.3, 2.4, 2.7). Throws the refusal text. `cwds` are the folders whose
+   * project mods count: the repository (and later the worktree) for a new start, the worktree
+   * for a resume.
+   */
+  const prepare = async (session: {
+    sessionId: string;
+    projectId: string;
+    cwds: readonly [string, ...string[]];
+  }): Promise<SessionPrep> => {
+    await gateClaudeVersion(() => Promise.resolve(deps.cliStatus().version));
+    const mods = await prepareMods(session);
+    const rules = await loadRules(session.projectId, session.sessionId);
+    return { ...mods, ...rulesPrep(session.projectId, rules) };
+  };
+
+  /** Fallback C for the session's files; the plan is what its files are written with. */
+  const prepareMods = async (session: {
+    sessionId: string;
+    cwds: readonly [string, ...string[]];
+  }): Promise<SessionMods> => {
+    const mods = await deps.checks.prepareMods({
+      sessionId: session.sessionId,
+      cwds: session.cwds,
+    });
+    modsBySession.set(session.sessionId, {
+      allowedMods: mods.allowedMods,
+      disabledPluginIds: mods.disabledPluginIds,
+    });
+    return mods;
+  };
 
   /** Newest background entry in a folder, from the agents list. */
   const newestIn = (entries: readonly AgentEntry[], cwd: string): AgentEntry | undefined =>
@@ -489,8 +695,14 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
         actions.finish(actionId, { fetchFailed: true, message: text });
         throw new HttpError(409, text, 'base');
       }
+      // A resumed attempt may find the session of its first attempt: a refusal then shows on it.
+      created = getSession(db, p.sessionId) !== undefined;
+      // Before the session and its worktree exist, so a refused start leaves nothing behind
+      // (spec 2.3, 2.4, 2.7). Not a logged step: a resumed start checks again.
+      let prep = await prepare({ sessionId: p.sessionId, projectId: p.projectId, cwds: [p.root] });
       // Logged before git worktree add runs; the session shows "Starting" from here on.
       sessionCreated(p, input);
+      deps.checks.setNotice(p.sessionId, prep.notice ?? null);
       created = true;
       tracker.onStartBegun(p.sessionId);
       await actions.step(actionId, 'worktree', () =>
@@ -506,20 +718,29 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
         if (problem !== null) throw new Error(problem);
         return true;
       });
+      // The session runs in the worktree, built from the base branch: its project mods can differ
+      // from the repository's checkout. A mod listed in either folder is planned (fail closed).
+      prep = {
+        ...prep,
+        ...(await prepareMods({ sessionId: p.sessionId, cwds: [p.root, p.worktree] })),
+      };
+      deps.checks.setNotice(p.sessionId, prep.notice ?? null);
       // Not a logged step: the token must never reach the log. A resumed start issues a new one,
       // which the helper reads from the file at its next call.
       await deps.hookTokens.issue(p.sessionId);
-      const files = await actions.step(actionId, 'files', () =>
-        writeSessionFiles(
-          paths,
-          // Task 20c: pass the session ids.
-          filesInput(config, p.branch, {
-            sessionId: p.sessionId,
-            worktree: p.worktree,
-            projectId: p.projectId,
-          }),
+      // Not a logged step either: every attempt writes the files with its own plan, so the mods
+      // the session launches with are the ones its notice names.
+      const files = await writeSessionFiles(
+        paths,
+        filesInput(
+          config,
+          p.branch,
+          { sessionId: p.sessionId, worktree: p.worktree, projectId: p.projectId },
+          prep,
         ),
       );
+      const createdRow = getSession(db, p.sessionId);
+      if (createdRow) await catchUpRules(createdRow, prep);
       // A crash between claude --bg and its log entry: the session is found by its folder and
       // adopted, so a resume never starts a second one. Checked once per attempt.
       const attempt = actions.get(actionId)?.attempts ?? 1;
@@ -564,6 +785,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
           prompt,
           agentsJson: null,
           pluginDirs: [],
+          launchFlags: deps.checks.launchFlags(p.sessionId),
         });
         return {
           claudeSessionId: started.sessionId,
@@ -704,12 +926,22 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     const ref = refOf(row);
     tracker.onStartBegun(row.id);
     try {
-      // Task 20c: the resume gate (fix round 1, F6): the version floor, and current files.
+      // The resume gate (fix round 1, F6): the version floor, and current files.
       await gateClaudeVersion(() => Promise.resolve(deps.cliStatus().version));
       if (rewriteFailed.has(row.id)) throw new Error(REWRITE_FAILED_MESSAGE);
+      // The guard, the mods and the rules may have changed since the last start (spec 2.3, 2.4).
+      const prep = await prepare({
+        sessionId: row.id,
+        projectId: row.projectId,
+        cwds: [row.worktreePath],
+      });
+      deps.checks.setNotice(row.id, prep.notice ?? null);
+      await writeFilesOf(row, prep);
+      await catchUpRules(row, prep);
+      const flags = deps.checks.launchFlags(row.id);
       const resumed = await actions.step(actionId, 'resume', async () => {
         const spawnedAt = now();
-        await adapter.resume(ref);
+        await adapter.resume(ref, flags);
         // The agents list may show a new short id for the resumed process.
         let shortId = ref.shortId;
         try {
@@ -736,6 +968,8 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       });
       tracker.onProcessStarted(row.id);
       actions.finish(actionId, null);
+      // Releases of the old process end; a turn not typed yet never reaches the new one (1.5).
+      deps.checks.onResumed(row.id);
     } catch (error) {
       const text = message(error);
       if (actions.get(actionId)?.status === 'pending') actions.fail(actionId, text);
@@ -887,6 +1121,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       await deps.hookTokens.revoke(row.id).catch((error: unknown) => {
         log(`Could not delete the hook token of ${row.id}: ${message(error)}`);
       });
+      modsBySession.delete(row.id);
       await rm(debugLogFile(paths, row.id), { force: true }).catch((error: unknown) => {
         log(`Could not delete the debug log of ${row.id}: ${message(error)}`);
       });
@@ -967,27 +1202,52 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
   };
 
   const rewriteSessionFiles = async (): Promise<void> => {
-    const { failed } = await deps.hookTokens.load(listSessions(db).map((row) => row.id));
-    if (failed.length > 0) log(`Could not load the hook tokens of: ${failed.join(', ')}`);
     for (const row of listSessions(db)) {
       try {
-        await writeSessionFiles(
-          paths,
-          // Task 20c: pass the session ids.
-          filesInput(projectConfig(row.projectId), row.branch, {
-            sessionId: row.id,
-            worktree: row.worktreePath,
-            projectId: row.projectId,
-          }),
-        );
-        // Task 20c: rewritten now, so a resume may use the files.
-        rewriteFailed.delete(row.id);
+        // Every session is written here, so a rules change needs no second write.
+        const rules =
+          rulesByProject.get(row.projectId) ??
+          (await inProjectQueue(row.projectId, () => fetchRules(row.projectId))).rules;
+        // Rewritten now, so a resume may use the files.
+        await writeFilesOf(row, await rewritePrep(row, rules));
       } catch (error) {
-        // Task 20c: old files stay behind; the resume gate refuses this session.
+        // Old files stay behind; the resume gate refuses this session.
         rewriteFailed.add(row.id);
         log(`Could not rewrite the session files of ${row.id}: ${message(error)}`);
       }
     }
+  };
+
+  const refreshRules = async (projectId: string): Promise<void> => {
+    await loadRules(projectId, null);
+  };
+
+  const rewriteProject = (projectId: string): Promise<void> =>
+    inProjectQueue(projectId, async () => {
+      let rules = rulesByProject.get(projectId);
+      if (rules === undefined) {
+        // Never the defaults in place of the project's own rules: no load, no rewrite.
+        try {
+          rules = (await fetchRules(projectId)).rules;
+        } catch (error) {
+          log(`Could not load the rules of project ${projectId}: ${message(error)}`);
+          for (const row of listSessions(db)) {
+            if (row.projectId === projectId) rewriteFailed.add(row.id);
+          }
+          return;
+        }
+      }
+      await rewriteRunning(projectId, rules, null);
+    });
+
+  const write = async (sessionId: string, text: string): Promise<void> => {
+    const ref = refOf(findSession(sessionId));
+    // An open terminal is reused; otherwise the adapter attaches one (spec 1.5).
+    const terminalId = await terminals.openForSession(sessionId, ref, DELIVERY_TERMINAL_SIZE);
+    const handle = terminals.get(terminalId);
+    if (!handle) throw new Error('The session terminal ended.');
+    await handle.ready;
+    handle.write(text);
   };
 
   const resumeOne = async (record: ActionRecord): Promise<void> => {
@@ -1049,6 +1309,9 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     reveal,
     vscodeAvailable,
     rewriteSessionFiles,
+    refreshRules,
+    rewriteProject,
+    write,
     resumePending,
   };
 }

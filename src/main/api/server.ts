@@ -54,6 +54,11 @@ export interface ApiServer {
   readonly token: () => string;
   readonly publish: (message: StreamMessage) => void;
   readonly registerTerminalStream: (handler: TerminalStreamHandler) => void;
+  /**
+   * The `METHOD /path` keys this server answers: its route table and its streams (the terminal
+   * stream once a handler is registered).
+   */
+  readonly servedRoutes: () => string[];
   /** Deletes api.json, closes every stream and the server. Safe to call twice. */
   readonly close: () => Promise<void>;
 }
@@ -398,6 +403,7 @@ export async function startApiServer(options: ApiServerOptions): Promise<ApiServ
   });
 
   let closing: Promise<void> | null = null;
+  let terminalStream = false;
   return {
     port,
     address: () => address,
@@ -406,8 +412,14 @@ export async function startApiServer(options: ApiServerOptions): Promise<ApiServ
       hub.publish(message);
     },
     registerTerminalStream: (handler) => {
+      terminalStream = true;
       hub.registerTerminalStream(handler);
     },
+    servedRoutes: () => [
+      ...Object.keys(routes),
+      'GET /v1/events',
+      ...(terminalStream ? ['GET /v1/terminals/:id'] : []),
+    ],
     close: () => {
       closing ??= (async () => {
         try {

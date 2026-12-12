@@ -1,5 +1,5 @@
 // The renderer's copy of the app state, kept current by the event stream. Pure functions only.
-import type { AppSnapshot, CaseView, StreamMessage } from './api-types';
+import type { AppSnapshot, CaseView, NoticeView, StreamMessage } from './api-types';
 
 export type ClientState = AppSnapshot;
 
@@ -54,6 +54,20 @@ export function keepCases(cases: readonly CaseView[]): CaseView[] {
   return [...live, ...final];
 }
 
+/** How many notices the snapshot and the client keep (the inbox reads the same number). */
+export const NOTICES_KEPT = 50;
+
+/**
+ * The notice list as the snapshot holds it and the client keeps it: newest first (by `at`; ties
+ * by id), as the inbox shows them, at most `NOTICES_KEPT`. The app builds the snapshot with it,
+ * so the stream and the snapshot agree.
+ */
+export function keepNotices(notices: readonly NoticeView[]): NoticeView[] {
+  return [...notices]
+    .sort((a, b) => byText(b.at, a.at) || byText(a.id, b.id))
+    .slice(0, NOTICES_KEPT);
+}
+
 /** Returns the state after one stream message. The input state is never changed. */
 export function applyStreamMessage(state: ClientState, message: StreamMessage): ClientState {
   switch (message.kind) {
@@ -74,6 +88,6 @@ export function applyStreamMessage(state: ClientState, message: StreamMessage): 
     case 'count':
       return { ...state, needsYou: message.count };
     case 'notice':
-      return { ...state, notices: upsert(state.notices, message.notice) };
+      return { ...state, notices: keepNotices(upsert(state.notices, message.notice)) };
   }
 }

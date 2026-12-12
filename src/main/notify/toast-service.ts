@@ -3,6 +3,7 @@
 // case. Every kind of failure is logged once per run, so a broken Windows setup does not flood
 // the log. The Notification class is injected, so a unit test runs without Electron.
 import type { CaseKind } from '../../shared/cases';
+import { isBackgroundWindow } from '../show-window';
 import { shouldToast, type NotifyCase } from './rules';
 import type { ToastRecordEntry, ToastRecordStore } from './toast-record';
 import { buildToast, toastXml, type ToastOptions } from './toast-xml';
@@ -33,6 +34,8 @@ export interface ToastServiceDeps {
   /** The opt-in for `scenario="urgent"` on a dangerous command. Off in M2. */
   urgentForDanger: boolean;
   log(message: string): void;
+  /** Read for ORCHTOPUS_BACKGROUND_WINDOW=1 (test runs): then nothing is ever shown. */
+  env?: Readonly<Record<string, string | undefined>>;
 }
 
 export interface ToastService {
@@ -100,7 +103,11 @@ export function createToastService(deps: ToastServiceDeps): ToastService {
     dropped.add(caseId);
   };
 
+  // A test run (e2e, smoke) never puts a toast on the user's screen.
+  const background = isBackgroundWindow(deps.env ?? process.env);
+
   const supported = (): boolean => {
+    if (background) return false;
     try {
       return deps.Notification.isSupported();
     } catch {
@@ -163,6 +170,10 @@ export function createToastService(deps: ToastServiceDeps): ToastService {
           registrationReset: reset,
         });
         if (!wanted) return;
+        if (background) {
+          logOnce('background', 'Background window mode: no toasts.');
+          return;
+        }
         if (!supported()) {
           logOnce('unsupported', 'Windows notifications are not supported here; no toasts.');
           return;

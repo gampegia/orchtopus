@@ -8,6 +8,7 @@ import {
   ipcMain,
   nativeTheme,
   Notification,
+  powerMonitor,
   protocol,
   screen,
   session,
@@ -26,6 +27,7 @@ import { loadRenderer, resolveRendererTarget } from './load-renderer';
 import { openLogFile, type LogFile } from './log-file';
 import { createActivationRouter } from './notify/activation';
 import { configureNotificationIdentity } from './notify/identity';
+import { isWindowFocused } from './notify/rules';
 import { createQuitGate, isRendererUsable } from './quit-gate';
 import { denyAllPermissions, hardenWebContents } from './security';
 import {
@@ -209,6 +211,8 @@ async function startServices(): Promise<void> {
   running = await runStartup({
     paths,
     hookSource: { exePath: process.execPath, helperBundle: join(__dirname, 'hook-helper.js') },
+    // `npm run build:guard` writes the guard next to the main bundle (out/guard-mod/hooks).
+    guardBuildDir: join(__dirname, '../guard-mod/hooks'),
     claude: findClaude(),
     buildingBlocksDir: buildingBlocksDir(app.isPackaged, process.resourcesPath, app.getAppPath()),
     claudePaths: claudeConfigPaths(process.env, homedir()),
@@ -221,6 +225,18 @@ async function startServices(): Promise<void> {
       openExternal: (url) => shell.openExternal(url),
     },
     log: warn,
+    notifications: {
+      Notification,
+      windows: () =>
+        BrowserWindow.getAllWindows().map((window) => ({ focused: isWindowFocused(window) })),
+    },
+    powerMonitor,
+    registration: {
+      packaged: app.isPackaged,
+      // The per-user Start menu, where the installer puts the shortcut with the toast identity.
+      startMenuDir: join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+      readShortcut: (path) => shell.readShortcutLink(path),
+    },
     // The API is up before the window loads, so the renderer can connect at once; it shows no
     // sessions until the snapshot says ready.
     onApiReady: (server) => {

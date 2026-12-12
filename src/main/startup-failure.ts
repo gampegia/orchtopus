@@ -9,8 +9,12 @@ import { StartupError, type StartupStep } from './startup';
  * fails the type check until it has words.
  */
 export const STEP_WORDS: Record<StartupStep, string> = {
+  'secret-folder': 'protecting its secret folder',
   store: 'opening its database',
+  'decision-keys': 'making its signing keys',
   'hook-files': 'installing the hook files',
+  guard: 'installing the Orchtopus guard',
+  'hook-tokens': 'loading the session hook tokens',
   'session-files': 'refreshing the session files',
   spool: 'reading the saved hook events',
   api: 'starting the local API',

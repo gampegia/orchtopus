@@ -82,7 +82,7 @@ const READABLE_CODES = new Set<UnreadableCode>(['unknown-option']);
 
 /**
  * Async because the M2 readers are. Without `parsers` PowerShell text cannot be read and is
- * `unreadable` (blocked) until the wasm files ship next to the helper (Task 20).
+ * `unreadable` (blocked); the helper passes them from the wasm files installed beside it.
  */
 export async function detectPrCommand(
   command: string,

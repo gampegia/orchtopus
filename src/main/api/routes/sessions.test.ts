@@ -27,6 +27,9 @@ function stubService() {
     reveal: vi.fn<SessionService['reveal']>(() => Promise.resolve()),
     vscodeAvailable: vi.fn<SessionService['vscodeAvailable']>(() => Promise.resolve(false)),
     rewriteSessionFiles: vi.fn<SessionService['rewriteSessionFiles']>(() => Promise.resolve()),
+    refreshRules: vi.fn<SessionService['refreshRules']>(() => Promise.resolve()),
+    rewriteProject: vi.fn<SessionService['rewriteProject']>(() => Promise.resolve()),
+    write: vi.fn<SessionService['write']>(() => Promise.resolve()),
     resumePending: vi.fn<SessionService['resumePending']>(() => Promise.resolve()),
   } satisfies SessionService;
 }

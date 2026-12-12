@@ -238,6 +238,33 @@ describe('background adapter', { timeout: 30_000 }, () => {
     expect(entry?.status).not.toBeNull();
   });
 
+  it('start and resume refuse session flags that are odd in count, unknown or a flag as value', async () => {
+    const bad = [
+      ['--plugin-dir'],
+      ['--settings', 'C:\\other\\settings.json'],
+      ['--debug-file', '--dangerously-skip-permissions'],
+    ];
+    const a = adapter();
+    const dir = fake.folder('acme-app');
+    const ref = { sessionId: '00000000-0000-4000-8000-000000000000', shortId: '00000000' };
+    for (const launchFlags of bad) {
+      expect(() => buildStartArgs(input(dir, { launchFlags }))).toThrow(StartError);
+      await expect(a.start(input(dir, { launchFlags }))).rejects.toThrow(StartError);
+      await expect(a.resume(ref, launchFlags)).rejects.toThrow(AdapterError);
+    }
+    expect(() => buildStartArgs(input(dir, { launchFlags: ['--plugin-dir'] }))).toThrow(
+      'Invalid session flags.',
+    );
+    expect(() => buildStartArgs(input(dir, { launchFlags: ['--settings', 'x'] }))).toThrow(
+      'Invalid session flags.',
+    );
+    expect(() => buildStartArgs(input(dir, { launchFlags: ['--debug-file', '-x'] }))).toThrow(
+      'Invalid session flag value.',
+    );
+    await expect(a.resume(ref, ['--settings', 'x'])).rejects.toThrow('Invalid session flags.');
+    expect(bgCalls()).toEqual([]);
+  });
+
   it('stop uses the short id', async () => {
     const a = adapter();
     const started = await a.start(input(fake.folder('acme-app'), { prompt: 'hello' }));

@@ -43,6 +43,8 @@ export interface StatePaths {
   sessionsDir: string;
   electronUserData: string;
   toastRecordFile: string;
+  /** Mods a session's debug log showed ahead of the guard; later starts turn them off (2.4). */
+  modsAheadFile: string;
 }
 
 export interface DataPaths extends StatePaths {
@@ -59,6 +61,7 @@ export interface SessionFiles {
   systemPrompt: string;
   context: string;
   modsAllowed: string;
+  modsNotice: string;
 }
 
 type StateField = Exclude<keyof StatePaths, 'stateRoot'>;
@@ -104,6 +107,7 @@ export function sessionFiles(paths: StatePaths, sessionId: string): SessionFiles
     systemPrompt: stateJoin(dir, SESSION_FILE_LAYOUT.systemPrompt),
     context: stateJoin(dir, SESSION_FILE_LAYOUT.context),
     modsAllowed: stateJoin(dir, SESSION_FILE_LAYOUT.modsAllowed),
+    modsNotice: stateJoin(dir, SESSION_FILE_LAYOUT.modsNotice),
   };
 }
 
