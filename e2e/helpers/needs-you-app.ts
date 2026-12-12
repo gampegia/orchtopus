@@ -3,7 +3,7 @@
 // (`hookout`, `ran`), read the event log and drive the cards. It owns its temp folders; a test
 // closes and relaunches the app on the same folders to cover a restart.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
@@ -93,11 +93,15 @@ export async function createNeedsYouApp(options: NeedsYouOptions = {}): Promise<
   const stateDir = options.separateState === true ? makeTempDir('orchtopus-e2e-state-') : dataDir;
   const claudeHome = makeTempDir('orchtopus-e2e-claude-');
   const repo = await createDemoRepo();
-  // The fake CLI reads workspace trust from the Claude home, like the real one.
+  // The fake CLI reads workspace trust from the Claude home, like the real one. The key is the
+  // real path: the app works with the expanded form of an 8.3 short temp path (CI runners have
+  // such a TEMP), and a trust entry under the short form would not cover the worktree.
   writeFileSync(
     join(claudeHome, '.claude.json'),
     JSON.stringify({
-      projects: { [repo.root.replace(/\\/g, '/')]: { hasTrustDialogAccepted: true } },
+      projects: {
+        [realpathSync.native(repo.root).replace(/\\/g, '/')]: { hasTrustDialogAccepted: true },
+      },
     }),
   );
 
