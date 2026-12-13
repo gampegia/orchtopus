@@ -56,12 +56,12 @@ function workingIdle(input: StateInput, lastHookAt: number | null): StateWord {
   if (lastHookAt !== null && hookSinceStart && after(lastHookAt, lastStopAt)) {
     // A turn of this process began after the last Stop. Esc or "Deny and stop" ends it with no
     // Stop (K11), and `status` idle then means it is over (spike Q3: read `status`, not
-    // `state`). Running only while hooks are recent, as for `done` / `idle`; inside the start
+    // `state`). Running only while a work hook is recent, as for `done` / `idle`; other
+    // activity (the idle `Notification`, the status line) does not count. Inside the start
     // grace the first turn may not have reached `busy` yet.
     const inGrace = processStartedAt !== null && now - processStartedAt < START_GRACE_MS;
     if (!stopSinceStart && inGrace) return 'running';
-    const quietSince = Math.max(lastHookAt, lastActivityAt ?? lastHookAt);
-    return now - quietSince >= ACTIVITY_WINDOW_MS ? 'idle' : 'running';
+    return now - lastHookAt >= ACTIVITY_WINDOW_MS ? 'idle' : 'running';
   }
   if (!stopSinceStart) {
     // Right after a start the agents list says idle before the first turn has begun.

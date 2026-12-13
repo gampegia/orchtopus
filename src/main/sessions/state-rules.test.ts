@@ -202,6 +202,22 @@ describe('deriveState: rules in order', () => {
     expect(deriveState(input({ ...base, now: stop + 30_000 })).word).toBe('idle');
   });
 
+  it('working/idle after Esc: a later Notification or status line does not keep it running (F6)', () => {
+    // The idle notice (Notification) about 60 s later moves lastActivityAt, not lastHookAt.
+    const stop = T0 + 20_000;
+    const hook = stop + 2000;
+    const got = deriveState(
+      input({
+        now: hook + 60_500,
+        observed: obs('working', 'idle'),
+        lastStopAt: stop,
+        lastActivityAt: hook + 60_000,
+        lastHookAt: hook,
+      }),
+    );
+    expect(got.word).toBe('idle');
+  });
+
   it('working/idle after an interrupted first turn (no Stop since start) is idle once quiet (F6)', () => {
     const prompt = T0 + START_GRACE_MS + 5000;
     const base = {
