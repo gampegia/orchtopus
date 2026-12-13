@@ -1681,6 +1681,127 @@ describe('cancel a start', { timeout: 60_000 }, () => {
     expect(actions.get(req.requestId)).toMatchObject({ status: 'failed', error: START_CANCELLED });
   });
 
+  it('a cancel whose cleanup is refused leaves a failed start with the reason', async () => {
+    const held = gate();
+    const listing: AgentAdapter = {
+      ...adapter,
+      list: async () => {
+        await held.wait();
+        return adapter.list();
+      },
+    };
+    const s = service({ adapter: listing });
+    const req = input();
+    const started = s.start(req);
+    await waitFor(() => held.reached());
+    // An untracked file: removeWorktree never deletes it, so the cleanup stops.
+    writeFileSync(join(worktree(), 'draft.txt'), 'work in progress\n');
+    s.cancelStart(req.requestId);
+    held.release();
+    const reason =
+      'Start cancelled. The worktree has uncommitted changes or untracked files. Commit or remove them first.';
+    const view = await started;
+    expect(view.state).toBe('failed');
+    expect(view.stateReason).toBe(reason);
+    expect(actions.get(req.requestId)).toMatchObject({ status: 'failed', error: reason });
+    expect(existsSync(join(worktree(), 'draft.txt'))).toBe(true);
+    expect(getSession(store.db, view.id)).toBeDefined();
+    expect(bgCalls()).toHaveLength(0);
+  });
+
+  it('a logged cancel is honoured even after two cut-off attempts', async () => {
+    const held = gate();
+    const s = service({
+      git: {
+        copyIntoWorktree: async (...args) => {
+          await held.wait();
+          return copyIntoWorktree(...args);
+        },
+      },
+    });
+    const req = input();
+    void s.start(req).catch(() => undefined);
+    await waitFor(() => held.reached());
+    s.cancelStart(req.requestId);
+    // The first run "crashes" here, a second one is cut off too.
+    actions.begin('session.start', actions.get(req.requestId)?.params, req.requestId);
+    expect(actions.get(req.requestId)?.attempts).toBe(2);
+    await service().resumePending();
+    expect(actions.get(req.requestId)).toMatchObject({ status: 'failed', error: START_CANCELLED });
+    expect(listSessions(store.db)).toHaveLength(0);
+    expect(existsSync(worktree())).toBe(false);
+    expect(bgCalls()).toHaveLength(0);
+  });
+
+  it('a start resumed after claude --bg ran refuses a cancel as too late and adopts', async () => {
+    const req = input();
+    const crashing: AgentAdapter = {
+      ...adapter,
+      start: async (startInput) => {
+        await adapter.start(startInput);
+        return new Promise<never>(() => undefined);
+      },
+    };
+    void service({ adapter: crashing }).start(req);
+    await waitFor(async () => filterByCwd(await adapter.list(), worktree()).length > 0, 20_000);
+    // A new app run: the closed cancel window is in the log.
+    const s = service();
+    expect(() => {
+      s.cancelStart(req.requestId);
+    }).toThrow(expect.objectContaining({ status: 409, message: CANCEL_TOO_LATE }) as Error);
+    const view = await s.start(req);
+    expect(view.state).not.toBe('failed');
+    expect(bgCalls()).toHaveLength(1);
+    expect(existsSync(worktree())).toBe(true);
+    expect(actions.get(req.requestId)?.status).toBe('done');
+  });
+
+  it('a session the takeover check finds is adopted, even when a cancel came during the check', async () => {
+    const req = input();
+    // The first run stops in its takeover check, before the cancel window closed, while a
+    // background session runs in the worktree (started outside this start).
+    const stuck: AgentAdapter = { ...adapter, list: () => new Promise<never>(() => undefined) };
+    void service({ adapter: stuck }).start(req);
+    await waitFor(() =>
+      listSessions(store.db).some((row) => existsSync(sessionFiles(paths, row.id).settings)),
+    );
+    const [row] = listSessions(store.db);
+    if (row === undefined) throw new Error('no session row');
+    const files = sessionFiles(paths, row.id);
+    await adapter.start({
+      cwd: worktree(),
+      settingsFile: files.settings,
+      systemPromptFile: files.systemPrompt,
+      name: 'upload-fix',
+      mode: 'auto',
+      model: null,
+      effort: null,
+      prompt: null,
+      agentsJson: null,
+      pluginDirs: [],
+      launchFlags: [],
+    });
+    const held = gate();
+    const listing: AgentAdapter = {
+      ...adapter,
+      list: async () => {
+        await held.wait();
+        return adapter.list();
+      },
+    };
+    const s = service({ adapter: listing });
+    const resumed = s.start(req);
+    await waitFor(() => held.reached());
+    s.cancelStart(req.requestId);
+    held.release();
+    const view = await resumed;
+    expect(view.state).not.toBe('failed');
+    expect(existsSync(worktree())).toBe(true);
+    expect(getSession(store.db, row.id)).toBeDefined();
+    expect(actions.get(req.requestId)?.status).toBe('done');
+    expect(bgCalls()).toHaveLength(1);
+  });
+
   it('a cancel while the start is still being checked stops it before anything is logged', async () => {
     const held = gate();
     const s = service({

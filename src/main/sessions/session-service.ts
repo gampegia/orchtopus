@@ -244,6 +244,8 @@ export const CANCEL_TOO_LATE =
 const NO_SUCH_START = 'This start does not exist.';
 /** The step a cancel logs on its start action; a resumed start honours it. */
 const CANCEL_STEP = 'cancel';
+/** Logged in the same tick as the last checkpoint: from here on a cancel is too late. */
+const CANCEL_CLOSED_STEP = 'cancel-closed';
 /** Thrown at a start's checkpoint once a cancel is logged. */
 class StartCancelled extends Error {
   constructor() {
@@ -368,13 +370,15 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
   // First prompts by start action id, kept until the claude-bg step is done (spec 5.4).
   const prompts = new Map<string, string>();
 
-  // Cancel state of starts in this process. A start whose action is not logged yet (it is still
-  // being checked) keeps its cancel here; once logged, the cancel is a step in the log. A start
-  // in `pastCancel` reached claude --bg: a cancel is too late.
+  // A start whose action is not logged yet (it is still being checked) keeps its cancel here;
+  // once logged, the cancel is a step in the log, and so is the end of the cancel window
+  // (CANCEL_CLOSED_STEP), so a crash never turns a too-late cancel into a cleanup.
   const unloggedStarts = new Map<string, { cancelled: boolean; callers: number }>();
-  const pastCancel = new Set<string>();
+  const hasStep = (actionId: string, name: string): boolean =>
+    actions.get(actionId)?.steps.some((step) => step.name === name) === true;
+  /** A cancel the start must still honour: logged, and logged before the window closed. */
   const cancelLogged = (actionId: string): boolean =>
-    actions.get(actionId)?.steps.some((step) => step.name === CANCEL_STEP) === true;
+    hasStep(actionId, CANCEL_STEP) && !hasStep(actionId, CANCEL_CLOSED_STEP);
   /** A checkpoint of a start: stops it once a cancel is logged. */
   const cancelPoint = (actionId: string): void => {
     if (cancelLogged(actionId)) throw new StartCancelled();
@@ -831,9 +835,11 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
           adopted: true,
         } satisfies StartedIds;
       });
-      // The last checkpoint: from here on a cancel is too late (same tick as the check).
-      cancelPoint(actionId);
-      pastCancel.add(actionId);
+      // The last checkpoint: from here on a cancel is too late (same tick as the check). An
+      // adopted session already runs, so it is never cancelled, even by a cancel that came in
+      // during the check.
+      if (found === null) cancelPoint(actionId);
+      actions.mark(actionId, CANCEL_CLOSED_STEP, { at: clock() });
       const ids = await actions.step(actionId, 'claude-bg', async (): Promise<StartedIds> => {
         if (found !== null) return found;
         // The text lives only in this process's memory. After a crash before this step the
@@ -917,7 +923,6 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     } finally {
       // A start that ends here, done or failed, never needs the text again.
       prompts.delete(actionId);
-      pastCancel.delete(actionId);
     }
   };
 
@@ -1023,8 +1028,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     if (record.kind !== 'session.start') throw new HttpError(404, NO_SUCH_START);
     if (
       record.status !== 'pending' ||
-      pastCancel.has(requestId) ||
-      record.steps.some((step) => step.name === 'claude-bg')
+      record.steps.some((step) => step.name === CANCEL_CLOSED_STEP || step.name === 'claude-bg')
     ) {
       throw new HttpError(409, CANCEL_TOO_LATE);
     }
