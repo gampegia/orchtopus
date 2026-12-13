@@ -479,14 +479,6 @@ describe('createCaseSignals', () => {
     await settled();
     const question = h.service.inbox().needsYou.find((c) => c.kind === 'question');
     expect(question).toBeDefined();
-    const hook = await h.service.open(
-      h.permission({ command: 'npm run lint' }),
-      hookCaller(SESSION),
-    );
-    if (hook.status !== 'open') throw new Error('not open');
-    // Logged after the hook case, which would otherwise close it.
-    const terminal = h.derived('permission', 'npm test', { terminalOnly: true });
-
     h.setVerdict({ kind: 'pass' });
     const ab = await h.service.openDerived({
       sessionId: SESSION,
@@ -499,8 +491,19 @@ describe('createCaseSignals', () => {
     });
     h.observe(SESSION, { state: 'working', status: 'idle', waitingFor: null });
     await h.service.decide(ab?.id ?? '', { decision: { kind: 'allow' }, holdMs: null });
+    // Typed while only the text question is open: a live prompt case would hold the turn (F7).
     h.service.sweep();
     const typed = h.writes[0]?.[1] ?? '';
+    expect(typed).not.toBe('');
+
+    // Cases that open while the typed turn waits for its confirmation.
+    const hook = await h.service.open(
+      h.permission({ command: 'npm run lint' }),
+      hookCaller(SESSION),
+    );
+    if (hook.status !== 'open') throw new Error('not open');
+    // Logged after the hook case, which would otherwise close it.
+    const terminal = h.derived('permission', 'npm test', { terminalOnly: true });
     signals.onEnvelope(
       envelope('UserPromptSubmit', { prompt_sha256: sha256Hex(typed) }),
       {},
@@ -602,6 +605,23 @@ describe('createCaseSignals', () => {
     await settled();
     expect(h.service.inbox().needsYou).toMatchObject([{ kind: 'auto-block', counted: true }]);
     expect(h.service.inbox().fyi).toEqual([]);
+  });
+
+  it('a PermissionDenied after its Stop closes the text question that Stop opened (PR 70 leftover)', async () => {
+    signals.onEnvelope(envelope('UserPromptSubmit'), {}, SESSION);
+    signals.onEnvelope(envelope('Stop'), { last_assistant_message: 'Shall I go on?' }, SESSION);
+    signals.onObserved(SESSION, { state: 'blocked', status: 'idle', waitingFor: null });
+    await settled();
+    const question = h.service.inbox().needsYou.find((c) => c.kind === 'question');
+    expect(question).toBeDefined();
+    signals.onEnvelope(
+      envelope('PermissionDenied', { tool_name: 'Bash', tool_use_id: 'toolu_sq', reason: '[Net]' }),
+      {},
+      SESSION,
+    );
+    await settled();
+    expect(h.service.get(question?.id ?? '')?.state).toBe('closed-elsewhere');
+    expect(h.service.inbox().needsYou).toMatchObject([{ kind: 'auto-block', counted: true }]);
   });
 
   it('counts an auto-block whose PermissionDenied arrives after the StopFailure of its turn', async () => {

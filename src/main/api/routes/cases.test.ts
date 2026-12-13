@@ -107,6 +107,8 @@ beforeEach(async () => {
     now: () => ms,
     observed: () => observedState,
     lastKeystroke: () => null,
+    observedAt: () => ms,
+    livePrompt: () => false,
     write: () => Promise.resolve(),
   });
   const rules = createRuleStore({ store, clock, checkRule: () => Promise.resolve(null) });

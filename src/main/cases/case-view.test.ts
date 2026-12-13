@@ -3,6 +3,7 @@ import type { OpenCaseRequest } from '../../shared/api-types';
 import { TRUNCATED_MARKER } from '../../shared/wire-values';
 import type { SessionRow } from '../store/projections';
 import {
+  closedTextOf,
   LABEL_MAX,
   OPTIONS_MAX,
   QUESTION_TEXT_MAX,
@@ -125,5 +126,30 @@ describe('questionsOf caps (X8)', () => {
         multiSelect: false,
       },
     ]);
+  });
+});
+
+describe('closedTextOf (spec 4.2, F5)', () => {
+  it('names a terminal answer: the tool ran, or the prompt left blocked/waiting', () => {
+    expect(closedTextOf('permission', 'closed-elsewhere', 'tool-finished')).toBe(
+      'Allowed in the terminal',
+    );
+    expect(closedTextOf('question', 'closed-elsewhere', 'tool-finished')).toBe(
+      'Answered in the terminal',
+    );
+    for (const kind of ['permission', 'question'] as const) {
+      expect(closedTextOf(kind, 'closed-elsewhere', 'terminal-answer')).toBe(
+        'Answered in the terminal',
+      );
+    }
+  });
+
+  it('is null for other signals, other kinds and cases that are not closed elsewhere', () => {
+    for (const signal of ['request-closed', 'next-turn', 'turn-stopped', 'session-gone'] as const) {
+      expect(closedTextOf('permission', 'closed-elsewhere', signal)).toBeNull();
+    }
+    expect(closedTextOf('auto-block', 'closed-elsewhere', 'tool-finished')).toBeNull();
+    expect(closedTextOf('permission', 'decided', 'tool-finished')).toBeNull();
+    expect(closedTextOf('permission', 'closed-elsewhere', null)).toBeNull();
   });
 });

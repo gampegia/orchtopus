@@ -21,7 +21,9 @@ import {
 import { deriveState, type ObservedTriple } from './state-rules';
 import { START_GRACE_MS } from './timings';
 
-export type PollResult = { ok: true; entries: AgentEntry[] } | { ok: false; error: string };
+/** `startedAt`: when the poll began (ms); the entries are at least that old. */
+export type PollResult =
+  { ok: true; entries: AgentEntry[]; startedAt?: number } | { ok: false; error: string };
 
 export interface StateTracker {
   onPoll: (result: PollResult) => void;
@@ -57,8 +59,11 @@ export interface StateTrackerDeps {
   setStatus?: (change: Partial<AppStatus>) => void;
   /** The view to publish; defaults to one without terminal state (AppContext.sessionView). */
   sessionView?: (sessionId: string) => SessionView | undefined;
-  /** Called in `evaluate` whenever `observed !== 'unknown'`. */
-  onObserved?: (sessionId: string, observed: ObservedTriple | 'missing') => void;
+  /**
+   * Called in `evaluate` whenever `observed !== 'unknown'`, with the time of the good poll the
+   * observation comes from (a hook event replays the cached entry with its old time).
+   */
+  onObserved?: (sessionId: string, observed: ObservedTriple | 'missing', polledAt: number) => void;
 }
 
 /** Hooks that mean the session works; Stop, SessionEnd and Notification do not. */
@@ -123,6 +128,8 @@ export function createStateTracker(deps: StateTrackerDeps): StateTracker {
   const db = store.db;
   /** Entries of the last good poll; null before one and after a failed poll. */
   let entries: AgentEntry[] | null = null;
+  /** When the last good poll started (ms), else when it was handed in. */
+  let entriesAt = 0;
   let reachable = false;
   /**
    * Sessions whose process the app just started and no poll has listed yet, with the time of
@@ -241,7 +248,7 @@ export function createStateTracker(deps: StateTrackerDeps): StateTracker {
     }
     if (observed !== 'unknown') {
       try {
-        deps.onObserved?.(row.id, observed);
+        deps.onObserved?.(row.id, observed, entriesAt);
       } catch {
         // A failing observer must not stop publishing the session or evaluating the rest.
       }
@@ -291,6 +298,7 @@ export function createStateTracker(deps: StateTrackerDeps): StateTracker {
     onPoll: (result) => {
       if (result.ok) {
         entries = result.entries;
+        entriesAt = result.startedAt ?? deps.now();
         setReachable(true);
       } else {
         entries = null;

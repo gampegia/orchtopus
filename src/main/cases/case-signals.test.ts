@@ -103,7 +103,16 @@ describe('close signals of ask and derived kinds (spec 4.2)', () => {
       cwd: req.cwd,
     });
     expect(await poll).toEqual({ status: 'closed' });
-    expect(h.service.get(caseId)?.state).toBe('closed-elsewhere');
+    expect(h.service.get(caseId)).toMatchObject({
+      state: 'closed-elsewhere',
+      closedText: 'Allowed in the terminal',
+    });
+  });
+
+  it('a card that left blocked/waiting reads "Answered in the terminal" (F5)', async () => {
+    const caseId = await openCase(h.permission());
+    h.service.signal({ origin: 'app', sessionId: SESSION, kind: 'terminal-answer' });
+    expect(h.service.get(caseId)?.closedText).toBe('Answered in the terminal');
   });
 
   it('a PostToolUse with the same inputHash and cwd closes a toolUseId-null permission case', async () => {

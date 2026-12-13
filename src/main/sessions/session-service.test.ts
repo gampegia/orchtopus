@@ -733,6 +733,29 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(registry.get(terminalId)).toBeDefined();
   });
 
+  it('write asks stillMay right before it types and types nothing when it says no', async () => {
+    const s = service();
+    const view = await s.start(input());
+    const { terminalId } = await s.open(view.id, SIZE);
+    const handle = registry.get(terminalId);
+    if (!handle) throw new Error('no terminal');
+    const typed = vi.spyOn(handle, 'write');
+    const stillMay = vi.fn(() => false);
+    // Type check only: a caller cannot leave the recheck out.
+    // @ts-expect-error stillMay is required
+    const withoutRecheck = (): Promise<void> => s.write(view.id, 'hello\r');
+    expect(typeof withoutRecheck).toBe('function');
+    await expect(s.write(view.id, 'hello\r', stillMay)).rejects.toThrow();
+    expect(stillMay).toHaveBeenCalledTimes(1);
+    expect(typed).not.toHaveBeenCalled();
+    stillMay.mockReturnValue(true);
+    await s.write(view.id, 'hello\r', stillMay);
+    expect(typed).toHaveBeenCalledWith('hello\r');
+    expect(stillMay.mock.invocationCallOrder.at(-1) ?? 0).toBeLessThan(
+      typed.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
   it('open on a running session works without resume', async () => {
     const s = service();
     const view = await s.start(input());

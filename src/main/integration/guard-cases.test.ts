@@ -170,6 +170,8 @@ async function createRig(): Promise<LiveRig> {
     now: () => ms,
     observed: () => 'unknown',
     lastKeystroke: () => null,
+    observedAt: () => ms,
+    livePrompt: () => false,
     write: () => Promise.resolve(),
   });
   const cases = createCaseService({
@@ -517,6 +519,8 @@ describe('guard on the case service', () => {
         now: () => r.nowMs(),
         observed: () => 'unknown',
         lastKeystroke: () => null,
+        observedAt: () => r.nowMs(),
+        livePrompt: () => false,
         write: () => Promise.resolve(),
       }),
       rules: createRuleStore({

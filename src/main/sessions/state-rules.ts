@@ -2,7 +2,7 @@
 // entry, the hook and status line times and the app's own start actions. Pure: the tracker
 // collects the input, this file decides.
 import type { StateWord } from '../../shared/events';
-import { ACTIVITY_WINDOW_MS, STALE_AFTER_STOP_MS } from './timings';
+import { ACTIVITY_WINDOW_MS, START_GRACE_MS, STALE_AFTER_STOP_MS } from './timings';
 
 export interface ObservedTriple {
   state: string | null;
@@ -51,12 +51,22 @@ function workingIdle(input: StateInput, lastHookAt: number | null): StateWord {
   const { now, lastStopAt, processStartedAt, lastActivityAt } = input;
   const stopSinceStart =
     lastStopAt !== null && (processStartedAt === null || lastStopAt >= processStartedAt);
+  const hookSinceStart =
+    lastHookAt !== null && (processStartedAt === null || lastHookAt >= processStartedAt);
+  if (lastHookAt !== null && hookSinceStart && after(lastHookAt, lastStopAt)) {
+    // A turn of this process began after the last Stop. Esc or "Deny and stop" ends it with no
+    // Stop (K11), and `status` idle then means it is over (spike Q3: read `status`, not
+    // `state`). Running only while a work hook is recent, as for `done` / `idle`; other
+    // activity (the idle `Notification`, the status line) does not count. Inside the start
+    // grace the first turn may not have reached `busy` yet.
+    const inGrace = processStartedAt !== null && now - processStartedAt < START_GRACE_MS;
+    if (!stopSinceStart && inGrace) return 'running';
+    return now - lastHookAt >= ACTIVITY_WINDOW_MS ? 'idle' : 'running';
+  }
   if (!stopSinceStart) {
     // Right after a start the agents list says idle before the first turn has begun.
     return 'running';
   }
-  // A hook after the Stop (Esc, then more tool calls) means the turn goes on.
-  if (after(lastHookAt, lastStopAt)) return 'running';
   const quietSince = Math.max(lastStopAt, lastActivityAt ?? lastStopAt);
   return now - quietSince >= STALE_AFTER_STOP_MS ? 'idle' : 'running';
 }
