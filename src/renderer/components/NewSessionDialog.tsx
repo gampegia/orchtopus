@@ -59,6 +59,8 @@ export function NewSessionDialog({
   const changed = (): void => {
     requestId.current = null;
   };
+  // The id of the start running now; a field edit while it runs does not touch it.
+  const inFlight = useRef<string | null>(null);
   // Set once the user cancelled a running start: its late answer changes nothing.
   const cancelled = useRef(false);
 
@@ -77,6 +79,7 @@ export function NewSessionDialog({
       return;
     }
     requestId.current ??= crypto.randomUUID();
+    inFlight.current = requestId.current;
     setPending(true);
     setFailure(null);
     apiClient()
@@ -93,12 +96,14 @@ export function NewSessionDialog({
       })
       .then((session) => {
         if (cancelled.current) return;
+        inFlight.current = null;
         setPending(false);
         selectPending(session.id);
         onClose();
       })
       .catch((reason: unknown) => {
         if (cancelled.current) return;
+        inFlight.current = null;
         setPending(false);
         if (reason instanceof ApiRequestError) requestId.current = null;
         setFailure(failureOf(reason));
@@ -110,7 +115,7 @@ export function NewSessionDialog({
    * removes what it made) and closes at once; nothing gets selected.
    */
   const cancelStart = (): void => {
-    const id = requestId.current;
+    const id = inFlight.current;
     cancelled.current = true;
     onClose();
     if (id === null) return;

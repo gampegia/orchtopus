@@ -76,6 +76,7 @@ function startPending(onClose: () => void): string {
 
 describe('NewSessionDialog cancel while a start runs', () => {
   it('Cancel stays enabled, sends the cancel and closes at once; the late answer selects nothing', async () => {
+    const post = vi.spyOn(api.client, 'post');
     const onClose = vi.fn();
     const requestId = startPending(onClose);
     const cancel = screen.getByRole('button', { name: 'Cancel' });
@@ -89,11 +90,25 @@ describe('NewSessionDialog cancel while a start runs', () => {
     });
     // The start answers later (here: it was too late, so it succeeded): nothing is selected.
     api.reply('/v1/sessions', started);
-    await Promise.resolve();
-    await Promise.resolve();
+    // The dialog's handler was attached first, so it has run once this await resumes.
+    const startPost = post.mock.results[0]?.value as Promise<unknown>;
+    await startPost;
     expect(useAppStore.getState().pendingSessionId).toBeNull();
     expect(useAppStore.getState().selectedSessionId).toBe('upload-fix');
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('a field edit while pending does not lose the id the cancel needs', () => {
+    const onClose = vi.fn();
+    const requestId = startPending(onClose);
+    fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'report-export-2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(api.calls).toContainEqual({
+      method: 'POST',
+      path: `/v1/sessions/starts/${requestId}/cancel`,
+      body: {},
+    });
   });
 
   it('Esc while pending cancels the same way', () => {
