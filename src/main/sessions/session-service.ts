@@ -61,7 +61,7 @@ import {
   type SessionRow,
 } from '../store/projections';
 import { splitStartParams, type StoredStartParams } from './start-params';
-import type { SessionMods, SessionStartChecks } from './start-checks';
+import type { ModsScan, PreparedMods, SessionStartChecks } from './start-checks';
 import type { StateTracker } from './state-tracker';
 
 export interface StartSessionInput {
@@ -643,22 +643,34 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     sessionId: string;
     projectId: string;
     cwds: readonly [string, ...string[]];
-  }): Promise<SessionPrep> => {
+  }): Promise<{ prep: SessionPrep; scan: ModsScan }> => {
     await gateClaudeVersion(() => Promise.resolve(deps.cliStatus().version));
-    const mods = await prepareMods(session);
+    const { scan, ...mods } = await prepareMods(session);
     const rules = await loadRules(session.projectId, session.sessionId);
-    return { ...mods, ...rulesPrep(session.projectId, rules) };
+    return { prep: { ...mods, ...rulesPrep(session.projectId, rules) }, scan };
   };
 
-  /** Fallback C for the session's files; the plan is what its files are written with. */
+  /**
+   * Fallback C for the session's files; the plan is what its files are written with. `earlier`
+   * is a pass of the same start: the folders it scanned are not scanned again (F1).
+   */
   const prepareMods = async (session: {
     sessionId: string;
     cwds: readonly [string, ...string[]];
-  }): Promise<SessionMods> => {
+    earlier?: ModsScan;
+  }): Promise<PreparedMods> => {
+    const began = deps.now();
     const mods = await deps.checks.prepareMods({
       sessionId: session.sessionId,
       cwds: session.cwds,
+      ...(session.earlier === undefined ? {} : { earlier: session.earlier }),
     });
+    // A timing line, not an action step: the gaps between logged steps stay attributable.
+    log(
+      `Mods check of ${session.sessionId} (${String(session.cwds.length)} folder(s), ` +
+        `${session.earlier === undefined ? 'full' : 'reusing the first pass'}) took ` +
+        `${String(deps.now() - began)} ms`,
+    );
     modsBySession.set(session.sessionId, {
       allowedMods: mods.allowedMods,
       disabledPluginIds: mods.disabledPluginIds,
@@ -700,7 +712,12 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       created = getSession(db, p.sessionId) !== undefined;
       // Before the session and its worktree exist, so a refused start leaves nothing behind
       // (spec 2.3, 2.4, 2.7). Not a logged step: a resumed start checks again.
-      let prep = await prepare({ sessionId: p.sessionId, projectId: p.projectId, cwds: [p.root] });
+      const first = await prepare({
+        sessionId: p.sessionId,
+        projectId: p.projectId,
+        cwds: [p.root],
+      });
+      let prep = first.prep;
       // Logged before git worktree add runs; the session shows "Starting" from here on.
       sessionCreated(p, input);
       deps.checks.setNotice(p.sessionId, prep.notice ?? null);
@@ -721,9 +738,17 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       });
       // The session runs in the worktree, built from the base branch: its project mods can differ
       // from the repository's checkout. A mod listed in either folder is planned (fail closed).
+      // The repository's scan and login type are seconds old: only the worktree is scanned (F1).
+      const both = await prepareMods({
+        sessionId: p.sessionId,
+        cwds: [p.root, p.worktree],
+        earlier: first.scan,
+      });
       prep = {
         ...prep,
-        ...(await prepareMods({ sessionId: p.sessionId, cwds: [p.root, p.worktree] })),
+        allowedMods: both.allowedMods,
+        disabledPluginIds: both.disabledPluginIds,
+        notice: both.notice,
       };
       deps.checks.setNotice(p.sessionId, prep.notice ?? null);
       // Not a logged step: the token must never reach the log. A resumed start issues a new one,
@@ -931,7 +956,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       await gateClaudeVersion(() => Promise.resolve(deps.cliStatus().version));
       if (rewriteFailed.has(row.id)) throw new Error(REWRITE_FAILED_MESSAGE);
       // The guard, the mods and the rules may have changed since the last start (spec 2.3, 2.4).
-      const prep = await prepare({
+      const { prep } = await prepare({
         sessionId: row.id,
         projectId: row.projectId,
         cwds: [row.worktreePath],

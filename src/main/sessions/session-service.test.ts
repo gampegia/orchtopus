@@ -57,6 +57,7 @@ import { createTempRepo, git, type TempRepo } from '../test-helpers/temp-repo';
 import { sha256Hex } from '../../shared/hash';
 import { splitStartParams } from './start-params';
 import { createStateTracker, type StateTracker } from './state-tracker';
+import type { SessionStartChecks } from './start-checks';
 import { failClosedChecks } from './testing';
 import {
   createSessionService,
@@ -298,6 +299,29 @@ describe('session service', { timeout: 60_000 }, () => {
     const project = ctx.snapshot().projects.find((p) => p.id === projectId);
     expect(project?.lastStart).toEqual({ model: null, effort: null, mode: 'auto' });
     expect(published.some((m) => m.kind === 'session' && m.session.id === view.id)).toBe(true);
+  });
+
+  it('the second mods pass of a start reuses the first scan; a resume scans afresh (F1)', async () => {
+    const base = failClosedChecks();
+    const passes: Parameters<SessionStartChecks['prepareMods']>[0][] = [];
+    const scan = { byCwd: new Map(), loginText: '{}' };
+    const checks: SessionStartChecks = {
+      ...base,
+      prepareMods: (session) => {
+        passes.push(session);
+        return Promise.resolve({ allowedMods: [], disabledPluginIds: [], notice: null, scan });
+      },
+    };
+    const s = service({ checks });
+    const view = await s.start(input());
+    expect(passes.map((p) => p.cwds)).toEqual([[repo.root], [repo.root, worktree()]]);
+    expect(passes[0]?.earlier).toBeUndefined();
+    expect(passes[1]?.earlier).toBe(scan);
+    await s.stop(view.id);
+    await poll();
+    await s.open(view.id, SIZE, { resume: true });
+    expect(passes[2]?.cwds).toEqual([worktree()]);
+    expect(passes[2]?.earlier).toBeUndefined();
   });
 
   it('start logs action.started before git worktree add runs', async () => {
