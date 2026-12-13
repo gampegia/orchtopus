@@ -1,7 +1,8 @@
 // The validate cache: a hit only for the same plugin folder content and Claude Code version,
 // and no caching at all wherever the content cannot be pinned down (F1, spec 2.4).
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative as relativePath } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { makeTempDir, type TempDir } from '../store/testing';
 import deciding from './fixtures/validate-deciding.json';
@@ -132,6 +133,42 @@ describe('validate cache', () => {
     const link = join(temp.dir, 'acme-link');
     symlinkSync(plugin, link, 'junction');
     expect(await hashPluginTree(link)).toBeNull();
+  });
+
+  it('a root reached through a junction in a parent folder is still cached', async () => {
+    // Stands in for a root that realpath rewrites (8.3 short name, subst drive): only the root's
+    // own path differs from its real path, nothing inside the tree is a link.
+    const alias = join(temp.dir, 'alias');
+    symlinkSync(temp.dir, alias, 'junction');
+    const viaAlias = join(alias, 'acme-lint');
+    expect(await hashPluginTree(viaAlias)).toBe(await hashPluginTree(plugin));
+    const c = cache();
+    await c.validate(viaAlias, 'a', V);
+    await c.validate(viaAlias, 'a', V);
+    expect(c.calls).toHaveLength(1);
+  });
+
+  it('a root given by its 8.3 short name (when the volume has one) is still cached', async () => {
+    const short = execFileSync('cmd.exe', ['/d', '/c', `for %I in ("${plugin}") do @echo %~sI`], {
+      windowsHide: true,
+      // cmd.exe does not read Node's \" quoting.
+      windowsVerbatimArguments: true,
+      encoding: 'utf8',
+    }).trim();
+    // Without 8.3 names on the volume `short` equals the long path; the hit must hold either way.
+    expect(await hashPluginTree(short)).toBe(await hashPluginTree(plugin));
+    const c = cache();
+    await c.validate(short, 'a', V);
+    await c.validate(short, 'a', V);
+    expect(c.calls).toHaveLength(1);
+  });
+
+  it('a relative install path is never cached', async () => {
+    const c = cache();
+    const relative = relativePath(process.cwd(), plugin);
+    await c.validate(relative, 'a', V);
+    await c.validate(relative, 'a', V);
+    expect(c.calls).toEqual([relative, relative]);
   });
 
   it('a folder over the file cap or the byte cap is never cached', async () => {

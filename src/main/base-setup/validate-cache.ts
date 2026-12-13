@@ -8,7 +8,7 @@
 // tree both times, and whose output `decidingPatterns` accepts, is stored. App lifetime only.
 import { createHash } from 'node:crypto';
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { decidingPatterns } from './fallback-c';
 
 /** A plugin folder with more files than this is never cached (validated every time). */
@@ -36,10 +36,10 @@ function samePath(a: string, b: string): boolean {
 }
 
 /**
- * The sha256 of a plugin folder tree, or null when it must not be cached: the folder is missing
- * or not a folder, any entry (the folder itself included) is a link, a junction or another
- * reparse point (its real path differs from its path), an entry is neither file nor folder, the
- * tree exceeds `limits`, or anything fails while reading.
+ * The sha256 of a plugin folder tree, or null when it must not be cached: the folder is missing,
+ * not a folder or itself a link, any entry inside is a link, a junction or another reparse point
+ * (its real path differs from its path under the root's real path), an entry is neither file nor
+ * folder, the tree exceeds `limits`, or anything fails while reading.
  */
 export async function hashPluginTree(
   root: string,
@@ -71,8 +71,12 @@ export async function hashPluginTree(
         if (files > limits.maxFiles || bytes > limits.maxBytes) throw new NotCacheable();
       }
     };
-    if (!(await check(root)).dir) return null;
-    await walk(root, '');
+    // The root itself must not be a link; its path may still differ from its real path (an 8.3
+    // short name, a subst drive or a link in a parent folder), so the walk starts at the real
+    // path and each entry is compared with its place under it.
+    const rootStat = await lstat(root);
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) return null;
+    await walk(await realpath(root), '');
     entries.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
     const hash = createHash('sha256');
     for (const entry of entries) {
@@ -129,7 +133,8 @@ export function createValidateCache(deps: ValidateCacheDeps): CachedValidate {
   };
 
   return async (installPath, cwd, version) => {
-    if (version === null) return deps.run(installPath, cwd);
+    // A relative path would depend on the process's folder: never cached.
+    if (version === null || !isAbsolute(installPath)) return deps.run(installPath, cwd);
     const path = resolve(installPath);
     const before = await safeHash(path);
     if (before === null) return deps.run(installPath, cwd);
