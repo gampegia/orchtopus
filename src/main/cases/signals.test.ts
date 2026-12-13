@@ -586,6 +586,54 @@ describe('createCaseSignals', () => {
     expect(h.service.inbox().needsYou).toMatchObject([{ kind: 'auto-block', counted: true }]);
   });
 
+  it('counts an auto-block whose PermissionDenied arrives after the Stop of its turn', async () => {
+    // Both hooks are async: their helpers race, so the Stop can reach the app first.
+    signals.onEnvelope(envelope('UserPromptSubmit'), {}, SESSION);
+    signals.onEnvelope(envelope('Stop'), {}, SESSION);
+    signals.onEnvelope(
+      envelope('PermissionDenied', {
+        tool_name: 'Bash',
+        tool_use_id: 'toolu_late',
+        reason: '[Net]',
+      }),
+      {},
+      SESSION,
+    );
+    await settled();
+    expect(h.service.inbox().needsYou).toMatchObject([{ kind: 'auto-block', counted: true }]);
+    expect(h.service.inbox().fyi).toEqual([]);
+  });
+
+  it('counts an auto-block whose PermissionDenied arrives after the StopFailure of its turn', async () => {
+    signals.onEnvelope(envelope('UserPromptSubmit'), {}, SESSION);
+    signals.onEnvelope(envelope('StopFailure'), {}, SESSION);
+    signals.onEnvelope(
+      envelope('PermissionDenied', { tool_name: 'Bash', tool_use_id: 'toolu_sf', reason: '[Net]' }),
+      {},
+      SESSION,
+    );
+    await settled();
+    expect(h.service.inbox().needsYou).toMatchObject([{ kind: 'auto-block', counted: true }]);
+    expect(h.service.inbox().fyi).toEqual([]);
+  });
+
+  it('a PermissionDenied after the next UserPromptSubmit opens an uncounted auto-block', async () => {
+    signals.onEnvelope(envelope('UserPromptSubmit'), {}, SESSION);
+    signals.onEnvelope(envelope('Stop'), {}, SESSION);
+    signals.onEnvelope(envelope('UserPromptSubmit'), {}, SESSION);
+    signals.onEnvelope(
+      envelope('PermissionDenied', {
+        tool_name: 'Bash',
+        tool_use_id: 'toolu_next',
+        reason: '[Net]',
+      }),
+      {},
+      SESSION,
+    );
+    await settled();
+    expect(h.service.inbox().fyi).toMatchObject([{ kind: 'auto-block', counted: false }]);
+  });
+
   it('queues UserPromptSubmit behind in-flight PermissionDenied and guards onObserved missing against stale callbacks', async () => {
     let releaseOpen!: () => void;
     const gate = new Promise<void>((resolve) => {

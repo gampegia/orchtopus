@@ -189,6 +189,9 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
           const category = reason ? (CATEGORY_PATTERN.exec(reason)?.[1] ?? null) : null;
           const toolName = str(envelope.fields, 'tool_name') ?? null;
           const derivedId = str(envelope.fields, 'tool_use_id') ?? `denied:${envelope.id}`;
+          // Both hooks are async, so their helpers race: the Stop of this turn may arrive first.
+          // Its turn-stopped then found no block to join, so the block counts from the start.
+          const turnStopped = s.lastStop !== null || s.hadStopFailureInTurn;
           enqueuePending(s, sessionId, () => {
             if (s.turnEpoch !== turn) return undefined;
             return deps.cases.openDerived({
@@ -199,7 +202,7 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
               input: null,
               ...(envelope.cwd ? { cwd: envelope.cwd } : {}),
               facts: { title: 'Blocked by auto mode', category },
-              counted: false,
+              counted: turnStopped,
             });
           });
           return;
