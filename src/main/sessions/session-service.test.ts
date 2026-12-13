@@ -1583,6 +1583,28 @@ describe('cancel a start', { timeout: 60_000 }, () => {
     expect(bgCalls()).toHaveLength(0);
   });
 
+  it('a cancel keeps a branch the start adopted instead of making it', async () => {
+    const held = gate();
+    const s = service({
+      git: {
+        createWorktree: async (args) => {
+          await held.wait();
+          return createWorktree(args);
+        },
+      },
+    });
+    const req = input();
+    const started = rejection(s.start(req));
+    await waitFor(() => held.reached());
+    // Someone makes the branch after the start checked it; the worktree add adopts it.
+    git(repo.root, ['branch', 'orch/upload-fix', 'main']);
+    s.cancelStart(req.requestId);
+    held.release();
+    expect(await started).toMatchObject({ status: 409, message: 'Start cancelled.' });
+    expect(existsSync(worktree())).toBe(false);
+    expect(git(repo.root, ['branch', '--list', 'orch/upload-fix'])).toContain('orch/upload-fix');
+  });
+
   it('a cancel keeps the branch once it holds a commit', async () => {
     const held = gate();
     const listing: AgentAdapter = {

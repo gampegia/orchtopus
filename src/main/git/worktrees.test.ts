@@ -180,6 +180,35 @@ describe('createWorktree', () => {
     expect(git(r.root, ['symbolic-ref', '--short', 'HEAD'])).toBe('main');
   });
 
+  it('says whether it made the branch', async () => {
+    const { root } = await repo();
+    await ensureWorktreesExcluded(root);
+    const made = await createWorktree({
+      root,
+      task: 'upload-fix',
+      branch: 'orch/upload-fix',
+      base: 'main',
+    });
+    expect(made.createdBranch).toBe(true);
+    // Registered and present: nothing is added.
+    const again = await createWorktree({
+      root,
+      task: 'upload-fix',
+      branch: 'orch/upload-fix',
+      base: 'main',
+    });
+    expect(again.createdBranch).toBe(false);
+    // A branch that already exists is adopted, not made.
+    git(root, ['branch', 'orch/report-export', 'main']);
+    const adopted = await createWorktree({
+      root,
+      task: 'report-export',
+      branch: 'orch/report-export',
+      base: 'main',
+    });
+    expect(adopted.createdBranch).toBe(false);
+  });
+
   it('creates the branch without upstream', async () => {
     const r = await repo({ withRemote: true });
     await ensureWorktreesExcluded(r.root);

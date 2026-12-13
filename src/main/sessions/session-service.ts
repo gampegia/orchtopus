@@ -1261,10 +1261,13 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
         const folder = await actions.step(actionId, 'cancel-worktree', () =>
           removeSessionFolder(row, null),
         );
-        // The branch this start made goes too while it holds nothing (no commit since).
-        // validateNew refused an existing branch, so it is this start's.
+        // The branch goes too, but only when this start's logged worktree step made it
+        // (an adopted branch stays), and only while it holds nothing (deleteUnusedBranch).
+        const worktreeStep = actions.get(actionId)?.steps.find((step) => step.name === 'worktree');
+        const madeBranch =
+          (worktreeStep?.result as { createdBranch?: unknown } | undefined)?.createdBranch === true;
         const project = listProjects(db).find((entry) => entry.id === row.projectId);
-        if (folder === 'removed' && project !== undefined) {
+        if (folder === 'removed' && madeBranch && project !== undefined) {
           await actions.step(actionId, 'cancel-branch', () =>
             git.deleteUnusedBranch(project.path, row.branch).catch((error: unknown) => {
               log(`Could not delete the branch of ${row.id}: ${message(error)}`);

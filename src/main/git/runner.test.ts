@@ -567,9 +567,19 @@ describe('createGitRunner with a fake exec', () => {
     [['reflog', 'expire', '--all'], 'reflog expire'],
     [['reflog', 'delete', 'refs/heads/orch/upload-fix@{0}'], 'reflog delete'],
     [['update-ref', 'refs/heads/main', 'a'.repeat(40)], 'update-ref without -d and an old value'],
-    [['update-ref', '-d', 'refs/heads/main'], 'update-ref without -d and an old value'],
+    [
+      ['update-ref', '--no-deref', '-d', 'refs/heads/main'],
+      'update-ref without -d and an old value',
+    ],
     [['update-ref', '--stdin'], 'update-ref without -d and an old value'],
-    [['update-ref', '-d', '--no-deref', 'a'.repeat(40)], 'update-ref without -d and an old value'],
+    [
+      ['update-ref', '-d', 'refs/heads/orch/upload-fix', 'a'.repeat(40)],
+      'update-ref without -d and an old value',
+    ],
+    [
+      ['update-ref', '--no-deref', '-d', 'HEAD', 'a'.repeat(40)],
+      'update-ref without -d and an old value',
+    ],
     [['-C', '.', 'push'], 'push'],
     [[], 'a call without a subcommand'],
   ])('refuses the subcommand outside the allowlist %j', async (args, name) => {
@@ -605,7 +615,7 @@ describe('createGitRunner with a fake exec', () => {
     [['stash', 'show', '--numstat']],
     [['clean', '-n', '-d']],
     [['reflog', 'show', '--format=%H', 'refs/heads/orch/upload-fix', '--']],
-    [['update-ref', '-d', 'refs/heads/orch/upload-fix', 'a'.repeat(40)]],
+    [['update-ref', '--no-deref', '-d', 'refs/heads/orch/upload-fix', 'a'.repeat(40)]],
     [['-c', 'core.quotePath=false', 'clean', '-n']],
     [['worktree', 'list', '--porcelain']],
     [['worktree', 'add', '--quiet', 'wt', 'upload-fix']],
