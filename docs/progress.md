@@ -2,7 +2,7 @@
 
 The current plan's task status outranks this file.
 
-Last update: 2026-12-01 (M2 spec and plan merged with PR 29; next is the M2 implementation lead session; lead: Opus 5.5 high)
+Last update: 2026-12-13 (M2 implementation merged into `feat/m2-needs-you`; Task 23 contract run recorded; next is the feature branch PR and the user-only checks; lead: Fable 5.2)
 
 ## Goal
 
@@ -12,12 +12,23 @@ Orchtopus: a Windows desktop app (Electron, TypeScript) that runs and supervises
 
 - M0 tooling and M1 walking skeleton are merged. Their history is in [`progress-archive.md`](progress-archive.md): what was built, versions, the M1 spike and the Claude Code internals findings.
 - M2 preparation is merged (below).
-- M2 brainstorming, spec and plan are merged (PR 29, below). The user approved spec and plan on 2026-12-01. Implementation has not started.
+- M2 brainstorming, spec and plan are merged (PR 29, below). The user approved spec and plan on 2026-12-01.
+- M2 implementation: Tasks 2 to 22 are merged into `feat/m2-needs-you` (PRs 38 to 71, below). Task 23, the contract run with the real CLI, is recorded in `docs/spikes/2026-11-30-m2-contract-run.md`; the checks only a person can do are listed under Next.
 - The M1 fix wave is merged (below): every item of its spec is fixed with a test or moved to `docs/backlog.md` ("M1 fix wave leftovers") with a reason.
 
 ## Milestone history
 
 M0 and M1: see [`progress-archive.md`](progress-archive.md).
+
+### M2 implementation and contract run (2026-12-01 to 2026-12-13, on `feat/m2-needs-you`: PRs 38 to 71)
+Plan `docs/plans/2026-11-30-m2-needs-you.md`. superpowers 7.0.2 (subagent-driven development, worktrees, two-stage review). One session per task under a lead.
+- Lanes A to E (Tasks 2 to 19) as planned, then integration: 20a detector and guard on the case service (PR 66), 20b child processes through the registry (PR 64), 20c startup and session start (PR 67), 20d renderer on the case stream (PR 65), 21 e2e flows and `bench:hook` (PR 68).
+- Task 22 (PR 69, adversarial detector rounds 1 to 4) was merged although the plan's stop rule was never met: each round still found about 50, 44, 47 and 46 silent pass-throughs, with no convergence. Proposal for M3: hold unknown command forms by default instead of chasing forms one by one.
+- PR 70: a late auto-block denial is counted, and the e2e flake of the sweep token control is fixed (part (b) is left over).
+- Task 23 contract run (2026-12-13, Claude Code 2.1.332; the docs read for it describe 2.1.346): run by an operator agent without the user at the screen, decisions through the local API, terminal answers through the app's terminal stream or a `claude attach` of its own. Pass: steps 1, 3 to 8, 13 (with the user), 14, 16, X1, X2; step 2 on the event path (0.29 to 0.52 s); step 15 as far as an agent can prove it (toast sent and recorded with the window unfocused, twice; the banner on screen is unproven). Fail: step 9 PTY delivery (F7). Not reached: 10 (the classifier allowed the upload), 11 (no live stall with default times). Not executed (need the user, or would weaken a safety setting): 12 part 4 with K6, 17 (T3), 18, X3, and the Do Not Disturb part of 15.
+- PR 71 fixed the contract-run findings F7 and F6 and part of F5. Findings and their status are in the record ("Findings").
+- New evidence: EV-H21 to H24, EV-I22 to I25, EV-N8. The chain-check fixture `debug-chain-ok.txt` is now a trimmed real 2.1.332 log.
+Agents: lead Fable 5.2; implementer Opus (medium; high for hard or long tasks); code-reviewer and security-reviewer Opus (high); spec-reviewer, ui-reviewer and privacy-reviewer Sonnet; mechanical work Sonnet (medium); contract-run operator Opus.
 
 ### M2 preparation (2026-11-29 to 2026-11-30, merged: PRs 20 to 26)
 Handoff: `docs/specs/2026-11-30-m2-prep-decisions.md` (scope, inputs, approach, decisions). Evidence: `docs/evidence/claude-code-setup.md` (EV-H9 to H19, EV-I3/I4, EV-I9 to I19, EV-N1 to N7).
@@ -53,9 +64,16 @@ Agents: spec sections 2 to 5 and the T1/T2 spike Opus (high); plan lane details,
 
 ## Next
 
-1. **Fresh implementation lead session (Opus 5.5 high)** runs `docs/plans/2026-11-30-m2-needs-you.md` with subagent-driven development, lanes in parallel worktrees as the plan marks them.
-   - The M1 fix wave (PRs 30 to 33) merged after the plan was written. Before Task 2, check the plan's file paths and names against the merged code (`runGit`, `cleanEnv`, launcher, `--settings` builder, Vitest projects) and fix the plan in a small PR where they differ.
-   - T3 and the other user steps run in the manual contract run (Task 23); the user accepts the bypass disclaimer there.
+1. **Lead:** review the Task 23 commit on `claude/m2-t-23`, then open the PR into `feat/m2-needs-you`, then the PR of `feat/m2-needs-you` into `main`.
+2. **User checks** (only a person can do them; rows in `docs/spikes/2026-11-30-m2-contract-run.md`): the card on screen within 2 s (step 2); toast banner, click, Notification Center, Do Not Disturb and cold start from a toast (15, X3); standby with a busy session (18); T3 with the bypass disclaimer (17); a session-written mod in `~/.claude/dev-mods/` with K6 (12 part 4).
+3. **Open follow-ups from M2:**
+   - F3: an open question case keeps the stall tick off; needs a spec decision.
+   - F5: store the direction of a terminal answer, so a card can say "Not allowed in the terminal".
+   - F8: the danger hold is a client-sent `holdMs` number; F9: a 0.2 s `needs-you` flicker at `UserPromptSubmit`.
+   - PR 70 leftover (b); `acme-mod` is used but not on the demo-name list in `CLAUDE.md`; an inbox notice when the guard install fails; spec N5.
+   - About 30 obsolete worktrees under `.claude/worktrees/` to clean up.
+   - F1 (slow session start) is diagnosed; its fix is in progress as a separate PR.
+4. **M3** starts after the merge; first proposal from Task 22: hold unknown command forms by default.
 
 Backlog ideas live in `docs/backlog.md`.
 
@@ -155,6 +173,17 @@ From the fix-wave Defer list and the 47 non-blocking findings of the final revie
 - A red check that launches a broken package shows an Electron error dialog on the desktop.
 - Known gap: CI does not run `npm run package`.
 - In three handover themes the decision card chrome is hard-coded amber, also for the danger and PR cards. Do not copy that.
+
+## Gotchas from M2
+
+- A session start takes about 28 s on the test machine (F1); `takeover-check-1` alone takes about 15 s. Do not read a slow start as a hang.
+- The new-session dialog defaults to Mode Auto and Model and Effort Default (F2). Set manual, haiku and low by hand for test runs.
+- `ORCHTOPUS_BACKGROUND_WINDOW=1` suppresses toasts as well as focus. Leave it unset for any toast check.
+- No toast is sent while any Orchtopus window is focused. Minimize the window before a toast check.
+- The `ui` token lives only in memory. Without a debugging port on the running instance, an agent cannot decide cases through the API; a second `claude attach` takes the session over from the app's own attach process.
+- The agent harness rejects long `sleep` calls, so the stalled card (step 11) was not reachable live with default times.
+- The mod load order (guard first) is observed, not promised. Repeat T1 on every Claude Code update.
+- On 2.1.332 each debug chain line names one module, not a comma list. `checkChain` therefore reports any user mod with its own line on a guard event as ahead of the guard, wherever it sits in the chain; in this run only `@builtin` modules had such lines.
 
 ## Gotchas from the M1 fix wave
 

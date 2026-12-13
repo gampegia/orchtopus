@@ -15,8 +15,8 @@ describe('checkChain', () => {
     expect(GUARD_ID).toBe('orchtopus-guard@inline');
   });
 
-  it('ok when the guard is first', () => {
-    expect(checkChain(fixture('debug-chain-ok.txt'))).toEqual({ aheadOfGuard: [], linesSeen: 1 });
+  it('ok on a trimmed real 2.1.332 log (one module per chain line)', () => {
+    expect(checkChain(fixture('debug-chain-ok.txt'))).toEqual({ aheadOfGuard: [], linesSeen: 9 });
   });
 
   it('a deciding id ahead of orchtopus-guard@inline is reported', () => {
