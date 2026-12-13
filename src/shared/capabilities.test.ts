@@ -46,8 +46,18 @@ describe('ROUTES', () => {
     for (const [method, path] of m1.filter(([, path]) => path.startsWith('/v1/terminals'))) {
       expect(find(method, path)?.capability).toBe('ui');
     }
-    // Eight routes are new; `POST /v1/hooks/events` is an M1 route that the list below repeats.
-    expect(ROUTES).toHaveLength(m1.length + 8);
+    // Nine routes are new (eight M2 routes and the start cancel); `POST /v1/hooks/events` is an
+    // M1 route that the list below repeats.
+    expect(ROUTES).toHaveLength(m1.length + 9);
+  });
+
+  it('cancelling a start takes the ui token and waits for ready', () => {
+    expect(find('POST', '/v1/sessions/starts/:requestId/cancel')).toEqual({
+      method: 'POST',
+      path: '/v1/sessions/starts/:requestId/cancel',
+      capability: 'ui',
+      beforeReady: '503',
+    });
   });
 
   it('the nine new routes have the capability and beforeReady listed above', () => {

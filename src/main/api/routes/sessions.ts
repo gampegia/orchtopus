@@ -9,12 +9,19 @@
 //                                       (409 for a dirty worktree; 409 IgnoredFilesError when
 //                                       ignored files are not confirmed by their digest)
 //   POST   /v1/sessions/:id/reveal      { target: 'explorer' | 'vscode' } → 204
+//   POST   /v1/sessions/starts/:requestId/cancel
+//                                       {} → 204 once the cancel is logged; the start stops at
+//                                       its next checkpoint and its POST answers 409. 404 for an
+//                                       unknown start, 409 when it is too late (done, or
+//                                       claude --bg began).
 import type { SessionService } from '../../sessions/session-service';
 import type { RouteTable } from '../router';
 import {
+  cancelStartSchema,
   openSessionSchema,
   parseBody,
   removeSessionSchema,
+  requestIdSchema,
   revealSessionSchema,
   startSessionSchema,
 } from '../schemas';
@@ -40,6 +47,12 @@ export function createSessionRoutes(deps: { service: SessionService }): RouteTab
       const { confirm, deleteIgnored } = parseBody(removeSessionSchema, req.body);
       await service.remove(req.params['id'] ?? '', confirm, deleteIgnored ?? null);
       return { status: 204 };
+    },
+    'POST /v1/sessions/starts/:requestId/cancel': (req) => {
+      parseBody(cancelStartSchema, req.body);
+      const requestId = parseBody(requestIdSchema, req.params['requestId'] ?? '');
+      service.cancelStart(requestId);
+      return Promise.resolve({ status: 204 });
     },
     'POST /v1/sessions/:id/reveal': async (req) => {
       const { target } = parseBody(revealSessionSchema, req.body);

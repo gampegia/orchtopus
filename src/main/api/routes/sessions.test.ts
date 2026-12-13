@@ -31,6 +31,7 @@ function stubService() {
     rewriteProject: vi.fn<SessionService['rewriteProject']>(() => Promise.resolve()),
     write: vi.fn<SessionService['write']>(() => Promise.resolve()),
     resumePending: vi.fn<SessionService['resumePending']>(() => Promise.resolve()),
+    cancelStart: vi.fn<SessionService['cancelStart']>(() => undefined),
   } satisfies SessionService;
 }
 
@@ -43,7 +44,7 @@ async function setup() {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
-  return { service, send };
+  return { service, send, api };
 }
 
 const START = {
@@ -135,5 +136,44 @@ describe('session routes', () => {
     });
     expect(bad.status).toBe(422);
     expect(await bad.json()).toMatchObject({ field: 'deleteIgnored.digest' });
+  });
+
+  it('POST /v1/sessions/starts/:requestId/cancel asks the service and answers 204 at once', async () => {
+    const { service, send } = await setup();
+    const res = await send('POST', '/v1/sessions/starts/request-0001/cancel', {});
+    expect(res.status).toBe(204);
+    expect(service.cancelStart).toHaveBeenCalledWith('request-0001');
+  });
+
+  it('the cancel route passes 404 and 409 on and checks the id and the body', async () => {
+    const { service, send } = await setup();
+    service.cancelStart.mockImplementationOnce(() => {
+      throw new HttpError(404, 'This start does not exist.');
+    });
+    expect((await send('POST', '/v1/sessions/starts/request-0002/cancel', {})).status).toBe(404);
+    service.cancelStart.mockImplementationOnce(() => {
+      throw new HttpError(409, 'Too late to cancel.');
+    });
+    const late = await send('POST', '/v1/sessions/starts/request-0003/cancel', {});
+    expect(late.status).toBe(409);
+    expect(await late.json()).toMatchObject({ error: 'Too late to cancel.' });
+    expect((await send('POST', '/v1/sessions/starts/x/cancel', {})).status).toBe(422);
+    expect(
+      (await send('POST', '/v1/sessions/starts/request-0004/cancel', { force: true })).status,
+    ).toBe(422);
+    expect(service.cancelStart).toHaveBeenCalledTimes(2);
+  });
+
+  it('the cancel route needs the ui token', async () => {
+    const { service, api } = await setup();
+    const path = '/v1/sessions/starts/request-0001/cancel';
+    const init = {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    };
+    expect((await fetch(api.url(path), init)).status).toBe(401);
+    expect((await api.hookRequest('upload-fix', path, init)).status).toBe(403);
+    expect(service.cancelStart).not.toHaveBeenCalled();
   });
 });

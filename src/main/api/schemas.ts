@@ -122,6 +122,9 @@ export const removeSessionSchema = z.object({
     .optional(),
 });
 
+/** POST /v1/sessions/starts/:requestId/cancel: no fields. */
+export const cancelStartSchema = z.strictObject({});
+
 /** POST /v1/sessions/:id/reveal */
 export const revealSessionSchema = z.object({ target: z.enum(['explorer', 'vscode']) });
 
