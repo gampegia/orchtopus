@@ -741,6 +741,10 @@ describe('session service', { timeout: 60_000 }, () => {
     if (!handle) throw new Error('no terminal');
     const typed = vi.spyOn(handle, 'write');
     const stillMay = vi.fn(() => false);
+    // Type check only: a caller cannot leave the recheck out.
+    // @ts-expect-error stillMay is required
+    const withoutRecheck = (): Promise<void> => s.write(view.id, 'hello\r');
+    expect(typeof withoutRecheck).toBe('function');
     await expect(s.write(view.id, 'hello\r', stillMay)).rejects.toThrow();
     expect(stillMay).toHaveBeenCalledTimes(1);
     expect(typed).not.toHaveBeenCalled();

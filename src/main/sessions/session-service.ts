@@ -168,10 +168,10 @@ export interface SessionService {
   rewriteProject(projectId: string): Promise<void>;
   /**
    * Types into the session's terminal, attaching one through the adapter when none is open
-   * (the PTY delivery's `write`, spec 1.5). With `stillMay`, it asks again right before it
-   * types and rejects without typing when the answer is no.
+   * (the PTY delivery's `write`, spec 1.5). It asks `stillMay` again right before it types and
+   * rejects without typing when the answer is no.
    */
-  write(sessionId: string, text: string, stillMay?: () => boolean): Promise<void>;
+  write(sessionId: string, text: string, stillMay: () => boolean): Promise<void>;
   /** Continues or ends the session actions a crash left pending (restart sequence). */
   resumePending(): Promise<void>;
 }
@@ -1241,11 +1241,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       await rewriteRunning(projectId, rules, null);
     });
 
-  const write = async (
-    sessionId: string,
-    text: string,
-    stillMay?: () => boolean,
-  ): Promise<void> => {
+  const write = async (sessionId: string, text: string, stillMay: () => boolean): Promise<void> => {
     const ref = refOf(findSession(sessionId));
     // An open terminal is reused; otherwise the adapter attaches one (spec 1.5).
     const terminalId = await terminals.openForSession(sessionId, ref, DELIVERY_TERMINAL_SIZE);
@@ -1253,7 +1249,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     if (!handle) throw new Error('The session terminal ended.');
     await handle.ready;
     // The attach above can take a while: the caller checks again right before the keys go out.
-    if (stillMay !== undefined && !stillMay()) throw new Error('The session is not ready to type.');
+    if (!stillMay()) throw new Error('The session is not ready to type.');
     handle.write(text);
   };
 
