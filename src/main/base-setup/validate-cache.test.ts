@@ -1,8 +1,8 @@
 // The validate cache: a hit only for the same plugin folder content and Claude Code version,
 // and no caching at all wherever the content cannot be pinned down (F1, spec 2.4).
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join, relative as relativePath } from 'node:path';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join, relative as relativePath } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { makeTempDir, type TempDir } from '../store/testing';
 import deciding from './fixtures/validate-deciding.json';
@@ -164,11 +164,25 @@ describe('validate cache', () => {
   });
 
   it('a relative install path is never cached', async () => {
-    const c = cache();
-    const relative = relativePath(process.cwd(), plugin);
-    await c.validate(relative, 'a', V);
-    await c.validate(relative, 'a', V);
-    expect(c.calls).toEqual([relative, relative]);
+    // The folder must sit on the drive of the working folder: across drives (CI checks out on
+    // D:, temp is on C:) path.relative returns an absolute path, which is cacheable.
+    const base = join(process.cwd(), 'node_modules', '.cache');
+    mkdirSync(base, { recursive: true });
+    const local = mkdtempSync(join(base, 'validate-cache-'));
+    try {
+      const copy = join(local, 'acme-lint');
+      cpSync(plugin, copy, { recursive: true });
+      const relative = relativePath(process.cwd(), copy);
+      expect(isAbsolute(relative)).toBe(false);
+      // The same folder by its absolute path is cached, so only the relative form is refused.
+      expect(await hashPluginTree(copy)).not.toBeNull();
+      const c = cache();
+      await c.validate(relative, 'a', V);
+      await c.validate(relative, 'a', V);
+      expect(c.calls).toEqual([relative, relative]);
+    } finally {
+      rmSync(local, { recursive: true, force: true });
+    }
   });
 
   it('a folder over the file cap or the byte cap is never cached', async () => {
