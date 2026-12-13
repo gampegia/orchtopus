@@ -452,6 +452,7 @@ async function startAppHarness(envOverride: Record<string, string> = {}): Promis
     now: () => now().getTime(),
     observed: () => 'unknown',
     lastKeystroke: () => null,
+    livePrompt: () => false,
     write: () => Promise.resolve(),
   });
 

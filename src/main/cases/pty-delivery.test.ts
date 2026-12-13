@@ -13,12 +13,14 @@ let ms: number;
 let observed: Map<string, ObservedTriple | 'missing' | 'unknown'>;
 let keystrokes: Map<string, Keystroke>;
 let write: ReturnType<typeof vi.fn<(sessionId: string, text: string) => Promise<void>>>;
+let livePrompts: Set<string>;
 
 function make() {
   return createPtyDelivery({
     now: () => ms,
     observed: (id) => observed.get(id) ?? 'unknown',
     lastKeystroke: (id) => keystrokes.get(id) ?? null,
+    livePrompt: (id) => livePrompts.has(id),
     write,
   });
 }
@@ -34,6 +36,7 @@ beforeEach(() => {
   observed = new Map([[SESSION, IDLE]]);
   keystrokes = new Map();
   write = vi.fn(() => Promise.resolve());
+  livePrompts = new Set();
 });
 
 describe('createPtyDelivery (spec 1.5)', () => {
@@ -56,13 +59,36 @@ describe('createPtyDelivery (spec 1.5)', () => {
     pty.enqueue('case-1', SESSION, 'hello');
     for (const triple of [
       { state: 'blocked', status: 'waiting', waitingFor: 'permission' },
-      { state: 'blocked', status: 'idle', waitingFor: null },
+      { state: 'blocked', status: 'waiting', waitingFor: 'input needed' },
       { state: 'working', status: 'idle', waitingFor: 'permission' },
+      { state: 'blocked', status: 'idle', waitingFor: 'dialog open' },
     ]) {
       observed.set(SESSION, triple);
       pty.tick();
     }
     expect(write).not.toHaveBeenCalled();
+  });
+
+  it('types at blocked/idle: a turn that ended asking the user, as a parked turn does (F7)', () => {
+    const pty = make();
+    observed.set(SESSION, { state: 'blocked', status: 'idle', waitingFor: null });
+    pty.enqueue('case-1', SESSION, 'hello');
+    pty.tick();
+    expect(write.mock.calls).toEqual([[SESSION, 'hello\r']]);
+  });
+
+  it('does not type while the session has a live prompt case, in any state (F7)', () => {
+    const pty = make();
+    livePrompts.add(SESSION);
+    pty.enqueue('case-1', SESSION, 'hello');
+    for (const triple of [IDLE, { state: 'blocked', status: 'idle', waitingFor: null }]) {
+      observed.set(SESSION, triple);
+      pty.tick();
+    }
+    expect(write).not.toHaveBeenCalled();
+    livePrompts.delete(SESSION);
+    pty.tick();
+    expect(write).toHaveBeenCalledTimes(1);
   });
 
   it('does not type within 5 s of a keystroke', () => {

@@ -21,6 +21,7 @@ import { openStore, readEvents, type StoredEvent, type Store } from '../store/ev
 import { makeTempDir, type TempDir } from '../store/testing';
 import { createCaseService } from './case-service';
 import { createPtyDelivery } from './pty-delivery';
+import { hasLivePrompt } from './case-service-helpers';
 import { createRuleStore } from './rules';
 import type { DecisionKeys } from './decision-keys';
 import type { CaseService, CaseServiceDeps, PtyDelivery, RuleStore, StoredFacts } from './types';
@@ -121,6 +122,7 @@ export function makeCaseHarness(over: Partial<CaseServiceDeps> = {}): CaseHarnes
       now: () => ms,
       observed: (id) => observed.get(id) ?? 'unknown',
       lastKeystroke: (id) => keystrokes.get(id) ?? null,
+      livePrompt: (id) => hasLivePrompt(store.db, id),
       write: (sessionId, text) => {
         writes.push([sessionId, text.replace(/\r$/, '')]);
         return Promise.resolve();

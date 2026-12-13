@@ -4,7 +4,8 @@ import type { CaseKind, CaseSignalKind, CloseSignal, Decision } from '../../shar
 import type { CaseDecidedPayload, IntegrityChangedPayload } from '../../shared/events';
 import { sha256Hex } from '../../shared/hash';
 import { redact } from '../../shared/redact';
-import type { CaseRow } from '../store/projections';
+import type { Db } from '../store/db';
+import { listCases, type CaseRow } from '../store/projections';
 import type { OpenEffects } from './check-order';
 import type { CaseSignal, StoredFacts } from './types';
 
@@ -157,6 +158,19 @@ export function isDerivedRow(row: CaseRow): boolean {
     default:
       return true;
   }
+}
+
+/**
+ * True while the session has an open case whose asker or terminal prompt waits for an answer:
+ * a permission (terminal-only included), an `AskUserQuestion` or a held danger call. A text
+ * question is not one: its turn ended and the prompt line takes a new turn (spec 1.5, F7).
+ */
+export function hasLivePrompt(db: Db, sessionId: string): boolean {
+  return listCases(db, {
+    sessionId,
+    kinds: ['permission', 'question', 'danger'],
+    states: ['open'],
+  }).some((row) => row.kind !== 'question' || !isDerivedRow(row));
 }
 
 /** The decisions each case kind's card offers (spec 4.1). */

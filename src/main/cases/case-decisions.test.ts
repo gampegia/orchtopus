@@ -361,6 +361,39 @@ describe('PTY delivery (spec 1.5)', () => {
     expect(h.service.get(caseId)?.deliveryState).toBe('delivered');
   });
 
+  it('a parked allow is typed at blocked/idle, past the text question of the parked turn (F7)', async () => {
+    const caseId = await parkedCase();
+    // Claude ends a parked turn by asking the user: Stop, then `blocked / idle`.
+    await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'question',
+      derivedId: 'stop:evt-parked-turn',
+      toolName: null,
+      input: null,
+      facts: { title: 'Question', questions: null },
+      counted: true,
+    });
+    h.observe(SESSION, { state: 'blocked', status: 'idle', waitingFor: null });
+    await h.service.decide(caseId, ALLOW);
+    h.service.sweep();
+    expect(h.writes).toHaveLength(1);
+    expect(h.submitTyped(SESSION)).toBe(caseId);
+  });
+
+  it('a live permission case of the session holds a PTY turn until it closes (F7)', async () => {
+    const caseId = await parkedCase();
+    const opened = await h.service.open(h.permission(), hookCaller(SESSION));
+    if (opened.status !== 'open') throw new Error(`not open: ${opened.status}`);
+    h.observe(SESSION, { state: 'blocked', status: 'idle', waitingFor: null });
+    await h.service.decide(caseId, ALLOW);
+    h.service.sweep();
+    expect(h.writes).toEqual([]);
+    h.service.signal({ origin: 'app', sessionId: SESSION, kind: 'terminal-answer' });
+    expect(h.service.get(opened.caseId)?.state).toBe('closed-elsewhere');
+    h.service.sweep();
+    expect(h.writes).toHaveLength(1);
+  });
+
   it('the retry the message asks for passes on the release', async () => {
     h.observe(SESSION, IDLE);
     const caseId = await parkedCase();

@@ -41,6 +41,7 @@ import { hookInvocation } from './base-setup/settings';
 import { createCaseService } from './cases/case-service';
 import { createDecisionKeys } from './cases/decision-keys';
 import { createPtyDelivery } from './cases/pty-delivery';
+import { hasLivePrompt } from './cases/case-service-helpers';
 import { createRuleStore } from './cases/rules';
 import { createCaseSignals } from './cases/signals';
 import type { CaseService, CaseServiceDeps, PtyDelivery, RuleStore } from './cases/types';
@@ -505,6 +506,7 @@ async function runSequence(deps: StartupDeps, progress: StartupProgress): Promis
     now,
     observed: (sessionId) => observedBy.get(sessionId) ?? 'unknown',
     lastKeystroke: (sessionId) => keystrokes.lastKeystroke(sessionId),
+    livePrompt: (sessionId) => hasLivePrompt(store.db, sessionId),
     write: (sessionId, text) => sessions.write(sessionId, text),
   });
   const cases = createCaseService({

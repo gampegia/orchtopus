@@ -1,6 +1,6 @@
 // Types a decision into a session as the user's own turn (spec 1.5): only when `agents` shows
-// `status` `idle`, no dialog is open, nobody typed in the attached terminal for
-// PTY_TYPING_PAUSE_S, and the prompt line holds no unsent input. One turn per session at a
+// `status` `idle` with no `waitingFor`, no live prompt case of the session is open, nobody typed
+// in the attached terminal for PTY_TYPING_PAUSE_S, and the prompt line holds no unsent input. One turn per session at a
 // time; it is confirmed only by the `UserPromptSubmit` whose prompt hash is the typed text's,
 // within PTY_CONFIRM_S. Nothing here survives a restart: a delivery still waiting then is never
 // typed on its own (the case service marks it).
@@ -15,6 +15,11 @@ export interface PtyDeliveryDeps {
   observed(sessionId: string): ObservedTriple | 'missing' | 'unknown';
   /** The last keystroke from the session's attached terminal (`createKeystrokeClock`). */
   lastKeystroke(sessionId: string): Keystroke | null;
+  /**
+   * True while a held hook request or a terminal prompt of the session waits for an answer
+   * (`hasLivePrompt`): typed text would answer it.
+   */
+  livePrompt(sessionId: string): boolean;
   /** Writes into the session's terminal (the session service's `write`, on `AgentAdapter.attach`). */
   write(sessionId: string, text: string): Promise<void>;
 }
@@ -77,9 +82,12 @@ export function createPtyDelivery(deps: PtyDeliveryDeps): PtyDelivery {
     const seen = deps.observed(sessionId);
     // Unknown or missing: never type blind.
     if (typeof seen !== 'object') return false;
-    if (seen.status !== 'idle' || seen.state === 'blocked' || seen.waitingFor !== null) {
-      return false;
-    }
+    // Every terminal prompt Claude Code shows (permission, question, dialog) reports `status`
+    // `waiting`, and a held danger call `busy`. `blocked / idle` is a turn that ended asking the
+    // user (a parked turn ends so, F7): its prompt line takes a new turn, so `state` is not read.
+    if (seen.status !== 'idle' || seen.waitingFor !== null) return false;
+    // A stale `idle` must not let our Enter answer a prompt the app knows is open.
+    if (deps.livePrompt(sessionId)) return false;
     const key = deps.lastKeystroke(sessionId);
     if (key !== null && deps.now() - key.at < PTY_TYPING_PAUSE_S * 1000) return false;
     return lineClean(sessionId, key);
