@@ -394,6 +394,51 @@ describe('PTY delivery (spec 1.5)', () => {
     expect(h.writes).toHaveLength(1);
   });
 
+  it.each([
+    {
+      kind: 'question',
+      open: () =>
+        h.permission({
+          kind: 'question',
+          tool: 'AskUserQuestion',
+          input: {
+            questions: [
+              {
+                question: 'Which branch?',
+                header: 'Branch',
+                options: [
+                  { label: 'main', description: '' },
+                  { label: 'upload-fix', description: '' },
+                ],
+                multiSelect: false,
+              },
+            ],
+          },
+        }),
+      close: 'terminal-answer' as const,
+    },
+    {
+      kind: 'danger',
+      open: () => h.danger({ command: 'git reset --hard' }),
+      close: 'idle-without-stop' as const,
+    },
+  ])(
+    'a live hook $kind case of the session holds a PTY turn until it leaves open (F7)',
+    async ({ open, close }) => {
+      const caseId = await parkedCase();
+      const opened = await h.service.open(open(), hookCaller(SESSION));
+      if (opened.status !== 'open') throw new Error(`not open: ${opened.status}`);
+      h.observe(SESSION, { state: 'blocked', status: 'idle', waitingFor: null });
+      await h.service.decide(caseId, ALLOW);
+      h.service.sweep();
+      expect(h.writes).toEqual([]);
+      h.service.signal({ origin: 'app', sessionId: SESSION, kind: close });
+      expect(h.service.get(opened.caseId)?.state).not.toBe('open');
+      h.service.sweep();
+      expect(h.writes).toHaveLength(1);
+    },
+  );
+
   it('the retry the message asks for passes on the release', async () => {
     h.observe(SESSION, IDLE);
     const caseId = await parkedCase();
