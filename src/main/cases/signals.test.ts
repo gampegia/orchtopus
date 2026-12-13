@@ -604,6 +604,19 @@ describe('createCaseSignals', () => {
     expect(h.service.inbox().fyi).toEqual([]);
   });
 
+  it('counts an auto-block whose PermissionDenied arrives after the StopFailure of its turn', async () => {
+    signals.onEnvelope(envelope('UserPromptSubmit'), {}, SESSION);
+    signals.onEnvelope(envelope('StopFailure'), {}, SESSION);
+    signals.onEnvelope(
+      envelope('PermissionDenied', { tool_name: 'Bash', tool_use_id: 'toolu_sf', reason: '[Net]' }),
+      {},
+      SESSION,
+    );
+    await settled();
+    expect(h.service.inbox().needsYou).toMatchObject([{ kind: 'auto-block', counted: true }]);
+    expect(h.service.inbox().fyi).toEqual([]);
+  });
+
   it('a PermissionDenied after the next UserPromptSubmit opens an uncounted auto-block', async () => {
     signals.onEnvelope(envelope('UserPromptSubmit'), {}, SESSION);
     signals.onEnvelope(envelope('Stop'), {}, SESSION);
