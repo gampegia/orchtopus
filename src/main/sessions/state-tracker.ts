@@ -21,7 +21,9 @@ import {
 import { deriveState, type ObservedTriple } from './state-rules';
 import { START_GRACE_MS } from './timings';
 
-export type PollResult = { ok: true; entries: AgentEntry[] } | { ok: false; error: string };
+/** `startedAt`: when the poll began (ms); the entries are at least that old. */
+export type PollResult =
+  { ok: true; entries: AgentEntry[]; startedAt?: number } | { ok: false; error: string };
 
 export interface StateTracker {
   onPoll: (result: PollResult) => void;
@@ -126,7 +128,7 @@ export function createStateTracker(deps: StateTrackerDeps): StateTracker {
   const db = store.db;
   /** Entries of the last good poll; null before one and after a failed poll. */
   let entries: AgentEntry[] | null = null;
-  /** When the last good poll ended (ms). */
+  /** When the last good poll started (ms), else when it was handed in. */
   let entriesAt = 0;
   let reachable = false;
   /**
@@ -296,7 +298,7 @@ export function createStateTracker(deps: StateTrackerDeps): StateTracker {
     onPoll: (result) => {
       if (result.ok) {
         entries = result.entries;
-        entriesAt = deps.now();
+        entriesAt = result.startedAt ?? deps.now();
         setReachable(true);
       } else {
         entries = null;

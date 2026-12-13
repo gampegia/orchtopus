@@ -380,6 +380,7 @@ async function runSequence(deps: StartupDeps, progress: StartupProgress): Promis
     list: () => adapter.list(),
     tracker,
     intervalMs: deps.pollIntervalMs ?? POLL_INTERVAL_MS,
+    now,
   });
   progress.poller = poller;
   // Hook envelopes update the session state at once.

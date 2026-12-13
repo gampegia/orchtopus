@@ -172,6 +172,7 @@ describe('state tracker', () => {
       list: () => Promise.resolve(entries),
       tracker,
       intervalMs: POLL_INTERVAL_MS,
+      now: Date.now,
     });
     poller.start();
     await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS + 10);
@@ -493,6 +494,22 @@ describe('state tracker', () => {
     custom.tick();
     expect(times.length).toBeGreaterThanOrEqual(2);
     expect(new Set(times)).toEqual(new Set([polled]));
+  });
+
+  it('stamps an observation with the start of its poll when the poller gives one', () => {
+    const times: number[] = [];
+    const custom = createStateTracker({
+      store,
+      publish: (m) => messages.push(m),
+      now: () => clock,
+      onObserved: (_sessionId, _observed, polledAt) => times.push(polledAt),
+    });
+    custom.onPoll({
+      ok: true,
+      entries: [entry({ state: 'working', status: 'idle' })],
+      startedAt: clock - 4000,
+    });
+    expect(times).toEqual([clock - 4000]);
   });
 
   it('calls onObserved whenever observed !== unknown', () => {

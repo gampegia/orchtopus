@@ -14,14 +14,17 @@ export function createAgentsPoller(deps: {
   list: () => Promise<AgentEntry[]>;
   tracker: StateTracker;
   intervalMs: number;
+  /** The clock that stamps each poll's start (an entry must not look younger than it is). */
+  now: () => number;
 }): AgentsPoller {
   let inFlight: Promise<void> | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
 
   const poll = async (): Promise<void> => {
     let result: PollResult;
+    const startedAt = deps.now();
     try {
-      result = { ok: true, entries: await deps.list() };
+      result = { ok: true, entries: await deps.list(), startedAt };
     } catch (error) {
       // Any failure (AgentsListError: parse, timeout, spawn, exit) keeps the last state.
       result = { ok: false, error: error instanceof Error ? error.message : String(error) };
