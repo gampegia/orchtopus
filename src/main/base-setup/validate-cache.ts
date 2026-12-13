@@ -107,7 +107,7 @@ export type CachedValidate = (
 
 function accepted(output: string): boolean {
   try {
-    return decidingPatterns(JSON.parse(output.replace(/^﻿/, '')) as unknown) !== null;
+    return decidingPatterns(JSON.parse(output.replace(/^\uFEFF/, '')) as unknown) !== null;
   } catch {
     return false;
   }
