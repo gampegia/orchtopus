@@ -194,6 +194,28 @@ export async function listWorktrees(root: string): Promise<WorktreeEntry[]> {
   return entries;
 }
 
+/**
+ * Deletes a branch only while it is unused: no worktree has it checked out and its reflog holds
+ * one entry, its creation, so its tip is still the commit it was created from (no commit, no
+ * reset). The delete is a compare-and-delete on that commit. Anything else, or a repository
+ * without a reflog for it, keeps the branch.
+ */
+export async function deleteUnusedBranch(
+  root: string,
+  branch: string,
+): Promise<'deleted' | 'kept'> {
+  const ref = `refs/heads/${branch}`;
+  if ((await listWorktrees(root)).some((entry) => entry.branch === ref)) return 'kept';
+  const log = await gitOut(['reflog', 'show', '--format=%H', ref, '--'], root);
+  const entries = log === null ? [] : log.split(/\r?\n/).filter((line) => line !== '');
+  const created = entries[0];
+  if (entries.length !== 1 || created === undefined || !/^[0-9a-f]{40,64}$/.test(created)) {
+    return 'kept';
+  }
+  const res = await runGit(['update-ref', '-d', ref, created], { cwd: root });
+  return res.code === 0 ? 'deleted' : 'kept';
+}
+
 function lockedText(reason: string, path: string): string {
   const why = reason === '' ? '' : ` (${reason})`;
   return `The worktree is locked${why}. Unlock it with git worktree unlock "${path}", then try again.`;

@@ -22,6 +22,7 @@ import {
   checkRemovable,
   copyIntoWorktree,
   createWorktree,
+  deleteUnusedBranch,
   ensureWorktreesExcluded,
   ignoredDigest,
   isSafeCopyEntry,
@@ -278,6 +279,34 @@ describe('createWorktree', () => {
       base: 'main',
     });
     expect(existsSync(join(path, 'README.md'))).toBe(true);
+  });
+});
+
+describe('deleteUnusedBranch', () => {
+  async function madeBranch(task: string): Promise<{ root: string; path: string }> {
+    const { root } = await repo();
+    await ensureWorktreesExcluded(root);
+    const { path } = await createWorktree({ root, task, branch: `orch/${task}`, base: 'main' });
+    return { root, path };
+  }
+
+  it('deletes a branch that never moved since it was created, once no worktree has it', async () => {
+    const { root, path } = await madeBranch('upload-fix');
+    expect(await deleteUnusedBranch(root, 'orch/upload-fix')).toBe('kept');
+    expect(await removeWorktree(root, path, NO_COPY)).toBe('removed');
+    expect(await deleteUnusedBranch(root, 'orch/upload-fix')).toBe('deleted');
+    expect(git(root, ['branch', '--list', 'orch/upload-fix'])).toBe('');
+  });
+
+  it('keeps a branch with a commit, and a branch that does not exist', async () => {
+    const { root, path } = await madeBranch('report-export');
+    writeFileSync(join(path, 'notes.txt'), 'work\n');
+    git(path, ['add', 'notes.txt']);
+    git(path, ['commit', '-m', 'work']);
+    expect(await removeWorktree(root, path, NO_COPY)).toBe('removed');
+    expect(await deleteUnusedBranch(root, 'orch/report-export')).toBe('kept');
+    expect(git(root, ['branch', '--list', 'orch/report-export'])).toContain('orch/report-export');
+    expect(await deleteUnusedBranch(root, 'orch/no-such-branch')).toBe('kept');
   });
 });
 
