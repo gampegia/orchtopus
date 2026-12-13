@@ -31,6 +31,7 @@ The 2026-11-29 guard spike showed a guard loaded with the first `--plugin-dir` r
 - **The guard loaded with the first `--plugin-dir` runs ahead of a mod installed at user scope from a marketplace**, in `-p` and `--bg` sessions (Observed: t1a, t1b, t1d). Both are `tier user`; the order follows load order, which the docs do not promise (Inferred, as in the 2026-11-29 spike).
 - **The installed mod's `allow` did not get a held call past the guard** (Observed): with the hold layer on, the installed mod never saw the call (t1a, t1d); with only the check layer, the guard turned its `allow` into deny (t1b).
 - **Plugin id form:** `<plugin>@<marketplace>`, here `t1-probe@t1-local`, as in `system/init`, the debug chain lines and the guard's `plugin.register` provenance (Observed). A guard can tell installed mods (`@<marketplace>`) from `--plugin-dir` mods (`@inline`), skills-directory mods (`@skills-dir`) and synced plugins (`@synced`).
+- **Repeated in the Task 23 contract run (2026-12-13, 2.1.332, Observed, `docs/spikes/2026-11-30-m2-contract-run.md` step 13)** through the app with the user's consent: `t1-allow-all@t1-local` installed at user scope, new Orchtopus session. The guard loaded first (environment 1), the mod second (environment 2) and was admitted in `plugin.register`; `git push --force` opened a danger card and the mod never saw the call (no `T1ALLOWALL` line). Install and marketplace were removed afterwards.
 - Not covered: project-scope installs, a mod that lists the guard under `dependencies`, and organisation mods in the `prepend` tier (they run ahead of every user-tier mod by design, Docs).
 
 ### Recommendation for the M2 spec
@@ -108,6 +109,7 @@ Pass `CLAUDE_CODE_PLUGIN_DIR_WATCH=0` in the `env` key of every session's `--set
 
 - Question: does `permissions.disableBypassPermissionsMode: "disable"` in `--settings` keep a `--bg` session out of bypass (`--dangerously-skip-permissions`, `--permission-mode bypassPermissions`) once the disclaimer was accepted? EV-I16 covers only machines where it was never accepted (`--bg` refuses bypass there anyway).
 - Likely key: `skipDangerousModePermissionPrompt` in user settings (`~/.claude/settings.json`). **Unverified**: the name comes from the 2026-11-29 guard spike's notes, not from a check against the docs or a run. The user's settings do not have it today.
+- **Contract run (2026-12-13): not executed.** Step 17 was driven by an agent without the user; accepting the disclaimer weakens a safety setting of the user, so the agent did not do it. Still open (EV-I16).
 - Plan for the contract run: the user accepts the disclaimer once (`claude --dangerously-skip-permissions`, interactively); then `--bg` with the lock with each of the two flags, and one control without the lock; read the mode from `claude agents --json` and a hook's `permission_mode`; then the user removes the key again. A user-level `defaultMode` stays untouched.
 
 ## Cleanup (T1)
@@ -169,7 +171,8 @@ Pass `CLAUDE_CODE_PLUGIN_DIR_WATCH=0` in the `env` key of every session's `--set
 - Setup: `k3-always-session.mjs`. A `PermissionRequest` stand-in answers `allow` with `updatedPermissions: [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: "node -e:*" }], behavior: "allow", destination: "session" }]` (shape from the hooks page). One `-p --input-format stream-json` process with two turns (`node -e "console.log('K3_PROBE_1')"`, then `…_2`), then a second process (`…_3`). The plan's `echo` rule would never prompt (setup notes).
 - Observed (r1): `PermissionRequest` events: **one** for turn 1, **none** for turn 2 (the command ran), **one** again in the new process. `~/.claude/settings.json` and the project's `.claude/settings*.json` unchanged (hashes equal; the project has none).
 - **Verdict: pass.** "Always allow" with destination `session` lives in memory only and is gone in the next process.
-- Not covered: an interactive session instead of `-p` (same rule engine, Inferred); `--bg`.
+- Not covered here: an interactive session instead of `-p` (same rule engine, Inferred); `--bg`.
+- **Interactive, through the app (contract run 2026-12-13, Observed, `docs/spikes/2026-11-30-m2-contract-run.md` step 3):** "Always allow in this project" adds an Orchtopus rule (`rule.added`), the same command then runs with no case, and no settings file is written (`~/.claude/settings.json` hash unchanged; no `.claude/settings*.json` in the project or the worktree). App sessions are `--bg` sessions with an attached terminal, so this covers both.
 
 ### K4. `disableAllHooks`
 
@@ -184,7 +187,8 @@ Pass `CLAUDE_CODE_PLUGIN_DIR_WATCH=0` in the `env` key of every session's `--set
 | `.claude/settings.json` | none (control) | 0 |
 
 - **Verdict: pass.** `disableAllHooks: false` in `--settings` outranks `true` in project and local settings. The control shows the repo's `true` switches the `--settings` hooks off too, so the key is needed.
-- Not covered: interactive and `--bg` sessions (same settings merge, Inferred); a `true` in user settings.
+- Not covered here: interactive and `--bg` sessions (same settings merge, Inferred); a `true` in user settings.
+- **Interactive and `--bg`, through the app (contract run 2026-12-13, Observed, `docs/spikes/2026-11-30-m2-contract-run.md` step 14):** `disableAllHooks: true` in the worktree's `.claude/settings.local.json` was reloaded by Claude Code ("Settings changed from localSettings") and the next command still opened a permission card. The same file in the repository root is never read, because a session's cwd is its worktree. A `true` in user settings stays untested.
 
 ### K5. `AskUserQuestion` race
 
@@ -194,6 +198,8 @@ Pass `CLAUDE_CODE_PLUGIN_DIR_WATCH=0` in the `env` key of every session's `--set
 - **Verdict: pass.** The model gets one answer, the first. The question card can answer through the hook, and the dialog stays visible while the hook waits.
 
 ### K6. `enabledPlugins` and a session-written mod
+
+**Contract run (2026-12-13): not executed.** Step 12 part 4 was driven by an agent without the user; a deciding mod written into `~/.claude/dev-mods/` needs the user's OK and the user watching, so it stays open (EV-I15).
 
 **Moved to the Task 23 contract run (needs the user's OK).** The check makes a session write a mod into `~/.claude/dev-mods/`, which needs the user's approval first. Not run; Tasks 11 and 12 build the fail path (only the guard's `plugin.register` and the deny rule cover session-written mods) until Task 23. `k6-enabled-plugins.mjs` was not created.
 
@@ -275,10 +281,10 @@ Pass `CLAUDE_CODE_PLUGIN_DIR_WATCH=0` in the `env` key of every session's `--set
 |---|---|---|---|
 | K1 | pass (a to c); a terminal Yes does not end the hook | No, Esc, Esc during `PreToolUse`: hook gone in 0.5 to 0.6 s. Yes: hook alive until the session ends | 5, 6, 10, 21: also close the case from `PostToolUse` or `agents --json`; a helper may outlive a terminal Yes until the app answers "closed" |
 | K2 | pass | `$.fs.read` returns a string; Electron as Node p50 0.1 s; `$.process.run` takes `stdin` and `timeoutMs`; a 12 s child is not cut at 10 s, `timeoutMs` gives a catchable rejection; `$.env.get` needs literal names | 10, 11, 12: as written, with `timeoutMs`, try/catch around every `$.process.run`, literal env names |
-| K3 | pass | one request in turn 1, none in turn 2, one in a new process; no settings file touched | none |
-| K4 | pass (`-p`) | the logger fires only with the `--settings` key, for `.claude/settings.json` and `settings.local.json` | none; interactive and `--bg` stay for the contract run |
+| K3 | pass (`-p`; interactive and `--bg` in the contract run) | one request in turn 1, none in turn 2, one in a new process; no settings file touched; through the app the same | none |
+| K4 | pass (`-p`; interactive and `--bg` in the contract run) | the logger fires only with the `--settings` key, for `.claude/settings.json` and `settings.local.json`; through the app cards still open with `disableAllHooks: true` in the worktree | none |
 | K5 | pass | hook answer applied when nobody types; the terminal answer came first and won; late hook output ignored; question shown once | none; note the late helper (K1) |
-| K6 | not run | needs the user's OK for `~/.claude/dev-mods/` | 11, 12 build the fail path until Task 23 |
+| K6 | not run (also not executed in the contract run) | needs the user's OK for `~/.claude/dev-mods/` | 11, 12 build the fail path; still open |
 | K7 | pass | 30 recorded fixtures, 60 synthetic variants; no BOM or CRLF in any real payload | 2, 5, 6, 10, 20: types and parsers follow the fixtures; read the "observed vs spec" list (items 1 to 11) |
 | K8 | pass with a condition | Bash empty plus 26 and 54 ms; PowerShell 0.99 to 1.18 s unless `process.exit(0)` ends the process (0.15 s); guard path: `$.http.fetch` p50 4 ms, `$.process.run` of the Bash probe p50 150 ms | 8, 10, 12: the helper calls `process.exit` after flushing; the lead sets the guard budget |
 | K9 | pass | equal ids in `-p` (3 calls) and `--bg` (1 call); `PermissionRequest` has no `tool_use_id` (K7 item 1) | 5, 12, 20: a release binds to the claiming id only from `PreToolUse` and guard `tool.call`; cases from `PermissionRequest` key on inputHash + cwd + askerNonce |
