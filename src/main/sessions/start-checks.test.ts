@@ -219,3 +219,149 @@ describe('start checks', () => {
     });
   });
 });
+
+describe('start checks: fewer and parallel claude calls (F1)', () => {
+  const ROOT = 'C:\\acme-app';
+  const WORKTREE = 'C:\\acme-app\\.claude\\worktrees\\upload-fix';
+
+  /** Checks that record every claude call and answer per folder, with optional delays. */
+  function recording(
+    lists: Record<string, unknown[] | null>,
+    options: { listDelay?: Record<string, number>; validateDelay?: number } = {},
+  ) {
+    const calls: { args: readonly string[]; cwd: string }[] = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const c = checks({
+      overrides: {
+        claude: async (args, cwd) => {
+          calls.push({ args, cwd });
+          inFlight += 1;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          try {
+            if (args[0] === 'auth') return '{"subscriptionType":"pro","planTier":"pro"}';
+            if (args[1] === 'list') {
+              await wait(options.listDelay?.[cwd] ?? 0);
+              const list = lists[cwd];
+              if (list === null || list === undefined) throw new Error(`list failed in ${cwd}`);
+              return JSON.stringify(list);
+            }
+            await wait(options.validateDelay ?? 0);
+            return JSON.stringify(deciding);
+          } finally {
+            inFlight -= 1;
+          }
+        },
+      },
+    });
+    return { c, calls, max: () => maxInFlight };
+  }
+
+  it('a second pass with the earlier scan lists and validates only the new folder', async () => {
+    const r = recording({
+      [ROOT]: [mod(PROBE, 'user')],
+      [WORKTREE]: [mod(PROJECT_MOD, 'project')],
+    });
+    const first = await r.c.prepareMods({ sessionId: 's1', cwds: [ROOT] });
+    const before = r.calls.length;
+    const second = await r.c.prepareMods({
+      sessionId: 's1',
+      cwds: [ROOT, WORKTREE],
+      earlier: first.scan,
+    });
+    const again = r.calls.slice(before);
+    expect(again.every((call) => call.cwd === WORKTREE)).toBe(true);
+    expect(again.some((call) => call.args[0] === 'auth')).toBe(false);
+    expect(again.filter((call) => call.args[1] === 'list')).toHaveLength(1);
+    // The root's user mod is still planned (allowed), the worktree's project mod is off.
+    expect(second.allowedMods.map((m) => m.id)).toEqual([PROBE]);
+    expect(second.disabledPluginIds).toEqual([PROJECT_MOD]);
+    expect(second.scan.loginText).toBe(first.scan.loginText);
+  });
+
+  it('the merge with an earlier scan stays fail closed', async () => {
+    const r = recording({ [ROOT]: [mod(PROBE, 'user')], [WORKTREE]: [mod(PROBE, 'project')] });
+    const first = await r.c.prepareMods({ sessionId: 's1', cwds: [ROOT] });
+    const second = await r.c.prepareMods({
+      sessionId: 's1',
+      cwds: [ROOT, WORKTREE],
+      earlier: first.scan,
+    });
+    expect(second.disabledPluginIds).toEqual([PROBE]);
+    expect(second.allowedMods).toEqual([]);
+  });
+
+  it('a slow first list gives the same result and order as one after the other', async () => {
+    const lists = {
+      [ROOT]: [mod('acme-a@acme-market', 'project'), mod('acme-b@acme-market', 'project')],
+      [WORKTREE]: [mod('acme-c@acme-market', 'project'), mod('acme-a@acme-market', 'project')],
+    };
+    const slow = recording(lists, { listDelay: { [ROOT]: 80, [WORKTREE]: 0 } });
+    const fast = recording(lists);
+    const a = await slow.c.prepareMods({ sessionId: 's1', cwds: [ROOT, WORKTREE] });
+    const b = await fast.c.prepareMods({ sessionId: 's1', cwds: [ROOT, WORKTREE] });
+    expect(a.disabledPluginIds).toEqual([
+      'acme-a@acme-market',
+      'acme-b@acme-market',
+      'acme-c@acme-market',
+    ]);
+    expect(a.disabledPluginIds).toEqual(b.disabledPluginIds);
+    expect(a.notice).toEqual(b.notice);
+  });
+
+  it('never more than 4 claude calls run at once, and they do run side by side', async () => {
+    const many = Array.from({ length: 10 }, (_, i) => mod(`acme-${String(i)}@acme-market`, 'user'));
+    const r = recording({ [ROOT]: many, [WORKTREE]: many }, { validateDelay: 20 });
+    await r.c.prepareMods({ sessionId: 's1', cwds: [ROOT, WORKTREE] });
+    expect(r.max()).toBeLessThanOrEqual(4);
+    expect(r.max()).toBeGreaterThan(1);
+  });
+
+  it('a refusal names the first folder that failed, not the first to fail', async () => {
+    const r = recording({ [ROOT]: null, [WORKTREE]: null }, { listDelay: { [ROOT]: 80 } });
+    const error = await r.c
+      .prepareMods({ sessionId: 's1', cwds: [ROOT, WORKTREE] })
+      .then(() => null)
+      .catch((e: unknown) => e as Error);
+    expect(error?.message).toBe(MODS_UNREADABLE_MESSAGE);
+    expect((error?.cause as Error).message).toBe(`list failed in ${ROOT}`);
+  });
+
+  it('with a validate cache, the version is read once per pass and passed to each validate', async () => {
+    const versions: (string | null)[] = [];
+    let reads = 0;
+    const c = checks({
+      list: [mod(PROBE, 'user'), mod(PROJECT_MOD, 'user')],
+      overrides: {
+        cliVersion: () => {
+          reads += 1;
+          return Promise.resolve('2.1.332');
+        },
+        validate: (_path, _cwd, version) => {
+          versions.push(version);
+          return Promise.resolve(JSON.stringify(deciding));
+        },
+      },
+    });
+    await c.prepareMods({ sessionId: 's1', cwds: [temp.dir] });
+    expect(reads).toBe(1);
+    expect(versions).toEqual(['2.1.332', '2.1.332']);
+  });
+
+  it('a version read that fails passes no version, so nothing is cached', async () => {
+    const versions: (string | null)[] = [];
+    const c = checks({
+      list: [mod(PROBE, 'user')],
+      overrides: {
+        cliVersion: () => Promise.reject(new Error('claude --version failed')),
+        validate: (_path, _cwd, version) => {
+          versions.push(version);
+          return Promise.resolve(JSON.stringify(deciding));
+        },
+      },
+    });
+    await c.prepareMods({ sessionId: 's1', cwds: [temp.dir] });
+    expect(versions).toEqual([null]);
+  });
+});

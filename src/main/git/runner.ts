@@ -101,6 +101,10 @@ const ALLOWED_SUBCOMMANDS: ReadonlyMap<string, true | ReadonlySet<string>> = new
   ['config', true],
   ['clean', true],
   ['stash', new Set(['list', 'show'])],
+  ['reflog', new Set(['show'])],
+  // Only a compare-and-delete of one branch, never through a symbolic ref:
+  // `update-ref --no-deref -d refs/heads/<name> <old value>` (deleteUnusedBranch).
+  ['update-ref', true],
   ['worktree', new Set(['list', 'add', 'remove', 'unlock'])],
   ['remote', new Set(['', 'get-url'])],
 ]);
@@ -136,6 +140,18 @@ function refusedCommand(args: readonly string[], subIndex: number): string | nul
   }
   if (sub === 'clean' && !rest.some((arg) => arg === '-n' || arg === '--dry-run')) {
     return 'clean without -n';
+  }
+  if (
+    sub === 'update-ref' &&
+    !(
+      rest.length === 4 &&
+      rest[0] === '--no-deref' &&
+      rest[1] === '-d' &&
+      (rest[2] ?? '').startsWith('refs/heads/') &&
+      /^[0-9a-f]{40,64}$/.test(rest[3] ?? '')
+    )
+  ) {
+    return 'update-ref without -d and an old value';
   }
   if (allowed === true) return null;
   const action = rest.find((arg) => !arg.startsWith('-')) ?? '';

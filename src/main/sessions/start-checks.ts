@@ -16,6 +16,7 @@ import type { AppDetector } from '../danger/app-detector';
 import type { DataPaths } from '../data-folder';
 import { GuardIntegrityError, prepareGuardForStart, type EventSink } from '../guard/integrity';
 import type { GuardBundle } from '../guard/manifest';
+import type { CachedValidate } from '../base-setup/validate-cache';
 import type { ChainWatch } from './chain-watch';
 
 /** The mod inputs of one session's files. */
@@ -25,6 +26,19 @@ export interface SessionMods {
   /** The session's fallback C notice; the service shows it once the session exists. */
   notice: SessionView['modsNotice'];
 }
+
+/** What one pass of the mods check read: the deciding mods of each folder and the login text. */
+export interface ModsScan {
+  byCwd: ReadonlyMap<string, readonly DecidingMod[]>;
+  /** Stdout of `claude auth status --json`; null when it failed. */
+  loginText: string | null;
+}
+
+/** A pass's mods, and what it read, for a later pass of the same start to reuse. */
+export type PreparedMods = SessionMods & { scan: ModsScan };
+
+/** At most this many `claude` calls run at once in one pass (plugin lists and validates). */
+export const CLAUDE_CALLS_AT_ONCE = 4;
 
 /** The danger rules of a project as the app detector loaded them. */
 export interface SessionRules {
@@ -39,12 +53,14 @@ export interface SessionStartChecks {
   /**
    * Guard hash check (restore or refuse), then fallback C on the mods listed in each of `cwds`
    * (the folders whose project mods count: a mod listed in any of them is planned). Throws the
-   * refusal text.
+   * refusal text. With `earlier` (a pass of the same start seconds before), a folder it scanned
+   * is not listed again and its login text is reused; the guard check runs every time.
    */
   prepareMods(session: {
     sessionId: string;
     cwds: readonly [string, ...string[]];
-  }): Promise<SessionMods>;
+    earlier?: ModsScan;
+  }): Promise<PreparedMods>;
   /** Shows (and keeps) the session's mods notice. */
   setNotice(sessionId: string, notice: SessionView['modsNotice']): void;
   rules(projectId: string): Promise<SessionRules>;
@@ -60,6 +76,13 @@ export interface StartChecksDeps {
   emit: EventSink;
   /** Runs `claude <args>` in `cwd` and returns stdout; throws on a failed run. */
   claude: (args: readonly string[], cwd: string) => Promise<string>;
+  /**
+   * The validate cache. Without it every validate runs `claude plugin validate`. With it, the
+   * Claude Code version is read fresh once per pass (`cliVersion`); no version, no caching.
+   */
+  validate?: CachedValidate;
+  /** The Claude Code version, read in `cwd`; null or a throw means unknown. */
+  cliVersion?: (cwd: string) => Promise<string | null>;
   managedPolicy: () => Promise<{ managedSettings: boolean; managedMcp: boolean }>;
   detector: Pick<AppDetector, 'loadRules'>;
   rules: Pick<RuleStore, 'listForProject'>;
@@ -135,6 +158,24 @@ export function mergeDeciding(lists: readonly (readonly DecidingMod[])[]): Decid
   return [...byId.values()];
 }
 
+/** Runs at most `size` tasks at once, the rest in call order. */
+function limiter(size: number) {
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  return async <T>(task: () => Promise<T>): Promise<T> => {
+    if (active < size) active += 1;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
+    try {
+      return await task();
+    } finally {
+      // Hand the slot to the next task, or free it.
+      const next = waiting.shift();
+      if (next === undefined) active -= 1;
+      else next();
+    }
+  };
+}
+
 export function createStartChecks(deps: StartChecksDeps): SessionStartChecks {
   const prepareGuard = async (): Promise<void> => {
     const bundle = deps.bundle();
@@ -149,34 +190,78 @@ export function createStartChecks(deps: StartChecksDeps): SessionStartChecks {
     }
   };
 
-  const detect = async (cwd: string): Promise<DecidingMod[]> => {
+  /** One pass's view of `claude`: bounded calls, and the version read once when it is needed. */
+  const passCalls = (firstCwd: string) => {
+    const limit = limiter(CLAUDE_CALLS_AT_ONCE);
+    const claude = (args: readonly string[], cwd: string): Promise<string> =>
+      limit(() => deps.claude(args, cwd));
+    let version: Promise<string | null> | undefined;
+    const readVersion = (): Promise<string | null> => {
+      version ??= limit(async () => {
+        try {
+          return (await deps.cliVersion?.(firstCwd)) ?? null;
+        } catch {
+          return null;
+        }
+      });
+      return version;
+    };
+    const cached = deps.validate;
+    const validate = (installPath: string, cwd: string): Promise<string> =>
+      cached === undefined
+        ? claude(['plugin', 'validate', installPath, '--json'], cwd)
+        : readVersion().then((v) => limit(() => cached(installPath, cwd, v)));
+    return { claude, validate };
+  };
+
+  const detect = async (
+    calls: ReturnType<typeof passCalls>,
+    cwd: string,
+  ): Promise<DecidingMod[]> => {
     try {
       // Run in the folder, so its project-scope mods are listed too.
       return await detectDecidingMods({
-        listPlugins: () => deps.claude(['plugin', 'list', '--json'], cwd),
-        validate: (installPath) => deps.claude(['plugin', 'validate', installPath, '--json'], cwd),
+        listPlugins: () => calls.claude(['plugin', 'list', '--json'], cwd),
+        validate: (installPath) => calls.validate(installPath, cwd),
       });
     } catch (error) {
       throw new Error(MODS_UNREADABLE_MESSAGE, { cause: error });
     }
   };
 
-  const login = async (worktree: string): Promise<string | null> => {
+  const login = async (
+    calls: ReturnType<typeof passCalls>,
+    worktree: string,
+  ): Promise<string | null> => {
     try {
-      return await deps.claude(['auth', 'status', '--json'], worktree);
+      return await calls.claude(['auth', 'status', '--json'], worktree);
     } catch {
       return null;
     }
   };
 
   return {
-    prepareMods: async ({ cwds }) => {
+    prepareMods: async ({ cwds, earlier }) => {
       await prepareGuard();
+      const calls = passCalls(cwds[0]);
+      const loginRead =
+        earlier === undefined ? login(calls, cwds[0]) : Promise.resolve(earlier.loginText);
+      // Side by side; a refusal still names the first folder (in input order) that failed.
+      const settled = await Promise.allSettled(
+        cwds.map((cwd) => {
+          const known = earlier?.byCwd.get(cwd);
+          return known === undefined ? detect(calls, cwd) : Promise.resolve([...known]);
+        }),
+      );
       const lists: DecidingMod[][] = [];
-      // One after the other: each list runs `claude`, and a refusal names the first that failed.
-      for (const cwd of cwds) lists.push(await detect(cwd));
+      for (const result of settled) {
+        if (result.status === 'rejected') throw result.reason;
+        lists.push(result.value);
+      }
+      const byCwd = new Map<string, readonly DecidingMod[]>();
+      cwds.forEach((cwd, i) => byCwd.set(cwd, lists[i] ?? []));
       const deciding = mergeDeciding(lists);
-      const [policy, loginText] = await Promise.all([deps.managedPolicy(), login(cwds[0])]);
+      const [policy, loginText] = await Promise.all([deps.managedPolicy(), loginRead]);
       const plan = planFallbackC({ deciding, ...policy, login: parseLoginType(loginText) });
       const planned = plan.disabled.map((mod) => mod.id);
       const damaged = deps.chains.damaged();
@@ -196,7 +281,12 @@ export function createStartChecks(deps: StartChecksDeps): SessionStartChecks {
           : named.length > 0
             ? forcedText(named)
             : null;
-      return { allowedMods, disabledPluginIds, notice: withExtra(plan.notice, extra, offCount) };
+      return {
+        allowedMods,
+        disabledPluginIds,
+        notice: withExtra(plan.notice, extra, offCount),
+        scan: { byCwd, loginText },
+      };
     },
     rules: async (projectId) => {
       const loaded = await deps.detector.loadRules(projectId);

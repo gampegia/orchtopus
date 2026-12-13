@@ -136,4 +136,22 @@ describe('action runner', () => {
     );
     expect(() => runner.finish('act-1', null)).toThrow('not pending');
   });
+
+  it('mark logs a step at once, keeps the first result and refuses a finished action', async () => {
+    const runner = createActionRunner(store, clock);
+    const action = runner.begin('session.start', { task: 'upload-fix' });
+    runner.mark(action.id, 'cancel', { by: 'user' });
+    runner.mark(action.id, 'cancel', { by: 'again' });
+    expect(runner.get(action.id)?.steps).toEqual([
+      expect.objectContaining({ name: 'cancel', result: { by: 'user' } }),
+    ]);
+    // A step run later with the same name returns the marked result without running.
+    const run = vi.fn(() => Promise.resolve('ran'));
+    expect(await runner.step(action.id, 'cancel', run)).toEqual({ by: 'user' });
+    expect(run).not.toHaveBeenCalled();
+    runner.fail(action.id, 'Start cancelled.');
+    expect(() => {
+      runner.mark(action.id, 'other', null);
+    }).toThrow('not pending');
+  });
 });

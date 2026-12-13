@@ -61,7 +61,7 @@ import {
   type SessionRow,
 } from '../store/projections';
 import { splitStartParams, type StoredStartParams } from './start-params';
-import type { SessionMods, SessionStartChecks } from './start-checks';
+import type { ModsScan, PreparedMods, SessionStartChecks } from './start-checks';
 import type { StateTracker } from './state-tracker';
 
 export interface StartSessionInput {
@@ -87,6 +87,7 @@ export interface GitOps {
   copyIntoWorktree: typeof worktrees.copyIntoWorktree;
   checkRemovable: typeof worktrees.checkRemovable;
   removeWorktree: typeof worktrees.removeWorktree;
+  deleteUnusedBranch: typeof worktrees.deleteUnusedBranch;
 }
 
 /** Electron's shell, as far as the service needs it. */
@@ -174,6 +175,13 @@ export interface SessionService {
   write(sessionId: string, text: string, stillMay: () => boolean): Promise<void>;
   /** Continues or ends the session actions a crash left pending (restart sequence). */
   resumePending(): Promise<void>;
+  /**
+   * Cancels a running start by its request id: logs the cancel and returns at once. The start
+   * stops at its next checkpoint (an in-flight git or claude call finishes first), removes what
+   * it made and its POST answers 409 START_CANCELLED. 404 for an unknown start; 409
+   * CANCEL_TOO_LATE once it is done or `claude --bg` began.
+   */
+  cancelStart(requestId: string): void;
 }
 
 // The absolute git the app runs (git.ts lookup). On Windows never '' or a bare name;
@@ -229,6 +237,21 @@ function ignoredFilesError(list: worktrees.IgnoredList): HttpError {
 }
 
 export const MAX_START_ATTEMPTS = 2;
+/** The answer of a cancelled start (its POST and its failed action). */
+export const START_CANCELLED = 'Start cancelled.';
+export const CANCEL_TOO_LATE =
+  'Too late to cancel: the session is already starting. Remove it once it shows.';
+const NO_SUCH_START = 'This start does not exist.';
+/** The step a cancel logs on its start action; a resumed start honours it. */
+const CANCEL_STEP = 'cancel';
+/** Logged in the same tick as the last checkpoint: from here on a cancel is too late. */
+const CANCEL_CLOSED_STEP = 'cancel-closed';
+/** Thrown at a start's checkpoint once a cancel is logged. */
+class StartCancelled extends Error {
+  constructor() {
+    super(START_CANCELLED);
+  }
+}
 export const INTERRUPTED_TWICE = 'Start was interrupted twice';
 const STOPPED_MESSAGE = 'This session is stopped. Press Resume to start it again.';
 const NEVER_STARTED = 'This session never started; remove it and start again';
@@ -295,6 +318,7 @@ const defaultGit: GitOps = {
   copyIntoWorktree: worktrees.copyIntoWorktree,
   checkRemovable: worktrees.checkRemovable,
   removeWorktree: worktrees.removeWorktree,
+  deleteUnusedBranch: worktrees.deleteUnusedBranch,
 };
 
 async function whereCode(): Promise<boolean> {
@@ -345,6 +369,20 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
 
   // First prompts by start action id, kept until the claude-bg step is done (spec 5.4).
   const prompts = new Map<string, string>();
+
+  // A start whose action is not logged yet (it is still being checked) keeps its cancel here;
+  // once logged, the cancel is a step in the log, and so is the end of the cancel window
+  // (CANCEL_CLOSED_STEP), so a crash never turns a too-late cancel into a cleanup.
+  const unloggedStarts = new Map<string, { cancelled: boolean; callers: number }>();
+  const hasStep = (actionId: string, name: string): boolean =>
+    actions.get(actionId)?.steps.some((step) => step.name === name) === true;
+  /** A cancel the start must still honour: logged, and logged before the window closed. */
+  const cancelLogged = (actionId: string): boolean =>
+    hasStep(actionId, CANCEL_STEP) && !hasStep(actionId, CANCEL_CLOSED_STEP);
+  /** A checkpoint of a start: stops it once a cancel is logged. */
+  const cancelPoint = (actionId: string): void => {
+    if (cancelLogged(actionId)) throw new StartCancelled();
+  };
 
   // One chain per key: an action id, a session id, or 'start' for validate-and-begin.
   const chains = new Map<string, Promise<unknown>>();
@@ -643,22 +681,34 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     sessionId: string;
     projectId: string;
     cwds: readonly [string, ...string[]];
-  }): Promise<SessionPrep> => {
+  }): Promise<{ prep: SessionPrep; scan: ModsScan }> => {
     await gateClaudeVersion(() => Promise.resolve(deps.cliStatus().version));
-    const mods = await prepareMods(session);
+    const { scan, ...mods } = await prepareMods(session);
     const rules = await loadRules(session.projectId, session.sessionId);
-    return { ...mods, ...rulesPrep(session.projectId, rules) };
+    return { prep: { ...mods, ...rulesPrep(session.projectId, rules) }, scan };
   };
 
-  /** Fallback C for the session's files; the plan is what its files are written with. */
+  /**
+   * Fallback C for the session's files; the plan is what its files are written with. `earlier`
+   * is a pass of the same start: the folders it scanned are not scanned again (F1).
+   */
   const prepareMods = async (session: {
     sessionId: string;
     cwds: readonly [string, ...string[]];
-  }): Promise<SessionMods> => {
+    earlier?: ModsScan;
+  }): Promise<PreparedMods> => {
+    const began = deps.now();
     const mods = await deps.checks.prepareMods({
       sessionId: session.sessionId,
       cwds: session.cwds,
+      ...(session.earlier === undefined ? {} : { earlier: session.earlier }),
     });
+    // A timing line, not an action step: the gaps between logged steps stay attributable.
+    log(
+      `Mods check of ${session.sessionId} (${String(session.cwds.length)} folder(s), ` +
+        `${session.earlier === undefined ? 'full' : 'reusing the first pass'}) took ` +
+        `${String(deps.now() - began)} ms`,
+    );
     modsBySession.set(session.sessionId, {
       allowedMods: mods.allowedMods,
       disabledPluginIds: mods.disabledPluginIds,
@@ -683,6 +733,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
         Promise.resolve(makePlan(input, randomUUID())),
       );
       const p = plan;
+      cancelPoint(actionId);
       await actions.step(actionId, 'exclude', async () => {
         const result = await git.ensureWorktreesExcluded(p.root);
         if (typeof result === 'object') throw new HttpError(409, result.refused);
@@ -696,11 +747,18 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
         actions.finish(actionId, { fetchFailed: true, message: text });
         throw new HttpError(409, text, 'base');
       }
+      cancelPoint(actionId);
       // A resumed attempt may find the session of its first attempt: a refusal then shows on it.
       created = getSession(db, p.sessionId) !== undefined;
       // Before the session and its worktree exist, so a refused start leaves nothing behind
       // (spec 2.3, 2.4, 2.7). Not a logged step: a resumed start checks again.
-      let prep = await prepare({ sessionId: p.sessionId, projectId: p.projectId, cwds: [p.root] });
+      const first = await prepare({
+        sessionId: p.sessionId,
+        projectId: p.projectId,
+        cwds: [p.root],
+      });
+      let prep = first.prep;
+      cancelPoint(actionId);
       // Logged before git worktree add runs; the session shows "Starting" from here on.
       sessionCreated(p, input);
       deps.checks.setNotice(p.sessionId, prep.notice ?? null);
@@ -709,10 +767,12 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       await actions.step(actionId, 'worktree', () =>
         git.createWorktree({ root: p.root, task: p.task, branch: p.branch, base: base.base }),
       );
+      cancelPoint(actionId);
       const config = projectConfig(p.projectId);
       const copy = await actions.step(actionId, 'copy', () =>
         git.copyIntoWorktree(p.root, p.worktree, config.copyList),
       );
+      cancelPoint(actionId);
       // The copy list or a tracked link may have put a link where .claude belongs.
       await actions.step(actionId, 'dot-claude', async () => {
         const problem = await checkDotClaudeFolder(p.worktree, 'worktree');
@@ -721,14 +781,23 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       });
       // The session runs in the worktree, built from the base branch: its project mods can differ
       // from the repository's checkout. A mod listed in either folder is planned (fail closed).
+      // The repository's scan and login type are seconds old: only the worktree is scanned (F1).
+      const both = await prepareMods({
+        sessionId: p.sessionId,
+        cwds: [p.root, p.worktree],
+        earlier: first.scan,
+      });
       prep = {
         ...prep,
-        ...(await prepareMods({ sessionId: p.sessionId, cwds: [p.root, p.worktree] })),
+        allowedMods: both.allowedMods,
+        disabledPluginIds: both.disabledPluginIds,
+        notice: both.notice,
       };
       deps.checks.setNotice(p.sessionId, prep.notice ?? null);
       // Not a logged step: the token must never reach the log. A resumed start issues a new one,
       // which the helper reads from the file at its next call.
       await deps.hookTokens.issue(p.sessionId);
+      cancelPoint(actionId);
       // Not a logged step either: every attempt writes the files with its own plan, so the mods
       // the session launches with are the ones its notice names.
       const files = await writeSessionFiles(
@@ -742,6 +811,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       );
       const createdRow = getSession(db, p.sessionId);
       if (createdRow) await catchUpRules(createdRow, prep);
+      cancelPoint(actionId);
       // A crash between claude --bg and its log entry: the session is found by its folder and
       // adopted, so a resume never starts a second one. Checked once per attempt.
       const attempt = actions.get(actionId)?.attempts ?? 1;
@@ -765,6 +835,11 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
           adopted: true,
         } satisfies StartedIds;
       });
+      // The last checkpoint: from here on a cancel is too late (same tick as the check). An
+      // adopted session already runs, so it is never cancelled, even by a cancel that came in
+      // during the check.
+      if (found === null) cancelPoint(actionId);
+      actions.mark(actionId, CANCEL_CLOSED_STEP, { at: clock() });
       const ids = await actions.step(actionId, 'claude-bg', async (): Promise<StartedIds> => {
         if (found !== null) return found;
         // The text lives only in this process's memory. After a crash before this step the
@@ -828,6 +903,14 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       actions.finish(actionId, { sessionId: p.sessionId, hints });
       return view(p.sessionId);
     } catch (error) {
+      // A logged cancel wins over any other error of a step that was still running.
+      if (
+        plan !== undefined &&
+        actions.get(actionId)?.status === 'pending' &&
+        cancelLogged(actionId)
+      ) {
+        return await endCancelled(actionId, plan);
+      }
       const text = message(error);
       if (actions.get(actionId)?.status === 'pending') actions.fail(actionId, text);
       if (created && plan !== undefined) {
@@ -869,7 +952,8 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       if (existing) {
         // Read inside this chain, so the count is never stale: a start cut off twice (two
         // crashes, or a client retrying a stuck start) gets no third attempt.
-        if (existing.attempts >= MAX_START_ATTEMPTS) {
+        // A logged cancel is always honoured, however often the start was cut off.
+        if (existing.attempts >= MAX_START_ATTEMPTS && !cancelLogged(actionId)) {
           const failed = actions.fail(actionId, INTERRUPTED_TWICE);
           const sessionId = planOf(failed)?.sessionId;
           if (sessionId !== undefined) tracker.onStartFailed(sessionId, INTERRUPTED_TWICE);
@@ -887,6 +971,10 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
         // Validate and begin one at a time, so two starts cannot take the same task name.
         await serialize('start', async () => {
           const plan = await validateNew(input);
+          // Cancelled while it was checked: nothing is logged, so nothing is left behind.
+          if (unloggedStarts.get(actionId)?.cancelled === true) {
+            throw new HttpError(409, START_CANCELLED);
+          }
           // The project may have been removed while validateNew awaited git: nothing is
           // logged yet, so a plain 404 is the right answer.
           projectConfig(input.projectId);
@@ -913,8 +1001,40 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       return runStart(actionId);
     });
 
-  const start = (input: StartSessionInput, actionId: string = input.requestId) =>
-    startAction(actionId, input);
+  const start = async (
+    input: StartSessionInput,
+    actionId: string = input.requestId,
+  ): Promise<SessionView> => {
+    // Known to cancelStart before its action is logged (validateNew runs git first).
+    const entry = unloggedStarts.get(actionId) ?? { cancelled: false, callers: 0 };
+    entry.callers += 1;
+    unloggedStarts.set(actionId, entry);
+    try {
+      return await startAction(actionId, input);
+    } finally {
+      entry.callers -= 1;
+      if (entry.callers === 0) unloggedStarts.delete(actionId);
+    }
+  };
+
+  const cancelStart = (requestId: string): void => {
+    const record = actions.get(requestId);
+    if (record === undefined) {
+      const entry = unloggedStarts.get(requestId);
+      if (entry === undefined) throw new HttpError(404, NO_SUCH_START);
+      entry.cancelled = true;
+      return;
+    }
+    if (record.kind !== 'session.start') throw new HttpError(404, NO_SUCH_START);
+    if (
+      record.status !== 'pending' ||
+      record.steps.some((step) => step.name === CANCEL_CLOSED_STEP || step.name === 'claude-bg')
+    ) {
+      throw new HttpError(409, CANCEL_TOO_LATE);
+    }
+    // Logged before the start acts on it: a crash never resumes a cancelled start.
+    actions.mark(requestId, CANCEL_STEP, { at: clock() });
+  };
 
   const refOf = (row: SessionRow): SessionRef => {
     if (row.claudeSessionId === null || row.shortId === null) {
@@ -931,7 +1051,7 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       await gateClaudeVersion(() => Promise.resolve(deps.cliStatus().version));
       if (rewriteFailed.has(row.id)) throw new Error(REWRITE_FAILED_MESSAGE);
       // The guard, the mods and the rules may have changed since the last start (spec 2.3, 2.4).
-      const prep = await prepare({
+      const { prep } = await prepare({
         sessionId: row.id,
         projectId: row.projectId,
         cwds: [row.worktreePath],
@@ -1084,6 +1204,94 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     }
   };
 
+  /** Removes the session's worktree through removeWorktree and its checks (never forced). */
+  const removeSessionFolder = async (
+    row: SessionRow,
+    deleteIgnored: { digest: string } | null,
+  ): Promise<'removed' | 'no-project'> => {
+    const project = listProjects(db).find((p) => p.id === row.projectId);
+    if (!project) return 'no-project';
+    const result = await removeFolder(project.path, row.worktreePath, {
+      started: hasStarted(row.id),
+      copyList: projectConfig(row.projectId).copyList,
+      deleteIgnored,
+    });
+    if (typeof result === 'object') {
+      if (result.ignored !== undefined) throw ignoredFilesError(result.ignored);
+      throw new HttpError(409, result.refused);
+    }
+    return result;
+  };
+
+  /**
+   * After the folder: the hook token, the debug log, `session.removed` and the session files.
+   * The caller ends its action, then publishes `session-removed`.
+   */
+  const dropSession = async (row: SessionRow): Promise<void> => {
+    // The token and the debug log (spec 2.4) go with the session. Both deletes are idempotent
+    // and run before session.removed: after it, a crash leaves no row that a resume could find.
+    await deps.hookTokens.revoke(row.id).catch((error: unknown) => {
+      log(`Could not delete the hook token of ${row.id}: ${message(error)}`);
+    });
+    modsBySession.delete(row.id);
+    await rm(debugLogFile(paths, row.id), { force: true }).catch((error: unknown) => {
+      log(`Could not delete the debug log of ${row.id}: ${message(error)}`);
+    });
+    store.append({
+      id: `session:${row.id}:removed`,
+      type: 'session.removed',
+      at: clock(),
+      projectId: row.projectId,
+      sessionId: row.id,
+      payload: {},
+    });
+    await rm(sessionFiles(paths, row.id).dir, { recursive: true, force: true }).catch(
+      (error: unknown) => {
+        log(`Could not delete the session files of ${row.id}: ${message(error)}`);
+      },
+    );
+  };
+
+  /**
+   * Ends a cancelled start: a session it made is removed like a normal remove (its worktree,
+   * token, files and debug log), and its branch while it holds no commit; then the action fails
+   * with START_CANCELLED.
+   * When the cleanup fails, the session stays as a failed start with the reason.
+   */
+  const endCancelled = async (actionId: string, plan: StartPlan): Promise<SessionView> => {
+    const row = getSession(db, plan.sessionId);
+    if (row !== undefined) {
+      try {
+        const folder = await actions.step(actionId, 'cancel-worktree', () =>
+          removeSessionFolder(row, null),
+        );
+        // The branch goes too, but only when this start's logged worktree step made it
+        // (an adopted branch stays), and only while it holds nothing (deleteUnusedBranch).
+        const worktreeStep = actions.get(actionId)?.steps.find((step) => step.name === 'worktree');
+        const madeBranch =
+          (worktreeStep?.result as { createdBranch?: unknown } | undefined)?.createdBranch === true;
+        const project = listProjects(db).find((entry) => entry.id === row.projectId);
+        if (folder === 'removed' && madeBranch && project !== undefined) {
+          await actions.step(actionId, 'cancel-branch', () =>
+            git.deleteUnusedBranch(project.path, row.branch).catch((error: unknown) => {
+              log(`Could not delete the branch of ${row.id}: ${message(error)}`);
+              return 'kept' as const;
+            }),
+          );
+        }
+        await dropSession(row);
+      } catch (error) {
+        const text = `${START_CANCELLED} ${message(error)}`;
+        actions.fail(actionId, text);
+        tracker.onStartFailed(plan.sessionId, text);
+        return view(plan.sessionId);
+      }
+    }
+    actions.fail(actionId, START_CANCELLED);
+    if (row !== undefined) deps.publish({ v: 1, kind: 'session-removed', sessionId: row.id });
+    throw new HttpError(409, START_CANCELLED);
+  };
+
   const runRemove = async (actionId: string, row: SessionRow): Promise<void> => {
     try {
       const word = getSessionState(db, row.id)?.word;
@@ -1099,46 +1307,14 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       });
       // The attached PTY runs in the worktree; end it before the folder goes.
       await terminals.closeSession(row.id);
-      const project = listProjects(db).find((p) => p.id === row.projectId);
       // Read from the log, so a resumed remove keeps the list the user confirmed.
       const params = actions.get(actionId)?.params as RemoveParams | undefined;
-      await actions.step(actionId, 'worktree', async () => {
-        if (!project) return 'no-project';
-        // A resumed remove skips checkRemovable; removeWorktree checks the lock and the
-        // ignored files again.
-        const result = await removeFolder(project.path, row.worktreePath, {
-          started: hasStarted(row.id),
-          copyList: projectConfig(row.projectId).copyList,
-          deleteIgnored: params?.deleteIgnored ?? null,
-        });
-        if (typeof result === 'object') {
-          if (result.ignored !== undefined) throw ignoredFilesError(result.ignored);
-          throw new HttpError(409, result.refused);
-        }
-        return result;
-      });
-      // The token and the debug log (spec 2.4) go with the session. Both deletes are idempotent
-      // and run before session.removed: after it, a crash leaves no row that a resume could find.
-      await deps.hookTokens.revoke(row.id).catch((error: unknown) => {
-        log(`Could not delete the hook token of ${row.id}: ${message(error)}`);
-      });
-      modsBySession.delete(row.id);
-      await rm(debugLogFile(paths, row.id), { force: true }).catch((error: unknown) => {
-        log(`Could not delete the debug log of ${row.id}: ${message(error)}`);
-      });
-      store.append({
-        id: `session:${row.id}:removed`,
-        type: 'session.removed',
-        at: clock(),
-        projectId: row.projectId,
-        sessionId: row.id,
-        payload: {},
-      });
-      await rm(sessionFiles(paths, row.id).dir, { recursive: true, force: true }).catch(
-        (error: unknown) => {
-          log(`Could not delete the session files of ${row.id}: ${message(error)}`);
-        },
+      // A resumed remove skips checkRemovable; removeWorktree checks the lock and the ignored
+      // files again.
+      await actions.step(actionId, 'worktree', () =>
+        removeSessionFolder(row, params?.deleteIgnored ?? null),
       );
+      await dropSession(row);
       actions.finish(actionId, null);
       deps.publish({ v: 1, kind: 'session-removed', sessionId: row.id });
     } catch (error) {
@@ -1316,5 +1492,6 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     rewriteProject,
     write,
     resumePending,
+    cancelStart,
   };
 }

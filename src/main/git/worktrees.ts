@@ -194,6 +194,28 @@ export async function listWorktrees(root: string): Promise<WorktreeEntry[]> {
   return entries;
 }
 
+/**
+ * Deletes a branch only while it is unused: no worktree has it checked out and its reflog holds
+ * one entry, its creation, so its tip is still the commit it was created from (no commit, no
+ * reset). The delete is a compare-and-delete on that commit. Anything else, or a repository
+ * without a reflog for it, keeps the branch.
+ */
+export async function deleteUnusedBranch(
+  root: string,
+  branch: string,
+): Promise<'deleted' | 'kept'> {
+  const ref = `refs/heads/${branch}`;
+  if ((await listWorktrees(root)).some((entry) => entry.branch === ref)) return 'kept';
+  const log = await gitOut(['reflog', 'show', '--format=%H', ref, '--'], root);
+  const entries = log === null ? [] : log.split(/\r?\n/).filter((line) => line !== '');
+  const created = entries[0];
+  if (entries.length !== 1 || created === undefined || !/^[0-9a-f]{40,64}$/.test(created)) {
+    return 'kept';
+  }
+  const res = await runGit(['update-ref', '--no-deref', '-d', ref, created], { cwd: root });
+  return res.code === 0 ? 'deleted' : 'kept';
+}
+
 function lockedText(reason: string, path: string): string {
   const why = reason === '' ? '' : ` (${reason})`;
   return `The worktree is locked${why}. Unlock it with git worktree unlock "${path}", then try again.`;
@@ -231,6 +253,7 @@ async function clearHalfMade(
  * Creates the worktree on a new branch without upstream. Idempotent across a crash at any
  * step: `checkNewWorktree` refuses an existing branch before the action starts, so a branch
  * found here was made by an earlier run of this action and is checked out as it is.
+ * `createdBranch` is true only when this call made the branch (`worktree add -b`).
  */
 export async function createWorktree(
   input: {
@@ -240,7 +263,7 @@ export async function createWorktree(
     base: string;
   },
   options: { runGit?: typeof runGit } = {},
-): Promise<{ path: string }> {
+): Promise<{ path: string; createdBranch: boolean }> {
   const nameError = validateTaskName(input.task);
   if (nameError !== null) throw new Error(nameError);
   const path = worktreePath(input.root, input.task);
@@ -260,7 +283,7 @@ export async function createWorktree(
       throw new Error(`The worktree ${input.task} exists on another branch.`);
     }
     // Registered and present: nothing to add. A marker cannot match a registered entry.
-    return { path };
+    return { path, createdBranch: false };
   }
   // A registered entry without a folder (crash, a repaired half-made add, or deleted by
   // hand): its HEAD means nothing, and `add --force` reuses the entry. Never
@@ -291,7 +314,8 @@ export async function createWorktree(
   if (res.code !== 0) {
     throw new Error(redactUrls(gitFailure('git worktree add', res)));
   }
-  return { path };
+  // True only when this call ran `worktree add -b`: a cancelled start may delete only that.
+  return { path, createdBranch: branchExists.code !== 0 };
 }
 
 function isInside(parent: string, child: string): boolean {

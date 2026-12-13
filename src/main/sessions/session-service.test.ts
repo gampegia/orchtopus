@@ -40,7 +40,9 @@ import {
 } from '../data-folder';
 import { runGit } from '../git/git';
 import {
+  checkNewWorktree,
   checkRemovable,
+  copyIntoWorktree,
   createWorktree,
   IGNORED_FILES_MESSAGE,
   ignoredDigest,
@@ -57,10 +59,13 @@ import { createTempRepo, git, type TempRepo } from '../test-helpers/temp-repo';
 import { sha256Hex } from '../../shared/hash';
 import { splitStartParams } from './start-params';
 import { createStateTracker, type StateTracker } from './state-tracker';
+import type { SessionStartChecks } from './start-checks';
 import { failClosedChecks } from './testing';
 import {
+  CANCEL_TOO_LATE,
   createSessionService,
   INTERRUPTED_TWICE,
+  START_CANCELLED,
   vscodeFileUrl,
   type SessionService,
   type SessionServiceDeps,
@@ -298,6 +303,29 @@ describe('session service', { timeout: 60_000 }, () => {
     const project = ctx.snapshot().projects.find((p) => p.id === projectId);
     expect(project?.lastStart).toEqual({ model: null, effort: null, mode: 'auto' });
     expect(published.some((m) => m.kind === 'session' && m.session.id === view.id)).toBe(true);
+  });
+
+  it('the second mods pass of a start reuses the first scan; a resume scans afresh (F1)', async () => {
+    const base = failClosedChecks();
+    const passes: Parameters<SessionStartChecks['prepareMods']>[0][] = [];
+    const scan = { byCwd: new Map(), loginText: '{}' };
+    const checks: SessionStartChecks = {
+      ...base,
+      prepareMods: (session) => {
+        passes.push(session);
+        return Promise.resolve({ allowedMods: [], disabledPluginIds: [], notice: null, scan });
+      },
+    };
+    const s = service({ checks });
+    const view = await s.start(input());
+    expect(passes.map((p) => p.cwds)).toEqual([[repo.root], [repo.root, worktree()]]);
+    expect(passes[0]?.earlier).toBeUndefined();
+    expect(passes[1]?.earlier).toBe(scan);
+    await s.stop(view.id);
+    await poll();
+    await s.open(view.id, SIZE, { resume: true });
+    expect(passes[2]?.cwds).toEqual([worktree()]);
+    expect(passes[2]?.earlier).toBeUndefined();
   });
 
   it('start logs action.started before git worktree add runs', async () => {
@@ -1450,5 +1478,363 @@ describe('session service', { timeout: 60_000 }, () => {
     const without = service({ whereCode: () => Promise.resolve(false) });
     expect(await without.vscodeAvailable()).toBe(false);
     expect((await rejection(without.reveal(view.id, 'vscode'))).status).toBe(409);
+  });
+});
+
+/** A promise a test opens by hand; `reached` turns true once code waits on it. */
+function gate(): { wait: () => Promise<void>; release: () => void; reached: () => boolean } {
+  let open = (): void => undefined;
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  let reached = false;
+  return {
+    wait: () => {
+      reached = true;
+      return opened;
+    },
+    release: () => {
+      open();
+    },
+    reached: () => reached,
+  };
+}
+
+/** The checks with the first prepareMods call (the one before the session row) held. */
+function checksHeldBeforeRow(held: ReturnType<typeof gate>) {
+  const checks = failClosedChecks();
+  let calls = 0;
+  return {
+    ...checks,
+    prepareMods: async (session: Parameters<typeof checks.prepareMods>[0]) => {
+      calls += 1;
+      if (calls === 1) await held.wait();
+      return checks.prepareMods(session);
+    },
+  };
+}
+
+describe('cancel a start', { timeout: 60_000 }, () => {
+  it('says the cancel texts the user sees, word for word', () => {
+    expect(START_CANCELLED).toBe('Start cancelled.');
+    expect(CANCEL_TOO_LATE).toBe(
+      'Too late to cancel: the session is already starting. Remove it once it shows.',
+    );
+  });
+
+  it('a cancel before the session row fails the start and leaves nothing behind', async () => {
+    const held = gate();
+    const s = service({ checks: checksHeldBeforeRow(held) });
+    const req = input();
+    const started = rejection(s.start(req));
+    await waitFor(() => held.reached());
+    s.cancelStart(req.requestId);
+    held.release();
+    expect(await started).toMatchObject({ status: 409, message: START_CANCELLED });
+    expect(actions.get(req.requestId)).toMatchObject({ status: 'failed', error: START_CANCELLED });
+    expect(listSessions(store.db)).toHaveLength(0);
+    expect(existsSync(worktree())).toBe(false);
+    expect(bgCalls()).toHaveLength(0);
+    // The cancel is logged before the start acts on it.
+    const types = readEvents(store.db).map((e) =>
+      e.type === 'action.step' ? `step:${(e.payload as { name: string }).name}` : e.type,
+    );
+    expect(types.indexOf('step:cancel')).toBeGreaterThan(-1);
+    expect(types.indexOf('step:cancel')).toBeLessThan(types.indexOf('action.failed'));
+    expect(types).not.toContain('session.created');
+  });
+
+  it('a cancel after the worktree and files exist removes all of it and the unused branch', async () => {
+    const held = gate();
+    const listing: AgentAdapter = {
+      ...adapter,
+      list: async () => {
+        await held.wait();
+        return adapter.list();
+      },
+    };
+    const s = service({ adapter: listing });
+    const req = input();
+    const started = rejection(s.start(req));
+    // The takeover check runs after the worktree, the hook token and the files.
+    await waitFor(() => held.reached());
+    const [row] = listSessions(store.db);
+    if (row === undefined) throw new Error('no session row');
+    expect(existsSync(worktree())).toBe(true);
+    expect(existsSync(hookTokenFile(paths, row.id))).toBe(true);
+    const debugLog = debugLogFile(paths, row.id);
+    mkdirSync(join(debugLog, '..'), { recursive: true });
+    writeFileSync(debugLog, 'debug output');
+    s.cancelStart(req.requestId);
+    held.release();
+    expect(await started).toMatchObject({ status: 409, message: START_CANCELLED });
+    expect(getSession(store.db, row.id)).toBeUndefined();
+    expect(existsSync(worktree())).toBe(false);
+    expect(existsSync(hookTokenFile(paths, row.id))).toBe(false);
+    expect(existsSync(debugLog)).toBe(false);
+    expect(existsSync(sessionFiles(paths, row.id).dir)).toBe(false);
+    // The branch this start made has no commit: it goes too.
+    expect(git(repo.root, ['branch', '--list', 'orch/upload-fix'])).toBe('');
+    expect(readEvents(store.db).some((e) => e.type === 'session.removed')).toBe(true);
+    expect(published.some((m) => m.kind === 'session-removed' && m.sessionId === row.id)).toBe(
+      true,
+    );
+    expect(actions.get(req.requestId)).toMatchObject({ status: 'failed', error: START_CANCELLED });
+    expect(bgCalls()).toHaveLength(0);
+  });
+
+  it('a cancel keeps a branch the start adopted instead of making it', async () => {
+    const held = gate();
+    const s = service({
+      git: {
+        createWorktree: async (args) => {
+          await held.wait();
+          return createWorktree(args);
+        },
+      },
+    });
+    const req = input();
+    const started = rejection(s.start(req));
+    await waitFor(() => held.reached());
+    // Someone makes the branch after the start checked it; the worktree add adopts it.
+    git(repo.root, ['branch', 'orch/upload-fix', 'main']);
+    s.cancelStart(req.requestId);
+    held.release();
+    expect(await started).toMatchObject({ status: 409, message: 'Start cancelled.' });
+    expect(existsSync(worktree())).toBe(false);
+    expect(git(repo.root, ['branch', '--list', 'orch/upload-fix'])).toContain('orch/upload-fix');
+  });
+
+  it('a cancel keeps the branch once it holds a commit', async () => {
+    const held = gate();
+    const listing: AgentAdapter = {
+      ...adapter,
+      list: async () => {
+        await held.wait();
+        return adapter.list();
+      },
+    };
+    const s = service({ adapter: listing });
+    const req = input();
+    const started = rejection(s.start(req));
+    await waitFor(() => held.reached());
+    writeFileSync(join(worktree(), 'notes.txt'), 'work\n');
+    git(worktree(), ['add', 'notes.txt']);
+    git(worktree(), ['commit', '-m', 'work']);
+    s.cancelStart(req.requestId);
+    held.release();
+    expect(await started).toMatchObject({ status: 409, message: START_CANCELLED });
+    expect(existsSync(worktree())).toBe(false);
+    expect(listSessions(store.db)).toHaveLength(0);
+    expect(git(repo.root, ['branch', '--list', 'orch/upload-fix'])).toContain('orch/upload-fix');
+  });
+
+  it('a cancel once claude-bg began answers 409 too late and the start completes', async () => {
+    const held = gate();
+    const gated: AgentAdapter = {
+      ...adapter,
+      start: async (startInput) => {
+        await held.wait();
+        return adapter.start(startInput);
+      },
+    };
+    const s = service({ adapter: gated });
+    const req = input();
+    const started = s.start(req);
+    await waitFor(() => held.reached());
+    expect(() => {
+      s.cancelStart(req.requestId);
+    }).toThrow(expect.objectContaining({ status: 409, message: CANCEL_TOO_LATE }) as Error);
+    held.release();
+    const view = await started;
+    expect(view.state).toBe('running');
+    expect(existsSync(worktree())).toBe(true);
+    expect(
+      readEvents(store.db).some(
+        (e) => e.type === 'action.step' && (e.payload as { name: string }).name === 'cancel',
+      ),
+    ).toBe(false);
+  });
+
+  it('a cancelled start is not started again after a crash', async () => {
+    const held = gate();
+    const s = service({
+      git: {
+        copyIntoWorktree: async (...args) => {
+          // The app "crashes" here: this attempt never goes on.
+          await held.wait();
+          return copyIntoWorktree(...args);
+        },
+      },
+    });
+    const req = input();
+    void s.start(req).catch(() => undefined);
+    await waitFor(() => held.reached());
+    const [row] = listSessions(store.db);
+    if (row === undefined) throw new Error('no session row');
+    s.cancelStart(req.requestId);
+    // The next app run continues the pending start: it honours the logged cancel.
+    await service().resumePending();
+    expect(bgCalls()).toHaveLength(0);
+    expect(getSession(store.db, row.id)).toBeUndefined();
+    expect(existsSync(worktree())).toBe(false);
+    expect(actions.get(req.requestId)).toMatchObject({ status: 'failed', error: START_CANCELLED });
+  });
+
+  it('a cancel whose cleanup is refused leaves a failed start with the reason', async () => {
+    const held = gate();
+    const listing: AgentAdapter = {
+      ...adapter,
+      list: async () => {
+        await held.wait();
+        return adapter.list();
+      },
+    };
+    const s = service({ adapter: listing });
+    const req = input();
+    const started = s.start(req);
+    await waitFor(() => held.reached());
+    // An untracked file: removeWorktree never deletes it, so the cleanup stops.
+    writeFileSync(join(worktree(), 'draft.txt'), 'work in progress\n');
+    s.cancelStart(req.requestId);
+    held.release();
+    const reason =
+      'Start cancelled. The worktree has uncommitted changes or untracked files. Commit or remove them first.';
+    const view = await started;
+    expect(view.state).toBe('failed');
+    expect(view.stateReason).toBe(reason);
+    expect(actions.get(req.requestId)).toMatchObject({ status: 'failed', error: reason });
+    expect(existsSync(join(worktree(), 'draft.txt'))).toBe(true);
+    expect(getSession(store.db, view.id)).toBeDefined();
+    expect(bgCalls()).toHaveLength(0);
+  });
+
+  it('a logged cancel is honoured even after two cut-off attempts', async () => {
+    const held = gate();
+    const s = service({
+      git: {
+        copyIntoWorktree: async (...args) => {
+          await held.wait();
+          return copyIntoWorktree(...args);
+        },
+      },
+    });
+    const req = input();
+    void s.start(req).catch(() => undefined);
+    await waitFor(() => held.reached());
+    s.cancelStart(req.requestId);
+    // The first run "crashes" here, a second one is cut off too.
+    actions.begin('session.start', actions.get(req.requestId)?.params, req.requestId);
+    expect(actions.get(req.requestId)?.attempts).toBe(2);
+    await service().resumePending();
+    expect(actions.get(req.requestId)).toMatchObject({ status: 'failed', error: START_CANCELLED });
+    expect(listSessions(store.db)).toHaveLength(0);
+    expect(existsSync(worktree())).toBe(false);
+    expect(bgCalls()).toHaveLength(0);
+  });
+
+  it('a start resumed after claude --bg ran refuses a cancel as too late and adopts', async () => {
+    const req = input();
+    const crashing: AgentAdapter = {
+      ...adapter,
+      start: async (startInput) => {
+        await adapter.start(startInput);
+        return new Promise<never>(() => undefined);
+      },
+    };
+    void service({ adapter: crashing }).start(req);
+    await waitFor(async () => filterByCwd(await adapter.list(), worktree()).length > 0, 20_000);
+    // A new app run: the closed cancel window is in the log.
+    const s = service();
+    expect(() => {
+      s.cancelStart(req.requestId);
+    }).toThrow(expect.objectContaining({ status: 409, message: CANCEL_TOO_LATE }) as Error);
+    const view = await s.start(req);
+    expect(view.state).not.toBe('failed');
+    expect(bgCalls()).toHaveLength(1);
+    expect(existsSync(worktree())).toBe(true);
+    expect(actions.get(req.requestId)?.status).toBe('done');
+  });
+
+  it('a session the takeover check finds is adopted, even when a cancel came during the check', async () => {
+    const req = input();
+    // The first run stops in its takeover check, before the cancel window closed, while a
+    // background session runs in the worktree (started outside this start).
+    const stuck: AgentAdapter = { ...adapter, list: () => new Promise<never>(() => undefined) };
+    void service({ adapter: stuck }).start(req);
+    await waitFor(() =>
+      listSessions(store.db).some((row) => existsSync(sessionFiles(paths, row.id).settings)),
+    );
+    const [row] = listSessions(store.db);
+    if (row === undefined) throw new Error('no session row');
+    const files = sessionFiles(paths, row.id);
+    await adapter.start({
+      cwd: worktree(),
+      settingsFile: files.settings,
+      systemPromptFile: files.systemPrompt,
+      name: 'upload-fix',
+      mode: 'auto',
+      model: null,
+      effort: null,
+      prompt: null,
+      agentsJson: null,
+      pluginDirs: [],
+      launchFlags: [],
+    });
+    const held = gate();
+    const listing: AgentAdapter = {
+      ...adapter,
+      list: async () => {
+        await held.wait();
+        return adapter.list();
+      },
+    };
+    const s = service({ adapter: listing });
+    const resumed = s.start(req);
+    await waitFor(() => held.reached());
+    s.cancelStart(req.requestId);
+    held.release();
+    const view = await resumed;
+    expect(view.state).not.toBe('failed');
+    expect(existsSync(worktree())).toBe(true);
+    expect(getSession(store.db, row.id)).toBeDefined();
+    expect(actions.get(req.requestId)?.status).toBe('done');
+    expect(bgCalls()).toHaveLength(1);
+  });
+
+  it('a cancel while the start is still being checked stops it before anything is logged', async () => {
+    const held = gate();
+    const s = service({
+      git: {
+        checkNewWorktree: async (...args) => {
+          await held.wait();
+          return checkNewWorktree(...args);
+        },
+      },
+    });
+    const req = input();
+    const started = rejection(s.start(req));
+    await waitFor(() => held.reached());
+    s.cancelStart(req.requestId);
+    held.release();
+    expect(await started).toMatchObject({ status: 409, message: START_CANCELLED });
+    expect(actions.get(req.requestId)).toBeUndefined();
+    expect(listSessions(store.db)).toHaveLength(0);
+  });
+
+  it('answers 404 for an unknown start and 409 for a finished one', async () => {
+    const s = service();
+    expect(() => {
+      s.cancelStart('request-unknown');
+    }).toThrow(expect.objectContaining({ status: 404 }) as Error);
+    const req = input();
+    await s.start(req);
+    expect(() => {
+      s.cancelStart(req.requestId);
+    }).toThrow(expect.objectContaining({ status: 409, message: CANCEL_TOO_LATE }) as Error);
+    actions.begin('project.add', { path: repo.root }, 'request-other-kind');
+    expect(() => {
+      s.cancelStart('request-other-kind');
+    }).toThrow(expect.objectContaining({ status: 404 }) as Error);
   });
 });

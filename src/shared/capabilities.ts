@@ -48,6 +48,13 @@ export const ROUTES: readonly RouteSpec[] = [
   { method: 'POST', path: '/v1/sessions/:id/stop', capability: 'ui', beforeReady: '503' },
   { method: 'DELETE', path: '/v1/sessions/:id', capability: 'ui', beforeReady: '503' },
   { method: 'POST', path: '/v1/sessions/:id/reveal', capability: 'ui', beforeReady: '503' },
+  // Cancels a start that is still running, by the requestId its POST /v1/sessions carried.
+  {
+    method: 'POST',
+    path: '/v1/sessions/starts/:requestId/cancel',
+    capability: 'ui',
+    beforeReady: '503',
+  },
   // Terminals.
   { method: 'POST', path: '/v1/terminals/trust', capability: 'ui', beforeReady: '503' },
   { method: 'DELETE', path: '/v1/terminals/:id', capability: 'ui', beforeReady: '503' },
