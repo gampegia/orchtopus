@@ -97,7 +97,6 @@ export function questionsOf(input: unknown): Question[] | null {
   return out;
 }
 
-/** Spec 2.6: the first `addRules` suggestion, else the exact rule; none in auto mode. */
 /**
  * How a permission or question card ended in the terminal (spec 4.2, F5): `PostToolUse` means
  * the tool ran, so a terminal Yes; leaving `blocked / waiting` is a terminal answer whose
@@ -116,6 +115,7 @@ export function closedTextOf(
   return signal === 'terminal-answer' ? 'Answered in the terminal' : null;
 }
 
+/** Spec 2.6: the first `addRules` suggestion, else the exact rule; none in auto mode. */
 export function suggestedRuleOf(req: OpenCaseRequest, session: SessionRow): string | null {
   if (req.kind !== 'permission' || session.mode === 'auto') return null;
   const suggested = ruleOfSuggestion(req.permissionSuggestions);
