@@ -117,7 +117,12 @@ export function createPtyDelivery(deps: PtyDeliveryDeps): PtyDelivery {
     };
     let written: Promise<void>;
     try {
-      written = deps.write(p.sessionId, p.text + ENTER, () => mayType(p.sessionId));
+      // A turn dropped while the attach hangs (past PTY_CONFIRM_S) is never typed late.
+      written = deps.write(
+        p.sessionId,
+        p.text + ENTER,
+        () => pending.get(p.caseId) === p && mayType(p.sessionId),
+      );
     } catch {
       back();
       return;

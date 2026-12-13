@@ -134,6 +134,24 @@ describe('createPtyDelivery (spec 1.5)', () => {
     expect(stillMay()).toBe(false);
   });
 
+  it('stillMay is false for a turn dropped while its write still attaches', () => {
+    write.mockImplementationOnce(() => new Promise<void>(() => undefined));
+    const pty = make();
+    pty.enqueue('case-1', SESSION, 'hello');
+    pty.tick();
+    const stillMay = write.mock.calls[0]?.[2];
+    if (stillMay === undefined) throw new Error('no stillMay');
+    expect(stillMay()).toBe(true);
+    ms += PTY_CONFIRM_S * 1000;
+    observedAt.set(SESSION, ms);
+    expect(pty.tick()).toEqual(['case-1']);
+    // The user cleared the line since, so the session alone would allow typing again.
+    keystrokes.set(SESSION, { at: ms, kind: 'submit' });
+    ms += PTY_TYPING_PAUSE_S * 1000;
+    observedAt.set(SESSION, ms);
+    expect(stillMay()).toBe(false);
+  });
+
   it('does not type within 5 s of a keystroke', () => {
     const pty = make();
     pty.enqueue('case-1', SESSION, 'hello');
