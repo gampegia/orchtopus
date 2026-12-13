@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectView, SessionView } from '../../shared/api-types';
+import { ApiRequestError } from '../api/client';
 import { initialClientState } from '../../shared/client-state';
 import { setApiClientForTests, useAppStore } from '../state/store';
 import { createFakeApi, type FakeApi } from '../test-helpers/fake-api';
@@ -22,7 +23,6 @@ const started = { id: 'report-export', projectId: 'acme-app' } as SessionView;
 
 beforeEach(() => {
   api = createFakeApi();
-  api.reply('/v1/sessions', started);
   setApiClientForTests(api.client);
   useAppStore.setState({
     state: {
@@ -44,6 +44,7 @@ afterEach(() => {
 
 describe('NewSessionDialog selection after a start', () => {
   it('selects the new session as pending and keeps it when a status message comes first', async () => {
+    api.reply('/v1/sessions', started);
     const onClose = vi.fn();
     render(<NewSessionDialog project={project} onClose={onClose} />);
     fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'report-export' } });
@@ -58,5 +59,71 @@ describe('NewSessionDialog selection after a start', () => {
     const store = useAppStore.getState();
     expect(store.selectedSessionId).toBe('report-export');
     expect(store.view).toBe('sessions');
+  });
+});
+
+/** Starts a session whose POST stays pending until the test replies. */
+function startPending(onClose: () => void): string {
+  render(<NewSessionDialog project={project} onClose={onClose} />);
+  fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'report-export' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Start session' }));
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Starting' }).disabled).toBe(true);
+  const body = api.calls.find((call) => call.path === '/v1/sessions')?.body as {
+    requestId: string;
+  };
+  return body.requestId;
+}
+
+describe('NewSessionDialog cancel while a start runs', () => {
+  it('Cancel stays enabled, sends the cancel and closes at once; the late answer selects nothing', async () => {
+    const onClose = vi.fn();
+    const requestId = startPending(onClose);
+    const cancel = screen.getByRole('button', { name: 'Cancel' });
+    expect((cancel as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(cancel);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(api.calls).toContainEqual({
+      method: 'POST',
+      path: `/v1/sessions/starts/${requestId}/cancel`,
+      body: {},
+    });
+    // The start answers later (here: it was too late, so it succeeded): nothing is selected.
+    api.reply('/v1/sessions', started);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(useAppStore.getState().pendingSessionId).toBeNull();
+    expect(useAppStore.getState().selectedSessionId).toBe('upload-fix');
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('Esc while pending cancels the same way', () => {
+    const onClose = vi.fn();
+    const requestId = startPending(onClose);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(api.calls.some((call) => call.path === `/v1/sessions/starts/${requestId}/cancel`)).toBe(
+      true,
+    );
+  });
+
+  it('a failed cancel request is only logged', async () => {
+    const error = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const onClose = vi.fn();
+    const requestId = startPending(onClose);
+    api.reply(`/v1/sessions/starts/${requestId}/cancel`, new ApiRequestError(409, 'Too late.'));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(error).toHaveBeenCalled();
+    });
+    error.mockRestore();
+  });
+
+  it('Cancel without a pending start only closes', () => {
+    const onClose = vi.fn();
+    render(<NewSessionDialog project={project} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(api.calls).toHaveLength(0);
   });
 });

@@ -59,6 +59,8 @@ export function NewSessionDialog({
   const changed = (): void => {
     requestId.current = null;
   };
+  // Set once the user cancelled a running start: its late answer changes nothing.
+  const cancelled = useRef(false);
 
   const form = newSessionFormState({
     task,
@@ -90,14 +92,32 @@ export function NewSessionDialog({
         requestId: requestId.current,
       })
       .then((session) => {
+        if (cancelled.current) return;
         setPending(false);
         selectPending(session.id);
         onClose();
       })
       .catch((reason: unknown) => {
+        if (cancelled.current) return;
         setPending(false);
         if (reason instanceof ApiRequestError) requestId.current = null;
         setFailure(failureOf(reason));
+      });
+  };
+
+  /**
+   * Cancels the running start (fire and forget: the server stops it at its next checkpoint and
+   * removes what it made) and closes at once; nothing gets selected.
+   */
+  const cancelStart = (): void => {
+    const id = requestId.current;
+    cancelled.current = true;
+    onClose();
+    if (id === null) return;
+    apiClient()
+      .post(`/v1/sessions/starts/${encodeURIComponent(id)}/cancel`, {})
+      .catch((reason: unknown) => {
+        console.warn('Could not cancel the session start:', reason);
       });
   };
 
@@ -115,8 +135,14 @@ export function NewSessionDialog({
   return (
     <Dialog.Root
       open
-      onOpenChange={(open) => {
-        if (!open && !pending) onClose();
+      onOpenChange={(open, details) => {
+        if (open) return;
+        if (!pending) {
+          onClose();
+          return;
+        }
+        // While a start runs only Cancel and Esc stop it; a click outside is ignored.
+        if (details.reason === 'close-press' || details.reason === 'escape-key') cancelStart();
       }}
     >
       <Dialog.Portal>
@@ -343,9 +369,7 @@ export function NewSessionDialog({
               </p>
             )}
             <div className="dialog-actions">
-              <Dialog.Close className="btn ghost" disabled={pending}>
-                Cancel
-              </Dialog.Close>
+              <Dialog.Close className="btn ghost">Cancel</Dialog.Close>
               <button type="submit" className="btn primary" disabled={pending}>
                 {pending ? 'Starting' : 'Start session'}
               </button>
