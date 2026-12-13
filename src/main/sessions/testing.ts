@@ -4,7 +4,13 @@ import type { SessionStartChecks } from './start-checks';
 
 export function failClosedChecks(): SessionStartChecks {
   return {
-    prepareMods: () => Promise.resolve({ allowedMods: [], disabledPluginIds: [], notice: null }),
+    prepareMods: () =>
+      Promise.resolve({
+        allowedMods: [],
+        disabledPluginIds: [],
+        notice: null,
+        scan: { byCwd: new Map(), loginText: null },
+      }),
     setNotice: () => undefined,
     rules: () =>
       Promise.resolve({

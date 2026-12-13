@@ -38,6 +38,7 @@ import { createAppContext, type AppContext } from './app-context';
 import { loadBuildingBlock, WORKFLOW_INSTRUCTION } from './base-setup/building-blocks';
 import { readManagedPolicy } from './base-setup/fallback-c';
 import { hookInvocation } from './base-setup/settings';
+import { createValidateCache } from './base-setup/validate-cache';
 import { createCaseService } from './cases/case-service';
 import { createDecisionKeys } from './cases/decision-keys';
 import { createPtyDelivery } from './cases/pty-delivery';
@@ -47,7 +48,7 @@ import { createCaseSignals } from './cases/signals';
 import type { CaseService, CaseServiceDeps, PtyDelivery, RuleStore } from './cases/types';
 import { AgentsListError } from './claude/agents';
 import type { ClaudeConfigPaths } from './claude/claude-home';
-import { readClaudeVersion, runClaude, type ClaudeCommand } from './claude/cli';
+import { parseClaudeVersion, readClaudeVersion, runClaude, type ClaudeCommand } from './claude/cli';
 import { createAppDetector } from './danger/app-detector';
 import type { DataPaths } from './data-folder';
 import { writeBundle } from './guard/install';
@@ -484,6 +485,13 @@ async function runSequence(deps: StartupDeps, progress: StartupProgress): Promis
       bundle: () => bundle,
       emit: integrityNotice,
       claude: claudeQuery(deps.claude),
+      // One cache for the app's lifetime; each pass reads the version fresh (F1).
+      validate: createValidateCache({
+        run: (installPath, cwd) =>
+          claudeQuery(deps.claude)(['plugin', 'validate', installPath, '--json'], cwd),
+      }),
+      cliVersion: async (cwd) =>
+        parseClaudeVersion(await claudeQuery(deps.claude)(['--version'], cwd)),
       managedPolicy: deps.managedPolicy ?? programFilesPolicy(deps.env),
       detector,
       rules,

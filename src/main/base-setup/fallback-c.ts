@@ -153,26 +153,27 @@ export function isBuiltInModId(id: string): boolean {
  */
 export async function detectDecidingMods(input: DetectInput): Promise<DecidingMod[]> {
   const listed = parsePluginList(await input.listPlugins());
-  const deciding: DecidingMod[] = [];
-  for (const mod of listed) {
-    if (!mod.enabled) continue;
-    let patterns: string[] | null = null;
-    if (mod.installPath === null) {
-      if (isBuiltInModId(mod.id)) continue;
-    } else {
-      try {
-        patterns = decidingPatterns(parseJson(await input.validate(mod.installPath)));
-      } catch {
-        patterns = null;
+  // The validates run side by side (the caller bounds how many); results keep the list order.
+  const checked = await Promise.all(
+    listed.map(async (mod): Promise<DecidingMod | null> => {
+      if (!mod.enabled) return null;
+      let patterns: string[] | null = null;
+      if (mod.installPath === null) {
+        if (isBuiltInModId(mod.id)) return null;
+      } else {
+        try {
+          patterns = decidingPatterns(parseJson(await input.validate(mod.installPath)));
+        } catch {
+          patterns = null;
+        }
       }
-    }
-    if (patterns === null) {
-      deciding.push({ id: mod.id, scope: mod.scope, patterns: [], unknown: true });
-    } else if (patterns.length > 0) {
-      deciding.push({ id: mod.id, scope: mod.scope, patterns, unknown: false });
-    }
-  }
-  return deciding;
+      if (patterns === null) return { id: mod.id, scope: mod.scope, patterns: [], unknown: true };
+      return patterns.length > 0
+        ? { id: mod.id, scope: mod.scope, patterns, unknown: false }
+        : null;
+    }),
+  );
+  return checked.filter((mod): mod is DecidingMod => mod !== null);
 }
 
 /** Plugin id suffixes that are not a marketplace (T1). */
