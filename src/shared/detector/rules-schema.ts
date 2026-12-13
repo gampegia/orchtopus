@@ -12,6 +12,8 @@ const TRIGGERS: Readonly<Record<string, 'strings' | 'string' | 'true'>> = {
   arg: 'strings',
   argPrefix: 'strings',
   argRegex: 'string',
+  firstArg: 'strings',
+  firstArgPrefix: 'strings',
   afterDashDash: 'true',
   anyArg: 'true',
   fromPipe: 'true',
@@ -27,6 +29,8 @@ export const SPECIALS = [
   'sql-text',
   'network-exec',
   'dotnet-delete',
+  'shadow-copy',
+  'wmi-power',
   'script-name',
   'protected-branch',
   'pr-command',
@@ -44,6 +48,9 @@ export type Trigger = Partial<{
   arg: string[];
   argPrefix: string[];
   argRegex: string;
+  /** The first positional word after the sub-command is one of these (round 3). */
+  firstArg: string[];
+  firstArgPrefix: string[];
   afterDashDash: true;
   anyArg: true;
   fromPipe: true;

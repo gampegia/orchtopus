@@ -26,6 +26,19 @@ export interface NormalCall {
   redirects: { op: string; target: string; wild: boolean }[];
   depth: number;
   wrappers: string[];
+  /**
+   * The place of the call in the plain sequential flow of the top-level text (`;`, `&&`, `||`,
+   * new lines; not a pipeline, a loop, a function, background or a substitution); null or
+   * absent when it has none (round 2).
+   */
+  seq?: number | null;
+  /** The calls whose nested text this call came from, outermost first (`cmd /c ...`). */
+  outers?: NormalCall[];
+  /**
+   * Another command uses the call's output: a later pipe stage, a substitution (`$(...)`,
+   * `(...)`), an assignment (`$f = ...`). Set by the readers (security review).
+   */
+  captured?: boolean;
 }
 
 export interface ReaderSettings {

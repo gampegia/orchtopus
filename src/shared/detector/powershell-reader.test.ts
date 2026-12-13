@@ -213,4 +213,72 @@ describe('powershell reader', () => {
     const result = await read('Get-Date > out.txt; "x" | Out-File a');
     expect(programs(result)).toEqual(['get-date', 'out-file']);
   });
+
+  it('round 1: typographic quotes and dashes read like ASCII ones', async () => {
+    const result = await read('git reset \u201c--hard\u201d; Remove-Item \u2013Recurse x');
+    expect(call(result, 'git').args).toEqual(['reset', '--hard']);
+    expect(call(result, 'remove-item').args).toEqual(['-Recurse', 'x']);
+  });
+
+  it('round 1: @() of literals is their list; with a variable it is computed', async () => {
+    const result = await read("Start-Process git -ArgumentList @('reset', '--hard'); rm @($x)");
+    // Round 3: each item of a literal list is a word of its own.
+    expect(call(result, 'start-process').args).toEqual(['git', '-ArgumentList', 'reset', '--hard']);
+    expect(call(result, 'git').args).toEqual(['reset', '--hard']);
+    expect(call(result, 'remove-item').wild).toEqual(['pos']);
+  });
+
+  it('round 1: a here-string is its text; iex reads it', async () => {
+    const piped = await read("@'\ngit reset --hard\n'@ | iex");
+    expect(call(piped, 'git').args).toEqual(['reset', '--hard']);
+    const arg = await read('iex @"\ngit clean -fdx\n"@');
+    expect(call(arg, 'git').args).toEqual(['clean', '-fdx']);
+  });
+
+  it('round 1: (Join-Path a b) is a\\b and stays computed', async () => {
+    const result = await read("Get-Content (Join-Path -Path $HOME -ChildPath '.ssh\\id_rsa')");
+    expect(call(result, 'get-content')).toMatchObject({
+      args: ['$HOME\\.ssh\\id_rsa'],
+      wild: ['pos'],
+    });
+  });
+
+  it('round 1: PowerShell 7 forms parse; a rewrite never hides a command', async () => {
+    for (const text of [
+      'Get-ChildItem | Where-Object { $_.Length -gt 1MB }',
+      "$x = $null ?? 'a'",
+      "$y = $ok ? 'a' : 'b'",
+      "switch ($v) { 'a' { npm ci } default { npm install } }",
+    ]) {
+      expect(codes(await read(text)), text).toEqual([]);
+    }
+    const hidden = await read('$x = $null ?? (Remove-Item -Recurse dist)');
+    expect(codes(hidden)).toEqual([]);
+    expect(call(hidden, 'remove-item').args).toEqual(['-Recurse', 'dist']);
+    // Text that does not parse after the rewrite is still a parse error.
+    expect(codes(await read('$x = $a ?? (Remove-Item'))).toContain('parse-error');
+  });
+
+  it('round 1: a job script block runs in a folder of its own', async () => {
+    const result = await read(
+      'Start-Job -WorkingDirectory C:\\x { Remove-Item -Recurse dist }; ls',
+    );
+    expect(call(result, 'remove-item').cwd.kind).toBe('unknown');
+    expect(call(result, 'ls').cwd).toEqual({ kind: 'known', path: CWD });
+  });
+
+  it('round 1: [IO.File] calls are calls with their string arguments', async () => {
+    const result = await read('[IO.File]::WriteAllText("$HOME\\.claude\\a.json", \'{}\')');
+    expect(call(result, '[io.file]::writealltext')).toMatchObject({
+      args: ['$HOME\\.claude\\a.json', '{}'],
+      wild: ['pos', null],
+    });
+  });
+
+  it('round 1: pwsh -wd moves the cwd of its text; -File - reads stdin', async () => {
+    const wd = await read('pwsh -NoProfile -wd C:\\other -c "Remove-Item -Recurse dist"');
+    expect(call(wd, 'remove-item').cwd).toEqual({ kind: 'known', path: 'C:\\other' });
+    const stdin = await read("'git reset --hard' | pwsh -NoProfile -File -");
+    expect(call(stdin, 'git').args).toEqual(['reset', '--hard']);
+  });
 });

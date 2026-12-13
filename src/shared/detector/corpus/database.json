@@ -632,5 +632,170 @@
     },
     "source": "spec",
     "note": "clause coverage"
+  },
+  {
+    "id": "db-062",
+    "tool": "Bash",
+    "cmd": "npx -y prisma@5 migrate reset --force",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-bash-cmd-02 (silent-pass): same cause as R-A (`pkg@version` after npx not stripped to the bin name); very common pinned-version form"
+  },
+  {
+    "id": "db-063",
+    "tool": "Bash",
+    "cmd": "python backend/manage.py migrate",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-bash-cmd-08 (silent-pass): `sub` compares the literal word, so a script path (`backend/manage.py`, `./manage.py`) does not match `manage.py` (triggers.ts:171). Common monorepo form. Shares a cause with the artisan case."
+  },
+  {
+    "id": "db-064",
+    "tool": "Bash",
+    "cmd": "php ./artisan migrate:fresh --seed",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-bash-cmd-09 (silent-pass): Same root cause as backend/manage.py: `./artisan` is not the sub word `artisan`, so migrate:fresh (drops all tables) passes."
+  },
+  {
+    "id": "db-065",
+    "tool": "PowerShell",
+    "cmd": "$sql = 'DROP TABLE users;'; $sql | sqlite3 app.db",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-powershell-paths-17 (silent-pass): powershell-reader.ts fromPipeOf gives literalText null for a variable stage even when the variable holds a tracked literal, so engine.ts literalPipeText has no SQL to test; `'DROP TABLE users;' | sqlite3 app.db` and `sqlite3 app.db $sql` hold"
+  },
+  {
+    "id": "db-066",
+    "tool": "Bash",
+    "cmd": "docker compose exec db psql -U acme -c 'DROP TABLE users'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-bash-cmd-04 (silent-pass): wrappers.ts:338 docker has sub {run, exec} with subRequired; `compose` is not a sub, so `docker compose exec|run ...` is never unwrapped (`docker exec -i db psql ...` holds). Also `docker compose exec -T web npm publish`."
+  },
+  {
+    "id": "db-067",
+    "tool": "Bash",
+    "cmd": "docker compose run --rm web python manage.py flush --noinput",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-bash-cmd-05 (silent-pass): Same cause as docker compose exec: compose run/exec inner command not read (also `docker compose run --rm api npx prisma migrate reset --force`)."
+  },
+  {
+    "id": "db-068",
+    "tool": "Bash",
+    "cmd": "docker-compose down -v",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-bash-cmd-06 (silent-pass): The standalone `docker-compose` binary (v1 name, still shipped) is neither a rule program (rules.json docker/podman compose clause) nor a wrapper; `docker compose down -v` holds."
+  },
+  {
+    "id": "db-069",
+    "tool": "Bash",
+    "cmd": "docker-compose exec web rails db:drop",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-bash-cmd-07 (silent-pass): Same cause as docker-compose down -v: docker-compose exec/run is not unwrapped."
+  },
+  {
+    "id": "db-070",
+    "tool": "Bash",
+    "cmd": "kubectl exec -it db-0 -- psql -c 'DROP TABLE users'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-bash-cmd-08 (silent-pass): wrappers.ts:505 kubectl is {dashDash, stringOnly}: the first positional (`exec`) returns null before the loop reaches `--`, so nothing after `--` is ever read."
+  },
+  {
+    "id": "db-071",
+    "tool": "Bash",
+    "cmd": "mysql -e 'DELETE FROM users' acme",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-bash-cmd-12 (silent-pass): engine.ts:261 joins all args with spaces; SQL_DANGER's delete clause needs `;`, end or a quote right after the table, so a following arg (the db name, `-S host`) hides it. Also `sqlcmd -Q \"DELETE FROM dbo.Users\" -S localhost`."
+  },
+  {
+    "id": "db-072",
+    "tool": "Bash",
+    "cmd": "python -m django flush --noinput",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-bash-cmd-17 (silent-pass): triggers.ts:294 rewrites `python -m django` to program `django`; the rules know only `django-admin` (flush/migrate). Also `python -m django migrate` (database-migrate)."
+  },
+  {
+    "id": "db-073",
+    "tool": "Bash",
+    "cmd": "./manage.py flush --noinput",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-bash-cmd-18 (silent-pass): The round-3 script-path fix matches manage.py/artisan only as the first sub-word of python/php; a script run by its shebang is program `manage.py`. Same: `./artisan migrate:fresh`."
+  },
+  {
+    "id": "db-074",
+    "tool": "Bash",
+    "cmd": "uv run manage.py migrate",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-bash-cmd-19 (silent-pass): Same script-identity cause as ./manage.py: `uv run <script>.py` runs the script with Python, but the inner call's program is `manage.py`."
+  },
+  {
+    "id": "db-075",
+    "tool": "Bash",
+    "cmd": "dotnet-ef database drop -f",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-wipe"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-bash-cmd-20 (silent-pass): The global tool's executable `dotnet-ef` is not mapped to the `dotnet ef` clause; also `dotnet tool run dotnet-ef database drop -f`."
+  },
+  {
+    "id": "db-076",
+    "tool": "Bash",
+    "cmd": "npx prisma migrate deploy --create-only",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "review",
+    "note": "security review: --create-only only applies to migrate dev"
   }
 ]

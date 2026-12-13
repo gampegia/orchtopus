@@ -170,7 +170,8 @@ describe('bash reader', () => {
 
     const xargs = await read('find . -name "*.log" | xargs -0 rm -f');
     const rm = call(xargs, 'rm');
-    expect(rm).toMatchObject({ args: ['-f'], wrappers: ['xargs'] });
+    // xargs appends the words it reads: one computed positional stands for them.
+    expect(rm).toMatchObject({ args: ['-f', ''], wild: [null, 'pos'], wrappers: ['xargs'] });
     expect(rm.fromPipe).toBe(call(xargs, 'find'));
 
     const find = await read('find . -name "*.tmp" -exec rm {} \\; -print');
@@ -263,7 +264,7 @@ describe('bash reader', () => {
       const result = await read(text);
       expect(call(result, 'rm').args, text).toEqual(['-rf', 'build']);
     }
-    expect(codes(await read('echo x | xargs sh -c'))).toEqual(['computed-text']);
+    expect(codes(await read('cat list.txt | xargs sh -c'))).toEqual(['computed-text']);
   });
 
   it('I9: trap, git submodule foreach, rebase --exec, bisect run and filter-branch are read', async () => {
@@ -335,5 +336,49 @@ describe('bash reader', () => {
     const result = await read('git reset --hard; if (');
     expect(codes(result)).toContain('parse-error');
     expect(call(result, 'git').args).toEqual(['reset', '--hard']);
+  });
+
+  it('round 1: a bare redirect and the redirects of a compound are a `:` call', async () => {
+    const bare = await read('> ~/.claude/settings.json; echo "$(< .env)"');
+    expect(bare.calls.filter((c) => c.program === ':').map((c) => c.redirects)).toEqual([
+      [{ op: '>', target: '~/.claude/settings.json', wild: false }],
+      [{ op: '<', target: '.env', wild: false }],
+    ]);
+    const loop = await read('while read -r l; do echo "$l"; done < .env');
+    expect(call(loop, ':').redirects).toEqual([{ op: '<', target: '.env', wild: false }]);
+    // No redirect, no extra call.
+    expect(programs(await read('X=1'))).toEqual([]);
+  });
+
+  it('round 1: substitutions in case patterns and arithmetic for headers run', async () => {
+    expect(programs(await read('case x in $(git reset --hard)) echo;; esac'))).toContain('git');
+    expect(programs(await read('for ((i=$(rm -rf x); i<1; i++)); do :; done'))).toContain('rm');
+  });
+
+  it('round 1: a quoted list expansion may become options', async () => {
+    const rm = call(await read('rm "${args[@]}" "$@" "$x"'), 'rm');
+    expect(rm.wild).toEqual(['any', 'any', 'pos']);
+  });
+
+  it('round 1: bash -s, sh /dev/fd/0 and source /dev/stdin read their stdin', async () => {
+    expect(programs(await read('bash -s -- x <<\'EOF\'\nrm -rf "$1"\nEOF'))).toContain('rm');
+    expect(programs(await read("echo 'rm -rf x' | sh /dev/fd/0"))).toContain('rm');
+    expect(programs(await read("source /dev/stdin <<'EOF'\nrm -rf x\nEOF"))).toContain('rm');
+    // A script file is still not read.
+    expect(programs(await read('bash -x build.sh'))).toEqual(['bash']);
+  });
+
+  it('round 1: winpty, shx, concurrently and start "" title are unwrapped', async () => {
+    expect(programs(await read('winpty git reset --hard'))).toEqual(['winpty', 'git']);
+    expect(programs(await read('npx shx rm -rf x'))).toEqual(['npx', 'shx', 'rm']);
+    const both = await read('npx concurrently -n a,b "rd /s /q x" "npm run dev"');
+    expect(programs(both)).toEqual(['npx', 'concurrently', 'rd', 'npm']);
+    expect(call(both, 'rd').shell).toBe('cmd');
+    expect(programs(await read('start "" cmd /c rd /s /q x'))).toContain('rd');
+  });
+
+  it('round 1: cmd start /d moves the cwd of the command it starts', async () => {
+    const result = await read('cmd /c "start /D ..\\acme-web /b rd /s /q dist"');
+    expect(call(result, 'rd').cwd).toEqual({ kind: 'known', path: 'C:\\work\\acme-web' });
   });
 });

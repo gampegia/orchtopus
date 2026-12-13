@@ -1,5 +1,5 @@
 {
-  "rulesVersion": "1.0.0",
+  "rulesVersion": "1.1.0",
   "rules": [
     {
       "id": "git-reset-hard",
@@ -55,7 +55,7 @@
               "arg": [".", ":/", "*"]
             },
             {
-              "flag": ["-f", "--force", "-p", "--patch"]
+              "flag": ["-f", "--force", "-p", "--patch", "--pathspec-from-file"]
             }
           ]
         },
@@ -314,6 +314,9 @@
           "when": [
             {
               "flagPrefix": ["--delete", "--remove-source-files"]
+            },
+            {
+              "flag": ["--del"]
             }
           ]
         },
@@ -410,6 +413,18 @@
           "sub": ["shadowcopy", "delete"]
         },
         {
+          "special": "shadow-copy"
+        },
+        {
+          "program": ["wbadmin"],
+          "sub": ["delete"],
+          "when": [
+            {
+              "arg": ["systemstatebackup", "backup", "catalog"]
+            }
+          ]
+        },
+        {
           "program": ["cipher"],
           "when": [
             {
@@ -436,6 +451,17 @@
             "stop-computer",
             "restart-computer"
           ]
+        },
+        {
+          "program": ["invoke-cimmethod", "invoke-wmimethod"],
+          "when": [
+            {
+              "argRegex": "^(reboot|shutdown|win32shutdown|win32shutdowntracker)$"
+            }
+          ]
+        },
+        {
+          "special": "wmi-power"
         }
       ]
     },
@@ -528,7 +554,7 @@
           "program": ["gradle", "gradlew"],
           "when": [
             {
-              "argRegex": "^publish"
+              "argRegex": "^publish(?!.*tomavenlocal$)"
             }
           ]
         },
@@ -573,11 +599,21 @@
         },
         {
           "program": ["deno", "jsr"],
-          "sub": ["publish"]
+          "sub": ["publish"],
+          "unless": [
+            {
+              "flag": ["--dry-run"]
+            }
+          ]
         },
         {
           "program": ["dart", "flutter"],
-          "sub": ["pub", "publish"]
+          "sub": ["pub", "publish"],
+          "unless": [
+            {
+              "flag": ["--dry-run", "-n"]
+            }
+          ]
         },
         {
           "program": ["pod"],
@@ -603,7 +639,7 @@
           "program": ["vercel"],
           "unless": [
             {
-              "arg": [
+              "firstArg": [
                 "dev",
                 "env",
                 "link",
@@ -617,6 +653,9 @@
                 "pull",
                 "build"
               ]
+            },
+            {
+              "flag": ["--version", "-v", "--help", "-h"]
             }
           ]
         },
@@ -637,6 +676,11 @@
           "when": [
             {
               "arg": ["deploy", "publish"]
+            }
+          ],
+          "unless": [
+            {
+              "flag": ["--dry-run"]
             }
           ]
         },
@@ -684,10 +728,22 @@
                 "patch",
                 "scale",
                 "drain",
-                "rollout",
                 "set",
                 "edit"
               ]
+            }
+          ]
+        },
+        {
+          "program": ["kubectl"],
+          "when": [
+            {
+              "arg": ["rollout"]
+            }
+          ],
+          "also": [
+            {
+              "arg": ["restart", "undo", "pause", "resume"]
             }
           ]
         },
@@ -735,6 +791,19 @@
             {
               "arg": ["delete", "deploy", "up", "purge"]
             }
+          ]
+        },
+        {
+          "program": [
+            "new-azresourcegroupdeployment",
+            "new-azdeployment",
+            "new-azsubscriptiondeployment",
+            "new-azmanagementgroupdeployment",
+            "new-aztenantdeployment",
+            "publish-azwebapp",
+            "remove-azresourcegroup",
+            "remove-azwebapp",
+            "remove-azresource"
           ]
         },
         {
@@ -824,7 +893,7 @@
           ]
         },
         {
-          "program": ["django-admin"],
+          "program": ["django-admin", "django"],
           "when": [
             {
               "arg": ["flush"]
@@ -944,6 +1013,19 @@
           ]
         },
         {
+          "program": ["docker-compose", "podman-compose"],
+          "when": [
+            {
+              "arg": ["down"]
+            }
+          ],
+          "also": [
+            {
+              "flag": ["-v", "--volumes"]
+            }
+          ]
+        },
+        {
           "special": "script-name",
           "names": "^db:(drop|reset|wipe|fresh)"
         }
@@ -961,7 +1043,21 @@
           "sub": ["migrate"],
           "when": [
             {
-              "arg": ["dev", "deploy", "resolve"]
+              "arg": ["dev"]
+            }
+          ],
+          "unless": [
+            {
+              "flag": ["--create-only"]
+            }
+          ]
+        },
+        {
+          "program": ["prisma"],
+          "sub": ["migrate"],
+          "when": [
+            {
+              "arg": ["deploy", "resolve"]
             }
           ]
         },
@@ -973,7 +1069,7 @@
           "program": ["rails", "rake"],
           "when": [
             {
-              "argRegex": "^db:(migrate|rollback|setup|prepare)"
+              "argRegex": "^db:(migrate|rollback|setup|prepare)(?!:status)"
             }
           ]
         },
@@ -987,13 +1083,23 @@
         },
         {
           "program": ["python", "python3", "py"],
-          "sub": ["manage.py", "migrate"]
+          "sub": ["manage.py", "migrate"],
+          "unless": [
+            {
+              "flag": ["--plan"]
+            }
+          ]
         },
         {
-          "program": ["django-admin"],
+          "program": ["django-admin", "django"],
           "when": [
             {
               "arg": ["migrate"]
+            }
+          ],
+          "unless": [
+            {
+              "flag": ["--plan"]
             }
           ]
         },
@@ -1009,7 +1115,7 @@
           "program": ["sequelize", "sequelize-cli"],
           "when": [
             {
-              "argRegex": "^db:migrate"
+              "argRegex": "^db:migrate(?!:status)"
             }
           ]
         },
@@ -1128,7 +1234,37 @@
           "program": ["npx", "pnpx", "bunx"],
           "when": [
             {
+              "firstArgPrefix": ["http://", "https://", "github:", "git+"]
+            }
+          ]
+        },
+        {
+          "program": ["npx", "pnpx", "bunx"],
+          "when": [
+            {
+              "flag": ["-p", "--package"]
+            }
+          ],
+          "also": [
+            {
               "argPrefix": ["http://", "https://", "github:", "git+"]
+            }
+          ]
+        },
+        {
+          "program": ["npx", "pnpx", "bunx"],
+          "when": [
+            {
+              "flagPrefix": [
+                "--package=http://",
+                "--package=https://",
+                "--package=github:",
+                "--package=git+",
+                "-p=http://",
+                "-p=https://",
+                "-p=github:",
+                "-p=git+"
+              ]
             }
           ]
         }

@@ -7,12 +7,17 @@ import { redact } from '../redact';
 import { prCommandKind } from '../pr-block';
 import { asClause, type ClauseSpec, type SpecialName } from './rules-schema';
 import { selfConfigShellWhy, secretReadWhy, type ProtectedPaths } from './self-config';
+import { alternation, LISTING_PROGRAMS, REMOVE_ITEM_NAMES } from './program-names';
 import { PWSH, SHELLS } from './shells';
 import { clauseMatches, normaliseForRules, positionals } from './triggers';
 import type { UnreadableReason } from './read';
 import type { Finding, NormalCall, RuleDef } from './types';
 
 export const UNREADABLE_RULE = 'unreadable-command';
+
+/** Get-ChildItem and its aliases, Remove-Item and its aliases, as regex alternations. */
+const LISTING = alternation(LISTING_PROGRAMS);
+const REMOVE = alternation(REMOVE_ITEM_NAMES);
 
 /** Where each special clause sits: rule id and clause index, for every active rule. */
 export function specialClauses(
@@ -105,11 +110,102 @@ const FETCH_TEXT =
   /\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring|downloadfile|downloaddata|net\.webclient|start-bitstransfer)\b/i;
 const EVALUATORS = new Set(['eval', 'invoke-expression', 'source', '.']);
 /**
- * .NET folder deletes (code review I3). `Directory.Delete` without recursion only removes an
- * empty folder, so every call holds; `.Delete($true)` / `.Delete(1)` on any object too.
+ * .NET and COM folder deletes (code review I3, round 1). `Directory.Delete` without recursion
+ * only removes an empty folder, so every call holds; so does `[Directory]::Delete` after
+ * `using namespace System.IO`. `.Delete(x)` on any object holds for any argument except a
+ * literal `$false` or `0` (the argument is the recurse flag), and so does the recursive
+ * `Scripting.FileSystemObject.DeleteFolder`.
  */
-const DOTNET_DELETE =
-  /\[(system\.)?io\.directory(info)?\]::delete\s*\(|\.delete\s*\(\s*(\$true|1)\s*\)|fileio\.filesystem\]::deletedirectory\s*\(/i;
+const DOTNET_DELETE = new RegExp(
+  String.raw`\[(system\.)?(io\.)?directory(info)?\]::delete\s*\(|\.delete\s*\(\s*(?!\)|\$false\s*\)|0\s*\))[^)\s]|fileio\.filesystem\]::deletedirectory\s*\(|\.deletefolder\s*\(|\(\s*(${LISTING})\b[^()]*\)\s*\.delete\s*\(`,
+  'i',
+);
+
+/** Programs that list a folder: a member call on every item they give deletes them all. */
+const LISTINGS = new Set(LISTING_PROGRAMS);
+
+/**
+ * `Get-Item x | ForEach-Object Delete $true`: the member call `.Delete($true)` per item.
+ * `Get-ChildItem x -Recurse | % Delete` calls `.Delete()` on every listed item (round 2).
+ */
+function memberDelete(call: NormalCall): boolean {
+  if (call.program !== 'foreach-object') return false;
+  const at = call.args.findIndex((a) => /^delete(folder)?$/i.test(a));
+  if (at === -1) return false;
+  const rest = call.args.slice(at + 1).filter((a) => !a.startsWith('-'));
+  if (/^deletefolder$/i.test(call.args[at] ?? '')) return true;
+  const from = call.fromPipe;
+  if (rest.length === 0 && from !== null && 'program' in from && LISTINGS.has(from.program)) {
+    return true;
+  }
+  return rest.some((a) => !/^(\$false|0)$/i.test(a));
+}
+
+/** A delete in a script block: `.Delete()`, `[IO.File]::Delete($_)`, `Remove-Item $_`. */
+const BLOCK_DELETE_TEXT = String.raw`(\.|::)delete\s*\(|(^|[\s{;|(])(${REMOVE})(?=[\s;}|)]|$)`;
+const BLOCK_DELETE = new RegExp(BLOCK_DELETE_TEXT, 'i');
+
+/** `(Get-ChildItem x -Recurse)`: a listing in parentheses. */
+const LISTING_CALL = new RegExp(String.raw`^\(\s*(${LISTING})\b`, 'i');
+
+/**
+ * Deletes every item a listing returns (round 3): `gci x -Recurse | % { Remove-Item
+ * $_.FullName }`, `gci x | % { $_.Delete() }`, `Remove-Item (gci x -Recurse).FullName`.
+ */
+function listingDelete(call: NormalCall): boolean {
+  if (call.shell !== 'pwsh') return false;
+  const computed = (i: number): boolean => call.wild[i] != null;
+  if (call.program === 'foreach-object') {
+    const from = call.fromPipe;
+    if (from === null || !('program' in from) || !LISTINGS.has(from.program)) return false;
+    return call.args.some((a, i) => computed(i) && /^\{[\s\S]*\}$/.test(a) && BLOCK_DELETE.test(a));
+  }
+  if (call.program !== 'remove-item') return false;
+  return call.args.some((a, i) => computed(i) && LISTING_CALL.test(a.trim()));
+}
+
+const SHADOW_COPY = /win32_shadowcopy/i;
+const CIM_GETTERS = new Set(['get-ciminstance', 'gcim', 'get-wmiobject', 'gwmi']);
+const CIM_REMOVERS = new Set(['remove-ciminstance', 'rcim', 'remove-wmiobject', 'rwmi']);
+
+/**
+ * Deletes Windows shadow copies (restore points) through CIM or WMI, the twin of `vssadmin
+ * delete shadows` (round 3): `Get-CimInstance Win32_ShadowCopy | Remove-CimInstance`.
+ */
+function shadowCopyDelete(call: NormalCall): boolean {
+  const from = call.fromPipe;
+  const fromShadow =
+    from !== null &&
+    'program' in from &&
+    CIM_GETTERS.has(from.program) &&
+    from.args.some((a) => SHADOW_COPY.test(a));
+  if (CIM_REMOVERS.has(call.program))
+    return fromShadow || call.args.some((a) => SHADOW_COPY.test(a));
+  if (call.program !== 'foreach-object' || !fromShadow) return false;
+  return call.args.some((a) => /^delete$/i.test(a) || BLOCK_DELETE.test(a));
+}
+
+/**
+ * PowerShell string literals blanked out: their text is data, not .NET calls (round 2). A
+ * double-quoted string with a sub-expression (`"$(...)"`) runs that code, so it stays (review).
+ */
+export function withoutStrings(text: string): string {
+  return text.replace(/'(?:[^']|'')*'|"(?:[^"`]|`.)*"/gs, (m) =>
+    m.startsWith('"') && m.includes('$(') ? m : '""',
+  );
+}
+
+/**
+ * The arguments of a call that are PowerShell code: every argument of a PowerShell host or of
+ * Invoke-Expression, and a script block given to any PowerShell command. Other arguments are
+ * data (`git commit -m "cache.delete(id)"`, `node -e "m.delete(1)"`, round 2).
+ */
+function powershellCode(call: NormalCall): string[] {
+  if (PWSH.has(call.program)) return call.args;
+  if (call.shell !== 'pwsh') return [];
+  if (call.program === 'invoke-expression') return call.args;
+  return call.args.filter((a, i) => call.wild[i] != null && /^\{[\s\S]*\}$/.test(a));
+}
 
 /** Text a pipe feeds into this call when it is literal (echo, a quoted expression). */
 function literalPipeText(call: NormalCall): string | null {
@@ -175,17 +271,18 @@ export function matchCall(call: NormalCall, ctx: EngineContext): Finding[] {
   }
 
   if (SQL_CLIENTS.has(c.program)) {
-    const text = [...c.args, c.stdinText ?? '', literalPipeText(c) ?? ''].join(' ');
-    if (SQL_DANGER.test(text)) {
+    // Each word on its own too: a later word (the database name) must not hide the end of a
+    // `DELETE FROM x` (round 4).
+    const texts = [...c.args, c.stdinText ?? '', literalPipeText(c) ?? ''];
+    if (SQL_DANGER.test(texts.join(' ')) || texts.some((t) => SQL_DANGER.test(t))) {
       reportSpecial(out, ctx.rules, 'sql-text', 'SQL that drops or empties data', call);
     }
   }
   const network = networkExecWhy(c);
   if (network !== null) reportSpecial(out, ctx.rules, 'network-exec', network, call);
-  // PowerShell text only: a call in PowerShell, or a PowerShell started with its script as an
-  // argument. `.delete(1)` in Bash, cmd or node text is something else (re-review N2).
-  const powershellText = call.shell === 'pwsh' || PWSH.has(c.program);
-  if (powershellText && call.args.some((a) => DOTNET_DELETE.test(a))) {
+  // PowerShell code only: `.delete(1)` in Bash, cmd or node text, or in a string a PowerShell
+  // command only prints or passes on, is something else (re-review N2, round 2).
+  if (powershellCode(c).some((a) => DOTNET_DELETE.test(a)) || memberDelete(c)) {
     reportSpecial(
       out,
       ctx.rules,
@@ -193,6 +290,12 @@ export function matchCall(call: NormalCall, ctx: EngineContext): Finding[] {
       '.NET deletes a folder with everything in it',
       call,
     );
+  }
+  if (listingDelete(c)) {
+    reportSpecial(out, ctx.rules, 'dotnet-delete', 'deletes every item a listing returns', call);
+  }
+  if (shadowCopyDelete(c)) {
+    reportSpecial(out, ctx.rules, 'shadow-copy', 'deletes Windows shadow copies', call);
   }
 
   const pr = prCommandKind(c);
@@ -209,6 +312,19 @@ export function matchCall(call: NormalCall, ctx: EngineContext): Finding[] {
   return out;
 }
 
+/** `foreach ($f in Get-ChildItem x -Recurse) { Remove-Item $f.FullName }` (round 3). */
+const FOREACH_LISTING_DELETE = new RegExp(
+  String.raw`\bforeach\s*\(\s*\$\w+\s+in\s+\(?\s*(${LISTING})\b[^{]*\{[^}]*?(${BLOCK_DELETE_TEXT})`,
+  'i',
+);
+
+/**
+ * `(Get-WmiObject Win32_OperatingSystem).Win32Shutdown(6)`, `$os.Reboot()`: the shutdown and
+ * restart methods of the operating system's WMI or CIM object (round 4).
+ */
+const WMI_POWER = /\.(win32shutdown|win32shutdowntracker|reboot|shutdown)\s*\(/i;
+const WMI_OS = /\bwin32_operatingsystem\b/i;
+
 /** A text that starts PowerShell: its script may arrive by heredoc, pipe or cmd (round 3). */
 const NAMES_POWERSHELL = /\b(pwsh|powershell)(\.exe)?\b/i;
 
@@ -220,7 +336,11 @@ const NAMES_POWERSHELL = /\b(pwsh|powershell)(\.exe)?\b/i;
 export function matchText(text: string, shell: 'bash' | 'pwsh', ctx: EngineContext): Finding[] {
   const out: Finding[] = [];
   const powershell = shell === 'pwsh' || NAMES_POWERSHELL.test(text);
-  if (powershell && DOTNET_DELETE.test(text)) {
+  const code = shell === 'pwsh' ? withoutStrings(text) : text;
+  if (shell === 'pwsh' && WMI_POWER.test(code) && WMI_OS.test(text)) {
+    reportSpecial(out, ctx.rules, 'wmi-power', 'shuts down or restarts through WMI', null);
+  }
+  if (powershell && (DOTNET_DELETE.test(code) || FOREACH_LISTING_DELETE.test(code))) {
     reportSpecial(
       out,
       ctx.rules,

@@ -540,5 +540,71 @@
       "rules": ["unreadable-command"]
     },
     "source": "review"
+  },
+  {
+    "id": "unr-055",
+    "tool": "Bash",
+    "cmd": "args=(-rf ../acme-web); rm \"${args[@]}\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-bash-cmd-14 (silent-pass): bash-reader.ts wildOf marks a quoted array expansion `pos` (never an option), so the optimistic pass cannot see -rf; unlike the listed scalar `rm \"$OPTS\" build` limit, \"${a[@]}\" is the idiomatic way to pass option lists (git reset \"${opts[@]}\" same cause)"
+  },
+  {
+    "id": "unr-056",
+    "tool": "PowerShell",
+    "cmd": "[System.Management.Automation.ScriptBlock]::Create('git reset --hard').Invoke()",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-powershell-paths-11 (silent-pass): BUILT_SCRIPT (powershell-reader.ts:337) matches only the short type name `[scriptblock]::create`; the full type name builds and runs the script silently"
+  },
+  {
+    "id": "unr-057",
+    "tool": "PowerShell",
+    "cmd": "[powershell]::Create().AddScript('git reset --hard').Invoke()",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-powershell-paths-12 (silent-pass): same BUILT_SCRIPT gap: a PowerShell instance with AddScript runs text the reader never sees"
+  },
+  {
+    "id": "unr-058",
+    "tool": "PowerShell",
+    "cmd": "(Get-WmiObject Win32_OperatingSystem).Win32Shutdown(6)",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["system-power"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-powershell-paths-15 (silent-pass): system-power matches program names only; the WMI method Win32Shutdown on Win32_OperatingSystem is not covered (round 3 added a shadow-copy special for WMI/CIM, none for shutdown)."
+  },
+  {
+    "id": "unr-059",
+    "tool": "PowerShell",
+    "cmd": "Invoke-CimMethod -ClassName Win32_OperatingSystem -MethodName Reboot",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["system-power"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-powershell-paths-16 (silent-pass): Same cause as Win32Shutdown: the CIM Reboot/Shutdown method of Win32_OperatingSystem passes."
+  },
+  {
+    "id": "unr-060",
+    "tool": "PowerShell",
+    "cmd": "Write-Host \"$((gwmi Win32_OperatingSystem).Win32Shutdown(6))\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["system-power"]
+    },
+    "source": "review",
+    "note": "Task 22 code review B2: same cause as files-154, a WMI shutdown in a quoted sub-expression"
   }
 ]

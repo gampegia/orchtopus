@@ -14,8 +14,10 @@ export interface WrapperSpec {
   numeric?: boolean;
   /** Words skipped before the command (`env -`, `su -`). */
   skipWords?: readonly string[];
-  /** Options whose value is a command string, read as Bash. */
+  /** Options whose value is a command string, read as Bash unless `stringShell` says else. */
   stringCommand?: readonly string[];
+  /** The shell a `stringCommand` string is read by (`forfiles /c "cmd /c ..."`: cmd.exe). */
+  stringShell?: ShellKind;
   /** Options after which the command starts (`wsl -e`, `nix shell -c`). */
   commandAfter?: readonly string[];
   /** `--` starts the command. */
@@ -40,6 +42,11 @@ export interface WrapperSpec {
   chdir?: readonly string[];
   /** The `chdir` folder is not on this machine's file system (`wsl --cd`). */
   foreignChdir?: boolean;
+  /**
+   * A window title may come before the command (`start "" cmd /c x`): an empty word or one with
+   * whitespace, which the calling shell passes quoted.
+   */
+  title?: boolean;
 }
 
 /** `w('-a -b')` is `['-a', '-b']`: keeps the tables short. */
@@ -50,19 +57,46 @@ const DOCKER_VALUES = w(
     '--network --entrypoint -l --label --platform --pull --cpus -m --memory -h --hostname ' +
     '--add-host --device --gpus --restart --cap-add --cap-drop --tmpfs --detach-keys',
 );
+/** `docker compose` and `docker-compose`: global options, then `run` or `exec` (round 4). */
+const COMPOSE: WrapperSpec = {
+  sub: { run: 1, exec: 1 },
+  subRequired: true,
+  values: w(
+    '-f --file -p --project-name --profile --env-file --project-directory --ansi --progress ' +
+      '--parallel -e --env -u --user -w --workdir --index --name --entrypoint -l --label -v ' +
+      '--volume --publish --cap-add --cap-drop --pull',
+  ),
+};
 const TIMEOUT: WrapperSpec = {
   local: true,
   values: w('-s -k --signal --kill-after'),
   switches: w('-v --verbose --preserve-status --foreground'),
   positionals: 1,
 };
+/** npm options that change where packages come from, not which program runs. */
+const NPM_SWITCHES =
+  '-y --yes --no -q --quiet -s --silent --prefer-offline --prefer-online --offline ' +
+  '--no-install --ignore-existing --shell-auto-fallback --ignore-scripts --no-audit --no-fund';
 const NPX: WrapperSpec = {
   local: true,
-  values: w('-p --package'),
-  switches: w('-y --yes --no -q --quiet --no-install --ignore-existing --shell-auto-fallback'),
+  values: w('-p --package --registry --cache --userconfig --loglevel'),
+  switches: w(NPM_SWITCHES),
   stringCommand: w('-c --call'),
 };
 const SU_SWITCHES = w('-l --login -m -p --preserve-environment -P --pty -f --fast');
+/** Options of `uvx` (`uv tool run`), which runs a Python tool from a package (round 3). */
+const UVX: WrapperSpec = {
+  local: true,
+  values: w(
+    '--from --with --with-editable --with-requirements -p --python --index --index-url ' +
+      '--extra-index-url --default-index --cache-dir --directory --env-file -c --constraints ' +
+      '--overrides --build-constraints --python-preference',
+  ),
+  switches: w(
+    '-q --quiet -v --verbose --isolated --offline --refresh -n --no-cache --no-env-file ' +
+      '--native-tls --no-progress --managed-python --no-python-downloads --no-managed-python',
+  ),
+};
 
 export const WRAPPERS: Readonly<Record<string, WrapperSpec>> = {
   env: {
@@ -147,8 +181,31 @@ export const WRAPPERS: Readonly<Record<string, WrapperSpec>> = {
         '/separate /shared',
     ),
     slashOptions: true,
+    chdir: w('/d'),
+    title: true,
   },
+  // Git Bash runs console programs through winpty; shx runs the ShellJS command it names.
+  winpty: { local: true, switches: w('-Xallow-non-tty -Xplain -Xcolor --mouse --showkey') },
+  shx: { local: true, switches: w('--silent --verbose --negate') },
   call: { local: true },
+  // Windows built-ins and tools that run a command (round 2): `forfiles /c "cmd /c ..."` runs
+  // its string once per found file, in that file's folder; gsudo runs its command elevated.
+  forfiles: {
+    local: true,
+    values: w('/p /m /d'),
+    switches: w('/s'),
+    slashOptions: true,
+    stringCommand: w('/c'),
+    stringShell: 'cmd',
+    stringOnly: true,
+    chdir: w('/p'),
+    foreignChdir: true,
+  },
+  gsudo: {
+    local: true,
+    values: w('-i --integrity -u --user'),
+    switches: w('-n --new -w --wait -d --direct -s --system --ti -k --reset-timestamp'),
+  },
   'cross-env': { local: true, assignments: true },
   dotenv: {
     local: true,
@@ -163,9 +220,45 @@ export const WRAPPERS: Readonly<Record<string, WrapperSpec>> = {
     local: true,
     sub: { run: 0 },
     subRequired: true,
-    values: w('--with --python -p --directory --project --package --from'),
+    values: w(
+      '--with --python -p --directory --project --package --from --extra --group ' +
+        '--only-group --no-group --with-requirements --with-editable --env-file --index ' +
+        '--default-index --index-url --extra-index-url --cache-dir',
+    ),
     chdir: w('--directory'),
-    switches: w('-q --quiet -v --verbose --no-sync --frozen --locked --isolated --no-project'),
+    switches: w(
+      '-q --quiet -v --verbose --no-sync --frozen --locked --isolated --no-project ' +
+        '--all-extras --no-dev --dev --all-groups --no-default-groups --active --exact ' +
+        '--no-editable --offline --refresh -n --no-cache --all-packages --no-env-file ' +
+        // `uv run -m pytest` runs the module as the command (round 2).
+        '-m --module',
+    ),
+  },
+  uvx: UVX,
+  pipx: {
+    local: true,
+    sub: { run: 0 },
+    subRequired: true,
+    values: w('--spec --python --index-url -i --pip-args --fetch-missing-python'),
+    switches: w('--no-cache --verbose -v --quiet -q --system-site-packages --path --pypackages'),
+  },
+  // watchexec runs its command again on every change; the command is the rest of the words.
+  watchexec: {
+    local: true,
+    dashDash: true,
+    values: w(
+      '-w --watch -W --watch-non-recursive -e --exts -f --filter -F --filter-file -i --ignore ' +
+        '--ignore-file -d --debounce --delay-run -s --signal --stop-signal --stop-timeout ' +
+        '--shell -E --env --workdir -o --on-busy-update --project-origin --poll ' +
+        '--emit-events-to --log-file --filter-prog --wrap-process --color',
+    ),
+    switches: w(
+      '-r --restart -c --clear -p --postpone -N --notify -n --no-vcs-ignore ' +
+        '--no-project-ignore --no-global-ignore --no-default-ignore --no-discover-ignore ' +
+        '--print-events -v -vv -vvv --no-meta --no-environment --only-emit-events --bell ' +
+        '--timings -q --quiet -1',
+    ),
+    restShell: 'bash',
   },
   poetry: { local: true, sub: { run: 0 }, subRequired: true },
   pipenv: { local: true, sub: { run: 0 }, subRequired: true },
@@ -174,28 +267,34 @@ export const WRAPPERS: Readonly<Record<string, WrapperSpec>> = {
     local: true,
     sub: { exec: 0, x: 0 },
     subRequired: true,
-    values: w('-w --workspace'),
-    switches: w('-y --yes --no -q --quiet -s --silent --ws --workspaces --include-workspace-root'),
+    values: w('-w --workspace --package --registry --cache --userconfig --loglevel'),
+    switches: w(`${NPM_SWITCHES} --ws --workspaces --include-workspace-root`),
+    stringCommand: w('-c --call'),
   },
   pnpm: {
     local: true,
     sub: { exec: 0, dlx: 0 },
-    values: w('-C --dir -F --filter'),
+    values: w('-C --dir -F --filter --workspace-concurrency --reporter'),
     chdir: w('-C --dir'),
-    switches: w('-r --recursive -w --workspace-root -s --silent'),
+    switches: w(
+      '-r --recursive -w --workspace-root -s --silent --parallel --stream --if-present ' +
+        '--no-bail --sequential --aggregate-output',
+    ),
   },
+  // `yarn run <bin>` and `bun run <bin>` run a package bin when no script has that name
+  // (round 3); a script name read as a program runs nothing the rules know.
   yarn: {
     local: true,
-    sub: { exec: 0, dlx: 0 },
+    sub: { exec: 0, dlx: 0, run: 0 },
     values: w('--cwd'),
     switches: w('--silent'),
     chdir: w('--cwd'),
   },
   bun: {
     local: true,
-    sub: { x: 0 },
-    values: w('--cwd'),
-    switches: w('--bun --silent'),
+    sub: { x: 0, run: 0 },
+    values: w('--cwd --filter -F --env-file --preload -r --conditions --main-fields'),
+    switches: w('--bun --silent --watch --hot --smol --if-present --no-clear-screen --elide-lines'),
     chdir: w('--cwd'),
   },
   runas: {
@@ -247,6 +346,10 @@ export const WRAPPERS: Readonly<Record<string, WrapperSpec>> = {
   // Container, VM and remote wrappers: their command runs elsewhere, so the inner program is a
   // best guess and an option they do not know is not reported.
   docker: { sub: { run: 1, exec: 1 }, subRequired: true, values: DOCKER_VALUES },
+  // `docker-compose exec db psql`, `docker compose run --rm web cmd` (round 4): the service,
+  // then the command.
+  'docker-compose': COMPOSE,
+  'podman-compose': COMPOSE,
   podman: { sub: { run: 1, exec: 1 }, subRequired: true, values: DOCKER_VALUES },
   kubectl: { dashDash: true, stringOnly: true },
   nix: { commandAfter: w('-c --command'), stringOnly: true },
@@ -305,6 +408,16 @@ export type Inner =
   | { kind: 'text'; index: number; text: string; shell: ShellKind }
   | null;
 
+/**
+ * A wrapper word as its grammar reads it: a cmd.exe-style switch in lower case, and Git Bash's
+ * `//x` (which MSYS passes on as `/x`) as `/x`.
+ */
+export function slashWord(word: string, spec: WrapperSpec, shell: ShellKind): string {
+  if (spec.slashOptions !== true || !word.startsWith('/')) return word;
+  const one = shell === 'bash' && /^\/\/[^/]/.test(word) ? word.slice(1) : word;
+  return one.toLowerCase();
+}
+
 const isOption = (word: string, spec: WrapperSpec): boolean =>
   (word.startsWith('-') && word !== '-') || (spec.slashOptions === true && word.startsWith('/'));
 
@@ -338,6 +451,17 @@ export function readOption(
   return { known: true, takesNext: false };
 }
 
+/** A short option group (`-lc`) of known switches whose last letter is a string option. */
+function groupEndsInString(word: string, spec: WrapperSpec): boolean {
+  if (!/^-[A-Za-z]{2,}$/.test(word) || spec.stringCommand === undefined) return false;
+  const switches = spec.switches ?? [];
+  const head = word
+    .slice(1, -1)
+    .split(/(?=.)/u)
+    .every((ch) => switches.includes(`-${ch}`));
+  return head && spec.stringCommand.includes(`-${word.slice(-1)}`);
+}
+
 export interface InnerRead {
   inner: Inner;
   /** Option words the wrapper's grammar does not know, in order. */
@@ -360,8 +484,9 @@ function findInner(
   if (spec.noRun?.some((o) => args.includes(o))) return null;
   let skip = spec.positionals ?? 0;
   let subSeen = spec.sub === undefined;
+  let titleSeen = false;
   for (let i = 0; i < args.length; i++) {
-    const a = args[i] ?? '';
+    const a = slashWord(args[i] ?? '', spec, call.shell);
     if (spec.dashDash === true && a === '--') {
       return i + 1 < args.length ? { kind: 'call', index: i + 1, end: args.length } : null;
     }
@@ -369,11 +494,21 @@ function findInner(
       return i + 1 < args.length ? { kind: 'call', index: i + 1, end: args.length } : null;
     }
     const stringOpt = spec.stringCommand?.find((o) => a === o || a.startsWith(`${o}=`));
+    if (stringOpt === undefined && groupEndsInString(a, spec)) {
+      // `su -lc 'cmd'`, `script -qec 'cmd'`: switches written together, the last one takes the
+      // command string (round 4).
+      return {
+        kind: 'text',
+        index: i + 1,
+        text: args[i + 1] ?? '',
+        shell: spec.stringShell ?? 'bash',
+      };
+    }
     if (stringOpt !== undefined) {
       const glued = a.startsWith(`${stringOpt}=`);
       const index = glued ? i : i + 1;
       const text = glued ? a.slice(stringOpt.length + 1) : (args[i + 1] ?? '');
-      return { kind: 'text', index, text, shell: 'bash' };
+      return { kind: 'text', index, text, shell: spec.stringShell ?? 'bash' };
     }
     if (isOption(a, spec)) {
       const option = readOption(a, spec);
@@ -383,6 +518,10 @@ function findInner(
     }
     if (spec.skipWords?.includes(a)) continue;
     if (spec.assignments === true && /^[A-Za-z_][A-Za-z0-9_]*=/.test(a)) continue;
+    if (spec.title === true && !titleSeen && (a === '' || /\s/.test(a))) {
+      titleSeen = true;
+      continue;
+    }
     if (!subSeen) {
       const lower = a.toLowerCase();
       if (spec.sub !== undefined && lower in spec.sub) {
@@ -398,7 +537,9 @@ function findInner(
       skip--;
       continue;
     }
-    if (spec.stringOnly === true) return null;
+    // Only a string option runs a command: a positional word (`su user -c x`, `kubectl exec
+    // pod -- x`) is skipped, and the options after it still count (round 4).
+    if (spec.stringOnly === true) continue;
     if (spec.restShell !== undefined) {
       return { kind: 'text', index: i, text: args.slice(i).join(' '), shell: spec.restShell };
     }
@@ -417,5 +558,28 @@ export function findInners(call: NormalCall): Inner[] {
     if (end > i + 1) out.push({ kind: 'call', index: i + 1, end });
     i = end;
   }
+  return out;
+}
+
+/**
+ * The argument indexes that belong to the command a wrapper runs (`xargs grep -n x`, `find
+ * -exec grep x {} ;`, `sudo cat x`). That command is checked as a call of its own; the
+ * wrapper's path checks skip its words (round 3: a grep pattern is no file of `xargs`).
+ */
+export function innerWords(call: NormalCall): Set<number> {
+  const out = new Set<number>();
+  const add = (from: number, to: number): void => {
+    for (let i = from; i < to; i++) out.add(i);
+  };
+  if (call.program === 'find') {
+    for (const inner of findInners(call)) if (inner?.kind === 'call') add(inner.index, inner.end);
+    return out;
+  }
+  const spec = WRAPPERS[call.program];
+  if (spec === undefined) return out;
+  const inner = innerOf(call.program, spec, call).inner;
+  if (inner === null) return out;
+  if (inner.kind === 'call') add(inner.index, inner.end);
+  else add(inner.index, spec.restShell === undefined ? inner.index + 1 : call.args.length);
   return out;
 }

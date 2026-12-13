@@ -27,6 +27,8 @@ export interface CwdOptions {
   home: string;
   /** Why this call may not run (`a cd right of ||`); null when it always runs in order. */
   conditional: string | null;
+  /** CDPATH is set: Bash looks for a bare folder name in its folders first (round 3). */
+  cdPath?: boolean;
 }
 
 export function newCwdState(path: string): CwdState {
@@ -93,7 +95,7 @@ function targetAt(step: CwdStep, i: number, state: CwdState, home: string): Cwd 
   return resolveCwd(state.cwd, word, step.shell, home);
 }
 
-function bashMove(step: CwdStep, state: CwdState, home: string): Move {
+function bashMove(step: CwdStep, state: CwdState, home: string, cdPath: boolean): Move {
   let i = 0;
   while (i < step.args.length && /^-[LPe@n]+$/.test(step.args[i] ?? '')) i++;
   if (step.args[i] === '--') i++;
@@ -108,6 +110,10 @@ function bashMove(step: CwdStep, state: CwdState, home: string): Move {
     return { kind: 'push', target: targetAt(step, i, state, home) };
   }
   if (!has) return { kind: 'set', target: { kind: 'known', path: win32.resolve(home) } };
+  const word = step.args[i] ?? '';
+  if (cdPath && step.program === 'cd' && !/^(\.\.?([\\/]|$)|[\\/~]|[a-z]:)/i.test(word)) {
+    return { kind: 'set', target: unknownCwd('CDPATH may choose another folder') };
+  }
   return { kind: 'set', target: targetAt(step, i, state, home) };
 }
 
@@ -167,8 +173,8 @@ function cmdMove(step: CwdStep, state: CwdState, home: string): Move {
   return { kind: 'set', target };
 }
 
-function moveOf(step: CwdStep, state: CwdState, home: string): Move {
-  if (step.shell === 'bash') return bashMove(step, state, home);
+function moveOf(step: CwdStep, state: CwdState, home: string, cdPath = false): Move {
+  if (step.shell === 'bash') return bashMove(step, state, home, cdPath);
   if (step.shell === 'pwsh') return pwshMove(step, state, home);
   return cmdMove(step, state, home);
 }
@@ -224,7 +230,7 @@ export function trackCwd(state: CwdState, step: CwdStep, opts: CwdOptions): Cwd 
     state.stack = [];
     return before;
   }
-  const move = moveOf(step, state, opts.home);
+  const move = moveOf(step, state, opts.home, opts.cdPath === true);
   if (move.kind === 'set') state.cwd = move.target;
   else if (move.kind === 'push') {
     state.stack.push(state.cwd);

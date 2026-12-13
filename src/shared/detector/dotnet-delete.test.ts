@@ -22,6 +22,12 @@ describe('.NET deletes', () => {
     '[IO.DirectoryInfo]::new("src").Delete($true)',
     '$d = Get-Item src; $d.Delete($true)',
     '[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory("src", "DeleteAllContents")',
+    // Round 1: any recurse argument, COM, `using namespace`, ForEach-Object member calls.
+    '$r = $true; (Get-Item src).Delete($r)',
+    "(New-Object -ComObject Scripting.FileSystemObject).DeleteFolder('src')",
+    'using namespace System.IO; [Directory]::Delete("src", $true)',
+    'Get-Item src | ForEach-Object Delete $true',
+    'Get-Item src | % DeleteFolder',
   ])('%s holds', async (command) => {
     expect(await verdict(command)).toEqual(HOLD);
   });
@@ -34,6 +40,8 @@ describe('.NET deletes', () => {
 
   it('a delete without a folder or recursion passes', async () => {
     expect(await verdict('(Get-Item a.txt).Delete()')).toEqual({ kind: 'pass' });
+    expect(await verdict('(Get-Item src).Delete($false)')).toEqual({ kind: 'pass' });
+    expect(await verdict('Get-Item a.txt | ForEach-Object Delete')).toEqual({ kind: 'pass' });
     expect(await verdict('[IO.File]::Delete("a.txt")')).toEqual({ kind: 'pass' });
     expect(await verdict('git branch --delete upload-fix', 'Bash')).toEqual({ kind: 'pass' });
   });

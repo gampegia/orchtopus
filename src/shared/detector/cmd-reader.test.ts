@@ -54,8 +54,9 @@ describe('cmd reader', () => {
 
   it('reads for /d %d in (b*) do rd /s /q %d', async () => {
     const result = await read('cmd /c "for /d %d in (b*) do rd /s /q %d"');
-    expect(summary(result)).toEqual(['rd /s /q %d']);
-    expect(cmdCalls(result)[0]?.wild).toEqual([null, null, 'any']);
+    // The set's names become a `for` call, so the path checks see them.
+    expect(summary(result)).toEqual(['for b*', 'rd /s /q %d']);
+    expect(cmdCalls(result)[1]?.wild).toEqual([null, null, 'any']);
   });
 
   it('splits on parentheses and operators', async () => {

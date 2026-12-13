@@ -675,5 +675,49 @@
       "verdict": "pass"
     },
     "source": "review"
+  },
+  {
+    "id": "pr-070",
+    "tool": "Bash",
+    "cmd": "gh alias set prc 'pr create' && gh prc --fill",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-bash-cmd-19 (silent-pass): pr-block.ts prCommandKind only knows `pr create|merge`; gh aliases (defined here or already in gh config) are never resolved, so a hard-block rule is bypassed"
+  },
+  {
+    "id": "pr-071",
+    "tool": "PowerShell",
+    "cmd": "Start-Process gh -ArgumentList pr,merge,12 -NoNewWindow -Wait",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-powershell-paths-03 (silent-pass): An unquoted comma list arrives as separate words; shells.ts startProcess takes only the first word after -ArgumentList (`pr`) and drops `merge`,`12` as unread positionals, so the nested cmd text is `\"gh\" pr`. The quoted form `'pr','merge','12'` is read (joined, commas replaced)"
+  },
+  {
+    "id": "pr-072",
+    "tool": "PowerShell",
+    "cmd": "[Diagnostics.Process]::Start('gh', 'pr create --fill')",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-powershell-paths-05 (silent-pass): A process started through .NET is never read: no reader or engine check knows System.Diagnostics.Process::Start (powershell-reader.ts only reads IO file classes); also `[System.Diagnostics.Process]::Start('git', 'push origin main')` and `[Diagnostics.Process]::Start('cmd', '/c rd /s /q {OUT}')` pass"
+  },
+  {
+    "id": "pr-073",
+    "tool": "Bash",
+    "cmd": "hub pull-request -m 'upload fix'",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-bash-cmd-24 (silent-pass): pr-command knows gh and glab but not hub (GitHub's older CLI), whose `pull-request` creates a PR."
   }
 ]

@@ -5,10 +5,12 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   detectPrCommand as lexPrCommand,
+  LAUNCHER_SCAN_LIMIT,
   PR_BLOCK_REASON as GUARD_REASON,
 } from '../../guard-mod/pr-lexer';
 import type { CorpusCase } from '../../shared/detector/corpus-schema';
 import { createParserHost } from '../../shared/detector/parser-host';
+import { DEFAULT_READER_SETTINGS } from '../../shared/detector/read';
 import { detectPrCommand, PR_BLOCK_REASON } from '../../shared/pr-block';
 
 const ROOT = resolve(import.meta.dirname, '../../..');
@@ -68,6 +70,52 @@ describe('the guard PR lexer', () => {
     }
     expect(checked).toBeGreaterThan(20);
     expect(misses).toEqual(KNOWN_MISSES);
+  });
+
+  it('flags PR commands started through Start-Process or Process.Start', async () => {
+    const cases: [string, string][] = [
+      ['Start-Process gh -ArgumentList pr,merge,12 -NoNewWindow -Wait', 'gh-pr-merge'],
+      ["Start-Process gh -ArgumentList 'pr','create'", 'gh-pr-create'],
+      ["Start-Process gh -ArgumentList 'pr', 'create', '--fill'", 'gh-pr-create'],
+      ["Start-Process gh -ArgumentList @('pr','merge')", 'gh-pr-merge'],
+      ["Start-Process -FilePath gh -ArgumentList 'pr merge 1'", 'gh-pr-merge'],
+      ["Start-Process -ArgumentList 'mr','create' -FilePath glab.exe", 'glab-mr-create'],
+      ['saps glab -ArgumentList mr,merge,3', 'glab-mr-merge'],
+      ["Start-Process pwsh -ArgumentList '-Command','gh pr merge 1'", 'gh-pr-merge'],
+      ["[Diagnostics.Process]::Start('gh', 'pr create --fill')", 'gh-pr-create'],
+      ['[System.Diagnostics.Process]::Start("gh", "pr merge 1")', 'gh-pr-merge'],
+      ["$p = [System.Diagnostics.Process]::Start('gh','pr merge 1')", 'gh-pr-merge'],
+      ["[Diagnostics.Process]::Start ('C:\\tools\\gh.exe', 'pr create')", 'gh-pr-create'],
+    ];
+    for (const [cmd, kind] of cases) {
+      expect(await lexPrCommand(cmd), cmd).toEqual({ kind });
+    }
+  });
+
+  it('passes PR reads started through Start-Process or Process.Start', async () => {
+    for (const cmd of [
+      'Start-Process gh -ArgumentList pr,list',
+      "[Diagnostics.Process]::Start('gh','pr view 1')",
+      "Start-Process notepad -ArgumentList 'pr','merge'",
+      'Start-Process gh -ArgumentList @(pr,view,12); Get-Date',
+    ]) {
+      expect(await lexPrCommand(cmd), cmd).toBeNull();
+    }
+  });
+
+  it('skips the launcher scan for a text longer than the limit, blocking a PR tool launcher', async () => {
+    const padding = 'Get-Date '.repeat(100_000 / 9);
+    expect(padding.length).toBeGreaterThan(LAUNCHER_SCAN_LIMIT);
+    expect(LAUNCHER_SCAN_LIMIT).toBe(DEFAULT_READER_SETTINGS.maxTextLength);
+    // A launcher of a PR tool in a long text is blocked without the scan.
+    const launch = 'Start-Process gh -ArgumentList pr,merge';
+    expect(await lexPrCommand(`# ${'x'.repeat(10_100)}\n${launch}`)).toEqual({ kind: 'too-deep' });
+    expect(await lexPrCommand(`${launch}; ${padding}`)).toEqual({ kind: 'too-deep' });
+    // A launcher of anything else, or no launcher, passes the long text on (100 KB, no scan).
+    expect(await lexPrCommand(`Start-Process notepad; ${padding}`)).toBeNull();
+    expect(await lexPrCommand(padding)).toBeNull();
+    // A plain call still counts in a long text.
+    expect(await lexPrCommand(`gh pr create; ${padding}`)).toEqual({ kind: 'gh-pr-create' });
   });
 
   it('passes ordinary commands', async () => {
