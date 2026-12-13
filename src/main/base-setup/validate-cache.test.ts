@@ -51,7 +51,20 @@ function cache(overrides: Partial<ValidateCacheDeps> = {}) {
   };
 }
 
-const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 50));
+const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+
+/** The real tree hash, counting the hashes that finished. */
+function countedHash() {
+  let done = 0;
+  return {
+    done: () => done,
+    hashTree: async (root: string, limits: Parameters<typeof hashPluginTree>[1]) => {
+      const hash = await hashPluginTree(root, limits);
+      done += 1;
+      return hash;
+    },
+  };
+}
 
 describe('validate cache', () => {
   it('the limits are the documented constants', () => {
@@ -179,7 +192,9 @@ describe('validate cache', () => {
   it('two requests for the same folder at once spawn one validate', async () => {
     let release: (v: string) => void = () => undefined;
     const calls: string[] = [];
+    const counted = countedHash();
     const validate = createValidateCache({
+      hashTree: counted.hashTree,
       run: (p) => {
         calls.push(p);
         return new Promise<string>((resolve) => {
@@ -188,8 +203,12 @@ describe('validate cache', () => {
       },
     });
     const first = validate(plugin, 'a', V);
-    const second = validate(plugin, 'b', V);
+    first.catch(() => undefined);
+    // The first request leads: it runs before the second one starts.
     await expect.poll(() => calls.length).toBe(1);
+    const second = validate(plugin, 'b', V);
+    // The second request hashed the tree; then it joins the run in flight.
+    await expect.poll(() => counted.done()).toBe(2);
     await tick();
     release(OK);
     expect(await first).toBe(OK);
@@ -200,7 +219,9 @@ describe('validate cache', () => {
   it('a joined request validates on its own when the shared run failed', async () => {
     let reject: (e: Error) => void = () => undefined;
     const calls: string[] = [];
+    const counted = countedHash();
     const validate = createValidateCache({
+      hashTree: counted.hashTree,
       run: (p) => {
         calls.push(p);
         if (calls.length > 1) return Promise.resolve(OK);
@@ -210,8 +231,12 @@ describe('validate cache', () => {
       },
     });
     const first = validate(plugin, 'a', V);
-    const second = validate(plugin, 'b', V);
+    first.catch(() => undefined);
+    // The first request leads: it runs before the second one starts.
     await expect.poll(() => calls.length).toBe(1);
+    const second = validate(plugin, 'b', V);
+    // The second request hashed the tree; then it joins the run in flight.
+    await expect.poll(() => counted.done()).toBe(2);
     await tick();
     reject(new Error('claude plugin failed'));
     await expect(first).rejects.toThrow('claude plugin failed');
