@@ -17,6 +17,11 @@ export interface ActionRunner {
   begin(kind: ActionKind, params: unknown, actionId?: string): ActionRecord;
   /** Runs a step once. A step already recorded returns its stored result without running. */
   step<T>(actionId: string, name: string, run: () => Promise<T>): Promise<T>;
+  /**
+   * Logs a step at once, without running anything: a request for a running action (a cancel),
+   * logged before the action acts on it. A step already recorded keeps its first result.
+   */
+  mark(actionId: string, name: string, result: unknown): void;
   finish(actionId: string, result: unknown): ActionRecord;
   fail(actionId: string, error: string): ActionRecord;
   pending(): ActionRecord[];
@@ -66,6 +71,17 @@ export function createActionRunner(store: Store, clock: () => string): ActionRun
       // Return the stored form, so a resumed run sees exactly what a first run saw.
       const stored = load(actionId).steps.find((s) => s.name === name);
       return stored?.result as T;
+    },
+
+    mark(actionId, name, result) {
+      const record = loadPending(actionId);
+      if (record.steps.some((s) => s.name === name)) return;
+      store.append({
+        id: `action:${actionId}:step:${name}`,
+        type: 'action.step',
+        at: clock(),
+        payload: { actionId, name, result },
+      });
     },
 
     finish(actionId, result) {
