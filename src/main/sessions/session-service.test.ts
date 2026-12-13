@@ -1515,6 +1515,13 @@ function checksHeldBeforeRow(held: ReturnType<typeof gate>) {
 }
 
 describe('cancel a start', { timeout: 60_000 }, () => {
+  it('says the cancel texts the user sees, word for word', () => {
+    expect(START_CANCELLED).toBe('Start cancelled.');
+    expect(CANCEL_TOO_LATE).toBe(
+      'Too late to cancel: the session is already starting. Remove it once it shows.',
+    );
+  });
+
   it('a cancel before the session row fails the start and leaves nothing behind', async () => {
     const held = gate();
     const s = service({ checks: checksHeldBeforeRow(held) });
