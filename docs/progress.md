@@ -29,6 +29,7 @@ Plan `docs/plans/2026-11-30-m2-needs-you.md`. superpowers 7.0.2 (subagent-driven
 - PR 71 fixed the contract-run findings F7 and F6 and part of F5. Findings and their status are in the record ("Findings").
 - New evidence: EV-H21 to H24, EV-I22 to I25, EV-N8. The chain-check fixture `debug-chain-ok.txt` is now a trimmed real 2.1.332 log.
 Agents: lead Fable 5.2; implementer Opus (medium; high for hard or long tasks); code-reviewer and security-reviewer Opus (high); spec-reviewer, ui-reviewer and privacy-reviewer Sonnet; mechanical work Sonnet (medium); contract-run operator Opus.
+- Session rules (PR 61, 2026-12-07, state of the branch then: head f01f9fc, Tasks 2 to 5b, 7 to 18, the tar fix, test windows off screen and the inputs for Tasks 20 to 23 merged): one Claude session per task, supervised by a top lead that hands off instead of compacting (rules in `CLAUDE.md`, "Sessions and context"). Gotcha: a turn started by another session's message cannot start new sessions, so successors are pre-started in a user-driven turn.
 
 ### M2 preparation (2026-11-29 to 2026-11-30, merged: PRs 20 to 26)
 Handoff: `docs/specs/2026-11-30-m2-prep-decisions.md` (scope, inputs, approach, decisions). Evidence: `docs/evidence/claude-code-setup.md` (EV-H9 to H19, EV-I3/I4, EV-I9 to I19, EV-N1 to N7).
