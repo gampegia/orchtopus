@@ -184,15 +184,53 @@ describe('deriveState: rules in order', () => {
     expect(got.word).toBe('idle');
   });
 
-  it('working/idle after Esc with later PostToolUse stays running', () => {
+  it('working/idle after a hook past the last Stop is running only within the activity window (F6, K11)', () => {
+    // Esc or Deny and stop ends the turn with no Stop: `status` idle is the end of the turn.
     const stop = T0 + 20_000;
+    const base = {
+      observed: obs('working', 'idle'),
+      lastStopAt: stop,
+      lastActivityAt: stop + 2000,
+      lastHookAt: stop + 2000,
+    };
+    expect(deriveState(input({ ...base, now: stop + 2000 + ACTIVITY_WINDOW_MS - 1 })).word).toBe(
+      'running',
+    );
+    expect(deriveState(input({ ...base, now: stop + 2000 + ACTIVITY_WINDOW_MS })).word).toBe(
+      'idle',
+    );
+    expect(deriveState(input({ ...base, now: stop + 30_000 })).word).toBe('idle');
+  });
+
+  it('working/idle after an interrupted first turn (no Stop since start) is idle once quiet (F6)', () => {
+    const prompt = T0 + START_GRACE_MS + 5000;
+    const base = {
+      observed: obs('working', 'idle'),
+      lastActivityAt: prompt,
+      lastHookAt: prompt,
+    };
+    expect(deriveState(input({ ...base, now: prompt + 1000 })).word).toBe('running');
+    expect(deriveState(input({ ...base, now: prompt + ACTIVITY_WINDOW_MS })).word).toBe('idle');
+  });
+
+  it('working/idle with a hook inside the start grace stays running until the grace ends', () => {
+    const base = {
+      observed: obs('working', 'idle'),
+      lastActivityAt: T0 + 2000,
+      lastHookAt: T0 + 2000,
+    };
+    expect(deriveState(input({ ...base, now: T0 + 8000 })).word).toBe('running');
+    expect(deriveState(input({ ...base, now: T0 + START_GRACE_MS })).word).toBe('idle');
+  });
+
+  it('working/idle: a hook from before the process start does not end the start rule', () => {
     const got = deriveState(
       input({
-        now: stop + 30_000,
+        now: T0 + 60_000,
+        processStartedAt: T0,
         observed: obs('working', 'idle'),
-        lastStopAt: stop,
-        lastActivityAt: stop + 2000,
-        lastHookAt: stop + 2000,
+        lastActivityAt: T0 - 5000,
+        lastHookAt: T0 - 5000,
       }),
     );
     expect(got.word).toBe('running');
