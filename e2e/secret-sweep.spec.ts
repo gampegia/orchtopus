@@ -14,6 +14,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { HOOK_TOKEN_PATTERN } from '../src/shared/capabilities';
 import type { PreloadApi } from '../src/shared/preload-api';
 import { caseCard, holdButton, selectSession } from './helpers/cards';
 import { createNeedsYouApp, type NeedsYouApp } from './helpers/needs-you-app';
@@ -421,8 +422,12 @@ test.describe('secret sweep', () => {
 
     // The token sweep looks into the Claude home and the repository as well: a token copied
     // there (the fake's output files, a worktree) is reported, with the label and not the value.
-    const [firstId] = [...tokensClosed.hookTokens.keys()];
-    const token = tokensClosed.hookTokens.get(firstId ?? '') ?? '';
+    // The token of a session that still exists, read from its file now: the test before removed
+    // `sweep-perm` and its token file, so a token captured earlier may have no needle any more.
+    const liveId = sessionIds.get('sweep-danger') ?? '';
+    const token = hookTokenFiles().get(liveId) ?? '';
+    // A boolean, so a failure never prints the token.
+    expect(HOOK_TOKEN_PATTERN.test(token), 'sweep-danger has a hook token file').toBe(true);
     const planted = [join(env.claudeHome, 'planted.txt'), join(env.repo.root, 'planted.txt')];
     try {
       for (const file of planted) writeFileSync(file, `copy: ${token}\n`);
