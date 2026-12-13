@@ -2,7 +2,7 @@
 // title, questions and the suggested rule (spec 1.5, 2.6, 3.5, 4).
 import type { CaseView, DeliveryState, OpenCaseRequest, Question } from '../../shared/api-types';
 import { canonicalJson } from '../../shared/canonical-json';
-import type { CaseKind } from '../../shared/cases';
+import type { CaseKind, CaseState, CloseSignal } from '../../shared/cases';
 import { showHidden } from '../../shared/hidden-chars';
 import { redact } from '../../shared/redact';
 import { SHELL_TOOLS } from '../../shared/tool-input';
@@ -98,6 +98,24 @@ export function questionsOf(input: unknown): Question[] | null {
 }
 
 /** Spec 2.6: the first `addRules` suggestion, else the exact rule; none in auto mode. */
+/**
+ * How a permission or question card ended in the terminal (spec 4.2, F5): `PostToolUse` means
+ * the tool ran, so a terminal Yes; leaving `blocked / waiting` is a terminal answer whose
+ * direction the log does not keep. Other signals (a closed request may be Claude Code's own
+ * timeout) give null and the card reads "Closed elsewhere".
+ */
+export function closedTextOf(
+  kind: CaseKind,
+  state: CaseState,
+  signal: CloseSignal | null,
+): string | null {
+  if (state !== 'closed-elsewhere' || (kind !== 'permission' && kind !== 'question')) return null;
+  if (signal === 'tool-finished') {
+    return kind === 'permission' ? 'Allowed in the terminal' : 'Answered in the terminal';
+  }
+  return signal === 'terminal-answer' ? 'Answered in the terminal' : null;
+}
+
 export function suggestedRuleOf(req: OpenCaseRequest, session: SessionRow): string | null {
   if (req.kind !== 'permission' || session.mode === 'auto') return null;
   const suggested = ruleOfSuggestion(req.permissionSuggestions);
@@ -194,7 +212,7 @@ export function caseView(ctx: ViewContext, row: CaseRow): CaseView {
     alwaysAllowRefusal: facts.alwaysAllowRefusal ?? null,
     stall: facts.stall ?? null,
     pauseLimits: facts.pauseLimits ?? null,
-    closedText: null,
+    closedText: closedTextOf(row.kind, row.state, row.closeSignal),
     closedAt:
       row.state === 'decided'
         ? row.decidedAt
