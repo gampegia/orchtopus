@@ -1,6 +1,6 @@
 // The validate cache: a hit only for the same plugin folder content and Claude Code version,
 // and no caching at all wherever the content cannot be pinned down (F1, spec 2.4).
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, relative as relativePath } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -149,12 +149,12 @@ describe('validate cache', () => {
   });
 
   it('a root given by its 8.3 short name (when the volume has one) is still cached', async () => {
-    const short = execFileSync('cmd.exe', ['/d', '/c', `for %I in ("${plugin}") do @echo %~sI`], {
+    const short = spawnSync('cmd.exe', ['/d', '/c', `for %I in ("${plugin}") do @echo %~sI`], {
       windowsHide: true,
       // cmd.exe does not read Node's \" quoting.
       windowsVerbatimArguments: true,
       encoding: 'utf8',
-    }).trim();
+    }).stdout.trim();
     // Without 8.3 names on the volume `short` equals the long path; the hit must hold either way.
     expect(await hashPluginTree(short)).toBe(await hashPluginTree(plugin));
     const c = cache();
