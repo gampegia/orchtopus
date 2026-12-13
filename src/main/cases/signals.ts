@@ -194,6 +194,11 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
           const turnStopped = s.lastStop !== null || s.hadStopFailureInTurn;
           enqueuePending(s, sessionId, () => {
             if (s.turnEpoch !== turn) return undefined;
+            // The Stop came first and `blocked / idle` opened a text question for it: this
+            // turn ended on the block, which its auto-block card shows, not on a question.
+            if (s.lastStop !== null && s.textQuestionOpenedForStopId === s.lastStop.id) {
+              deps.cases.closeDerived(sessionId, 'question', 'turn-stopped');
+            }
             return deps.cases.openDerived({
               sessionId,
               kind: 'auto-block',

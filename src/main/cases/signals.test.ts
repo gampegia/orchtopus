@@ -607,6 +607,23 @@ describe('createCaseSignals', () => {
     expect(h.service.inbox().fyi).toEqual([]);
   });
 
+  it('a PermissionDenied after its Stop closes the text question that Stop opened (PR 70 leftover)', async () => {
+    signals.onEnvelope(envelope('UserPromptSubmit'), {}, SESSION);
+    signals.onEnvelope(envelope('Stop'), { last_assistant_message: 'Shall I go on?' }, SESSION);
+    signals.onObserved(SESSION, { state: 'blocked', status: 'idle', waitingFor: null });
+    await settled();
+    const question = h.service.inbox().needsYou.find((c) => c.kind === 'question');
+    expect(question).toBeDefined();
+    signals.onEnvelope(
+      envelope('PermissionDenied', { tool_name: 'Bash', tool_use_id: 'toolu_sq', reason: '[Net]' }),
+      {},
+      SESSION,
+    );
+    await settled();
+    expect(h.service.get(question?.id ?? '')?.state).toBe('closed-elsewhere');
+    expect(h.service.inbox().needsYou).toMatchObject([{ kind: 'auto-block', counted: true }]);
+  });
+
   it('counts an auto-block whose PermissionDenied arrives after the StopFailure of its turn', async () => {
     signals.onEnvelope(envelope('UserPromptSubmit'), {}, SESSION);
     signals.onEnvelope(envelope('StopFailure'), {}, SESSION);
