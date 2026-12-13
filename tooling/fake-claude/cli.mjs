@@ -394,7 +394,8 @@ function interactive() {
 
 /**
  * The mods the fake reports, from `<fake home>/plugins.json`:
- * `{ "list": [...], "validate": { "<installPath>": {...} }, "auth": {...} }`, each part optional.
+ * `{ "list": [...], "validate": { "<installPath>": {...} }, "auth": {...}, "listDelayMs": 0 }`,
+ * each part optional.
  * The shapes follow the recorded outputs in src/main/base-setup/fixtures (plugin-list.json,
  * validate-*.json, auth-status.json). Without the file: no mods, a plain login.
  */
@@ -410,6 +411,9 @@ function fakeMods() {
     // `listFails: true` plays a plugin list that cannot be read (exit 1, nothing on stdout);
     // a list entry with `fakeIfFile: "<path>"` is listed only where `<cwd>/<path>` exists.
     listFails: saved.listFails === true,
+    // `listDelayMs` makes the list answer late (a slow CLI; the start-cancel e2e test).
+    listDelayMs:
+      Number.isInteger(saved.listDelayMs) && saved.listDelayMs > 0 ? saved.listDelayMs : 0,
     validate: saved.validate && typeof saved.validate === 'object' ? saved.validate : {},
     auth: saved.auth ?? { loggedIn: true, subscriptionType: 'fake-plan', planTier: 'fake-tier' },
   };
@@ -422,6 +426,7 @@ async function plugin(args) {
   }
   const mods = fakeMods();
   if (sub === 'list') {
+    if (mods.listDelayMs > 0) await sleep(mods.listDelayMs);
     if (mods.listFails) throw new FakeError('fake claude: plugin list failed', 1);
     // A test knob, not CLI behaviour: an entry with `fakeIfFile` is listed only in a folder
     // that holds that file (a project mod one checkout enables and another does not).

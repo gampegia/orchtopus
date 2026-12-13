@@ -199,6 +199,16 @@ describe('fake claude CLI', { timeout: 30_000 }, () => {
     expect(res.stdout.trim()).toBe('2.1.332 (Claude Code)');
   });
 
+  it('plugin list waits listDelayMs from plugins.json before it answers', async () => {
+    await fs.mkdir(join(cfg, 'fake'), { recursive: true });
+    await fs.writeFile(join(cfg, 'fake', 'plugins.json'), JSON.stringify({ listDelayMs: 600 }));
+    const began = Date.now();
+    const res = await run(['plugin', 'list', '--json']);
+    expect(res.code).toBe(0);
+    expect(JSON.parse(res.stdout)).toEqual([]);
+    expect(Date.now() - began).toBeGreaterThanOrEqual(600);
+  });
+
   it('refuses --bg in an untrusted folder', async () => {
     const dir = await makeRepo('acme-app', false);
     const res = await run(['--bg', 'hello'], { cwd: dir });
