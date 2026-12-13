@@ -122,6 +122,8 @@ export function makeCaseHarness(over: Partial<CaseServiceDeps> = {}): CaseHarnes
       now: () => ms,
       observed: (id) => observed.get(id) ?? 'unknown',
       lastKeystroke: (id) => keystrokes.get(id) ?? null,
+      // The harness polls without pause: every observation is fresh.
+      observedAt: () => ms,
       livePrompt: (id) => hasLivePrompt(store.db, id),
       write: (sessionId, text) => {
         writes.push([sessionId, text.replace(/\r$/, '')]);

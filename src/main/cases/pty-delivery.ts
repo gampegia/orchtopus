@@ -1,18 +1,22 @@
-// Types a decision into a session as the user's own turn (spec 1.5): only when `agents` shows
-// `status` `idle` with no `waitingFor`, no live prompt case of the session is open, nobody typed
-// in the attached terminal for PTY_TYPING_PAUSE_S, and the prompt line holds no unsent input. One turn per session at a
-// time; it is confirmed only by the `UserPromptSubmit` whose prompt hash is the typed text's,
+// Types a decision into a session as the user's own turn (spec 1.5): only when a fresh `agents`
+// entry shows `status` `idle` with no `waitingFor`, no live prompt case of the session is open,
+// nobody typed in the attached terminal for PTY_TYPING_PAUSE_S, and the prompt line holds no
+// unsent input. The same check runs again right before the keys go out. One turn per session at
+// a time; it is confirmed only by the `UserPromptSubmit` whose prompt hash is the typed text's,
 // within PTY_CONFIRM_S. Nothing here survives a restart: a delivery still waiting then is never
 // typed on its own (the case service marks it).
 import { sha256Hex } from '../../shared/hash';
 import type { Keystroke } from '../api/routes/terminals';
 import type { ObservedTriple } from '../sessions/state-rules';
+import { POLL_INTERVAL_MS } from '../sessions/timings';
 import { PTY_TYPING_PAUSE_S, SIGNATURE_TTL_S } from '../timings';
 import type { PtyDelivery } from './types';
 
 export interface PtyDeliveryDeps {
   now: () => number;
   observed(sessionId: string): ObservedTriple | 'missing' | 'unknown';
+  /** When the poll that gave `observed` ended (ms), or null when there was none. */
+  observedAt(sessionId: string): number | null;
   /** The last keystroke from the session's attached terminal (`createKeystrokeClock`). */
   lastKeystroke(sessionId: string): Keystroke | null;
   /**
@@ -20,12 +24,18 @@ export interface PtyDeliveryDeps {
    * (`hasLivePrompt`): typed text would answer it.
    */
   livePrompt(sessionId: string): boolean;
-  /** Writes into the session's terminal (the session service's `write`, on `AgentAdapter.attach`). */
-  write(sessionId: string, text: string): Promise<void>;
+  /**
+   * Writes into the session's terminal (the session service's `write`, on `AgentAdapter.attach`).
+   * It calls `stillMay` right before the keys go out and rejects without typing when it is false:
+   * attaching a terminal takes time, and a prompt may open meanwhile.
+   */
+  write(sessionId: string, text: string, stillMay: () => boolean): Promise<void>;
 }
 
 /** O: prompt hashes kept per session as Orchtopus's own (a few per case; the oldest goes). */
 export const OWN_PROMPTS_MAX = 64;
+/** O: an `agents` entry older than this is stale: polls run every POLL_INTERVAL_MS. */
+export const OBSERVATION_MAX_AGE_MS = 3 * POLL_INTERVAL_MS;
 /** O: the PTY confirm window (lead decision): a typed turn not confirmed by then is dropped. */
 export const PTY_CONFIRM_S = SIGNATURE_TTL_S;
 /** The key that submits a typed turn. */
@@ -82,6 +92,9 @@ export function createPtyDelivery(deps: PtyDeliveryDeps): PtyDelivery {
     const seen = deps.observed(sessionId);
     // Unknown or missing: never type blind.
     if (typeof seen !== 'object') return false;
+    // A stale entry may hide a prompt that opened since (a slow or failing poll).
+    const at = deps.observedAt(sessionId);
+    if (at === null || deps.now() - at > OBSERVATION_MAX_AGE_MS) return false;
     // Every terminal prompt Claude Code shows (permission, question, dialog) reports `status`
     // `waiting`, and a held danger call `busy`. `blocked / idle` is a turn that ended asking the
     // user (a parked turn ends so, F7): its prompt line takes a new turn, so `state` is not read.
@@ -99,12 +112,12 @@ export function createPtyDelivery(deps: PtyDeliveryDeps): PtyDelivery {
     // Known as our own before the prompt can arrive, so it never counts as the user's turn.
     remember(p.sessionId, p.sha);
     const back = (): void => {
-      // Nothing was typed (the terminal went away): try again on a later tick.
+      // Nothing was typed (the terminal went away, or `stillMay` said no): try again later.
       if (pending.get(p.caseId) === p) p.step = 'queued';
     };
     let written: Promise<void>;
     try {
-      written = deps.write(p.sessionId, p.text + ENTER);
+      written = deps.write(p.sessionId, p.text + ENTER, () => mayType(p.sessionId));
     } catch {
       back();
       return;

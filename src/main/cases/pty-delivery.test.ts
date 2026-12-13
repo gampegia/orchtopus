@@ -3,7 +3,8 @@ import { sha256Hex } from '../../shared/hash';
 import type { ObservedTriple } from '../sessions/state-rules';
 import type { Keystroke } from '../api/routes/terminals';
 import { PTY_TYPING_PAUSE_S, SIGNATURE_TTL_S } from '../timings';
-import { createPtyDelivery, PTY_CONFIRM_S } from './pty-delivery';
+import { POLL_INTERVAL_MS } from '../sessions/timings';
+import { createPtyDelivery, OBSERVATION_MAX_AGE_MS, PTY_CONFIRM_S } from './pty-delivery';
 
 const SESSION = 'upload-fix';
 const OTHER = 'report-export';
@@ -12,17 +13,27 @@ const IDLE: ObservedTriple = { state: 'working', status: 'idle', waitingFor: nul
 let ms: number;
 let observed: Map<string, ObservedTriple | 'missing' | 'unknown'>;
 let keystrokes: Map<string, Keystroke>;
-let write: ReturnType<typeof vi.fn<(sessionId: string, text: string) => Promise<void>>>;
+let write: ReturnType<
+  typeof vi.fn<(sessionId: string, text: string, stillMay: () => boolean) => Promise<void>>
+>;
 let livePrompts: Set<string>;
+/** When the agents entry of each session was polled; a missing one is fresh (`ms`). */
+let observedAt: Map<string, number>;
 
 function make() {
   return createPtyDelivery({
     now: () => ms,
     observed: (id) => observed.get(id) ?? 'unknown',
     lastKeystroke: (id) => keystrokes.get(id) ?? null,
+    observedAt: (id) => observedAt.get(id) ?? ms,
     livePrompt: (id) => livePrompts.has(id),
     write,
   });
+}
+
+/** What was typed, without the `stillMay` callback. */
+function typed(): [string, string][] {
+  return write.mock.calls.map(([sessionId, text]) => [sessionId, text]);
 }
 
 /** Lets the write promise settle. */
@@ -37,6 +48,7 @@ beforeEach(() => {
   keystrokes = new Map();
   write = vi.fn(() => Promise.resolve());
   livePrompts = new Set();
+  observedAt = new Map();
 });
 
 describe('createPtyDelivery (spec 1.5)', () => {
@@ -74,7 +86,7 @@ describe('createPtyDelivery (spec 1.5)', () => {
     observed.set(SESSION, { state: 'blocked', status: 'idle', waitingFor: null });
     pty.enqueue('case-1', SESSION, 'hello');
     pty.tick();
-    expect(write.mock.calls).toEqual([[SESSION, 'hello\r']]);
+    expect(typed()).toEqual([[SESSION, 'hello\r']]);
   });
 
   it('does not type while the session has a live prompt case, in any state (F7)', () => {
@@ -89,6 +101,37 @@ describe('createPtyDelivery (spec 1.5)', () => {
     livePrompts.delete(SESSION);
     pty.tick();
     expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not type on an agents entry older than three poll intervals', () => {
+    const pty = make();
+    pty.enqueue('case-1', SESSION, 'hello');
+    observedAt.set(SESSION, ms);
+    ms += OBSERVATION_MAX_AGE_MS + 1;
+    pty.tick();
+    expect(write).not.toHaveBeenCalled();
+    observedAt.set(SESSION, ms - OBSERVATION_MAX_AGE_MS);
+    pty.tick();
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(OBSERVATION_MAX_AGE_MS).toBe(3 * POLL_INTERVAL_MS);
+  });
+
+  it('hands write a stillMay check that sees what changed after the tick', () => {
+    const pty = make();
+    pty.enqueue('case-1', SESSION, 'hello');
+    pty.tick();
+    const stillMay = write.mock.calls[0]?.[2];
+    if (stillMay === undefined) throw new Error('no stillMay');
+    expect(stillMay()).toBe(true);
+    livePrompts.add(SESSION);
+    expect(stillMay()).toBe(false);
+    livePrompts.delete(SESSION);
+    observed.set(SESSION, { state: 'working', status: 'busy', waitingFor: null });
+    expect(stillMay()).toBe(false);
+    observed.set(SESSION, IDLE);
+    ms += OBSERVATION_MAX_AGE_MS + 1;
+    observedAt.set(SESSION, ms - OBSERVATION_MAX_AGE_MS - 1);
+    expect(stillMay()).toBe(false);
   });
 
   it('does not type within 5 s of a keystroke', () => {
@@ -110,7 +153,7 @@ describe('createPtyDelivery (spec 1.5)', () => {
     pty.tick();
     await flush();
     pty.tick();
-    expect(write.mock.calls).toEqual([[SESSION, 'hello\r']]);
+    expect(typed()).toEqual([[SESSION, 'hello\r']]);
     expect(pty.isPending('case-1')).toBe(true);
   });
 
@@ -123,13 +166,13 @@ describe('createPtyDelivery (spec 1.5)', () => {
     pty.tick();
     await flush();
     pty.tick();
-    expect(write.mock.calls).toEqual([
+    expect(typed()).toEqual([
       [SESSION, 'first\r'],
       [OTHER, 'third\r'],
     ]);
     expect(pty.onPromptSubmitted(SESSION, sha256Hex('first'))).toBe('case-1');
     pty.tick();
-    expect(write.mock.calls.at(-1)).toEqual([SESSION, 'second\r']);
+    expect(typed().at(-1)).toEqual([SESSION, 'second\r']);
   });
 
   it('a failed write is tried again on a later tick', async () => {
@@ -183,7 +226,7 @@ describe('createPtyDelivery (spec 1.5)', () => {
     expect(write).not.toHaveBeenCalled();
     pty.enqueue('case-1', SESSION, 'hello again');
     pty.tick();
-    expect(write.mock.calls).toEqual([[SESSION, 'hello again\r']]);
+    expect(typed()).toEqual([[SESSION, 'hello again\r']]);
   });
 
   it('never types over unsent input: a keystroke after the last submit that was not Enter or Ctrl+C', () => {
@@ -219,7 +262,7 @@ describe('createPtyDelivery (spec 1.5)', () => {
     keystrokes.set(SESSION, { at: ms, kind: 'submit' });
     ms += PTY_TYPING_PAUSE_S * 1000;
     pty.tick();
-    expect(write.mock.calls.at(-1)).toEqual([SESSION, 'second\r']);
+    expect(typed().at(-1)).toEqual([SESSION, 'second\r']);
   });
 
   it('a last keystroke of Enter or Ctrl+C leaves the line clean', () => {
@@ -259,7 +302,7 @@ describe('createPtyDelivery (spec 1.5)', () => {
     keystrokes.set(SESSION, { at: ms, kind: 'interrupt' });
     ms += PTY_TYPING_PAUSE_S * 1000;
     pty.tick();
-    expect(write.mock.calls.at(-1)).toEqual([SESSION, 'second\r']);
+    expect(typed().at(-1)).toEqual([SESSION, 'second\r']);
   });
 
   it('a write that throws at once is tried again on a later tick', () => {

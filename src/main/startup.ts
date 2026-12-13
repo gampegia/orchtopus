@@ -336,7 +336,8 @@ async function runSequence(deps: StartupDeps, progress: StartupProgress): Promis
         }));
 
   // The latest agents observation per session, for the PTY delivery (spec 1.5).
-  const observedBy = new Map<string, ObservedTriple | 'missing'>();
+  /** The last agents entry per session and when the poll that gave it ended (ms). */
+  const observedBy = new Map<string, { observed: ObservedTriple | 'missing'; at: number }>();
   // Late-bound: the tracker exists before the case parts it feeds.
   const observers: ((sessionId: string, observed: ObservedTriple | 'missing') => void)[] = [];
   const tracker = createStateTracker({
@@ -345,8 +346,8 @@ async function runSequence(deps: StartupDeps, progress: StartupProgress): Promis
     now,
     setStatus: ctx.setStatus,
     sessionView: ctx.sessionView,
-    onObserved: (sessionId, observed) => {
-      observedBy.set(sessionId, observed);
+    onObserved: (sessionId, observed, polledAt) => {
+      observedBy.set(sessionId, { observed, at: polledAt });
       for (const observer of observers) observer(sessionId, observed);
     },
   });
@@ -504,10 +505,11 @@ async function runSequence(deps: StartupDeps, progress: StartupProgress): Promis
   };
   const pty = createPtyDelivery({
     now,
-    observed: (sessionId) => observedBy.get(sessionId) ?? 'unknown',
+    observed: (sessionId) => observedBy.get(sessionId)?.observed ?? 'unknown',
+    observedAt: (sessionId) => observedBy.get(sessionId)?.at ?? null,
     lastKeystroke: (sessionId) => keystrokes.lastKeystroke(sessionId),
     livePrompt: (sessionId) => hasLivePrompt(store.db, sessionId),
-    write: (sessionId, text) => sessions.write(sessionId, text),
+    write: (sessionId, text, stillMay) => sessions.write(sessionId, text, stillMay),
   });
   const cases = createCaseService({
     store,

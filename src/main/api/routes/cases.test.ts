@@ -107,6 +107,7 @@ beforeEach(async () => {
     now: () => ms,
     observed: () => observedState,
     lastKeystroke: () => null,
+    observedAt: () => ms,
     livePrompt: () => false,
     write: () => Promise.resolve(),
   });

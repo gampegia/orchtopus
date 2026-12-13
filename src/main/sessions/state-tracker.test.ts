@@ -479,6 +479,22 @@ describe('state tracker', () => {
     expect(word()).toBe('running');
   });
 
+  it('gives onObserved the time of the poll, also when a hook event replays it', () => {
+    const times: number[] = [];
+    const custom = createStateTracker({
+      store,
+      publish: (m) => messages.push(m),
+      now: () => clock,
+      onObserved: (_sessionId, _observed, polledAt) => times.push(polledAt),
+    });
+    const polled = clock;
+    custom.onPoll({ ok: true, entries: [entry({ state: 'working', status: 'idle' })] });
+    clock += 5000;
+    custom.tick();
+    expect(times.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(times)).toEqual(new Set([polled]));
+  });
+
   it('calls onObserved whenever observed !== unknown', () => {
     const seen: [string, unknown][] = [];
     const custom = createStateTracker({
