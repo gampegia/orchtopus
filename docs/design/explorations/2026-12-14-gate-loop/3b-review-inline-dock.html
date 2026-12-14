@@ -1,0 +1,825 @@
+<!doctype html>
+<html lang="en" data-state="note" data-mode="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3B · Spec view with notes in the page and a note dock</title>
+<style>
+/* Lagoon tokens (themes/lagoon/tokens.json, plain variant: scenery off) and the Orchtopus chrome,
+   copied into every file so each one stands alone. Components below use tokens only. */
+:root {
+  color-scheme: light;
+  --font-ui: "Figtree", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+  --type-micro: 11px; --type-meta: 12px; --type-small: 13px; --type-body: 14px; --type-title: 16px; --type-heading: 20px;
+  --leading-micro: 16px; --leading-meta: 16px; --leading-small: 20px; --leading-body: 20px; --leading-title: 24px; --leading-heading: 28px;
+  --weight-regular: 400; --weight-medium: 500; --weight-strong: 600;
+  --space-0-5: 2px; --space-1: 4px; --space-1-5: 6px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+  --space-5: 20px; --space-6: 24px; --space-8: 32px; --space-10: 40px; --space-12: 48px;
+  --radius-key: 4px; --radius-small: 6px; --radius-control: 8px; --radius-bar: 10px; --radius-window: 12px; --radius-panel: 16px; --radius-round: 50%;
+  --size-titlebar: 48px; --size-statusbar: 32px; --size-sidebar: 264px; --size-rail: 312px; --size-header: 64px;
+  --size-strip: 40px; --size-row: 52px; --size-nav-row: 36px; --size-list-row: 28px;
+  --size-control: 36px; --size-control-small: 32px; --size-control-tiny: 28px; --size-command: 44px;
+  --size-keycap: 18px; --size-icon: 16px; --size-icon-small: 14px; --size-icon-tiny: 12px;
+  --size-lamp: 8px; --size-lamp-small: 6px; --size-window-button: 46px;
+  --layout-edge: 16px; --layout-gap: 16px; --layout-gap-inner: 12px; --layout-icon-gap: 10px;
+  --border-width: 1px; --border-width-strong: 2px; --focus-width: 2px; --focus-offset: 2px;
+  --motion-ease-out: cubic-bezier(0.23, 1, 0.32, 1); --motion-ease-hover: ease;
+  --motion-fast: 140ms; --motion-medium: 200ms; --motion-press-scale: 0.97;
+  --z-popover: 20; --z-overlay: 30;
+  --mix-decision-edge: 40%;
+
+  --surface-page: #e3e7e5;
+  --surface-panel: #fdfcf9;
+  --surface-inset: #f3f1eb;
+  --surface-raised: #ece9e1;
+  --surface-hover: #f3f1ec;
+  --surface-selected: #edf2f0;
+  --surface-terminal: #f8f7f2;
+  --text-primary: #17212a;
+  --text-secondary: #45535f;
+  --text-muted: #5a6773;
+  --text-terminal: #1f2a33;
+  --border-subtle: rgba(24,34,42,0.09);
+  --border-strong: rgba(24,34,42,0.17);
+  --border-panel: rgba(24,34,42,0.06);
+  --accent-default: #2a6f69;
+  --accent-contrast: #fdfcf9;
+  --focus-ring: #2a6f69;
+  --action-primary: #17212a;
+  --action-primary-hover: #2b3742;
+  --action-on-primary: #fdfcf9;
+  --signal-permission: #8a5a00;
+  --signal-plan: #6a4bc4;
+  --signal-done: #1a7046;
+  --signal-danger: #b42828;
+  --signal-overlap: #a24915;
+  --signal-running: #1f62b8;
+  --signal-idle: #5a6773;
+  --mix-decision-fill: 6%;
+  --shadow-panel: 0 0 0 1px rgba(24,34,42,0.06), 0 1px 2px rgba(30,50,60,0.06), 0 8px 24px rgba(30,50,60,0.09);
+  --shadow-row: 0 1px 2px rgba(30,50,60,0.08);
+  --shadow-window: 0 0 0 1px rgba(24,34,42,0.08), 0 24px 64px rgba(30,50,60,0.22);
+  --shadow-highlight: none;
+}
+:root[data-mode="dark"] {
+    color-scheme: dark;
+    --surface-page: #0a0f17;
+    --surface-panel: #0f1622;
+    --surface-inset: #151e2c;
+    --surface-raised: #1b2535;
+    --surface-hover: #151e2b;
+    --surface-selected: #1b2535;
+    --surface-terminal: #0a0f18;
+    --text-primary: #e6ecf3;
+    --text-secondary: #a6b1c1;
+    --text-muted: #8592a5;
+    --text-terminal: #d3dae5;
+    --border-subtle: rgba(214,224,240,0.08);
+    --border-strong: rgba(214,224,240,0.15);
+    --border-panel: rgba(214,224,240,0.07);
+    --accent-default: #8cc7bf;
+    --accent-contrast: #0a0e16;
+    --focus-ring: #8cc7bf;
+    --action-primary: #e6ecf3;
+    --action-primary-hover: #ffffff;
+    --action-on-primary: #0a0e16;
+    --signal-permission: #f2b84b;
+    --signal-plan: #b9a3f7;
+    --signal-done: #62d39c;
+    --signal-danger: #ff7a7a;
+    --signal-overlap: #ff9d57;
+    --signal-running: #72b8ff;
+    --signal-idle: #8592a5;
+    --mix-decision-fill: 8%;
+    --shadow-panel: 0 0 0 1px rgba(214,224,240,0.07), 0 8px 24px rgba(0,0,0,0.32);
+    --shadow-row: inset 0 1px 0 rgba(255,255,255,0.05);
+    --shadow-window: 0 24px 64px rgba(0,0,0,0.6);
+    --shadow-highlight: inset 0 1px 0 rgba(255,255,255,0.05);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-mode="light"]) {
+    color-scheme: dark;
+    --surface-page: #0a0f17;
+    --surface-panel: #0f1622;
+    --surface-inset: #151e2c;
+    --surface-raised: #1b2535;
+    --surface-hover: #151e2b;
+    --surface-selected: #1b2535;
+    --surface-terminal: #0a0f18;
+    --text-primary: #e6ecf3;
+    --text-secondary: #a6b1c1;
+    --text-muted: #8592a5;
+    --text-terminal: #d3dae5;
+    --border-subtle: rgba(214,224,240,0.08);
+    --border-strong: rgba(214,224,240,0.15);
+    --border-panel: rgba(214,224,240,0.07);
+    --accent-default: #8cc7bf;
+    --accent-contrast: #0a0e16;
+    --focus-ring: #8cc7bf;
+    --action-primary: #e6ecf3;
+    --action-primary-hover: #ffffff;
+    --action-on-primary: #0a0e16;
+    --signal-permission: #f2b84b;
+    --signal-plan: #b9a3f7;
+    --signal-done: #62d39c;
+    --signal-danger: #ff7a7a;
+    --signal-overlap: #ff9d57;
+    --signal-running: #72b8ff;
+    --signal-idle: #8592a5;
+    --mix-decision-fill: 8%;
+    --shadow-panel: 0 0 0 1px rgba(214,224,240,0.07), 0 8px 24px rgba(0,0,0,0.32);
+    --shadow-row: inset 0 1px 0 rgba(255,255,255,0.05);
+    --shadow-window: 0 24px 64px rgba(0,0,0,0.6);
+    --shadow-highlight: inset 0 1px 0 rgba(255,255,255,0.05);
+  }
+}
+
+/* ---------------------------------------------------------------- base */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--surface-page);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--type-body);
+  line-height: var(--leading-body);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+h1, h2, h3, h4, p, ul, ol, dl, dd, figure, blockquote { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+button, input, textarea, select { font: inherit; color: inherit; }
+a { color: inherit; text-decoration: none; }
+code, .mono { font-family: var(--font-mono); font-size: var(--type-meta); line-height: var(--leading-meta); }
+:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: var(--focus-offset); }
+.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+.i { width: var(--size-icon); height: var(--size-icon); flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.i.s { width: var(--size-icon-small); height: var(--size-icon-small); }
+.i.t { width: var(--size-icon-tiny); height: var(--size-icon-tiny); }
+.truncate { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.muted { color: var(--text-muted); }
+.secondary { color: var(--text-secondary); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---------------------------------------------------------------- signals, lamps, words */
+.sig-permission { color: var(--signal-permission); }
+.sig-plan { color: var(--signal-plan); }
+.sig-done { color: var(--signal-done); }
+.sig-danger { color: var(--signal-danger); }
+.sig-running { color: var(--signal-running); }
+.sig-idle { color: var(--signal-idle); }
+.lamp { display: inline-block; flex: none; width: var(--size-lamp); height: var(--size-lamp); border-radius: var(--radius-round); background: currentColor; }
+.lamp.ring { background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
+.lamp.sm { width: var(--size-lamp-small); height: var(--size-lamp-small); }
+.word { display: inline-flex; align-items: center; gap: var(--space-1-5); font-size: var(--type-small); line-height: var(--leading-small); font-weight: var(--weight-strong); white-space: nowrap; }
+.word.meta { font-size: var(--type-meta); line-height: var(--leading-meta); }
+
+/* ---------------------------------------------------------------- buttons, keycaps */
+.btn {
+  display: inline-flex; align-items: center; gap: var(--space-2); flex: none;
+  height: var(--size-control); padding: 0 var(--space-4);
+  border: var(--border-width) solid var(--border-subtle); border-radius: var(--radius-control);
+  background: var(--surface-raised); box-shadow: var(--shadow-highlight); color: var(--text-primary);
+  font-size: var(--type-body); font-weight: var(--weight-medium); white-space: nowrap; cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease-hover), border-color var(--motion-fast) var(--motion-ease-hover), transform var(--motion-fast) var(--motion-ease-out);
+}
+.btn:hover:not(:disabled) { border-color: var(--border-strong); }
+.btn:active:not(:disabled) { transform: scale(var(--motion-press-scale)); }
+.btn.primary { border-color: transparent; background: var(--action-primary); color: var(--action-on-primary); }
+.btn.primary:hover:not(:disabled) { background: var(--action-primary-hover); }
+.btn.ghost { border-color: transparent; background: transparent; box-shadow: none; color: var(--text-secondary); }
+.btn.ghost:hover:not(:disabled) { background: var(--surface-hover); color: var(--text-primary); }
+.btn.small { height: var(--size-control-small); padding: 0 var(--space-3); gap: var(--space-1-5); font-size: var(--type-small); }
+.btn.tiny { height: var(--size-control-tiny); padding: 0 var(--space-2); gap: var(--space-1-5); font-size: var(--type-meta); }
+.btn:disabled { cursor: default; color: var(--text-muted); }
+.btn.primary:disabled { background: var(--surface-inset); color: var(--text-muted); }
+.btn .n { font-variant-numeric: tabular-nums; }
+.icon-btn { display: inline-grid; place-items: center; flex: none; width: var(--size-control-tiny); height: var(--size-control-tiny); padding: 0; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--text-muted); cursor: pointer; }
+.icon-btn:hover { background: var(--surface-hover); color: var(--text-primary); }
+.kbd {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  min-width: var(--size-keycap); height: var(--size-keycap); padding: 0 var(--space-1);
+  border: var(--border-width) solid var(--border-strong); border-bottom-width: var(--border-width-strong); border-radius: var(--radius-key);
+  font-family: var(--font-mono); font-size: var(--type-micro); line-height: var(--leading-micro); font-weight: var(--weight-medium); white-space: nowrap;
+}
+.btn .kbd { margin-left: var(--space-1); border-color: currentColor; opacity: 0.65; }
+
+/* ---------------------------------------------------------------- window */
+.window { display: grid; grid-template-rows: var(--size-titlebar) minmax(0, 1fr) var(--size-statusbar); height: 100vh; min-height: 560px; padding-bottom: var(--layout-gap-inner); }
+.titlebar { display: flex; align-items: center; gap: var(--space-3); min-width: 0; padding-left: var(--space-5); font-size: var(--type-small); line-height: var(--leading-small); white-space: nowrap; }
+.brand { flex: none; font-size: var(--type-body); line-height: var(--leading-body); font-weight: var(--weight-strong); }
+.crumb { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-secondary); }
+.tb-end { display: flex; align-items: center; gap: var(--space-2); flex: none; margin-left: auto; }
+.tb-note { display: inline-flex; align-items: center; gap: var(--space-2); height: var(--size-control-small); padding: 0 var(--space-3); border-radius: var(--radius-control); background: var(--surface-panel); box-shadow: var(--shadow-panel); font-weight: var(--weight-medium); }
+.tb-note .word { font-size: var(--type-small); }
+.badge { min-width: var(--size-keycap); padding: 0 var(--space-1-5); border-radius: var(--radius-small); background: var(--surface-inset); font-size: var(--type-meta); line-height: var(--leading-meta); text-align: center; }
+.winctl { display: flex; flex: none; margin-left: var(--space-1); color: var(--text-muted); }
+.winctl span { display: grid; place-items: center; width: var(--size-window-button); height: var(--size-titlebar); }
+.body { display: grid; grid-template-columns: var(--size-sidebar) minmax(0, 1fr); gap: var(--layout-gap); min-height: 0; padding: 0 var(--layout-edge) var(--layout-gap-inner); }
+.panel { min-width: 0; min-height: 0; border-radius: var(--radius-panel); background: var(--surface-panel); box-shadow: var(--shadow-panel); color: var(--text-primary); }
+
+/* ---------------------------------------------------------------- session list */
+.sessions { display: flex; flex-direction: column; align-self: start; max-height: 100%; overflow: hidden; }
+.sl-head { display: flex; align-items: center; flex: none; height: var(--size-header); padding: 0 var(--space-3) 0 var(--space-5); }
+.sl-title { font-weight: var(--weight-medium); }
+.sl-head .icon-btn { margin-left: auto; }
+.sl-body { display: flex; flex-direction: column; gap: var(--space-3); min-height: 0; overflow: auto; padding: 0 var(--space-2) var(--space-2); }
+.group { display: flex; flex-direction: column; gap: var(--space-0-5); }
+.group-name { display: flex; align-items: center; height: var(--size-list-row); padding: 0 var(--space-3); color: var(--text-muted); font-size: var(--type-meta); line-height: var(--leading-meta); font-weight: var(--weight-medium); }
+.srow { display: flex; flex-direction: column; justify-content: center; gap: var(--space-0-5); min-height: var(--size-row); padding: var(--space-1-5) var(--space-3); border-radius: var(--radius-control); cursor: pointer; }
+.srow:hover { background: var(--surface-hover); }
+.srow.sel { background: var(--surface-selected); box-shadow: var(--shadow-row); }
+.srow-line { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.srow-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--weight-medium); }
+.srow-prog { flex: none; margin-left: auto; color: var(--text-muted); font-family: var(--font-mono); font-size: var(--type-meta); line-height: var(--leading-meta); }
+
+/* ---------------------------------------------------------------- status bar */
+.statusbar { display: flex; align-items: center; gap: var(--space-4); min-width: 0; margin: 0 var(--layout-edge); padding: 0 var(--space-4); overflow: hidden; border-radius: var(--radius-bar); background: var(--surface-panel); box-shadow: var(--shadow-panel); color: var(--text-secondary); font-size: var(--type-meta); line-height: var(--leading-meta); white-space: nowrap; }
+.sb-count { display: inline-flex; align-items: center; gap: var(--space-1-5); color: var(--text-primary); font-weight: var(--weight-medium); }
+.sb-sep { flex: none; width: var(--border-width); height: var(--space-4); background: var(--border-strong); }
+.hints { display: flex; align-items: center; gap: var(--space-4); margin-left: auto; color: var(--text-muted); }
+.hints span { display: inline-flex; align-items: center; gap: var(--space-1-5); }
+
+/* ---------------------------------------------------------------- gate tint (violet: spec or plan) */
+.tint-plan {
+  background: color-mix(in oklab, var(--signal-plan) var(--mix-decision-fill), var(--surface-panel));
+  box-shadow: 0 0 0 var(--border-width) color-mix(in oklab, var(--signal-plan) var(--mix-decision-edge), transparent), var(--shadow-panel);
+}
+
+/* ---------------------------------------------------------------- mockup control (not product UI) */
+.xctl { position: fixed; left: var(--space-4); bottom: calc(var(--size-statusbar) + var(--space-8)); z-index: 50; display: flex; flex-direction: column; gap: var(--space-1); width: calc(var(--size-sidebar) - var(--space-2)); padding: var(--space-2); border-radius: var(--radius-bar); background: var(--surface-raised); box-shadow: var(--shadow-panel); font-size: var(--type-micro); line-height: var(--leading-micro); opacity: 0.6; transition: opacity var(--motion-fast) var(--motion-ease-hover); }
+.xctl:hover, .xctl:focus-within { opacity: 1; }
+.xctl-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-0-5); }
+.xctl-label { width: 100%; padding: 0 var(--space-1-5); color: var(--text-muted); font-weight: var(--weight-medium); }
+.xctl button { padding: var(--space-0-5) var(--space-2); border: 0; border-radius: var(--radius-small); background: transparent; color: var(--text-secondary); cursor: pointer; }
+.xctl button[aria-pressed="true"] { background: var(--surface-panel); box-shadow: var(--shadow-row); color: var(--text-primary); }
+.xctl a { padding: 0 var(--space-1-5); color: var(--text-secondary); text-decoration: underline; }
+
+@media (max-width: 1100px) {
+  :root { --size-sidebar: 216px; }
+  .sb-wide { display: none; }
+  .xctl:not(:hover):not(:focus-within) { width: auto; }
+  .xctl:not(:hover):not(:focus-within) > .xctl-row:not(:first-child),
+  .xctl:not(:hover):not(:focus-within) > .xctl-row:first-child > :not(.xctl-label) { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; }
+}
+/* ---------------------------------------------------------------- state helpers (mockup) */
+.st { display: none !important; }
+[data-state="read"] .st-read, [data-state="note"] .st-note, [data-state="list"] .st-list,
+[data-state="sent"] .st-sent, [data-state="rev3"] .st-rev3, [data-state="md"] .st-md,
+[data-state="back"] .st-back { display: revert !important; }
+[data-state="read"] .stf-read, [data-state="note"] .stf-note, [data-state="list"] .stf-list,
+[data-state="sent"] .stf-sent, [data-state="rev3"] .stf-rev3, [data-state="md"] .stf-md,
+[data-state="back"] .stf-back { display: flex !important; }
+:root:not([data-state="rev3"]) .r3 { display: none !important; }
+[data-state="rev3"] .r2 { display: none !important; }
+
+/* ---------------------------------------------------------------- the spec and plan view (host chrome) */
+.view { display: flex; flex-direction: column; overflow: hidden; }
+.vhead { display: flex; align-items: center; gap: var(--space-3); flex: none; height: var(--size-header); padding: 0 var(--space-3); border-bottom: var(--border-width) solid var(--border-subtle); }
+.vhead h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-title); line-height: var(--leading-title); font-weight: var(--weight-medium); }
+.vhead .meta { flex: none; display: inline-flex; align-items: center; gap: var(--space-1); color: var(--text-muted); }
+.vhead .links { display: flex; align-items: center; gap: var(--space-1); flex: none; margin-left: auto; }
+.vhead .back { flex: none; }
+
+/* Decision bar: the gate's actions, tinted violet while it waits (direction D). */
+.dbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); flex: none; min-height: var(--size-row); padding: var(--space-2) var(--space-3) var(--space-2) var(--space-5);
+  background: color-mix(in oklab, var(--signal-plan) var(--mix-decision-fill), var(--surface-panel));
+  box-shadow: inset 0 calc(-1 * var(--border-width)) 0 color-mix(in oklab, var(--signal-plan) var(--mix-decision-edge), transparent); }
+.dbar.run { background: var(--surface-inset); box-shadow: inset 0 calc(-1 * var(--border-width)) 0 var(--border-subtle); }
+.dbar .txt { flex: 1 1 14rem; min-width: 0; color: var(--text-secondary); font-size: var(--type-small); line-height: var(--leading-small); }
+.dbar .txt b { color: var(--text-primary); font-weight: var(--weight-medium); }
+.btn.pressed { background: var(--surface-selected); border-color: var(--border-strong); }
+.dbar .acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-left: auto; }
+
+/* Parts strip: one entry per part, with its notes and, on a new revision, what changed. */
+.pstrip { display: flex; align-items: center; gap: var(--space-1); flex: none; height: var(--size-strip); padding: 0 var(--space-3); overflow: hidden; border-bottom: var(--border-width) solid var(--border-subtle); white-space: nowrap; }
+.pstrip a { display: inline-flex; align-items: center; gap: var(--space-2); flex: none; height: var(--size-control-tiny); padding: 0 var(--space-3); border-radius: var(--radius-control); color: var(--text-secondary); font-size: var(--type-small); }
+.pstrip a:hover { background: var(--surface-hover); color: var(--text-primary); }
+.pstrip a.cur { background: var(--surface-selected); box-shadow: var(--shadow-row); color: var(--text-primary); }
+.pstrip .end { display: inline-flex; align-items: center; gap: var(--space-1); flex: none; margin-left: auto; padding-left: var(--space-3); color: var(--text-muted); font-size: var(--type-meta); }
+.pstrip .end.ok { color: var(--signal-done); font-weight: var(--weight-medium); }
+.pn { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--accent-default); font-size: var(--type-meta); font-weight: var(--weight-medium); }
+.pc { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--text-primary); font-size: var(--type-meta); font-weight: var(--weight-strong); }
+
+.content { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); flex: 1; min-height: 0; }
+.page { min-width: 0; min-height: 0; overflow-y: auto; padding: var(--space-5) var(--space-6) var(--space-10); container-type: inline-size; }
+.page-note { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-5); padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--surface-inset); color: var(--text-secondary); font-size: var(--type-small); line-height: var(--leading-small); }
+.page-note .i { color: var(--text-muted); }
+
+/* ---------------------------------------------------------------- the review page (template look, direction D) */
+.band { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr); gap: var(--space-6); margin-bottom: var(--space-6); }
+@container (max-width: 780px) { .band { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .band > .sec:first-child { grid-column: 1 / -1; } }
+@container (max-width: 520px) { .band { grid-template-columns: minmax(0, 1fr); } }
+.sec { position: relative; min-width: 0; margin: 0 calc(var(--space-3) * -1); padding: var(--space-2) var(--space-3) var(--space-3); border-radius: var(--radius-bar); scroll-margin-top: var(--space-4); }
+.sec + .sec { margin-top: var(--space-5); }
+.band .sec + .sec { margin-top: 0; }
+.sec-h { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-height: var(--size-control-tiny); margin-bottom: var(--space-2); }
+.sec-h h2 { font-size: var(--type-title); line-height: var(--leading-title); font-weight: var(--weight-medium); }
+.band .sec-h h2 { color: var(--text-secondary); font-size: var(--type-small); line-height: var(--leading-small); }
+.sec-h h2 a:hover { text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; }
+.sec-sub { color: var(--text-muted); font-size: var(--type-meta); line-height: var(--leading-meta); }
+.label { display: inline-flex; align-items: center; gap: var(--space-1-5); font-size: var(--type-meta); line-height: var(--leading-meta); font-weight: var(--weight-strong); white-space: nowrap; }
+
+/* Note affordance: a link the template writes on every section heading (orchtopus:note/<section>). */
+.nlink { display: inline-flex; align-items: center; gap: var(--space-1); flex: none; margin-left: auto; padding: var(--space-0-5) var(--space-1-5); border-radius: var(--radius-small); color: var(--text-muted); font-size: var(--type-meta); line-height: var(--leading-meta); }
+.nlink:hover { background: var(--surface-hover); color: var(--text-primary); }
+.nmark, .chg { display: none; align-items: center; gap: var(--space-1); flex: none; font-size: var(--type-meta); line-height: var(--leading-meta); }
+.nmark { color: var(--accent-default); font-weight: var(--weight-medium); }
+.chg { color: var(--text-primary); font-weight: var(--weight-strong); }
+
+/* Markers come from the overlay block Orchtopus injects: the section keeps a mark while it has a note. */
+.sec::before { content: ""; position: absolute; top: var(--space-2); bottom: var(--space-2); left: 0; width: var(--border-width-strong); border-radius: var(--radius-key); background: var(--mark, transparent); }
+:is([data-state="note"], [data-state="list"], [data-state="sent"]) .sec.n-early,
+:is([data-state="list"], [data-state="sent"]) .sec.n-late { --mark: var(--accent-default); }
+:is([data-state="note"], [data-state="list"], [data-state="sent"]) .sec.n-early .nmark,
+:is([data-state="list"], [data-state="sent"]) .sec.n-late .nmark { display: inline-flex; }
+[data-state="sent"] .sec .nmark { color: var(--text-muted); }
+[data-state="sent"] .sec.n-early, [data-state="sent"] .sec.n-late { --mark: var(--border-strong); }
+[data-state="note"] .sec.editing { --mark: var(--accent-default); background: var(--surface-selected); box-shadow: var(--shadow-row); }
+[data-state="rev3"] .sec.changed { --mark: var(--text-primary); }
+[data-state="rev3"] .sec.changed .chg { display: inline-flex; }
+.added { display: none; }
+[data-state="rev3"] .added { display: inline; color: var(--text-primary); font-weight: var(--weight-medium); }
+
+.lede { font-size: var(--type-title); line-height: var(--leading-title); font-weight: var(--weight-medium); margin-bottom: var(--space-2); }
+.para { color: var(--text-secondary); font-size: var(--type-small); line-height: var(--leading-small); }
+.para + .para { margin-top: var(--space-2); }
+.para b { color: var(--text-primary); font-weight: var(--weight-medium); }
+.needcol { padding: var(--space-3) var(--space-4); border-radius: var(--radius-bar); background: color-mix(in oklab, var(--signal-plan) var(--mix-decision-fill), var(--surface-panel)); box-shadow: inset 0 0 0 var(--border-width) color-mix(in oklab, var(--signal-plan) var(--mix-decision-edge), transparent); }
+.nd { display: grid; gap: var(--space-0-5); padding: var(--space-2) 0; border-top: var(--border-width) solid var(--border-subtle); font-size: var(--type-small); line-height: var(--leading-small); }
+.nd:first-child { padding-top: 0; border-top: 0; }
+.nd:last-child { padding-bottom: 0; }
+.nd b { font-weight: var(--weight-medium); }
+.nd .y { color: var(--text-secondary); font-size: var(--type-meta); line-height: var(--leading-meta); }
+.nd .o { color: var(--text-muted); font-size: var(--type-meta); line-height: var(--leading-meta); }
+.nd .o em { color: var(--text-primary); font-style: normal; }
+ol.dw { display: grid; gap: var(--space-1); padding-left: var(--space-5); list-style: decimal; color: var(--text-secondary); font-size: var(--type-small); line-height: var(--leading-small); }
+ol.dw li::marker { color: var(--text-muted); font-family: var(--font-mono); font-size: var(--type-meta); }
+ol.dw code, .para code, .tk code { color: var(--text-primary); }
+.pipe { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); }
+@container (max-width: 600px) { .pipe { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.step { padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--surface-inset); font-size: var(--type-small); line-height: var(--leading-small); }
+.step small { display: block; color: var(--text-muted); font-size: var(--type-meta); line-height: var(--leading-meta); }
+.appr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); }
+@container (max-width: 640px) { .appr { grid-template-columns: minmax(0, 1fr); } }
+.ap { display: grid; align-content: start; gap: var(--space-1); padding: var(--space-3) var(--space-4); border-radius: var(--radius-bar); background: var(--surface-inset); font-size: var(--type-small); line-height: var(--leading-small); }
+.ap.ch { background: var(--surface-panel); box-shadow: inset 0 0 0 var(--border-width) var(--border-strong); }
+.ap .id { display: flex; justify-content: space-between; gap: var(--space-2); color: var(--text-muted); font-family: var(--font-mono); font-size: var(--type-meta); }
+.ap .nm { font-weight: var(--weight-medium); }
+.ap .y { color: var(--text-secondary); }
+.tk { width: 100%; margin-top: var(--space-4); border-collapse: collapse; font-size: var(--type-small); line-height: var(--leading-small); }
+.tk th { padding: 0 var(--space-3) var(--space-1) 0; color: var(--text-muted); font-size: var(--type-meta); font-weight: var(--weight-medium); text-align: left; }
+.tk td { padding: var(--space-2) var(--space-3) var(--space-2) 0; border-top: var(--border-width) solid var(--border-subtle); vertical-align: top; }
+.tk td:first-child { width: var(--space-8); color: var(--text-muted); font-family: var(--font-mono); font-size: var(--type-meta); }
+.tk td:last-child { color: var(--text-secondary); }
+.inf { display: grid; grid-template-columns: var(--size-icon) minmax(0, 1fr); gap: 0 var(--layout-icon-gap); padding: var(--space-2) 0; border-top: var(--border-width) solid var(--border-subtle); font-size: var(--type-small); line-height: var(--leading-small); }
+.inf:first-of-type { border-top: 0; }
+.inf .i { margin-top: var(--space-0-5); color: var(--text-secondary); }
+.inf .y { grid-column: 2; color: var(--text-secondary); }
+.source { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); margin-top: var(--space-8); padding-top: var(--space-3); border-top: var(--border-width) solid var(--border-subtle); color: var(--text-muted); font-size: var(--type-meta); line-height: var(--leading-meta); }
+.source .ok { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--signal-done); font-weight: var(--weight-medium); }
+
+/* ---------------------------------------------------------------- Markdown fallback (rendered by Orchtopus) */
+.mdview { max-width: 72ch; font-size: var(--type-body); line-height: var(--leading-body); }
+.mdview .sec-h { margin-bottom: var(--space-1); }
+.mdview h1 { margin-bottom: var(--space-4); font-size: var(--type-heading); line-height: var(--leading-heading); font-weight: var(--weight-medium); }
+.mdview h2 { font-size: var(--type-title); line-height: var(--leading-title); font-weight: var(--weight-medium); }
+.mdview p, .mdview ul { color: var(--text-secondary); }
+.mdview ul { display: grid; gap: var(--space-1); padding-left: var(--space-5); list-style: disc; }
+.mdview code { padding: 0 var(--space-1); border-radius: var(--radius-key); background: var(--surface-inset); color: var(--text-primary); }
+.mdview .sec + .sec { margin-top: var(--space-4); }
+
+/* ---------------------------------------------------------------- after Esc: the session view (state "back") */
+.shead { display: flex; align-items: center; gap: var(--space-4); flex: none; height: var(--size-header); padding: 0 var(--space-3) 0 var(--space-5); border-bottom: var(--border-width) solid var(--border-subtle); }
+.shead-text { display: flex; flex-direction: column; gap: var(--space-0-5); flex: 1; min-width: 0; }
+.shead-line { display: flex; align-items: center; gap: var(--space-3); min-width: 0; white-space: nowrap; }
+.shead-title { font-size: var(--type-title); line-height: var(--leading-title); font-weight: var(--weight-medium); }
+.case-region { display: flex; flex-direction: column; flex: none; padding: var(--space-3) var(--space-3) var(--space-2); }
+.gcard { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; padding: var(--space-5); border-radius: var(--radius-panel); }
+.gc-head { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.gc-top { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.gc-rev { flex: none; margin-left: auto; color: var(--text-secondary); font-size: var(--type-small); }
+.gc-title { font-size: var(--type-title); line-height: var(--leading-title); font-weight: var(--weight-medium); }
+.gc-facts { color: var(--text-secondary); font-size: var(--type-small); line-height: var(--leading-small); }
+.gc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.term { flex: 1; min-height: 0; padding: var(--space-3) var(--space-4); background: var(--surface-terminal); color: var(--text-terminal); font-family: var(--font-mono); font-size: var(--type-small); line-height: var(--leading-small); white-space: pre; overflow: hidden; border-radius: 0 0 var(--radius-panel) var(--radius-panel); }
+.term .w { color: var(--signal-plan); }
+
+/* Below the app's minimum width the review takes the whole window; the session list returns
+   with Back. */
+@media (max-width: 1100px) {
+  .body.review { grid-template-columns: minmax(0, 1fr); }
+  .body.review .sessions { display: none; }
+  .vhead .wide-only { display: none; }
+}
+[data-state="back"] .body.review { grid-template-columns: var(--size-sidebar) minmax(0, 1fr); }
+[data-state="back"] .body.review .sessions { display: flex; }
+
+/* ---------------------------------------------------------------- NEW: notes in the page
+   The page keeps the full width. A saved note shows under its section heading (Orchtopus
+   writes it into the overlay block), a note is written in a dock at the bottom of the view,
+   and Request changes opens a short confirm with every note before anything is sent. */
+.nmark { display: none !important; }
+.ncall { display: none; flex-direction: column; gap: var(--space-0-5); margin: 0 0 var(--space-3); padding: var(--space-1-5) var(--space-3); border-radius: var(--radius-control); background: var(--surface-inset); box-shadow: inset var(--border-width-strong) 0 0 var(--accent-default); font-size: var(--type-small); line-height: var(--leading-small); }
+.ncall-general { margin-bottom: var(--space-5); }
+:is([data-state="note"], [data-state="list"], [data-state="sent"], [data-state="rev3"]) .ncall-general,
+:is([data-state="note"], [data-state="list"], [data-state="sent"], [data-state="rev3"]) .ncall.n-early,
+:is([data-state="list"], [data-state="sent"], [data-state="rev3"]) .ncall.n-late { display: flex; }
+.ncall-h { display: flex; align-items: center; gap: var(--space-1-5); color: var(--accent-default); font-size: var(--type-meta); line-height: var(--leading-meta); font-weight: var(--weight-medium); }
+.ncall-r3, .ncall-sent { display: none; }
+[data-state="rev3"] .ncall-who { display: none; }
+[data-state="rev3"] .ncall-r3 { display: inline; }
+[data-state="sent"] .ncall-sent { display: inline; margin-left: auto; color: var(--text-muted); }
+:is([data-state="sent"], [data-state="rev3"]) .ncall { box-shadow: inset var(--border-width-strong) 0 0 var(--border-strong); }
+:is([data-state="sent"], [data-state="rev3"]) .ncall-h { color: var(--text-muted); }
+:is([data-state="sent"], [data-state="rev3"]) .ncall-t { color: var(--text-secondary); }
+
+/* The dock: host chrome under the page, only while a note is written. */
+.dock { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2) var(--space-3); flex: none; padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5); border-top: var(--border-width) solid var(--border-subtle); box-shadow: 0 -8px 24px color-mix(in oklab, var(--text-primary) 6%, transparent); }
+.dock-target { display: inline-flex; align-items: center; gap: var(--space-1-5); flex: none; height: var(--size-control); color: var(--accent-default); font-size: var(--type-small); font-weight: var(--weight-medium); }
+.dock-input { flex: 1 1 16rem; min-width: 0; padding: var(--space-2) var(--space-3); border: var(--border-width) solid var(--focus-ring); border-radius: var(--radius-control); background: var(--surface-inset); box-shadow: 0 0 0 1px var(--focus-ring); color: var(--text-primary); font-size: var(--type-small); line-height: var(--leading-small); resize: none; outline: none; }
+.dock-acts { display: flex; align-items: center; gap: var(--space-2); flex: none; }
+
+/* The confirm before sending (an app dialog). */
+.sheet { position: fixed; top: 50%; left: 50%; z-index: var(--z-overlay); display: flex; flex-direction: column; gap: var(--space-3); width: calc(var(--size-sidebar) + var(--size-rail)); max-width: calc(100vw - var(--space-12)); max-height: calc(100vh - var(--space-12)); padding: var(--space-6); border-radius: var(--radius-panel); background: var(--surface-panel); box-shadow: var(--shadow-window); transform: translate(-50%, -50%); }
+@media (max-width: 1100px) { .sheet { width: calc(264px + var(--size-rail)); } }
+.sheet h2 { font-size: var(--type-title); line-height: var(--leading-title); font-weight: var(--weight-medium); }
+.sheet > p { color: var(--text-secondary); }
+.sheet-list { display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; margin: 0 calc(var(--space-2) * -1); padding: var(--space-2); overflow-y: auto; }
+.sitem { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-1) var(--space-2) var(--space-3); border: var(--border-width) solid var(--border-subtle); border-radius: var(--radius-control); }
+.sitem-h { display: flex; align-items: center; gap: var(--space-2); min-height: var(--size-control-tiny); }
+.sitem-sec { display: inline-flex; align-items: center; gap: var(--space-1-5); color: var(--accent-default); font-size: var(--type-small); font-weight: var(--weight-medium); }
+.sitem-acts { display: flex; margin-left: auto; }
+.sitem-t { padding-right: var(--space-2); font-size: var(--type-small); line-height: var(--leading-small); }
+.sheet-actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-3); }
+</style>
+</head>
+<body>
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+  <symbol id="i-note-plus" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6"/><path d="M9 10h6"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+  <symbol id="i-term" viewBox="0 0 24 24"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M21 4h-7"/><path d="M10 4H3"/><path d="M21 12h-9"/><path d="M8 12H3"/><path d="M21 20h-5"/><path d="M12 20H3"/><path d="M14 2v4"/><path d="M8 10v4"/><path d="M16 18v4"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M21.17 6.81a1 1 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-min" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-max" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></symbol>
+</svg>
+<div class="window">
+  <header class="titlebar">
+    <span class="brand">Orchtopus</span>
+    <span class="crumb">acme-app / report-export / Spec</span>
+    <div class="tb-end">
+      <span class="tb-note"><span class="word sig-plan st stf-read stf-note stf-list stf-rev3 stf-md stf-back"><span class="lamp"></span>report-export · Spec ready</span><span class="word sig-running st stf-sent"><span class="lamp"></span>report-export · Revising</span></span>
+      <button class="btn small"><svg class="i s"><use href="#i-inbox"/></svg>Inbox<span class="badge">2</span></button>
+      <button class="btn small" aria-label="Settings"><svg class="i s"><use href="#i-sliders"/></svg></button>
+    </div>
+    <div class="winctl" aria-hidden="true"><span><svg class="i t"><use href="#i-min"/></svg></span><span><svg class="i t"><use href="#i-max"/></svg></span><span><svg class="i t"><use href="#i-x"/></svg></span></div>
+  </header>
+
+  <div class="body review">
+    <aside class="panel sessions" aria-label="Sessions">
+      <div class="sl-head"><span class="sl-title">Sessions</span><button class="icon-btn" aria-label="New session"><svg class="i s"><use href="#i-plus"/></svg></button></div>
+      <div class="sl-body">
+        <div class="group">
+          <div class="group-name">acme-app</div>
+          <div class="srow sel">
+            <span class="srow-line"><span class="srow-name">report-export</span></span>
+            <span class="word sig-plan st stf-read stf-note stf-list stf-rev3 stf-md stf-back"><span class="lamp"></span>Spec ready</span>
+            <span class="word sig-running st stf-sent"><span class="lamp"></span>Revising the spec</span>
+          </div>
+          <div class="srow"><span class="srow-line"><span class="srow-name">upload-fix</span><span class="srow-prog">4/7</span></span><span class="word sig-running"><span class="lamp"></span>Running</span></div>
+          <div class="srow"><span class="srow-line"><span class="srow-name">image-resize</span><span class="srow-prog">done</span></span><span class="word sig-done"><span class="lamp"></span>PR draft</span></div>
+          <div class="srow"><span class="srow-line"><span class="srow-name">i18n-de</span><span class="srow-prog">2/6</span></span><span class="word sig-running"><span class="lamp"></span>Running</span></div>
+        </div>
+        <div class="group">
+          <div class="group-name">docs-site</div>
+          <div class="srow"><span class="srow-line"><span class="srow-name">changelog</span><span class="srow-prog">3/3</span></span><span class="word sig-idle"><span class="lamp ring"></span>Idle</span></div>
+        </div>
+      </div>
+    </aside>
+
+    <main class="panel view st stf-read stf-note stf-list stf-sent stf-rev3 stf-md" aria-label="Spec">
+        <div class="vhead">
+          <button class="btn small ghost back"><svg class="i s"><use href="#i-back"/></svg>report-export</button>
+          <h1>Spec · Export reports with date filters</h1>
+          <span class="meta wide-only"><svg class="i t"><use href="#i-branch"/></svg><span class="mono">feat/report-export</span></span>
+          <span class="links">
+            <button class="btn small ghost st stf-read stf-note stf-list stf-sent stf-rev3"><svg class="i s"><use href="#i-file"/></svg>Markdown<kbd class="kbd">M</kbd></button>
+            <button class="btn small ghost wide-only"><svg class="i s"><use href="#i-history"/></svg>Session history</button>
+            <button class="icon-btn" aria-label="Close"><svg class="i s"><use href="#i-x"/></svg></button>
+          </span>
+        </div>
+
+        <!-- Decision bar: one per state -->
+        <div class="dbar st stf-read stf-md">
+          <span class="word sig-plan"><span class="lamp"></span>Spec ready</span>
+          <span class="txt"><b>Revision 2</b> · 2 calls need you, Spec OK keeps their defaults</span>
+          <span class="acts">
+            <button class="btn small ghost v-b"><svg class="i s"><use href="#i-note-plus"/></svg>General note</button>
+            <button class="btn small">Request changes</button>
+            <button class="btn primary"><svg class="i s"><use href="#i-check"/></svg>Spec OK<kbd class="kbd">Ctrl Enter</kbd></button>
+          </span>
+        </div>
+        <div class="dbar st stf-note">
+          <span class="word sig-plan"><span class="lamp"></span>Spec ready</span>
+          <span class="txt"><b>Revision 2</b> · 2 notes so far</span>
+          <span class="acts">
+            <button class="btn small ghost v-b"><svg class="i s"><use href="#i-note-plus"/></svg>General note</button>
+            <button class="btn small"><span>Request changes (2)</span></button>
+            <button class="btn primary"><svg class="i s"><use href="#i-check"/></svg>Spec OK<kbd class="kbd">Ctrl Enter</kbd></button>
+          </span>
+        </div>
+        <div class="dbar st stf-list">
+          <span class="word sig-plan"><span class="lamp"></span>Spec ready</span>
+          <span class="txt"><b>Revision 2</b> · 3 notes ready to send</span>
+          <span class="acts">
+            <button class="btn small" disabled>Spec OK</button>
+            <button class="btn small pressed" aria-pressed="true"><span>Request changes (3)</span></button>
+          </span>
+        </div>
+        <div class="dbar run st stf-sent">
+          <span class="word sig-running"><span class="lamp"></span>Revising</span>
+          <span class="txt"><b>Sent 3 notes at 10:48.</b> report-export is writing revision 3.</span>
+          <span class="acts">
+            <button class="btn small ghost"><svg class="i s"><use href="#i-term"/></svg>Watch the session</button>
+          </span>
+        </div>
+        <div class="dbar st stf-rev3">
+          <span class="word sig-plan"><span class="lamp"></span>Spec ready</span>
+          <span class="txt"><b>Revision 3</b> · Changed since revision 2: Done when, Flow, Approach</span>
+          <span class="acts">
+            <button class="btn small ghost v-b"><svg class="i s"><use href="#i-note-plus"/></svg>General note</button>
+            <button class="btn small">Request changes</button>
+            <button class="btn primary"><svg class="i s"><use href="#i-check"/></svg>Spec OK<kbd class="kbd">Ctrl Enter</kbd></button>
+          </span>
+        </div>
+
+        <!-- Parts strip -->
+        <nav class="pstrip st stf-read stf-note stf-list stf-sent stf-rev3" aria-label="Parts">
+          <a href="#p-sum" class="cur">Summary<span class="pn st stf-note stf-list stf-sent"><svg class="i t"><use href="#i-note"/></svg>1</span><span class="pc st stf-rev3"><svg class="i t"><use href="#i-pen"/></svg>Changed</span><span class="label sig-plan" title="2 calls need you"><span class="lamp sm"></span>2</span></a>
+          <a href="#s-flow">Flow<span class="pc st stf-rev3"><svg class="i t"><use href="#i-pen"/></svg>Changed</span></a>
+          <a href="#s-approach">Approach<span class="pn st stf-list stf-sent"><svg class="i t"><use href="#i-note"/></svg>1</span><span class="pc st stf-rev3"><svg class="i t"><use href="#i-pen"/></svg>Changed</span></a>
+          <a href="#s-info">Info</a>
+          <span class="end ok"><svg class="i t"><use href="#i-check"/></svg>Matches the Markdown</span>
+        </nav>
+        <nav class="pstrip st stf-md" aria-label="Headings">
+          <a href="#m-intent" class="cur">Intent</a>
+          <a href="#m-calls">Calls to confirm</a>
+          <a href="#m-done">Done when</a>
+          <a href="#m-approach">Approach</a>
+          <a href="#m-checks">Checks</a>
+          <span class="end">From the Markdown</span>
+        </nav>
+
+      <div class="content">
+        <div class="page">
+          <div class="page-note st stf-sent"><svg class="i s"><use href="#i-clock"/></svg><span>You are reading revision 2. Revision 3 replaces it here when the session is done.</span></div>
+          <div class="st st-read st-note st-list st-sent st-rev3">
+          <!-- The review page as the session wrote it from the template (no script). Orchtopus adds the
+               theme, an overlay block for note and change marks, and catches orchtopus:note links. -->
+          <div class="ncall ncall-general">
+            <span class="ncall-h"><svg class="i t"><use href="#i-note"/></svg><span class="ncall-who">General note</span><span class="ncall-r3">Your general note on revision 2</span><span class="ncall-sent">Sent</span></span>
+            <span class="ncall-t">Keep today's CSV column names.</span>
+          </div>
+
+          <div class="band" id="p-sum">
+            <section class="sec" id="s-intent" data-review-section="summary">
+              <div class="sec-h"><h2><a href="#s-intent">Intent</a></h2><span class="label sig-plan"><span class="lamp"></span>Spec</span><a class="nlink" href="#s-intent"><svg class="i t"><use href="#i-note-plus"/></svg>Note</a></div>
+              <p class="lede">Export a report as CSV for a date range you pick</p>
+              <p class="para">Today the export always covers the whole report. Users want one month or one quarter.</p>
+              <p class="para"><b>Not in scope:</b> the PDF export, saved filters.</p>
+            </section>
+
+            <section class="sec" id="s-needs" data-review-section="needs">
+              <div class="sec-h"><h2><a href="#s-needs">Calls to confirm</a></h2><span class="label sig-plan"><svg class="i t"><use href="#i-alert"/></svg>Needs you · 2</span><a class="nlink" href="#s-needs"><svg class="i t"><use href="#i-note-plus"/></svg>Note</a></div>
+              <div class="needcol">
+                <div class="nd"><b>Dates are inclusive and in UTC</b><span class="y">An export run late in the evening would otherwise miss the last rows.</span><span class="o">Default <em>inclusive, UTC</em> · or your time zone</span></div>
+                <div class="nd"><b>An empty range returns only the header row</b><span class="y">Scripts that read the file keep working.</span><span class="o">Default <em>header only</em> · or an error 422</span></div>
+              </div>
+            </section>
+
+            <section class="sec n-early changed" id="s-done" data-review-section="done-when">
+              <div class="sec-h"><h2><a href="#s-done">Done when</a></h2><span class="chg"><svg class="i t"><use href="#i-pen"/></svg>Changed</span><span class="nmark"><svg class="i t"><use href="#i-note"/></svg>1 note</span><a class="nlink" href="#s-done"><svg class="i t"><use href="#i-note-plus"/></svg>Note</a></div>
+              <div class="ncall n-early">
+                <span class="ncall-h"><svg class="i t"><use href="#i-note"/></svg><span class="ncall-who">Your note</span><span class="ncall-r3">Your note on revision 2</span><span class="ncall-sent">Sent</span></span>
+                <span class="ncall-t">Add a memory limit we can test.</span>
+              </div>
+              <ol class="dw">
+                <li><code>from</code> and <code>to</code> return only rows in the range</li>
+                <li>Without dates the export works as today</li>
+                <li><code>from</code> after <code>to</code> returns 422 with a plain message</li>
+                <li>Column names stay as they are</li>
+                <li>Tests cover both edges of the range</li>
+                <li class="r3"><span class="added">100,000 rows export with less than 200 MB of memory</span></li>
+              </ol>
+            </section>
+          </div>
+
+          <section class="sec changed" id="s-flow" data-review-section="flow" data-review-part="Flow">
+            <div class="sec-h"><h2><a href="#s-flow">Where an export goes</a></h2><span class="chg"><svg class="i t"><use href="#i-pen"/></svg>Changed</span><a class="nlink" href="#s-flow"><svg class="i t"><use href="#i-note-plus"/></svg>Note</a></div>
+            <div class="pipe">
+              <div class="step">Request<small>from, to, report id</small></div>
+              <div class="step">Query<small>filters by created_at</small></div>
+              <div class="step"><span class="r2">Rows<small>built in memory</small></span><span class="r3">Rows<small>streamed in batches of 1,000</small></span></div>
+              <div class="step">CSV<small>sent as a download</small></div>
+            </div>
+          </section>
+
+          <section class="sec n-late editing changed" id="s-approach" data-review-section="approach" data-review-part="Approach">
+            <div class="sec-h"><h2><a href="#s-approach">Approach</a></h2><span class="sec-sub">Chosen: B</span><span class="chg"><svg class="i t"><use href="#i-pen"/></svg>Changed</span><span class="nmark"><svg class="i t"><use href="#i-note"/></svg>1 note</span><a class="nlink" href="#s-approach"><svg class="i t"><use href="#i-note-plus"/></svg>Note</a></div>
+            <div class="ncall n-late">
+              <span class="ncall-h"><svg class="i t"><use href="#i-note"/></svg><span class="ncall-who">Your note</span><span class="ncall-r3">Your note on revision 2</span><span class="ncall-sent">Sent</span></span>
+              <span class="ncall-t">Stream the rows. Reports can have 100,000 lines.</span>
+            </div>
+            <div class="appr">
+              <div class="ap"><span class="id"><span>A</span><span>rejected</span></span><span class="nm">Filter after loading</span><span class="y">Loads the whole report first. Slow for large reports.</span></div>
+              <div class="ap ch"><span class="id"><span>B</span><span class="sig-done">chosen</span></span><span class="nm">Filter in the query</span><span class="y r2">Builds the CSV in memory, then sends it.</span><span class="y r3">Streams rows to the response. Memory stays flat for large reports.</span></div>
+              <div class="ap"><span class="id"><span>C</span><span>rejected</span></span><span class="nm">Daily export files</span><span class="y">Needs a new job and storage. Dates still fixed to whole days.</span></div>
+            </div>
+            <table class="tk">
+              <tr><th></th><th>Check before code depends on it</th><th>If it fails</th></tr>
+              <tr><td>1</td><td>The reports table has an index on <code>created_at</code></td><td>Add one in a migration first</td></tr>
+              <tr><td>2</td><td>The CSV writer can stream</td><td>Write to a temp file, then send it</td></tr>
+              <tr><td>3</td><td>Clients send dates with a time zone</td><td>Read dates without one as UTC</td></tr>
+            </table>
+          </section>
+
+          <section class="sec" id="s-info" data-review-section="info" data-review-part="Info">
+            <div class="sec-h"><h2 class="label secondary"><svg class="i s"><use href="#i-info"/></svg><a href="#s-info">Info</a></h2><a class="nlink" href="#s-info"><svg class="i t"><use href="#i-note-plus"/></svg>Note</a></div>
+            <div class="inf"><svg class="i s"><use href="#i-info"/></svg><b>No new dependency</b><span class="y">The CSV writer already in the project can stream.</span></div>
+            <div class="inf"><svg class="i s"><use href="#i-info"/></svg><b>The PDF export stays as it is</b><span class="y">It reads the same query, so it gets the filter later with little work.</span></div>
+          </section>
+
+          <div class="source"><span class="mono">docs/specs/report-export.md</span><span class="mono"><span class="r2">sha256 4be1c09a…</span><span class="r3">sha256 9f03d2e7…</span></span><span>review-page/spec@0.1.0</span><span class="ok"><svg class="i t"><use href="#i-check"/></svg>Matches the Markdown</span></div>
+          </div>
+          <div class="st st-md">
+          <!-- Fallback: no review page for this revision. Orchtopus renders the Markdown itself, so the
+               note links are its own and work the same way. -->
+          <div class="page-note"><svg class="i s"><use href="#i-info"/></svg><span>There is no review page for revision 2. You see the Markdown, and Spec OK approves it.</span></div>
+          <article class="mdview">
+            <h1>Export reports with date filters</h1>
+            <section class="sec" id="m-intent"><div class="sec-h"><h2>Intent</h2><a class="nlink" href="#m-intent"><svg class="i t"><use href="#i-note-plus"/></svg>Note</a></div>
+              <p>Export a report as CSV for a date range the user picks. Today the export always covers the whole report.</p></section>
+            <section class="sec" id="m-calls"><div class="sec-h"><h2>Calls to confirm</h2><a class="nlink" href="#m-calls"><svg class="i t"><use href="#i-note-plus"/></svg>Note</a></div>
+              <ul><li>Dates are inclusive and in UTC.</li><li>An empty range returns only the header row.</li></ul></section>
+            <section class="sec" id="m-done"><div class="sec-h"><h2>Done when</h2><a class="nlink" href="#m-done"><svg class="i t"><use href="#i-note-plus"/></svg>Note</a></div>
+              <ul><li><code>from</code> and <code>to</code> return only rows in the range.</li><li>Without dates the export works as today.</li><li><code>from</code> after <code>to</code> returns 422 with a plain message.</li><li>Column names stay as they are.</li><li>Tests cover both edges of the range.</li></ul></section>
+            <section class="sec" id="m-approach"><div class="sec-h"><h2>Approach</h2><a class="nlink" href="#m-approach"><svg class="i t"><use href="#i-note-plus"/></svg>Note</a></div>
+              <p>B, filter in the query. A loads the whole report first; C needs a new job and storage.</p></section>
+            <section class="sec" id="m-checks"><div class="sec-h"><h2>Checks</h2><a class="nlink" href="#m-checks"><svg class="i t"><use href="#i-note-plus"/></svg>Note</a></div>
+              <ul><li>The reports table has an index on <code>created_at</code>. If not, add one first.</li><li>The CSV writer can stream. If not, write to a temp file.</li></ul></section>
+          </article>
+          </div>
+        </div>
+      </div>
+
+      <div class="dock st stf-note" aria-label="Note on Approach">
+        <span class="dock-target"><svg class="i s"><use href="#i-note-plus"/></svg>Note on Approach</span>
+        <textarea class="dock-input" rows="2" aria-label="Note">Stream the rows. Reports can have 100,000 lines.</textarea>
+        <span class="dock-acts"><button class="btn ghost">Cancel</button><button class="btn primary">Save note<kbd class="kbd">Enter</kbd></button></span>
+      </div>
+    </main>
+
+      <!-- After Esc: back where you came from (here the session view), the draft notes kept on the card. -->
+      <main class="panel view st stf-back" aria-label="Session report-export">
+        <div class="shead">
+          <div class="shead-text">
+            <div class="shead-line"><span class="shead-title">report-export</span><span class="word sig-plan"><span class="lamp"></span>Spec ready</span></div>
+            <span class="mono muted">feat/report-export</span>
+          </div>
+          <button class="btn small ghost"><svg class="i s"><use href="#i-pause"/></svg>Pause</button>
+        </div>
+        <div class="case-region">
+          <section class="gcard tint-plan">
+            <div class="gc-head">
+              <div class="gc-top"><span class="word sig-plan"><span class="lamp"></span>Spec ready</span><span class="gc-rev">Revision 2 · 6 min ago</span></div>
+              <h2 class="gc-title">Export reports with date filters</h2>
+            </div>
+            <p class="gc-facts">3 notes not sent. They stay here until you send them.</p>
+            <div class="gc-actions">
+              <button class="btn primary"><svg class="i s"><use href="#i-check"/></svg>Spec OK<kbd class="kbd">Ctrl Enter</kbd></button>
+              <button class="btn"><span>Request changes (3)</span></button>
+              <button class="btn ghost"><svg class="i s"><use href="#i-file"/></svg>Open<kbd class="kbd">O</kbd></button>
+            </div>
+          </section>
+        </div>
+        <div class="term">&gt; Wrote docs/specs/report-export.md (revision 2)
+  Wrote the review page for revision 2
+<span class="w">Waiting for Spec OK</span></div>
+      </main>
+  </div>
+
+  <footer class="statusbar">
+    <span class="sb-count"><span class="lamp sm sig-plan"></span>1 waits for you</span>
+    <span class="sb-count"><span class="lamp sm sig-running"></span>2 running</span>
+    <span class="sb-count sb-wide"><span class="lamp sm sig-done"></span>1 PR draft</span>
+    <span class="sb-sep sb-wide"></span>
+    <span class="sb-wide">Claude Code connected</span>
+    <span class="hints">
+      <span class="st stf-read stf-rev3 stf-md"><kbd class="kbd">N</kbd>Note on the part</span>
+      <span class="st stf-read stf-rev3 stf-md"><kbd class="kbd">Ctrl Enter</kbd>Spec OK</span>
+      <span class="st stf-note"><kbd class="kbd">Enter</kbd>Save note</span>
+      <span class="st stf-note"><kbd class="kbd">Esc</kbd>Close the note</span>
+      <span class="st stf-list"><kbd class="kbd">Ctrl Enter</kbd>Send</span>
+      <span class="st stf-list"><kbd class="kbd">Esc</kbd>Keep editing</span>
+      <span class="st stf-read stf-sent stf-rev3 stf-md"><kbd class="kbd">Esc</kbd>Back to report-export</span>
+      <span class="st stf-back"><kbd class="kbd">O</kbd>Open the spec</span>
+    </span>
+  </footer>
+</div>
+
+<div class="sheet st stf-list" role="dialog" aria-labelledby="sheet-title">
+  <h2 id="sheet-title">Send 3 notes to report-export</h2>
+  <p>The session revises the spec and writes revision 3. You review it here.</p>
+  <div class="sheet-list">
+    <div class="sitem">
+      <div class="sitem-h"><span class="sitem-sec"><svg class="i t"><use href="#i-note"/></svg>General</span><span class="sitem-acts"><button class="icon-btn" aria-label="Edit"><svg class="i t"><use href="#i-pen"/></svg></button><button class="icon-btn" aria-label="Remove"><svg class="i t"><use href="#i-trash"/></svg></button></span></div>
+      <p class="sitem-t">Keep today's CSV column names.</p>
+    </div>
+    <div class="sitem">
+      <div class="sitem-h"><span class="sitem-sec"><svg class="i t"><use href="#i-note"/></svg>Done when</span><span class="sitem-acts"><button class="icon-btn" aria-label="Edit"><svg class="i t"><use href="#i-pen"/></svg></button><button class="icon-btn" aria-label="Remove"><svg class="i t"><use href="#i-trash"/></svg></button></span></div>
+      <p class="sitem-t">Add a memory limit we can test.</p>
+    </div>
+    <div class="sitem">
+      <div class="sitem-h"><span class="sitem-sec"><svg class="i t"><use href="#i-note"/></svg>Approach</span><span class="sitem-acts"><button class="icon-btn" aria-label="Edit"><svg class="i t"><use href="#i-pen"/></svg></button><button class="icon-btn" aria-label="Remove"><svg class="i t"><use href="#i-trash"/></svg></button></span></div>
+      <p class="sitem-t">Stream the rows. Reports can have 100,000 lines.</p>
+    </div>
+  </div>
+  <div class="sheet-actions">
+    <button class="btn ghost">Keep editing</button>
+    <button class="btn primary"><svg class="i s"><use href="#i-send"/></svg>Send notes<kbd class="kbd">Ctrl Enter</kbd></button>
+  </div>
+</div>
+
+<div class="xctl" aria-label="Mockup controls">
+  <div class="xctl-row"><span class="xctl-label">Mockup · state</span>
+    <button data-k="state" data-v="read">Read</button><button data-k="state" data-v="note">Writing a note</button><button data-k="state" data-v="list">Before sending</button><button data-k="state" data-v="sent">Sent</button><button data-k="state" data-v="rev3">Revision 3</button><button data-k="state" data-v="md">No review page</button><button data-k="state" data-v="back">After Esc</button></div>
+  <div class="xctl-row"><span class="xctl-label">Mode</span><button data-k="mode" data-v="auto">System</button><button data-k="mode" data-v="light">Light</button><button data-k="mode" data-v="dark">Dark</button></div>
+  <div class="xctl-row"><a href="index.html">All explorations</a></div>
+</div>
+<script>
+/* Mockup control: buttons with data-k and data-v set html[data-<k>]; the state lives in the URL hash. */
+(function () {
+  var root = document.documentElement;
+  var ctl = document.querySelector('.xctl');
+  if (!ctl) return;
+  function set(k, v, write) {
+    root.setAttribute('data-' + k, v);
+    ctl.querySelectorAll('button[data-k="' + k + '"]').forEach(function (b) {
+      b.setAttribute('aria-pressed', String(b.getAttribute('data-v') === v));
+    });
+    if (write) {
+      var p = new URLSearchParams(location.hash.slice(1));
+      p.set(k, v);
+      history.replaceState(null, '', '#' + p.toString());
+    }
+  }
+  ctl.addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-k]');
+    if (b) set(b.getAttribute('data-k'), b.getAttribute('data-v'), true);
+  });
+  new URLSearchParams(location.hash.slice(1)).forEach(function (v, k) { set(k, v, false); });
+  ctl.querySelectorAll('button[data-k]').forEach(function (b) {
+    var k = b.getAttribute('data-k');
+    b.setAttribute('aria-pressed', String(root.getAttribute('data-' + k) === b.getAttribute('data-v')));
+  });
+})();
+(function () {
+  /* Mockup only: while a note is written, show the section it belongs to. */
+  var root = document.documentElement, page = document.querySelector('.page'), target = document.getElementById('s-approach');
+  function sync() {
+    if (!page || !target) return;
+    if (root.getAttribute('data-state') === 'note') page.scrollTop = target.offsetTop - page.offsetTop - 24;
+    else page.scrollTop = 0;
+  }
+  sync();
+  new MutationObserver(sync).observe(root, { attributes: true, attributeFilter: ['data-state'] });
+})();
+</script>
+</body>
+</html>
