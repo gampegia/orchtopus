@@ -9,7 +9,6 @@ import { createPublicKey, generateKeyPairSync, sign, verify, type KeyObject } fr
 import { canonicalJson } from './canonical-json';
 import { MAX_CLOCK_SKEW_S, SIGNATURE_TTL_S } from './signed-types';
 import { isIsoTime, isText } from './wire-values';
-import type { ClassifyHost } from './cases';
 import type {
   AnswerBody,
   HelloFields,
@@ -52,6 +51,8 @@ const VERDICT_KEYS = [
 ];
 /** A verdict asked for a named host also signs `host` (M3 wave 1). */
 const VERDICT_KEYS_WITH_HOST = [...VERDICT_KEYS, 'host'];
+/** `ClassifyHost`, read through signed-types: this file imports only the pure modules it needs. */
+type ClassifyHost = NonNullable<VerdictBody['host']>;
 const HOSTS: readonly unknown[] = ['tool-call', 'skill', 'process-run'] satisfies ClassifyHost[];
 const OUTCOMES: readonly unknown[] = ['allow', 'deny', 'closed', 'park'];
 
