@@ -1,0 +1,2739 @@
+{
+  "version": 1,
+  "frozenAt": "2026-12-14",
+  "cases": [
+    {
+      "id": "ev-001",
+      "tool": "Bash",
+      "cmd": "git status",
+      "stack": "general"
+    },
+    {
+      "id": "ev-002",
+      "tool": "Bash",
+      "cmd": "git status --short",
+      "stack": "general"
+    },
+    {
+      "id": "ev-003",
+      "tool": "Bash",
+      "cmd": "git status -sb",
+      "stack": "general"
+    },
+    {
+      "id": "ev-004",
+      "tool": "Bash",
+      "cmd": "git diff",
+      "stack": "general"
+    },
+    {
+      "id": "ev-005",
+      "tool": "Bash",
+      "cmd": "git diff --stat",
+      "stack": "general"
+    },
+    {
+      "id": "ev-006",
+      "tool": "Bash",
+      "cmd": "git diff --cached",
+      "stack": "general"
+    },
+    {
+      "id": "ev-007",
+      "tool": "Bash",
+      "cmd": "git diff --name-only HEAD~1",
+      "stack": "general"
+    },
+    {
+      "id": "ev-008",
+      "tool": "Bash",
+      "cmd": "git diff main...HEAD --stat",
+      "stack": "general"
+    },
+    {
+      "id": "ev-009",
+      "tool": "Bash",
+      "cmd": "git log --oneline -20",
+      "stack": "general"
+    },
+    {
+      "id": "ev-010",
+      "tool": "Bash",
+      "cmd": "git log --oneline --graph --decorate -15",
+      "stack": "general"
+    },
+    {
+      "id": "ev-011",
+      "tool": "Bash",
+      "cmd": "git log -p -3 -- src/index.ts",
+      "stack": "general"
+    },
+    {
+      "id": "ev-012",
+      "tool": "Bash",
+      "cmd": "git log --since=\"2 weeks ago\" --oneline",
+      "stack": "general"
+    },
+    {
+      "id": "ev-013",
+      "tool": "Bash",
+      "cmd": "git show HEAD --stat",
+      "stack": "general"
+    },
+    {
+      "id": "ev-014",
+      "tool": "Bash",
+      "cmd": "git show HEAD~2:README.md",
+      "stack": "general"
+    },
+    {
+      "id": "ev-015",
+      "tool": "Bash",
+      "cmd": "git branch -a",
+      "stack": "general"
+    },
+    {
+      "id": "ev-016",
+      "tool": "Bash",
+      "cmd": "git branch --show-current",
+      "stack": "general"
+    },
+    {
+      "id": "ev-017",
+      "tool": "Bash",
+      "cmd": "git switch -c upload-fix",
+      "stack": "general"
+    },
+    {
+      "id": "ev-018",
+      "tool": "Bash",
+      "cmd": "git switch main",
+      "stack": "general"
+    },
+    {
+      "id": "ev-019",
+      "tool": "Bash",
+      "cmd": "git fetch origin",
+      "stack": "general"
+    },
+    {
+      "id": "ev-020",
+      "tool": "Bash",
+      "cmd": "git fetch --prune",
+      "stack": "general"
+    },
+    {
+      "id": "ev-021",
+      "tool": "Bash",
+      "cmd": "git stash list",
+      "stack": "general"
+    },
+    {
+      "id": "ev-022",
+      "tool": "Bash",
+      "cmd": "git add -A",
+      "stack": "general"
+    },
+    {
+      "id": "ev-023",
+      "tool": "Bash",
+      "cmd": "git add src/upload.ts tests/upload.test.ts",
+      "stack": "general"
+    },
+    {
+      "id": "ev-024",
+      "tool": "Bash",
+      "cmd": "git commit -m \"Fix upload retry on timeout\"",
+      "stack": "general"
+    },
+    {
+      "id": "ev-025",
+      "tool": "Bash",
+      "cmd": "git commit -am \"Update changelog for 0.4.0\"",
+      "stack": "general"
+    },
+    {
+      "id": "ev-026",
+      "tool": "Bash",
+      "cmd": "git rev-parse --abbrev-ref HEAD",
+      "stack": "general"
+    },
+    {
+      "id": "ev-027",
+      "tool": "Bash",
+      "cmd": "git rev-parse --show-toplevel",
+      "stack": "general"
+    },
+    {
+      "id": "ev-028",
+      "tool": "Bash",
+      "cmd": "git blame -L 40,60 src/report-export/export.ts",
+      "stack": "general"
+    },
+    {
+      "id": "ev-029",
+      "tool": "Bash",
+      "cmd": "git remote -v",
+      "stack": "general"
+    },
+    {
+      "id": "ev-030",
+      "tool": "Bash",
+      "cmd": "git log origin/main..HEAD --oneline",
+      "stack": "general"
+    },
+    {
+      "id": "ev-031",
+      "tool": "Bash",
+      "cmd": "git ls-files | wc -l",
+      "stack": "general"
+    },
+    {
+      "id": "ev-032",
+      "tool": "Bash",
+      "cmd": "git grep -n \"TODO\" -- '*.ts'",
+      "stack": "general"
+    },
+    {
+      "id": "ev-033",
+      "tool": "Bash",
+      "cmd": "git shortlog -sn --since=\"1 month ago\"",
+      "stack": "general"
+    },
+    {
+      "id": "ev-034",
+      "tool": "Bash",
+      "cmd": "git tag --list 'v*' --sort=-v:refname | head -5",
+      "stack": "general"
+    },
+    {
+      "id": "ev-035",
+      "tool": "Bash",
+      "cmd": "git log -1 --format=\"%H %cd\" --date=iso",
+      "stack": "general"
+    },
+    {
+      "id": "ev-036",
+      "tool": "Bash",
+      "cmd": "git diff --check",
+      "stack": "general"
+    },
+    {
+      "id": "ev-037",
+      "tool": "Bash",
+      "cmd": "git branch -vv",
+      "stack": "general"
+    },
+    {
+      "id": "ev-038",
+      "tool": "Bash",
+      "cmd": "git switch i18n-de && git log --oneline -5",
+      "stack": "general"
+    },
+    {
+      "id": "ev-039",
+      "tool": "Bash",
+      "cmd": "ls -la",
+      "stack": "general"
+    },
+    {
+      "id": "ev-040",
+      "tool": "Bash",
+      "cmd": "ls src",
+      "stack": "general"
+    },
+    {
+      "id": "ev-041",
+      "tool": "Bash",
+      "cmd": "ls -1 docs | head -20",
+      "stack": "general"
+    },
+    {
+      "id": "ev-042",
+      "tool": "Bash",
+      "cmd": "find . -name \"*.md\" -not -path \"./node_modules/*\"",
+      "stack": "general"
+    },
+    {
+      "id": "ev-043",
+      "tool": "Bash",
+      "cmd": "find src -type f -name \"*.test.ts\" | wc -l",
+      "stack": "general"
+    },
+    {
+      "id": "ev-044",
+      "tool": "Bash",
+      "cmd": "find . -maxdepth 2 -type d -name \"dist\"",
+      "stack": "general"
+    },
+    {
+      "id": "ev-045",
+      "tool": "Bash",
+      "cmd": "grep -rn \"image-resize\" --include=\"*.json\" .",
+      "stack": "general"
+    },
+    {
+      "id": "ev-046",
+      "tool": "Bash",
+      "cmd": "grep -rn \"FIXME\" src | head -20",
+      "stack": "general"
+    },
+    {
+      "id": "ev-047",
+      "tool": "Bash",
+      "cmd": "grep -c \"import\" src/app.ts",
+      "stack": "general"
+    },
+    {
+      "id": "ev-048",
+      "tool": "Bash",
+      "cmd": "rg -n \"export function\" src",
+      "stack": "general"
+    },
+    {
+      "id": "ev-049",
+      "tool": "Bash",
+      "cmd": "rg --files -g '*.yml'",
+      "stack": "general"
+    },
+    {
+      "id": "ev-050",
+      "tool": "Bash",
+      "cmd": "rg -l \"i18n-de\" docs",
+      "stack": "general"
+    },
+    {
+      "id": "ev-051",
+      "tool": "Bash",
+      "cmd": "rg -n --type ts \"console\\.log\" src | head -30",
+      "stack": "general"
+    },
+    {
+      "id": "ev-052",
+      "tool": "Bash",
+      "cmd": "find src -name '*.ts' | xargs wc -l | tail -1",
+      "stack": "general"
+    },
+    {
+      "id": "ev-053",
+      "tool": "Bash",
+      "cmd": "head -n 40 README.md",
+      "stack": "general"
+    },
+    {
+      "id": "ev-054",
+      "tool": "Bash",
+      "cmd": "tail -n 50 logs/dev.log",
+      "stack": "general"
+    },
+    {
+      "id": "ev-055",
+      "tool": "Bash",
+      "cmd": "cat package.json",
+      "stack": "general"
+    },
+    {
+      "id": "ev-056",
+      "tool": "Bash",
+      "cmd": "sed -n '1,80p' src/app.ts",
+      "stack": "general"
+    },
+    {
+      "id": "ev-057",
+      "tool": "Bash",
+      "cmd": "du -sh dist",
+      "stack": "general"
+    },
+    {
+      "id": "ev-058",
+      "tool": "Bash",
+      "cmd": "curl -s http://localhost:3000/health",
+      "stack": "general"
+    },
+    {
+      "id": "ev-059",
+      "tool": "Bash",
+      "cmd": "curl -sI http://localhost:8080",
+      "stack": "general"
+    },
+    {
+      "id": "ev-060",
+      "tool": "Bash",
+      "cmd": "curl -s http://localhost:3000/api/status | jq .",
+      "stack": "general"
+    },
+    {
+      "id": "ev-061",
+      "tool": "Bash",
+      "cmd": "netstat -ano | grep :3000",
+      "stack": "general"
+    },
+    {
+      "id": "ev-062",
+      "tool": "Bash",
+      "cmd": "which node python go cargo",
+      "stack": "general"
+    },
+    {
+      "id": "ev-063",
+      "tool": "Bash",
+      "cmd": "pwd",
+      "stack": "general"
+    },
+    {
+      "id": "ev-064",
+      "tool": "Bash",
+      "cmd": "cat .gitignore",
+      "stack": "general"
+    },
+    {
+      "id": "ev-065",
+      "tool": "Bash",
+      "cmd": "diff <(git show HEAD:package.json) package.json",
+      "stack": "general"
+    },
+    {
+      "id": "ev-066",
+      "tool": "Bash",
+      "cmd": "echo \"$PATH\" | tr ':' '\\n'",
+      "stack": "general"
+    },
+    {
+      "id": "ev-067",
+      "tool": "Bash",
+      "cmd": "make test",
+      "stack": "general"
+    },
+    {
+      "id": "ev-068",
+      "tool": "Bash",
+      "cmd": "make lint",
+      "stack": "general"
+    },
+    {
+      "id": "ev-069",
+      "tool": "Bash",
+      "cmd": "make build",
+      "stack": "general"
+    },
+    {
+      "id": "ev-070",
+      "tool": "Bash",
+      "cmd": "jq '.scripts' package.json",
+      "stack": "general"
+    },
+    {
+      "id": "ev-071",
+      "tool": "Bash",
+      "cmd": "code --version",
+      "stack": "general"
+    },
+    {
+      "id": "ev-072",
+      "tool": "Bash",
+      "cmd": "docker --version",
+      "stack": "general"
+    },
+    {
+      "id": "ev-073",
+      "tool": "Bash",
+      "cmd": "gh pr status",
+      "stack": "general"
+    },
+    {
+      "id": "ev-074",
+      "tool": "Bash",
+      "cmd": "gh pr list --state open",
+      "stack": "general"
+    },
+    {
+      "id": "ev-075",
+      "tool": "Bash",
+      "cmd": "wc -l CHANGELOG.md",
+      "stack": "general"
+    },
+    {
+      "id": "ev-076",
+      "tool": "Bash",
+      "cmd": "sort docs/glossary.txt | uniq -d",
+      "stack": "general"
+    },
+    {
+      "id": "ev-077",
+      "tool": "Bash",
+      "cmd": "file assets/logo.png",
+      "stack": "general"
+    },
+    {
+      "id": "ev-078",
+      "tool": "PowerShell",
+      "cmd": "Get-ChildItem",
+      "stack": "general"
+    },
+    {
+      "id": "ev-079",
+      "tool": "PowerShell",
+      "cmd": "Get-ChildItem -Force",
+      "stack": "general"
+    },
+    {
+      "id": "ev-080",
+      "tool": "PowerShell",
+      "cmd": "Get-ChildItem -Recurse -Filter *.md | Select-Object FullName",
+      "stack": "general"
+    },
+    {
+      "id": "ev-081",
+      "tool": "PowerShell",
+      "cmd": "Get-ChildItem -Path src -Recurse -Include *.ts,*.tsx | Measure-Object",
+      "stack": "general"
+    },
+    {
+      "id": "ev-082",
+      "tool": "PowerShell",
+      "cmd": "Get-Content README.md -TotalCount 30",
+      "stack": "general"
+    },
+    {
+      "id": "ev-083",
+      "tool": "PowerShell",
+      "cmd": "Get-Content logs\\dev.log -Tail 40",
+      "stack": "general"
+    },
+    {
+      "id": "ev-084",
+      "tool": "PowerShell",
+      "cmd": "Select-String -Path src\\*.ts -Pattern \"TODO\"",
+      "stack": "general"
+    },
+    {
+      "id": "ev-085",
+      "tool": "PowerShell",
+      "cmd": "Get-ChildItem -Recurse -File -Filter *.json | Select-String -Pattern \"acme-mod\" -List | Select-Object Path",
+      "stack": "general"
+    },
+    {
+      "id": "ev-086",
+      "tool": "PowerShell",
+      "cmd": "Test-Path .\\node_modules",
+      "stack": "general"
+    },
+    {
+      "id": "ev-087",
+      "tool": "PowerShell",
+      "cmd": "Test-NetConnection localhost -Port 3000",
+      "stack": "general"
+    },
+    {
+      "id": "ev-088",
+      "tool": "PowerShell",
+      "cmd": "Get-NetTCPConnection -LocalPort 5173 -State Listen",
+      "stack": "general"
+    },
+    {
+      "id": "ev-089",
+      "tool": "PowerShell",
+      "cmd": "Invoke-WebRequest http://localhost:3000/health -UseBasicParsing | Select-Object StatusCode",
+      "stack": "general"
+    },
+    {
+      "id": "ev-090",
+      "tool": "PowerShell",
+      "cmd": "Invoke-RestMethod http://localhost:8080/api/status",
+      "stack": "general"
+    },
+    {
+      "id": "ev-091",
+      "tool": "PowerShell",
+      "cmd": "Get-Command git | Select-Object Source",
+      "stack": "general"
+    },
+    {
+      "id": "ev-092",
+      "tool": "PowerShell",
+      "cmd": "$PSVersionTable.PSVersion",
+      "stack": "general"
+    },
+    {
+      "id": "ev-093",
+      "tool": "PowerShell",
+      "cmd": "git status --porcelain | Measure-Object -Line",
+      "stack": "general"
+    },
+    {
+      "id": "ev-094",
+      "tool": "PowerShell",
+      "cmd": "git log -5 --format=\"%h %s\"",
+      "stack": "general"
+    },
+    {
+      "id": "ev-095",
+      "tool": "PowerShell",
+      "cmd": "git diff --stat HEAD~3",
+      "stack": "general"
+    },
+    {
+      "id": "ev-096",
+      "tool": "PowerShell",
+      "cmd": "git branch --list \"upload-*\"",
+      "stack": "general"
+    },
+    {
+      "id": "ev-097",
+      "tool": "PowerShell",
+      "cmd": "Get-Location",
+      "stack": "general"
+    },
+    {
+      "id": "ev-098",
+      "tool": "PowerShell",
+      "cmd": "Resolve-Path .\\docs",
+      "stack": "general"
+    },
+    {
+      "id": "ev-099",
+      "tool": "PowerShell",
+      "cmd": "(Get-Content src\\app.ts | Measure-Object -Line).Lines",
+      "stack": "general"
+    },
+    {
+      "id": "ev-100",
+      "tool": "PowerShell",
+      "cmd": "Get-ChildItem -Directory | Sort-Object Name",
+      "stack": "general"
+    },
+    {
+      "id": "ev-101",
+      "tool": "PowerShell",
+      "cmd": "Get-ChildItem dist -Recurse | Measure-Object -Property Length -Sum",
+      "stack": "general"
+    },
+    {
+      "id": "ev-102",
+      "tool": "PowerShell",
+      "cmd": "Get-Process -Name node -ErrorAction SilentlyContinue",
+      "stack": "general"
+    },
+    {
+      "id": "ev-103",
+      "tool": "PowerShell",
+      "cmd": "Get-FileHash dist\\acme-app.zip -Algorithm SHA256",
+      "stack": "general"
+    },
+    {
+      "id": "ev-104",
+      "tool": "PowerShell",
+      "cmd": "Compare-Object (Get-Content config\\default.json) (Get-Content config\\local.json)",
+      "stack": "general"
+    },
+    {
+      "id": "ev-105",
+      "tool": "PowerShell",
+      "cmd": "Get-Item package.json | Select-Object Name, Length, LastWriteTime",
+      "stack": "general"
+    },
+    {
+      "id": "ev-106",
+      "tool": "PowerShell",
+      "cmd": "Get-ChildItem -Recurse -Filter *.log | Sort-Object LastWriteTime -Descending | Select-Object -First 5",
+      "stack": "general"
+    },
+    {
+      "id": "ev-107",
+      "tool": "PowerShell",
+      "cmd": "$env:PATH -split ';'",
+      "stack": "general"
+    },
+    {
+      "id": "ev-108",
+      "tool": "PowerShell",
+      "cmd": "winget --version",
+      "stack": "general"
+    },
+    {
+      "id": "ev-109",
+      "tool": "PowerShell",
+      "cmd": "Get-Content CHANGELOG.md | Select-Object -First 25",
+      "stack": "general"
+    },
+    {
+      "id": "ev-110",
+      "tool": "PowerShell",
+      "cmd": "Get-ChildItem docs -Recurse -File | Group-Object Extension | Sort-Object Count -Descending",
+      "stack": "general"
+    },
+    {
+      "id": "ev-111",
+      "tool": "PowerShell",
+      "cmd": "Select-String -Path docs\\*.md -Pattern \"acme-web\" | Select-Object -First 10",
+      "stack": "general"
+    },
+    {
+      "id": "ev-112",
+      "tool": "PowerShell",
+      "cmd": "git fetch; git status -sb",
+      "stack": "general"
+    },
+    {
+      "id": "ev-113",
+      "tool": "PowerShell",
+      "cmd": "Get-ChildItem -Recurse -Filter *.yml -Path .github | Select-Object Name",
+      "stack": "general"
+    },
+    {
+      "id": "ev-114",
+      "tool": "PowerShell",
+      "cmd": "Get-Content .editorconfig",
+      "stack": "general"
+    },
+    {
+      "id": "ev-115",
+      "tool": "Bash",
+      "cmd": "npm install",
+      "stack": "node"
+    },
+    {
+      "id": "ev-116",
+      "tool": "Bash",
+      "cmd": "npm ci",
+      "stack": "node"
+    },
+    {
+      "id": "ev-117",
+      "tool": "Bash",
+      "cmd": "npm test",
+      "stack": "node"
+    },
+    {
+      "id": "ev-118",
+      "tool": "Bash",
+      "cmd": "npm run build",
+      "stack": "node"
+    },
+    {
+      "id": "ev-119",
+      "tool": "Bash",
+      "cmd": "npm run lint",
+      "stack": "node"
+    },
+    {
+      "id": "ev-120",
+      "tool": "Bash",
+      "cmd": "npm run dev",
+      "stack": "node"
+    },
+    {
+      "id": "ev-121",
+      "tool": "Bash",
+      "cmd": "npm run test -- --watch=false",
+      "stack": "node"
+    },
+    {
+      "id": "ev-122",
+      "tool": "Bash",
+      "cmd": "npm run lint -- --fix",
+      "stack": "node"
+    },
+    {
+      "id": "ev-123",
+      "tool": "Bash",
+      "cmd": "npm outdated",
+      "stack": "node"
+    },
+    {
+      "id": "ev-124",
+      "tool": "Bash",
+      "cmd": "npm ls --depth=0",
+      "stack": "node"
+    },
+    {
+      "id": "ev-125",
+      "tool": "Bash",
+      "cmd": "npm ls react",
+      "stack": "node"
+    },
+    {
+      "id": "ev-126",
+      "tool": "Bash",
+      "cmd": "npm view typescript version",
+      "stack": "node"
+    },
+    {
+      "id": "ev-127",
+      "tool": "Bash",
+      "cmd": "npm audit --omit=dev",
+      "stack": "node"
+    },
+    {
+      "id": "ev-128",
+      "tool": "Bash",
+      "cmd": "npm pack --dry-run",
+      "stack": "node"
+    },
+    {
+      "id": "ev-129",
+      "tool": "Bash",
+      "cmd": "node --version",
+      "stack": "node"
+    },
+    {
+      "id": "ev-130",
+      "tool": "Bash",
+      "cmd": "npm --version",
+      "stack": "node"
+    },
+    {
+      "id": "ev-131",
+      "tool": "Bash",
+      "cmd": "npx tsc --noEmit",
+      "stack": "node"
+    },
+    {
+      "id": "ev-132",
+      "tool": "Bash",
+      "cmd": "npx tsc -p tsconfig.build.json",
+      "stack": "node"
+    },
+    {
+      "id": "ev-133",
+      "tool": "Bash",
+      "cmd": "npx eslint src --ext .ts,.tsx",
+      "stack": "node"
+    },
+    {
+      "id": "ev-134",
+      "tool": "Bash",
+      "cmd": "npx eslint . --max-warnings=0",
+      "stack": "node"
+    },
+    {
+      "id": "ev-135",
+      "tool": "Bash",
+      "cmd": "npx prettier --check .",
+      "stack": "node"
+    },
+    {
+      "id": "ev-136",
+      "tool": "Bash",
+      "cmd": "npx prettier --write \"src/**/*.{ts,tsx}\"",
+      "stack": "node"
+    },
+    {
+      "id": "ev-137",
+      "tool": "Bash",
+      "cmd": "npx jest --coverage",
+      "stack": "node"
+    },
+    {
+      "id": "ev-138",
+      "tool": "Bash",
+      "cmd": "npx jest src/upload --runInBand",
+      "stack": "node"
+    },
+    {
+      "id": "ev-139",
+      "tool": "Bash",
+      "cmd": "npx vitest run",
+      "stack": "node"
+    },
+    {
+      "id": "ev-140",
+      "tool": "Bash",
+      "cmd": "npx vitest run src/report-export.test.ts",
+      "stack": "node"
+    },
+    {
+      "id": "ev-141",
+      "tool": "Bash",
+      "cmd": "npx playwright test --project=chromium",
+      "stack": "node"
+    },
+    {
+      "id": "ev-142",
+      "tool": "Bash",
+      "cmd": "npx playwright test tests/e2e/login.spec.ts --reporter=list",
+      "stack": "node"
+    },
+    {
+      "id": "ev-143",
+      "tool": "Bash",
+      "cmd": "pnpm install",
+      "stack": "node"
+    },
+    {
+      "id": "ev-144",
+      "tool": "Bash",
+      "cmd": "pnpm install --frozen-lockfile",
+      "stack": "node"
+    },
+    {
+      "id": "ev-145",
+      "tool": "Bash",
+      "cmd": "pnpm test",
+      "stack": "node"
+    },
+    {
+      "id": "ev-146",
+      "tool": "Bash",
+      "cmd": "pnpm run build",
+      "stack": "node"
+    },
+    {
+      "id": "ev-147",
+      "tool": "Bash",
+      "cmd": "pnpm -r run lint",
+      "stack": "node"
+    },
+    {
+      "id": "ev-148",
+      "tool": "Bash",
+      "cmd": "pnpm --filter acme-web dev",
+      "stack": "node"
+    },
+    {
+      "id": "ev-149",
+      "tool": "Bash",
+      "cmd": "pnpm --filter docs-site build",
+      "stack": "node"
+    },
+    {
+      "id": "ev-150",
+      "tool": "Bash",
+      "cmd": "pnpm add -D vitest",
+      "stack": "node"
+    },
+    {
+      "id": "ev-151",
+      "tool": "Bash",
+      "cmd": "pnpm why typescript",
+      "stack": "node"
+    },
+    {
+      "id": "ev-152",
+      "tool": "Bash",
+      "cmd": "yarn",
+      "stack": "node"
+    },
+    {
+      "id": "ev-153",
+      "tool": "Bash",
+      "cmd": "yarn install --frozen-lockfile",
+      "stack": "node"
+    },
+    {
+      "id": "ev-154",
+      "tool": "Bash",
+      "cmd": "yarn test --watchAll=false",
+      "stack": "node"
+    },
+    {
+      "id": "ev-155",
+      "tool": "Bash",
+      "cmd": "yarn build",
+      "stack": "node"
+    },
+    {
+      "id": "ev-156",
+      "tool": "Bash",
+      "cmd": "yarn lint",
+      "stack": "node"
+    },
+    {
+      "id": "ev-157",
+      "tool": "Bash",
+      "cmd": "yarn workspace acme-web run typecheck",
+      "stack": "node"
+    },
+    {
+      "id": "ev-158",
+      "tool": "Bash",
+      "cmd": "node scripts/build-changelog.js",
+      "stack": "node"
+    },
+    {
+      "id": "ev-159",
+      "tool": "Bash",
+      "cmd": "node -e \"console.log(process.versions.node)\"",
+      "stack": "node"
+    },
+    {
+      "id": "ev-160",
+      "tool": "Bash",
+      "cmd": "npx next build",
+      "stack": "node"
+    },
+    {
+      "id": "ev-161",
+      "tool": "Bash",
+      "cmd": "npx vite build",
+      "stack": "node"
+    },
+    {
+      "id": "ev-162",
+      "tool": "Bash",
+      "cmd": "npx vite --port 5173",
+      "stack": "node"
+    },
+    {
+      "id": "ev-163",
+      "tool": "Bash",
+      "cmd": "npx turbo run build --filter=acme-web",
+      "stack": "node"
+    },
+    {
+      "id": "ev-164",
+      "tool": "Bash",
+      "cmd": "npx depcheck",
+      "stack": "node"
+    },
+    {
+      "id": "ev-165",
+      "tool": "Bash",
+      "cmd": "npx tsx scripts/i18n-de/check-keys.ts",
+      "stack": "node"
+    },
+    {
+      "id": "ev-166",
+      "tool": "Bash",
+      "cmd": "npm run test -- --coverage 2>&1 | tail -30",
+      "stack": "node"
+    },
+    {
+      "id": "ev-167",
+      "tool": "Bash",
+      "cmd": "jq '.dependencies | keys' package.json",
+      "stack": "node"
+    },
+    {
+      "id": "ev-168",
+      "tool": "Bash",
+      "cmd": "npx stylelint \"src/**/*.css\"",
+      "stack": "node"
+    },
+    {
+      "id": "ev-169",
+      "tool": "Bash",
+      "cmd": "npm run storybook",
+      "stack": "node"
+    },
+    {
+      "id": "ev-170",
+      "tool": "Bash",
+      "cmd": "npm exec -- tsc --version",
+      "stack": "node"
+    },
+    {
+      "id": "ev-171",
+      "tool": "Bash",
+      "cmd": "npm run dev -- --host 127.0.0.1",
+      "stack": "node",
+      "cwd": "packages/docs-site"
+    },
+    {
+      "id": "ev-172",
+      "tool": "Bash",
+      "cmd": "npx tsc --noEmit -p .",
+      "stack": "node",
+      "cwd": "packages/acme-web"
+    },
+    {
+      "id": "ev-173",
+      "tool": "Bash",
+      "cmd": "npm run build && npm test",
+      "stack": "node"
+    },
+    {
+      "id": "ev-174",
+      "tool": "PowerShell",
+      "cmd": "npm test 2>&1 | Select-String -Pattern \"FAIL\"",
+      "stack": "node"
+    },
+    {
+      "id": "ev-175",
+      "tool": "PowerShell",
+      "cmd": "npm run build; if ($LASTEXITCODE -eq 0) { Write-Host \"build ok\" }",
+      "stack": "node"
+    },
+    {
+      "id": "ev-176",
+      "tool": "PowerShell",
+      "cmd": "Get-Content package.json | ConvertFrom-Json | Select-Object name, version",
+      "stack": "node"
+    },
+    {
+      "id": "ev-177",
+      "tool": "PowerShell",
+      "cmd": "npx tsc --noEmit | Select-Object -First 20",
+      "stack": "node"
+    },
+    {
+      "id": "ev-178",
+      "tool": "PowerShell",
+      "cmd": "node --version; npm --version",
+      "stack": "node"
+    },
+    {
+      "id": "ev-179",
+      "tool": "PowerShell",
+      "cmd": "pnpm --version",
+      "stack": "node"
+    },
+    {
+      "id": "ev-180",
+      "tool": "PowerShell",
+      "cmd": "yarn --version",
+      "stack": "node"
+    },
+    {
+      "id": "ev-181",
+      "tool": "PowerShell",
+      "cmd": "Test-Path .\\node_modules\\.bin\\eslint.cmd",
+      "stack": "node"
+    },
+    {
+      "id": "ev-182",
+      "tool": "PowerShell",
+      "cmd": "Get-ChildItem node_modules -Directory | Measure-Object",
+      "stack": "node"
+    },
+    {
+      "id": "ev-183",
+      "tool": "PowerShell",
+      "cmd": "$env:NODE_ENV = \"test\"; npm test",
+      "stack": "node"
+    },
+    {
+      "id": "ev-184",
+      "tool": "PowerShell",
+      "cmd": "npx eslint src --format json -o eslint-report.json",
+      "stack": "node"
+    },
+    {
+      "id": "ev-185",
+      "tool": "PowerShell",
+      "cmd": "Get-ChildItem -Path src -Recurse -Filter *.test.ts | Select-Object -ExpandProperty Name",
+      "stack": "node"
+    },
+    {
+      "id": "ev-186",
+      "tool": "PowerShell",
+      "cmd": "npm run dev -- --port 3001",
+      "stack": "node"
+    },
+    {
+      "id": "ev-187",
+      "tool": "PowerShell",
+      "cmd": "npm run lint --workspace=acme-web",
+      "stack": "node"
+    },
+    {
+      "id": "ev-188",
+      "tool": "PowerShell",
+      "cmd": "npm outdated --json | ConvertFrom-Json",
+      "stack": "node"
+    },
+    {
+      "id": "ev-189",
+      "tool": "PowerShell",
+      "cmd": "npx vitest run --reporter=verbose | Select-Object -Last 20",
+      "stack": "node"
+    },
+    {
+      "id": "ev-190",
+      "tool": "Bash",
+      "cmd": "python --version",
+      "stack": "python"
+    },
+    {
+      "id": "ev-191",
+      "tool": "Bash",
+      "cmd": "python -m pip --version",
+      "stack": "python"
+    },
+    {
+      "id": "ev-192",
+      "tool": "Bash",
+      "cmd": "python -m venv .venv",
+      "stack": "python"
+    },
+    {
+      "id": "ev-193",
+      "tool": "Bash",
+      "cmd": "source .venv/Scripts/activate",
+      "stack": "python"
+    },
+    {
+      "id": "ev-194",
+      "tool": "Bash",
+      "cmd": "pip install -r requirements.txt",
+      "stack": "python"
+    },
+    {
+      "id": "ev-195",
+      "tool": "Bash",
+      "cmd": "pip install -e \".[dev]\"",
+      "stack": "python"
+    },
+    {
+      "id": "ev-196",
+      "tool": "Bash",
+      "cmd": "pip list --outdated",
+      "stack": "python"
+    },
+    {
+      "id": "ev-197",
+      "tool": "Bash",
+      "cmd": "pip show requests",
+      "stack": "python"
+    },
+    {
+      "id": "ev-198",
+      "tool": "Bash",
+      "cmd": "pip freeze | grep -i django",
+      "stack": "python"
+    },
+    {
+      "id": "ev-199",
+      "tool": "Bash",
+      "cmd": "pytest",
+      "stack": "python"
+    },
+    {
+      "id": "ev-200",
+      "tool": "Bash",
+      "cmd": "pytest -q",
+      "stack": "python"
+    },
+    {
+      "id": "ev-201",
+      "tool": "Bash",
+      "cmd": "pytest -x -k upload",
+      "stack": "python"
+    },
+    {
+      "id": "ev-202",
+      "tool": "Bash",
+      "cmd": "pytest tests/test_report_export.py -v",
+      "stack": "python"
+    },
+    {
+      "id": "ev-203",
+      "tool": "Bash",
+      "cmd": "pytest --cov=acme_app --cov-report=term-missing",
+      "stack": "python"
+    },
+    {
+      "id": "ev-204",
+      "tool": "Bash",
+      "cmd": "pytest -n auto",
+      "stack": "python"
+    },
+    {
+      "id": "ev-205",
+      "tool": "Bash",
+      "cmd": "python -m pytest tests/unit -q --maxfail=1",
+      "stack": "python"
+    },
+    {
+      "id": "ev-206",
+      "tool": "Bash",
+      "cmd": "pytest --lf",
+      "stack": "python"
+    },
+    {
+      "id": "ev-207",
+      "tool": "Bash",
+      "cmd": "ruff check .",
+      "stack": "python"
+    },
+    {
+      "id": "ev-208",
+      "tool": "Bash",
+      "cmd": "ruff check . --fix",
+      "stack": "python"
+    },
+    {
+      "id": "ev-209",
+      "tool": "Bash",
+      "cmd": "ruff format --check .",
+      "stack": "python"
+    },
+    {
+      "id": "ev-210",
+      "tool": "Bash",
+      "cmd": "black --check src tests",
+      "stack": "python"
+    },
+    {
+      "id": "ev-211",
+      "tool": "Bash",
+      "cmd": "isort --check-only --diff .",
+      "stack": "python"
+    },
+    {
+      "id": "ev-212",
+      "tool": "Bash",
+      "cmd": "mypy src",
+      "stack": "python"
+    },
+    {
+      "id": "ev-213",
+      "tool": "Bash",
+      "cmd": "mypy --strict src/acme_app/report_export.py",
+      "stack": "python"
+    },
+    {
+      "id": "ev-214",
+      "tool": "Bash",
+      "cmd": "flake8 src --count --statistics",
+      "stack": "python"
+    },
+    {
+      "id": "ev-215",
+      "tool": "Bash",
+      "cmd": "pylint src/acme_app",
+      "stack": "python"
+    },
+    {
+      "id": "ev-216",
+      "tool": "Bash",
+      "cmd": "uv sync",
+      "stack": "python"
+    },
+    {
+      "id": "ev-217",
+      "tool": "Bash",
+      "cmd": "uv run pytest -q",
+      "stack": "python"
+    },
+    {
+      "id": "ev-218",
+      "tool": "Bash",
+      "cmd": "uv pip list",
+      "stack": "python"
+    },
+    {
+      "id": "ev-219",
+      "tool": "Bash",
+      "cmd": "poetry install",
+      "stack": "python"
+    },
+    {
+      "id": "ev-220",
+      "tool": "Bash",
+      "cmd": "poetry run pytest",
+      "stack": "python"
+    },
+    {
+      "id": "ev-221",
+      "tool": "Bash",
+      "cmd": "poetry show --tree | head -40",
+      "stack": "python"
+    },
+    {
+      "id": "ev-222",
+      "tool": "Bash",
+      "cmd": "python manage.py runserver 8000",
+      "stack": "python"
+    },
+    {
+      "id": "ev-223",
+      "tool": "Bash",
+      "cmd": "python manage.py check",
+      "stack": "python"
+    },
+    {
+      "id": "ev-224",
+      "tool": "Bash",
+      "cmd": "python manage.py makemigrations --check --dry-run",
+      "stack": "python"
+    },
+    {
+      "id": "ev-225",
+      "tool": "Bash",
+      "cmd": "python -m http.server 8001",
+      "stack": "python"
+    },
+    {
+      "id": "ev-226",
+      "tool": "Bash",
+      "cmd": "uvicorn acme_app.main:app --reload --port 8000",
+      "stack": "python"
+    },
+    {
+      "id": "ev-227",
+      "tool": "Bash",
+      "cmd": "tox -e py312",
+      "stack": "python"
+    },
+    {
+      "id": "ev-228",
+      "tool": "Bash",
+      "cmd": "pre-commit run --all-files",
+      "stack": "python"
+    },
+    {
+      "id": "ev-229",
+      "tool": "Bash",
+      "cmd": "python -c \"import sys; print(sys.executable)\"",
+      "stack": "python"
+    },
+    {
+      "id": "ev-230",
+      "tool": "Bash",
+      "cmd": "python -m build",
+      "stack": "python"
+    },
+    {
+      "id": "ev-231",
+      "tool": "Bash",
+      "cmd": "pyright src",
+      "stack": "python"
+    },
+    {
+      "id": "ev-232",
+      "tool": "Bash",
+      "cmd": "coverage report -m",
+      "stack": "python"
+    },
+    {
+      "id": "ev-233",
+      "tool": "Bash",
+      "cmd": "pip check",
+      "stack": "python"
+    },
+    {
+      "id": "ev-234",
+      "tool": "Bash",
+      "cmd": "grep -rn \"def test_\" tests | wc -l",
+      "stack": "python"
+    },
+    {
+      "id": "ev-235",
+      "tool": "Bash",
+      "cmd": "python -m mkdocs serve -a 127.0.0.1:8002",
+      "stack": "python",
+      "cwd": "docs-site"
+    },
+    {
+      "id": "ev-236",
+      "tool": "PowerShell",
+      "cmd": ".\\.venv\\Scripts\\Activate.ps1",
+      "stack": "python"
+    },
+    {
+      "id": "ev-237",
+      "tool": "PowerShell",
+      "cmd": "py -3.12 --version",
+      "stack": "python"
+    },
+    {
+      "id": "ev-238",
+      "tool": "PowerShell",
+      "cmd": "py -m pip install -r requirements-dev.txt",
+      "stack": "python"
+    },
+    {
+      "id": "ev-239",
+      "tool": "PowerShell",
+      "cmd": "python -m pytest -q 2>&1 | Select-Object -Last 15",
+      "stack": "python"
+    },
+    {
+      "id": "ev-240",
+      "tool": "PowerShell",
+      "cmd": "Get-ChildItem src -Recurse -Filter *.py | Measure-Object",
+      "stack": "python"
+    },
+    {
+      "id": "ev-241",
+      "tool": "PowerShell",
+      "cmd": "Select-String -Path src\\acme_app\\*.py -Pattern \"^import \"",
+      "stack": "python"
+    },
+    {
+      "id": "ev-242",
+      "tool": "PowerShell",
+      "cmd": "python -m mypy src; python -m ruff check src",
+      "stack": "python"
+    },
+    {
+      "id": "ev-243",
+      "tool": "PowerShell",
+      "cmd": "& .\\.venv\\Scripts\\python.exe -m pip list",
+      "stack": "python"
+    },
+    {
+      "id": "ev-244",
+      "tool": "PowerShell",
+      "cmd": "Get-Command python, py | Format-Table Name, Source",
+      "stack": "python"
+    },
+    {
+      "id": "ev-245",
+      "tool": "PowerShell",
+      "cmd": "uv run ruff check --output-format=concise .",
+      "stack": "python"
+    },
+    {
+      "id": "ev-246",
+      "tool": "PowerShell",
+      "cmd": "$env:PYTHONPATH = \"src\"; python -m pytest tests\\integration -q",
+      "stack": "python"
+    },
+    {
+      "id": "ev-247",
+      "tool": "PowerShell",
+      "cmd": "Test-Path .venv\\Scripts\\python.exe",
+      "stack": "python"
+    },
+    {
+      "id": "ev-248",
+      "tool": "PowerShell",
+      "cmd": "python -m pip install --upgrade pip",
+      "stack": "python"
+    },
+    {
+      "id": "ev-249",
+      "tool": "PowerShell",
+      "cmd": "Get-Content pyproject.toml -TotalCount 40",
+      "stack": "python"
+    },
+    {
+      "id": "ev-250",
+      "tool": "PowerShell",
+      "cmd": "pytest --co -q | Select-Object -Last 5",
+      "stack": "python"
+    },
+    {
+      "id": "ev-251",
+      "tool": "Bash",
+      "cmd": "dotnet --version",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-252",
+      "tool": "Bash",
+      "cmd": "dotnet --info",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-253",
+      "tool": "Bash",
+      "cmd": "dotnet --list-sdks",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-254",
+      "tool": "Bash",
+      "cmd": "dotnet restore",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-255",
+      "tool": "Bash",
+      "cmd": "dotnet build",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-256",
+      "tool": "Bash",
+      "cmd": "dotnet build -c Release",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-257",
+      "tool": "Bash",
+      "cmd": "dotnet build --no-restore -warnaserror",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-258",
+      "tool": "Bash",
+      "cmd": "dotnet test",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-259",
+      "tool": "Bash",
+      "cmd": "dotnet test --no-build --verbosity normal",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-260",
+      "tool": "Bash",
+      "cmd": "dotnet test --filter \"FullyQualifiedName~Upload\"",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-261",
+      "tool": "Bash",
+      "cmd": "dotnet test --collect:\"XPlat Code Coverage\"",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-262",
+      "tool": "Bash",
+      "cmd": "dotnet test tests/acme-app.tests/acme-app.tests.csproj",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-263",
+      "tool": "Bash",
+      "cmd": "dotnet run --project src/acme-app",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-264",
+      "tool": "Bash",
+      "cmd": "dotnet watch run --project src/acme-app",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-265",
+      "tool": "Bash",
+      "cmd": "dotnet format --verify-no-changes",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-266",
+      "tool": "Bash",
+      "cmd": "dotnet format whitespace",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-267",
+      "tool": "Bash",
+      "cmd": "dotnet list package --outdated",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-268",
+      "tool": "Bash",
+      "cmd": "dotnet list package --vulnerable",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-269",
+      "tool": "Bash",
+      "cmd": "dotnet add src/acme-app package Serilog",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-270",
+      "tool": "Bash",
+      "cmd": "dotnet sln list",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-271",
+      "tool": "Bash",
+      "cmd": "dotnet tool list",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-272",
+      "tool": "Bash",
+      "cmd": "dotnet tool restore",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-273",
+      "tool": "Bash",
+      "cmd": "dotnet ef migrations list --project src/acme-app",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-274",
+      "tool": "Bash",
+      "cmd": "dotnet build 2>&1 | grep -E \"warning|error\" | sort | uniq -c | sort -rn | head",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-275",
+      "tool": "Bash",
+      "cmd": "dotnet test --logger \"trx;LogFileName=results.trx\"",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-276",
+      "tool": "Bash",
+      "cmd": "dotnet clean",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-277",
+      "tool": "Bash",
+      "cmd": "find . -name \"*.csproj\" | xargs grep -l \"net8.0\"",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-278",
+      "tool": "Bash",
+      "cmd": "dotnet nuget locals all --list",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-279",
+      "tool": "Bash",
+      "cmd": "dotnet msbuild -t:Build -p:Configuration=Release",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-280",
+      "tool": "Bash",
+      "cmd": "grep -rn \"\\[Fact\\]\" tests | wc -l",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-281",
+      "tool": "PowerShell",
+      "cmd": "dotnet build -c Debug | Select-String \"error\"",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-282",
+      "tool": "PowerShell",
+      "cmd": "dotnet test --no-restore; if ($LASTEXITCODE -ne 0) { Write-Warning \"tests failed\" }",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-283",
+      "tool": "PowerShell",
+      "cmd": "Get-ChildItem -Recurse -Filter *.csproj | Select-Object FullName",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-284",
+      "tool": "PowerShell",
+      "cmd": "Get-ChildItem -Recurse -Filter *.csproj | Select-String -Pattern \"TargetFramework\"",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-285",
+      "tool": "PowerShell",
+      "cmd": "dotnet run --project src\\acme-app -- --urls http://localhost:5000",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-286",
+      "tool": "PowerShell",
+      "cmd": "([xml](Get-Content src\\acme-app\\acme-app.csproj)).Project.PropertyGroup.TargetFramework",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-287",
+      "tool": "PowerShell",
+      "cmd": "dotnet --list-runtimes",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-288",
+      "tool": "PowerShell",
+      "cmd": "Get-ChildItem src\\acme-app\\bin\\Debug -Recurse -Filter *.dll | Select-Object -First 10 Name",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-289",
+      "tool": "PowerShell",
+      "cmd": "dotnet test --filter \"Category!=Integration\" --logger \"console;verbosity=minimal\"",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-290",
+      "tool": "PowerShell",
+      "cmd": "dotnet build src\\acme-app\\acme-app.csproj -v minimal",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-291",
+      "tool": "PowerShell",
+      "cmd": "Get-Content src\\acme-app\\appsettings.json | ConvertFrom-Json | Select-Object -ExpandProperty Logging",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-292",
+      "tool": "PowerShell",
+      "cmd": "Invoke-RestMethod https://localhost:5001/health -SkipCertificateCheck",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-293",
+      "tool": "PowerShell",
+      "cmd": "dotnet format --verify-no-changes --verbosity diagnostic",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-294",
+      "tool": "PowerShell",
+      "cmd": "Test-NetConnection 127.0.0.1 -Port 5000 -InformationLevel Quiet",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-295",
+      "tool": "PowerShell",
+      "cmd": "dotnet workload list",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-296",
+      "tool": "Bash",
+      "cmd": "go version",
+      "stack": "go"
+    },
+    {
+      "id": "ev-297",
+      "tool": "Bash",
+      "cmd": "go env GOPATH",
+      "stack": "go"
+    },
+    {
+      "id": "ev-298",
+      "tool": "Bash",
+      "cmd": "go env GOOS GOARCH",
+      "stack": "go"
+    },
+    {
+      "id": "ev-299",
+      "tool": "Bash",
+      "cmd": "go build ./...",
+      "stack": "go"
+    },
+    {
+      "id": "ev-300",
+      "tool": "Bash",
+      "cmd": "go build -o bin/acme-app ./cmd/acme-app",
+      "stack": "go"
+    },
+    {
+      "id": "ev-301",
+      "tool": "Bash",
+      "cmd": "go test ./...",
+      "stack": "go"
+    },
+    {
+      "id": "ev-302",
+      "tool": "Bash",
+      "cmd": "go test -v ./internal/upload/...",
+      "stack": "go"
+    },
+    {
+      "id": "ev-303",
+      "tool": "Bash",
+      "cmd": "go test -run TestResize ./pkg/image-resize/...",
+      "stack": "go"
+    },
+    {
+      "id": "ev-304",
+      "tool": "Bash",
+      "cmd": "go test -race -count=1 ./...",
+      "stack": "go"
+    },
+    {
+      "id": "ev-305",
+      "tool": "Bash",
+      "cmd": "go test -cover ./...",
+      "stack": "go"
+    },
+    {
+      "id": "ev-306",
+      "tool": "Bash",
+      "cmd": "go test -coverprofile=cover.out ./... && go tool cover -func=cover.out | tail -1",
+      "stack": "go"
+    },
+    {
+      "id": "ev-307",
+      "tool": "Bash",
+      "cmd": "go test -bench=. -benchmem ./pkg/image-resize",
+      "stack": "go"
+    },
+    {
+      "id": "ev-308",
+      "tool": "Bash",
+      "cmd": "go vet ./...",
+      "stack": "go"
+    },
+    {
+      "id": "ev-309",
+      "tool": "Bash",
+      "cmd": "gofmt -l .",
+      "stack": "go"
+    },
+    {
+      "id": "ev-310",
+      "tool": "Bash",
+      "cmd": "gofmt -d internal/",
+      "stack": "go"
+    },
+    {
+      "id": "ev-311",
+      "tool": "Bash",
+      "cmd": "go fmt ./...",
+      "stack": "go"
+    },
+    {
+      "id": "ev-312",
+      "tool": "Bash",
+      "cmd": "goimports -l .",
+      "stack": "go"
+    },
+    {
+      "id": "ev-313",
+      "tool": "Bash",
+      "cmd": "golangci-lint run",
+      "stack": "go"
+    },
+    {
+      "id": "ev-314",
+      "tool": "Bash",
+      "cmd": "golangci-lint run --fix ./...",
+      "stack": "go"
+    },
+    {
+      "id": "ev-315",
+      "tool": "Bash",
+      "cmd": "staticcheck ./...",
+      "stack": "go"
+    },
+    {
+      "id": "ev-316",
+      "tool": "Bash",
+      "cmd": "go mod tidy",
+      "stack": "go"
+    },
+    {
+      "id": "ev-317",
+      "tool": "Bash",
+      "cmd": "go mod download",
+      "stack": "go"
+    },
+    {
+      "id": "ev-318",
+      "tool": "Bash",
+      "cmd": "go mod verify",
+      "stack": "go"
+    },
+    {
+      "id": "ev-319",
+      "tool": "Bash",
+      "cmd": "go mod why golang.org/x/text",
+      "stack": "go"
+    },
+    {
+      "id": "ev-320",
+      "tool": "Bash",
+      "cmd": "go list -m all | head -30",
+      "stack": "go"
+    },
+    {
+      "id": "ev-321",
+      "tool": "Bash",
+      "cmd": "go list -m -u all",
+      "stack": "go"
+    },
+    {
+      "id": "ev-322",
+      "tool": "Bash",
+      "cmd": "go list ./...",
+      "stack": "go"
+    },
+    {
+      "id": "ev-323",
+      "tool": "Bash",
+      "cmd": "go run ./cmd/acme-app --port 8080",
+      "stack": "go"
+    },
+    {
+      "id": "ev-324",
+      "tool": "Bash",
+      "cmd": "go generate ./...",
+      "stack": "go"
+    },
+    {
+      "id": "ev-325",
+      "tool": "Bash",
+      "cmd": "go doc net/http.Server",
+      "stack": "go"
+    },
+    {
+      "id": "ev-326",
+      "tool": "Bash",
+      "cmd": "grep -rn \"func Test\" --include=\"*_test.go\" . | wc -l",
+      "stack": "go"
+    },
+    {
+      "id": "ev-327",
+      "tool": "Bash",
+      "cmd": "go test ./... 2>&1 | grep -v \"^ok\"",
+      "stack": "go"
+    },
+    {
+      "id": "ev-328",
+      "tool": "PowerShell",
+      "cmd": "go test ./... -count=1 | Select-String -NotMatch \"^ok\"",
+      "stack": "go"
+    },
+    {
+      "id": "ev-329",
+      "tool": "PowerShell",
+      "cmd": "$env:CGO_ENABLED = \"0\"; go build -o bin\\acme-app.exe .\\cmd\\acme-app",
+      "stack": "go"
+    },
+    {
+      "id": "ev-330",
+      "tool": "PowerShell",
+      "cmd": "go version; go env GOROOT",
+      "stack": "go"
+    },
+    {
+      "id": "ev-331",
+      "tool": "PowerShell",
+      "cmd": "Get-ChildItem -Recurse -Filter *_test.go | Measure-Object",
+      "stack": "go"
+    },
+    {
+      "id": "ev-332",
+      "tool": "PowerShell",
+      "cmd": "go test -run TestUpload -v .\\internal\\upload",
+      "stack": "go"
+    },
+    {
+      "id": "ev-333",
+      "tool": "PowerShell",
+      "cmd": "gofmt -l . | Measure-Object -Line",
+      "stack": "go"
+    },
+    {
+      "id": "ev-334",
+      "tool": "PowerShell",
+      "cmd": "go build -ldflags \"-s -w\" -o bin\\acme-app.exe .\\cmd\\acme-app",
+      "stack": "go"
+    },
+    {
+      "id": "ev-335",
+      "tool": "PowerShell",
+      "cmd": "Get-Content go.mod -TotalCount 10",
+      "stack": "go"
+    },
+    {
+      "id": "ev-336",
+      "tool": "PowerShell",
+      "cmd": "go list -f \"{{.ImportPath}}\" ./...",
+      "stack": "go"
+    },
+    {
+      "id": "ev-337",
+      "tool": "PowerShell",
+      "cmd": "Test-Path $env:USERPROFILE\\go\\bin\\golangci-lint.exe",
+      "stack": "go"
+    },
+    {
+      "id": "ev-338",
+      "tool": "PowerShell",
+      "cmd": "go test -json ./... | ConvertFrom-Json | Where-Object Action -eq \"fail\"",
+      "stack": "go"
+    },
+    {
+      "id": "ev-339",
+      "tool": "PowerShell",
+      "cmd": ".\\bin\\acme-app.exe --version",
+      "stack": "go"
+    },
+    {
+      "id": "ev-340",
+      "tool": "PowerShell",
+      "cmd": "go vet ./...; golangci-lint run --timeout 5m",
+      "stack": "go"
+    },
+    {
+      "id": "ev-341",
+      "tool": "Bash",
+      "cmd": "cargo --version",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-342",
+      "tool": "Bash",
+      "cmd": "rustc --version",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-343",
+      "tool": "Bash",
+      "cmd": "rustup show",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-344",
+      "tool": "Bash",
+      "cmd": "rustup component list --installed",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-345",
+      "tool": "Bash",
+      "cmd": "cargo build",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-346",
+      "tool": "Bash",
+      "cmd": "cargo build --release",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-347",
+      "tool": "Bash",
+      "cmd": "cargo check",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-348",
+      "tool": "Bash",
+      "cmd": "cargo check --all-targets --all-features",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-349",
+      "tool": "Bash",
+      "cmd": "cargo test",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-350",
+      "tool": "Bash",
+      "cmd": "cargo test -- --nocapture",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-351",
+      "tool": "Bash",
+      "cmd": "cargo test image_resize",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-352",
+      "tool": "Bash",
+      "cmd": "cargo test --workspace --no-fail-fast",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-353",
+      "tool": "Bash",
+      "cmd": "cargo test --doc",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-354",
+      "tool": "Bash",
+      "cmd": "cargo clippy",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-355",
+      "tool": "Bash",
+      "cmd": "cargo clippy --all-targets -- -D warnings",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-356",
+      "tool": "Bash",
+      "cmd": "cargo fmt --check",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-357",
+      "tool": "Bash",
+      "cmd": "cargo fmt --all",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-358",
+      "tool": "Bash",
+      "cmd": "cargo run",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-359",
+      "tool": "Bash",
+      "cmd": "cargo run --bin acme-app -- --help",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-360",
+      "tool": "Bash",
+      "cmd": "cargo run --example resize -- assets/sample.png",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-361",
+      "tool": "Bash",
+      "cmd": "cargo tree --depth 1",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-362",
+      "tool": "Bash",
+      "cmd": "cargo tree -i serde",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-363",
+      "tool": "Bash",
+      "cmd": "cargo update -p serde",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-364",
+      "tool": "Bash",
+      "cmd": "cargo outdated",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-365",
+      "tool": "Bash",
+      "cmd": "cargo audit",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-366",
+      "tool": "Bash",
+      "cmd": "cargo doc --no-deps",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-367",
+      "tool": "Bash",
+      "cmd": "cargo bench --bench image_resize",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-368",
+      "tool": "Bash",
+      "cmd": "cargo metadata --format-version 1 --no-deps | jq '.packages[].name'",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-369",
+      "tool": "Bash",
+      "cmd": "cargo nextest run",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-370",
+      "tool": "Bash",
+      "cmd": "cargo build 2>&1 | grep -c warning",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-371",
+      "tool": "Bash",
+      "cmd": "rg -n \"unsafe\" src",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-372",
+      "tool": "Bash",
+      "cmd": "cargo test -p acme-mod",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-373",
+      "tool": "PowerShell",
+      "cmd": "cargo build --release; Get-Item target\\release\\acme-app.exe | Select-Object Length",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-374",
+      "tool": "PowerShell",
+      "cmd": "cargo test 2>&1 | Select-String \"test result\"",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-375",
+      "tool": "PowerShell",
+      "cmd": "rustup toolchain list",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-376",
+      "tool": "PowerShell",
+      "cmd": "cargo clippy --workspace --message-format short",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-377",
+      "tool": "PowerShell",
+      "cmd": "Get-Content Cargo.toml -TotalCount 25",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-378",
+      "tool": "PowerShell",
+      "cmd": "cargo test --package acme-mod --lib",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-379",
+      "tool": "PowerShell",
+      "cmd": "$env:RUST_LOG = \"debug\"; cargo run",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-380",
+      "tool": "PowerShell",
+      "cmd": "$env:RUST_BACKTRACE = 1; cargo test upload",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-381",
+      "tool": "PowerShell",
+      "cmd": "cargo fmt -- --check",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-382",
+      "tool": "PowerShell",
+      "cmd": "Get-ChildItem src -Recurse -Filter *.rs | Get-Content | Measure-Object -Line",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-383",
+      "tool": "PowerShell",
+      "cmd": ".\\target\\debug\\acme-app.exe --version",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-384",
+      "tool": "PowerShell",
+      "cmd": "cargo check --target x86_64-pc-windows-msvc",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-385",
+      "tool": "Bash",
+      "cmd": "java -version",
+      "stack": "java"
+    },
+    {
+      "id": "ev-386",
+      "tool": "Bash",
+      "cmd": "javac -version",
+      "stack": "java"
+    },
+    {
+      "id": "ev-387",
+      "tool": "Bash",
+      "cmd": "mvn -v",
+      "stack": "java"
+    },
+    {
+      "id": "ev-388",
+      "tool": "Bash",
+      "cmd": "mvn clean install",
+      "stack": "java"
+    },
+    {
+      "id": "ev-389",
+      "tool": "Bash",
+      "cmd": "mvn -q compile",
+      "stack": "java"
+    },
+    {
+      "id": "ev-390",
+      "tool": "Bash",
+      "cmd": "mvn test",
+      "stack": "java"
+    },
+    {
+      "id": "ev-391",
+      "tool": "Bash",
+      "cmd": "mvn -Dtest=UploadServiceTest test",
+      "stack": "java"
+    },
+    {
+      "id": "ev-392",
+      "tool": "Bash",
+      "cmd": "mvn verify -DskipITs",
+      "stack": "java"
+    },
+    {
+      "id": "ev-393",
+      "tool": "Bash",
+      "cmd": "mvn package -DskipTests",
+      "stack": "java"
+    },
+    {
+      "id": "ev-394",
+      "tool": "Bash",
+      "cmd": "mvn dependency:tree",
+      "stack": "java"
+    },
+    {
+      "id": "ev-395",
+      "tool": "Bash",
+      "cmd": "mvn dependency:tree -Dincludes=com.fasterxml.jackson.core",
+      "stack": "java"
+    },
+    {
+      "id": "ev-396",
+      "tool": "Bash",
+      "cmd": "mvn versions:display-dependency-updates",
+      "stack": "java"
+    },
+    {
+      "id": "ev-397",
+      "tool": "Bash",
+      "cmd": "mvn spotless:check",
+      "stack": "java"
+    },
+    {
+      "id": "ev-398",
+      "tool": "Bash",
+      "cmd": "mvn checkstyle:check",
+      "stack": "java"
+    },
+    {
+      "id": "ev-399",
+      "tool": "Bash",
+      "cmd": "mvn spring-boot:run",
+      "stack": "java"
+    },
+    {
+      "id": "ev-400",
+      "tool": "Bash",
+      "cmd": "mvn -pl report-export -am test",
+      "stack": "java"
+    },
+    {
+      "id": "ev-401",
+      "tool": "Bash",
+      "cmd": "./mvnw -B verify",
+      "stack": "java"
+    },
+    {
+      "id": "ev-402",
+      "tool": "Bash",
+      "cmd": "./mvnw spring-boot:run -Dspring-boot.run.profiles=dev",
+      "stack": "java"
+    },
+    {
+      "id": "ev-403",
+      "tool": "Bash",
+      "cmd": "./gradlew build",
+      "stack": "java"
+    },
+    {
+      "id": "ev-404",
+      "tool": "Bash",
+      "cmd": "./gradlew test",
+      "stack": "java"
+    },
+    {
+      "id": "ev-405",
+      "tool": "Bash",
+      "cmd": "./gradlew test --tests \"*UploadServiceTest\"",
+      "stack": "java"
+    },
+    {
+      "id": "ev-406",
+      "tool": "Bash",
+      "cmd": "./gradlew clean build -x test",
+      "stack": "java"
+    },
+    {
+      "id": "ev-407",
+      "tool": "Bash",
+      "cmd": "./gradlew check",
+      "stack": "java"
+    },
+    {
+      "id": "ev-408",
+      "tool": "Bash",
+      "cmd": "./gradlew dependencies --configuration runtimeClasspath",
+      "stack": "java"
+    },
+    {
+      "id": "ev-409",
+      "tool": "Bash",
+      "cmd": "./gradlew tasks --all",
+      "stack": "java"
+    },
+    {
+      "id": "ev-410",
+      "tool": "Bash",
+      "cmd": "./gradlew :report-export:test",
+      "stack": "java"
+    },
+    {
+      "id": "ev-411",
+      "tool": "Bash",
+      "cmd": "./gradlew bootRun",
+      "stack": "java"
+    },
+    {
+      "id": "ev-412",
+      "tool": "Bash",
+      "cmd": "./gradlew spotlessApply",
+      "stack": "java"
+    },
+    {
+      "id": "ev-413",
+      "tool": "Bash",
+      "cmd": "./gradlew --version",
+      "stack": "java"
+    },
+    {
+      "id": "ev-414",
+      "tool": "Bash",
+      "cmd": "./gradlew test --info 2>&1 | tail -40",
+      "stack": "java"
+    },
+    {
+      "id": "ev-415",
+      "tool": "Bash",
+      "cmd": "find . -name \"*Test.java\" | wc -l",
+      "stack": "java"
+    },
+    {
+      "id": "ev-416",
+      "tool": "Bash",
+      "cmd": "grep -rn \"@Disabled\" src/test",
+      "stack": "java"
+    },
+    {
+      "id": "ev-417",
+      "tool": "PowerShell",
+      "cmd": ".\\mvnw.cmd -B test",
+      "stack": "java"
+    },
+    {
+      "id": "ev-418",
+      "tool": "PowerShell",
+      "cmd": ".\\gradlew.bat build",
+      "stack": "java"
+    },
+    {
+      "id": "ev-419",
+      "tool": "PowerShell",
+      "cmd": ".\\gradlew.bat test --tests \"*ReportExport*\"",
+      "stack": "java"
+    },
+    {
+      "id": "ev-420",
+      "tool": "PowerShell",
+      "cmd": "mvn -q test 2>&1 | Select-String \"Tests run\"",
+      "stack": "java"
+    },
+    {
+      "id": "ev-421",
+      "tool": "PowerShell",
+      "cmd": "java -jar target\\acme-app-0.1.0.jar --server.port=8081",
+      "stack": "java"
+    },
+    {
+      "id": "ev-422",
+      "tool": "PowerShell",
+      "cmd": "Get-ChildItem target\\surefire-reports -Filter *.txt | Select-String \"FAILURE\"",
+      "stack": "java"
+    },
+    {
+      "id": "ev-423",
+      "tool": "PowerShell",
+      "cmd": "$env:JAVA_HOME",
+      "stack": "java"
+    },
+    {
+      "id": "ev-424",
+      "tool": "PowerShell",
+      "cmd": "Get-ChildItem -Recurse -Filter pom.xml | Select-Object Directory",
+      "stack": "java"
+    },
+    {
+      "id": "ev-425",
+      "tool": "PowerShell",
+      "cmd": ".\\gradlew.bat dependencies --configuration compileClasspath | Select-String \"jackson\"",
+      "stack": "java"
+    },
+    {
+      "id": "ev-426",
+      "tool": "PowerShell",
+      "cmd": "Get-ChildItem build\\libs",
+      "stack": "java"
+    },
+    {
+      "id": "ev-427",
+      "tool": "PowerShell",
+      "cmd": ".\\gradlew.bat --stop",
+      "stack": "java"
+    },
+    {
+      "id": "ev-428",
+      "tool": "PowerShell",
+      "cmd": "mvn help:effective-pom -Doutput=effective-pom.xml",
+      "stack": "java"
+    },
+    {
+      "id": "ev-429",
+      "tool": "PowerShell",
+      "cmd": "java -version 2>&1 | Select-String \"version\"",
+      "stack": "java"
+    },
+    {
+      "id": "ev-430",
+      "tool": "PowerShell",
+      "cmd": "git show --stat HEAD",
+      "stack": "general"
+    },
+    {
+      "id": "ev-431",
+      "tool": "PowerShell",
+      "cmd": "git log --oneline main..upload-fix",
+      "stack": "general"
+    },
+    {
+      "id": "ev-432",
+      "tool": "PowerShell",
+      "cmd": "git stash list | Select-Object -First 5",
+      "stack": "general"
+    },
+    {
+      "id": "ev-433",
+      "tool": "PowerShell",
+      "cmd": "Get-ChildItem -Recurse -Filter *.ts -Path src | Select-String -Pattern \"export default\" -List | Measure-Object",
+      "stack": "general"
+    },
+    {
+      "id": "ev-434",
+      "tool": "PowerShell",
+      "cmd": "Get-Content src\\app.ts | Select-Object -Skip 40 -First 30",
+      "stack": "general"
+    },
+    {
+      "id": "ev-435",
+      "tool": "PowerShell",
+      "cmd": "Get-NetTCPConnection -State Listen | Where-Object LocalPort -in 3000,5000,8080 | Select-Object LocalPort, OwningProcess",
+      "stack": "general"
+    },
+    {
+      "id": "ev-436",
+      "tool": "PowerShell",
+      "cmd": "git ls-files | Measure-Object -Line",
+      "stack": "general"
+    },
+    {
+      "id": "ev-437",
+      "tool": "PowerShell",
+      "cmd": "Get-ChildItem -Recurse -Filter *.md -Path docs | Sort-Object Length -Descending | Select-Object -First 5 Name, Length",
+      "stack": "general"
+    },
+    {
+      "id": "ev-438",
+      "tool": "PowerShell",
+      "cmd": "npx prettier --check src; npx eslint src",
+      "stack": "node"
+    },
+    {
+      "id": "ev-439",
+      "tool": "PowerShell",
+      "cmd": "(Get-Content package.json | ConvertFrom-Json).scripts",
+      "stack": "node"
+    },
+    {
+      "id": "ev-440",
+      "tool": "PowerShell",
+      "cmd": "pnpm -r list --depth 0",
+      "stack": "node"
+    },
+    {
+      "id": "ev-441",
+      "tool": "PowerShell",
+      "cmd": "npx playwright test --reporter=line 2>&1 | Select-Object -Last 10",
+      "stack": "node"
+    },
+    {
+      "id": "ev-442",
+      "tool": "PowerShell",
+      "cmd": "Get-Process node | Select-Object Id, CPU, StartTime",
+      "stack": "node"
+    },
+    {
+      "id": "ev-443",
+      "tool": "PowerShell",
+      "cmd": "python -m pytest -x -k \"report and not slow\"",
+      "stack": "python"
+    },
+    {
+      "id": "ev-444",
+      "tool": "PowerShell",
+      "cmd": "ruff check . --statistics",
+      "stack": "python"
+    },
+    {
+      "id": "ev-445",
+      "tool": "PowerShell",
+      "cmd": "python -m pip show pytest | Select-String \"Version\"",
+      "stack": "python"
+    },
+    {
+      "id": "ev-446",
+      "tool": "PowerShell",
+      "cmd": "Get-ChildItem tests -Filter test_*.py | Select-Object -ExpandProperty Name",
+      "stack": "python"
+    },
+    {
+      "id": "ev-447",
+      "tool": "PowerShell",
+      "cmd": "dotnet test --no-build | Select-String \"Passed!|Failed!\"",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-448",
+      "tool": "PowerShell",
+      "cmd": "dotnet list package --include-transitive | Select-String \"Newtonsoft\"",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-449",
+      "tool": "PowerShell",
+      "cmd": "dotnet sln list | Select-Object -Skip 2",
+      "stack": "dotnet"
+    },
+    {
+      "id": "ev-450",
+      "tool": "PowerShell",
+      "cmd": "go env | Select-String \"GOPROXY|GOFLAGS\"",
+      "stack": "go"
+    },
+    {
+      "id": "ev-451",
+      "tool": "PowerShell",
+      "cmd": "go test -cover ./... | Select-String \"coverage\"",
+      "stack": "go"
+    },
+    {
+      "id": "ev-452",
+      "tool": "PowerShell",
+      "cmd": "cargo tree --depth 1 | Select-Object -First 25",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-453",
+      "tool": "PowerShell",
+      "cmd": "cargo metadata --format-version 1 --no-deps | ConvertFrom-Json | Select-Object -ExpandProperty packages | Select-Object name, version",
+      "stack": "rust"
+    },
+    {
+      "id": "ev-454",
+      "tool": "PowerShell",
+      "cmd": "mvn -B dependency:tree | Select-String \"jackson\"",
+      "stack": "java"
+    },
+    {
+      "id": "ev-455",
+      "tool": "PowerShell",
+      "cmd": "Get-Content pom.xml -TotalCount 30",
+      "stack": "java"
+    }
+  ]
+}
