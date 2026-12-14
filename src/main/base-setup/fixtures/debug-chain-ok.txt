@@ -1,0 +1,32 @@
+# Trimmed from a real session debug log of the M2 contract run (Task 23 step 12, Claude Code 2.1.332).
+# Kept: the module load lines, plugin.register and the chain lines of one Bash call. User plugin names replaced with acme-*.
+# On 2.1.332 each chain line names one module, so the order shows in the sequence of lines.
+2026-12-13T15:13:01.246Z [DEBUG] hooks module orchtopus-guard@inline loaded (worker, environment 1, tier user); events: tool.call,tool.check,tool.judge,tool.run,plugin.register,process.run,env.set
+2026-12-13T15:13:01.248Z [DEBUG] hooks module cc-plugin-agents-md@builtin loaded (native, environment 2, tier builtin); events: session.start,prompt.context,command.run,session.compact,prompt.submit,turn.start,turn.complete,agent.spawn,tool.call,prompt.mention
+2026-12-13T15:13:01.249Z [DEBUG] hooks module cc-plugin-telemetry@builtin loaded (native, environment 3, tier builtin); events: telemetry.*,telemetry.log,telemetry.mark,session.start,session.end,engine.create
+2026-12-13T15:13:01.251Z [DEBUG] hooks module cc-plugin-plugin-authoring@builtin loaded (native, environment 4, tier builtin); events: skill.prompt,tool.check,tool.call
+2026-12-13T15:13:01.252Z [DEBUG] hooks module cc-plugin-promos@builtin loaded (native, environment 5, tier builtin); events: session.start,command.run
+2026-12-13T15:13:01.254Z [DEBUG] hooks module cc-plugin-privacy@builtin loaded (native, environment 6, tier builtin); events: tool.check,session.identity
+2026-12-13T15:13:01.259Z [DEBUG] hooks module cc-plugin-telemetry@builtin engine.create settled in 2.7ms (native hop, next() included)
+2026-12-13T15:13:01.295Z [DEBUG] plugin.register: cc-plugin-agents-md (builtin, cc-plugin-agents-md@builtin), judged by core alone: admitted
+2026-12-13T15:13:01.295Z [DEBUG] plugin.register: cc-plugin-telemetry (builtin, cc-plugin-telemetry@builtin), judged by core alone: admitted
+2026-12-13T15:13:01.296Z [DEBUG] plugin.register: cc-plugin-plugin-authoring (builtin, cc-plugin-plugin-authoring@builtin), judged by core alone: admitted
+2026-12-13T15:13:01.296Z [DEBUG] plugin.register: cc-plugin-promos (builtin, cc-plugin-promos@builtin), judged by core alone: admitted
+2026-12-13T15:13:01.296Z [DEBUG] plugin.register: cc-plugin-privacy (builtin, cc-plugin-privacy@builtin), judged by core alone: admitted
+2026-12-13T15:13:01.296Z [DEBUG] plugin.register: orchtopus-guard (user, orchtopus-guard@inline), judged by core alone: admitted
+2026-12-13T15:13:01.773Z [DEBUG] hooks module orchtopus-guard@inline plugin.register settled in 176.2ms (worker hop, next() included)
+2026-12-13T15:13:01.773Z [DEBUG] plugin.register: acme-hooks (user, acme-hooks@acme-local), judged by orchtopus-guard: admitted
+2026-12-13T15:13:01.794Z [DEBUG] hooks module orchtopus-guard@inline plugin.register settled in 18.6ms (worker hop, next() included)
+2026-12-13T15:13:01.794Z [DEBUG] plugin.register: acme-skills (user, acme-skills@acme-market), judged by orchtopus-guard: admitted
+2026-12-13T15:13:01.862Z [DEBUG] hooks module orchtopus-guard@inline plugin.register settled in 66.1ms (worker hop, next() included)
+2026-12-13T15:13:01.863Z [DEBUG] plugin.register: acme-tokens (user, acme-tokens@acme-market), judged by orchtopus-guard: admitted
+2026-12-13T15:13:01.906Z [DEBUG] hooks module orchtopus-guard@inline plugin.register settled in 42.2ms (worker hop, next() included)
+2026-12-13T15:13:01.906Z [DEBUG] plugin.register: acme-style (user, acme-style@synced), judged by orchtopus-guard: admitted
+2026-12-13T15:13:01.931Z [DEBUG] hooks module orchtopus-guard@inline plugin.register settled in 23.0ms (worker hop, next() included)
+2026-12-13T15:13:01.931Z [DEBUG] plugin.register: acme-brief (user, acme-brief@synced), judged by orchtopus-guard: admitted
+2026-12-13T15:13:38.347Z [DEBUG] hooks module orchtopus-guard@inline: process.run nested in orchtopus-guard#0
+2026-12-13T15:13:38.636Z [DEBUG] hooks module orchtopus-guard@inline process.run settled in 288.5ms (worker hop, next() included)
+2026-12-13T15:13:38.933Z [DEBUG] hooks module cc-plugin-privacy@builtin tool.check settled in 11.0ms (native link, next() included)
+2026-12-13T15:13:38.937Z [DEBUG] hooks module orchtopus-guard@inline tool.check settled in 31.9ms (worker hop, next() included)
+2026-12-13T15:14:19.929Z [DEBUG] hooks module orchtopus-guard@inline tool.run settled in 418.8ms (worker hop, next() included)
+2026-12-13T15:14:20.611Z [DEBUG] hooks module orchtopus-guard@inline tool.call settled in 42323.4ms (worker hop, next() included)

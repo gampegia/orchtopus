@@ -80,6 +80,39 @@ test('opens one window titled Orchtopus that shows the name', async () => {
     .toEqual([true]);
 });
 
+test('background mode keeps the window off every display, unfocused and painting', async () => {
+  const state = await electronApp().evaluate(({ BrowserWindow, screen }) => {
+    const window = BrowserWindow.getAllWindows()[0];
+    if (!window) throw new Error('No window');
+    const bounds = window.getBounds();
+    const onDisplay = screen.getAllDisplays().some(({ bounds: d }) => {
+      const overlapX = bounds.x < d.x + d.width && bounds.x + bounds.width > d.x;
+      const overlapY = bounds.y < d.y + d.height && bounds.y + bounds.height > d.y;
+      return overlapX && overlapY;
+    });
+    return { onDisplay, focused: BrowserWindow.getFocusedWindow() !== null };
+  });
+  expect(state).toEqual({ onDisplay: false, focused: false });
+  // The page counts as visible and keeps painting frames although it is off screen.
+  expect(await page.evaluate(() => document.visibilityState)).toBe('visible');
+  const frames = await page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        let count = 0;
+        const tick = (): void => {
+          count += 1;
+          if (count < 3) requestAnimationFrame(tick);
+          else resolve(count);
+        };
+        requestAnimationFrame(tick);
+        setTimeout(() => {
+          resolve(count);
+        }, 2000);
+      }),
+  );
+  expect(frames).toBe(3);
+});
+
 test('serves the built renderer from app://orchtopus', async () => {
   expect(page.url()).toBe('app://orchtopus/index.html');
   expect(await page.evaluate(() => window.location.origin)).toBe('app://orchtopus');
@@ -149,7 +182,15 @@ test('renderer has no Node.js access and the preload exposes only window.orchtop
     process: 'undefined',
     module: 'undefined',
     exposed: ['orchtopus'],
-    bridge: ['connection', 'pickFolder'],
+    bridge: [
+      'answerQuit',
+      'connection',
+      'onOpenCase',
+      'onQuitRequested',
+      'pickFolder',
+      'quitSheetShown',
+      'takePendingCase',
+    ],
   });
 });
 
@@ -216,7 +257,8 @@ test('keeps its files in the data folder and writes api.json', () => {
   };
   expect(written.port).toBeGreaterThan(0);
   expect(existsSync(join(dataDir, 'state.db'))).toBe(true);
-  expect(readFileSync(join(dataDir, 'api-token'), 'utf8')).toMatch(/^[0-9a-f]{64}$/);
+  // M2: the ui token stays in memory; the M1 api-token file is gone (spec 5.1).
+  expect(existsSync(join(dataDir, 'api-token'))).toBe(false);
   expect(existsSync(join(dataDir, 'electron'))).toBe(true);
 });
 

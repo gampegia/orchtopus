@@ -16,6 +16,13 @@ describe('createRouter', () => {
     }
   });
 
+  it('names the matched route key, so the server can look up its capability', () => {
+    expect(route('POST', '/v1/sessions/upload-fix/stop')).toMatchObject({
+      kind: 'found',
+      key: 'POST /v1/sessions/:id/stop',
+    });
+  });
+
   it('keeps dots inside a name', () => {
     expect(route('POST', '/v1/sessions/acme.app/stop').kind).toBe('found');
   });

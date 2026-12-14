@@ -78,6 +78,7 @@ function fakeAgents(): FakeAgent[] {
   const out = execFileSync(process.execPath, [FAKE_CLAUDE, 'agents', '--json', '--all'], {
     env: fakeEnv(),
     encoding: 'utf8',
+    windowsHide: true,
   });
   return JSON.parse(out) as FakeAgent[];
 }
@@ -233,13 +234,37 @@ test('stop changes the word to stopped within 2 s', async () => {
   await expect(header()).toContainText('stopped', { timeout: 2_000 });
   await expect(row('upload-fix')).toContainText('stopped', { timeout: 2_000 });
   await expect(header().getByRole('button', { name: 'Stop' })).toHaveCount(0);
-  await expect(page.getByText('Terminal closed', { exact: true })).toBeVisible();
+  await expect(page.getByText('Session stopped', { exact: true })).toBeVisible();
+});
+
+test('selecting a stopped session sends no POST /open and shows Resume', async () => {
+  await row('report-export').click();
+  await expect(header()).toContainText('report-export');
+  const opens: string[] = [];
+  const onRequest = (request: Request): void => {
+    if (request.method() === 'POST' && request.url().endsWith('/open')) {
+      opens.push(request.url());
+    }
+  };
+  page.on('request', onRequest);
+  try {
+    await row('upload-fix').click();
+    await expect(header()).toContainText('stopped');
+    await expect(page.getByText('Session stopped', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Resume' })).toBeVisible();
+    await page.waitForTimeout(1_500);
+    expect(opens).toEqual([]);
+    await expect(header()).toContainText('stopped');
+  } finally {
+    page.off('request', onRequest);
+  }
 });
 
 test('opening a stopped session resumes it and shows the terminal', async () => {
   await row('report-export').click();
   await expect(header()).toContainText('report-export');
   await row('upload-fix').click();
+  await page.getByRole('button', { name: 'Resume' }).click();
   await expect(header()).toContainText(/running|idle|needs you/, { timeout: 15_000 });
   await expectTerminal(PROMPT_BOX);
   await expect(page.getByText('Terminal closed', { exact: true })).toHaveCount(0);
@@ -265,6 +290,7 @@ test('opening a failed session after a reboot resumes it the same way', async ()
   await expect(row('report-export')).toContainText('failed', { timeout: 10_000 });
   await row('report-export').click();
   await expect(header()).toContainText('report-export');
+  await page.getByRole('button', { name: 'Resume' }).click();
   await expect(header()).toContainText(/running|idle|needs you/, { timeout: 15_000 });
   await expectTerminal(PROMPT_BOX);
 });
@@ -318,6 +344,7 @@ test('a takeover shows Opened in another window and Reattach', async () => {
   const other = spawn(process.execPath, [FAKE_CLAUDE, 'attach', agent.id], {
     env: fakeEnv(),
     stdio: 'pipe',
+    windowsHide: true,
   });
   extraAttaches.push(other);
   await expect(page.getByText('Opened in another window', { exact: true })).toBeVisible({

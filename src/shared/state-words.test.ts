@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AppStatus, SessionStateWord, SessionView } from './api-types';
+import { MIN_CLAUDE_VERSION } from './claude-version';
 import {
   STATE_LABEL,
   STATE_SIGNAL,
@@ -25,6 +26,8 @@ function session(id: string, state: SessionStateWord): SessionView {
     effort: null,
     terminal: { id: null, status: 'none' },
     createdAt: '2026-11-28T10:00:00.000Z',
+    notice: null,
+    modsNotice: null,
   };
 }
 
@@ -37,7 +40,7 @@ const okStatus: AppStatus = {
 
 describe('state words', () => {
   it('give every word a label and a signal', () => {
-    expect(STATE_WORDS).toHaveLength(5);
+    expect(STATE_WORDS).toHaveLength(6);
     for (const word of STATE_WORDS) {
       expect(STATE_LABEL[word]).not.toBe('');
       expect(['running', 'permission', 'idle', 'danger']).toContain(STATE_SIGNAL[word]);
@@ -45,6 +48,7 @@ describe('state words', () => {
     expect(STATE_LABEL).toEqual({
       running: 'running',
       'needs-you': 'needs you',
+      stalled: 'stalled',
       idle: 'idle',
       stopped: 'stopped',
       failed: 'failed',
@@ -52,10 +56,28 @@ describe('state words', () => {
     expect(STATE_SIGNAL).toEqual({
       running: 'running',
       'needs-you': 'permission',
+      stalled: 'danger',
       idle: 'idle',
       stopped: 'idle',
       failed: 'danger',
     });
+  });
+});
+
+describe('stalled', () => {
+  it('stalled has label stalled and signal danger', () => {
+    expect(STATE_LABEL.stalled).toBe('stalled');
+    expect(STATE_SIGNAL.stalled).toBe('danger');
+  });
+
+  it('countStates includes it after needs-you', () => {
+    const sessions = [session('a', 'running'), session('b', 'stalled'), session('c', 'needs-you')];
+    expect(countStates(sessions)).toEqual([
+      { word: 'needs-you', count: 1 },
+      { word: 'stalled', count: 1 },
+      { word: 'running', count: 1 },
+    ]);
+    expect(STATE_WORDS.indexOf('stalled')).toBe(STATE_WORDS.indexOf('needs-you') + 1);
   });
 });
 
@@ -125,16 +147,8 @@ describe('statusNotices', () => {
       cli: { found: true, version: '2.1.294', supported: false },
     };
     expect(statusNotices({ connection: 'connected', ready: true, status })).toContainEqual({
-      text: 'Claude Code 2.1.294 is too old (needs 2.1.295)',
+      text: `Claude Code 2.1.294 is too old (needs ${MIN_CLAUDE_VERSION})`,
       problem: true,
-    });
-  });
-
-  it('hints, without an alert, at a version below the tested one', () => {
-    const status = { ...okStatus, cli: { found: true, version: '2.1.310', supported: true } };
-    expect(statusNotices({ connection: 'connected', ready: true, status })).toContainEqual({
-      text: 'Claude Code 2.1.310 has not been tested (tested: 2.1.332)',
-      problem: false,
     });
   });
 

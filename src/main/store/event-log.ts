@@ -1,5 +1,5 @@
 // The append-only event log. Every append also updates the projections, in one transaction.
-import { openDatabase, type Db } from './db';
+import { openDatabase, type Db, type OpenOptions } from './db';
 import type { NewEvent } from './event-rows';
 import { applyEvent } from './projections';
 
@@ -20,8 +20,8 @@ export interface Store {
   close(): void;
 }
 
-export function openStore(file: string): Store {
-  const db = openDatabase(file);
+export function openStore(file: string, options: OpenOptions = {}): Store {
+  const db = openDatabase(file, options);
   const insert = db.prepare<[string, string, string, string | null, string | null, string]>(
     `INSERT INTO events (id, type, at, project_id, session_id, payload)
      VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,

@@ -14,4 +14,11 @@ asarUnpack:
 npmRebuild: false
 win:
   target: dir
-  signAndEditExecutable: false
+  signExecutable: false
+electronFuses:
+  runAsNode: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false

@@ -12,16 +12,20 @@ import type {
   SetupItem,
   StreamMessage,
 } from '../../shared/api-types';
+import { sha256Hex } from '../../shared/hash';
 import { DEFAULT_BRANCH_PREFIX } from '../../shared/task-name';
 import { HttpError } from '../api/router';
 import { toProjectView } from '../app-context';
+import { checkDataFolderPath } from '../base-setup/settings';
 import type { ClaudeConfigPaths } from '../claude/claude-home';
 import { readTrust } from '../claude/trust';
 import { projectFile, type DataPaths } from '../data-folder';
+import { refNameProblem } from '../git/ref-names';
 import { inspectRepo, samePath, type RepoInspection } from '../git/repo-info';
 import type { ActionRecord, ActionRunner } from '../store/actions';
 import type { Store } from '../store/event-log';
 import { listProjects, listSessions, type ProjectRow } from '../store/projections';
+import { checkDotClaudeFolder } from './dot-claude-check';
 import { detectCheckCommands, suggestCopyList } from './detect';
 import {
   PROJECT_SCHEMA_VERSION,
@@ -77,12 +81,31 @@ interface RemoveParams {
   projectId: string;
 }
 
+/**
+ * The longest slug before the `-<n>` suffix. Ids must stay within the 128 characters of
+ * `isSafeId` (state-layout.ts), suffix included.
+ */
+const MAX_SLUG_LENGTH = 100;
+
 function slug(name: string): string {
   const s = name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
-  return s === '' ? 'project' : s;
+  if (s === '') return 'project';
+  if (s.length <= MAX_SLUG_LENGTH) return s;
+  // A long name keeps its start and gets a short hash of the full name, so two long names
+  // that share a start still get two ids.
+  const hash = sha256Hex(name).slice(0, 8);
+  return `${s.slice(0, MAX_SLUG_LENGTH - 9).replace(/-+$/, '')}-${hash}`;
+}
+
+/** The id of a new project: the slug of its folder name, `-2`, `-3` … when taken. */
+export function newProjectId(name: string, taken: ReadonlySet<string>): string {
+  const base = slug(name);
+  let id = base;
+  for (let n = 2; taken.has(id); n += 1) id = `${base}-${String(n)}`;
+  return id;
 }
 
 export function createProjectService(deps: ProjectServiceDeps): ProjectService {
@@ -118,6 +141,12 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
   const inspectForAdd = async (path: string): Promise<RepoInspection & { ok: true }> => {
     const repo = await inspectRepo(path);
     if (!repo.ok) throw new HttpError(422, repo.message, 'path');
+    // The default branch is the base of every session and reaches git as an argument.
+    const problem = refNameProblem('branch', repo.defaultBranch);
+    if (problem !== null)
+      throw new HttpError(422, `The default branch cannot be used. ${problem}`, 'path');
+    const link = await checkDotClaudeFolder(repo.root, 'repository');
+    if (link !== null) throw new HttpError(422, link, 'path');
     return repo;
   };
 
@@ -131,9 +160,7 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
     for (const pending of actions.pending()) {
       if (pending.kind === 'project.remove') taken.add((pending.params as RemoveParams).projectId);
     }
-    const base = slug(basename(repo.root));
-    let id = base;
-    for (let n = 2; taken.has(id); n += 1) id = `${base}-${String(n)}`;
+    const id = newProjectId(basename(repo.root), taken);
     return projectConfigSchema.parse({
       schemaVersion: PROJECT_SCHEMA_VERSION,
       id,
@@ -234,6 +261,7 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
         cli: deps.cliStatus(),
         claudePaths: deps.claudePaths,
         env: deps.env,
+        dataFolderProblem: checkDataFolderPath(deps.paths),
       });
       return { repo, checkCommands, copyList, branchPrefix: DEFAULT_BRANCH_PREFIX, trust, setup };
     },
@@ -278,6 +306,22 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
           return;
         }
         findProject(projectId);
+        // A start is logged before its session row exists, so the sessions check below would
+        // let the project go and the start would then fail on a missing project.
+        if (
+          actions
+            .pending()
+            .some(
+              (p) =>
+                p.kind === 'session.start' &&
+                (p.params as Partial<{ projectId: string }>).projectId === projectId,
+            )
+        ) {
+          throw new HttpError(
+            409,
+            'A session is starting in this project. Wait until it has started.',
+          );
+        }
         if (listSessions(store.db).some((s) => s.projectId === projectId)) {
           throw new HttpError(409, 'Remove the sessions of this project first.');
         }
@@ -303,6 +347,7 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
         cli: deps.cliStatus(),
         claudePaths: deps.claudePaths,
         env: deps.env,
+        dataFolderProblem: checkDataFolderPath(deps.paths),
       });
     },
 

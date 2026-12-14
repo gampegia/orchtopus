@@ -1,4 +1,12 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -8,12 +16,15 @@ import { claudeConfigPaths } from '../claude/claude-home';
 import { projectFile, resolveDataPaths, type DataPaths } from '../data-folder';
 import { createActionRunner } from '../store/actions';
 import { openStore, readEvents, type Store } from '../store/event-log';
+import { isSafeId } from '../../shared/state-layout';
 import { listProjects } from '../store/projections';
 import { makeTempDir, stepClock, type TempDir } from '../store/testing';
+import { skipUnlessLinksAllowed } from '../test-helpers/links';
 import { createTempRepo, git, type TempRepo } from '../test-helpers/temp-repo';
 import { readProjectConfig } from './project-config';
 import {
   createProjectService,
+  newProjectId,
   type AddProjectInput,
   type ProjectService,
   type ProjectServiceDeps,
@@ -234,6 +245,24 @@ describe('project service', () => {
     expect(readEvents(store.db)).toEqual([]);
   });
 
+  it('add refuses a repository whose default branch starts with a dash (422, field path)', async () => {
+    // Git refuses `checkout -b -x`, but a ref can be made by hand and HEAD pointed at it.
+    git(repo.root, ['update-ref', 'refs/heads/-x', 'HEAD']);
+    git(repo.root, ['symbolic-ref', 'HEAD', 'refs/heads/-x']);
+    const actions = createActionRunner(store, stepClock());
+    const err = await service({ actions })
+      .add(addInput(), 'req-0030')
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(HttpError);
+    expect(err).toMatchObject({ status: 422, field: 'path' });
+    expect((err as HttpError).message).toBe(
+      'The default branch cannot be used. The branch name must not start with a dash.',
+    );
+    expect(readEvents(store.db)).toEqual([]);
+    expect(actions.get('req-0030')).toBeUndefined();
+    expect(actions.pending()).toEqual([]);
+  });
+
   it('add refuses a repository that is already a project', async () => {
     const svc = service();
     await svc.add(addInput(), 'req-0004');
@@ -253,6 +282,30 @@ describe('project service', () => {
     }
   });
 
+  it('add refuses a repository whose .claude is a junction (422, field path)', async (ctx) => {
+    skipUnlessLinksAllowed(ctx, temp.dir);
+    const elsewhere = mkdtempSync(join(tmpdir(), 'orchtopus-elsewhere-'));
+    try {
+      symlinkSync(elsewhere, join(repo.root, '.claude'), 'junction');
+      const error = await service()
+        .add(addInput(), 'req-0040')
+        .then(
+          () => null,
+          (e: unknown) => e,
+        );
+      expect(error).toBeInstanceOf(HttpError);
+      expect((error as HttpError).status).toBe(422);
+      expect((error as HttpError).field).toBe('path');
+      expect((error as HttpError).message).toContain(
+        '.claude in the repository is a link (symlink or junction)',
+      );
+      expect(listProjects(store.db)).toEqual([]);
+    } finally {
+      rmSync(join(repo.root, '.claude'), { recursive: true, force: true });
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
   it('remove refuses while sessions exist', async () => {
     const svc = service();
     const view = await svc.add(addInput(), 'req-0008');
@@ -260,6 +313,48 @@ describe('project service', () => {
     await expect(svc.remove(view.id)).rejects.toMatchObject({ status: 409 });
     expect(existsSync(projectFile(paths, view.id))).toBe(true);
     expect(listProjects(store.db)).toHaveLength(1);
+  });
+
+  it('remove answers 409 while a session start of the project is pending', async () => {
+    const actions = createActionRunner(store, stepClock());
+    const svc = service({ actions });
+    const view = await svc.add(addInput(), 'req-0030');
+    // A start that is logged but has not created its session yet.
+    actions.begin('session.start', { projectId: view.id, task: 'upload-fix' }, 'req-0031');
+    const error = await svc.remove(view.id).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(HttpError);
+    expect((error as HttpError).status).toBe(409);
+    expect((error as HttpError).message).toBe(
+      'A session is starting in this project. Wait until it has started.',
+    );
+    expect(existsSync(projectFile(paths, view.id))).toBe(true);
+    expect(listProjects(store.db)).toHaveLength(1);
+  });
+
+  it('remove is not blocked by a pending action of another kind for the project', async () => {
+    const actions = createActionRunner(store, stepClock());
+    const svc = service({ actions });
+    const view = await svc.add(addInput(), 'req-0035');
+    // Only a pending session start holds the project; an open or stop of a session does not.
+    actions.begin('session.open', { sessionId: 's1', projectId: view.id }, 'req-0036');
+    actions.begin('session.stop', { sessionId: 's1', projectId: view.id }, 'req-0037');
+    await svc.remove(view.id);
+    expect(listProjects(store.db)).toEqual([]);
+  });
+
+  it('remove works after the start finished', async () => {
+    const actions = createActionRunner(store, stepClock());
+    const svc = service({ actions });
+    const view = await svc.add(addInput(), 'req-0032');
+    actions.begin('session.start', { projectId: view.id, task: 'upload-fix' }, 'req-0033');
+    actions.fail('req-0033', 'The start failed.');
+    // A pending start of another project does not block either.
+    actions.begin('session.start', { projectId: 'acme-web', task: 'upload-fix' }, 'req-0034');
+    await svc.remove(view.id);
+    expect(listProjects(store.db)).toEqual([]);
   });
 
   it('remove deletes the config, never the repository', async () => {
@@ -391,5 +486,26 @@ describe('project service', () => {
     const config = await readProjectConfig(projectFile(paths, view.id));
     expect(config.lastStart).toEqual(lastStart);
     expect(published).toEqual([{ v: 1, kind: 'project', project: { ...view, lastStart } }]);
+  });
+});
+
+describe('newProjectId', () => {
+  it('keeps a short folder name as its slug and counts up when it is taken', () => {
+    expect(newProjectId('Acme App', new Set())).toBe('acme-app');
+    expect(newProjectId('acme-app', new Set(['acme-app', 'acme-app-2']))).toBe('acme-app-3');
+  });
+
+  it('caps the id of a 200-character repository name within the safe-id limit', () => {
+    const long = `acme-${'a'.repeat(195)}`;
+    const id = newProjectId(long, new Set());
+    expect(id.length).toBeLessThanOrEqual(128);
+    expect(isSafeId(id)).toBe(true);
+    const other = newProjectId(`acme-${'a'.repeat(194)}b`, new Set());
+    expect(other).not.toBe(id);
+    expect(other.length).toBeLessThanOrEqual(128);
+    const taken = new Set([id]);
+    const second = newProjectId(long, taken);
+    expect(second).toBe(`${id}-2`);
+    expect(isSafeId(second)).toBe(true);
   });
 });

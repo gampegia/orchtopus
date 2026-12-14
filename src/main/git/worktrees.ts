@@ -4,7 +4,7 @@
 // repository except `.git/info/exclude` and the metadata `git worktree add`
 // writes.
 import { createHash } from 'node:crypto';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import {
   appendFile,
@@ -23,8 +23,10 @@ import {
 } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { validateTaskName } from '../../shared/task-name';
+import { NetworkLinkError, realpathLocal } from '../paths/links';
 import { gitFailure, gitOut, isAuthFailure, runGit } from './git';
-import { redactUrls } from './remote-url';
+import { refNameProblem } from './ref-names';
+import { redactUrls } from '../../shared/redact';
 import { samePath } from './repo-info';
 
 export const WORKTREES_DIR = '.claude/worktrees';
@@ -47,6 +49,8 @@ export async function checkNewWorktree(
 ): Promise<string | null> {
   const nameError = validateTaskName(task);
   if (nameError !== null) return nameError;
+  const refProblem = refNameProblem('branch', branch);
+  if (refProblem !== null) return refProblem;
   if (existsSync(worktreePath(root, task))) {
     return `A worktree named ${task} already exists. Pick another task name.`;
   }
@@ -115,11 +119,19 @@ export async function resolveBase(
   defaultBranch: string,
   useLocal: boolean,
 ): Promise<{ base: string; fetchFailed: boolean; message?: string }> {
+  // Both names reach git as plain arguments: refused before any git call, also for a local base.
+  const problem =
+    (remote === null ? null : refNameProblem('remote', remote)) ??
+    refNameProblem('branch', defaultBranch);
+  if (problem !== null) return { base: '', fetchFailed: true, message: problem };
   if (useLocal || remote === null) return { base: defaultBranch, fetchFailed: false };
-  const fetched = await runGit(['fetch', '--no-tags', remote, defaultBranch], {
-    cwd: root,
-    timeoutMs: FETCH_TIMEOUT_MS,
-  });
+  const fetched = await runGit(
+    ['fetch', '--no-tags', '--no-recurse-submodules', '--', remote, defaultBranch],
+    {
+      cwd: root,
+      timeoutMs: FETCH_TIMEOUT_MS,
+    },
+  );
   if (fetched.code !== 0) {
     const failure = redactUrls(gitFailure(`Fetching ${defaultBranch} from ${remote}`, fetched));
     return {
@@ -182,6 +194,28 @@ export async function listWorktrees(root: string): Promise<WorktreeEntry[]> {
   return entries;
 }
 
+/**
+ * Deletes a branch only while it is unused: no worktree has it checked out and its reflog holds
+ * one entry, its creation, so its tip is still the commit it was created from (no commit, no
+ * reset). The delete is a compare-and-delete on that commit. Anything else, or a repository
+ * without a reflog for it, keeps the branch.
+ */
+export async function deleteUnusedBranch(
+  root: string,
+  branch: string,
+): Promise<'deleted' | 'kept'> {
+  const ref = `refs/heads/${branch}`;
+  if ((await listWorktrees(root)).some((entry) => entry.branch === ref)) return 'kept';
+  const log = await gitOut(['reflog', 'show', '--format=%H', ref, '--'], root);
+  const entries = log === null ? [] : log.split(/\r?\n/).filter((line) => line !== '');
+  const created = entries[0];
+  if (entries.length !== 1 || created === undefined || !/^[0-9a-f]{40,64}$/.test(created)) {
+    return 'kept';
+  }
+  const res = await runGit(['update-ref', '--no-deref', '-d', ref, created], { cwd: root });
+  return res.code === 0 ? 'deleted' : 'kept';
+}
+
 function lockedText(reason: string, path: string): string {
   const why = reason === '' ? '' : ` (${reason})`;
   return `The worktree is locked${why}. Unlock it with git worktree unlock "${path}", then try again.`;
@@ -219,6 +253,7 @@ async function clearHalfMade(
  * Creates the worktree on a new branch without upstream. Idempotent across a crash at any
  * step: `checkNewWorktree` refuses an existing branch before the action starts, so a branch
  * found here was made by an earlier run of this action and is checked out as it is.
+ * `createdBranch` is true only when this call made the branch (`worktree add -b`).
  */
 export async function createWorktree(
   input: {
@@ -228,7 +263,7 @@ export async function createWorktree(
     base: string;
   },
   options: { runGit?: typeof runGit } = {},
-): Promise<{ path: string }> {
+): Promise<{ path: string; createdBranch: boolean }> {
   const nameError = validateTaskName(input.task);
   if (nameError !== null) throw new Error(nameError);
   const path = worktreePath(input.root, input.task);
@@ -248,7 +283,7 @@ export async function createWorktree(
       throw new Error(`The worktree ${input.task} exists on another branch.`);
     }
     // Registered and present: nothing to add. A marker cannot match a registered entry.
-    return { path };
+    return { path, createdBranch: false };
   }
   // A registered entry without a folder (crash, a repaired half-made add, or deleted by
   // hand): its HEAD means nothing, and `add --force` reuses the entry. Never
@@ -279,7 +314,8 @@ export async function createWorktree(
   if (res.code !== 0) {
     throw new Error(redactUrls(gitFailure('git worktree add', res)));
   }
-  return { path };
+  // True only when this call ran `worktree add -b`: a cancelled start may delete only that.
+  return { path, createdBranch: branchExists.code !== 0 };
 }
 
 function isInside(parent: string, child: string): boolean {
@@ -318,20 +354,40 @@ export async function copyIntoWorktree(
   const copied: string[] = [];
   const missing: string[] = [];
   const refused: string[] = [];
-  const realRoot = realpathSync.native(root);
+  let realRoot: string;
+  try {
+    realRoot = realpathLocal(root);
+  } catch (error) {
+    if (!(error instanceof NetworkLinkError)) throw error;
+    throw new Error(
+      'The project folder leads to a network location over a link, so no files were copied.',
+      { cause: error },
+    );
+  }
   for (const entry of list) {
     const source = resolve(root, entry);
     if (!isSafeCopyEntry(entry) || !isInside(resolve(root), source)) {
       refused.push(entry);
       continue;
     }
+    // One call: it refuses a network link before anything opens its target and reports a
+    // missing entry.
+    let realSource: string;
     try {
-      await stat(source);
-    } catch {
-      missing.push(entry);
-      continue;
+      realSource = realpathLocal(source);
+    } catch (error) {
+      if (error instanceof NetworkLinkError) {
+        refused.push(entry);
+        continue;
+      }
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        missing.push(entry);
+        continue;
+      }
+      throw error;
     }
-    if (!isInside(realRoot, realpathSync.native(source))) {
+    if (!isInside(realRoot, realSource)) {
       refused.push(entry);
       continue;
     }

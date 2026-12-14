@@ -22,17 +22,39 @@ const files = filesIn(ROOT).map((path) => ({
   text: readFileSync(path, 'utf8'),
 }));
 const skills = files.filter((file) => basename(file.name) === 'SKILL.md');
+// The guard mod is versioned by its folder (guard-mod/<version>/) and its plugin.json, not by
+// front matter: JSON has none.
+const GUARD_PREFIX = 'guard-mod/';
+const guardFiles = files.filter((file) => file.name.startsWith(GUARD_PREFIX));
+const frontMatterFiles = files.filter((file) => !file.name.startsWith(GUARD_PREFIX));
 
 describe('building blocks (D10)', () => {
   it('ships the workflow instruction', () => {
     expect(files.map((file) => file.name)).toContain(WORKFLOW_INSTRUCTION);
   });
 
-  describe.each(files)('$name', (file) => {
+  describe.each(frontMatterFiles)('$name', (file) => {
     it('has a version', () => {
       expect(parseFrontMatter(file.text).fields['version']).toMatch(VERSION);
     });
+  });
 
+  describe.each(guardFiles)('$name', (file) => {
+    it('sits in a version folder whose plugin.json has that version', () => {
+      const version = file.name.split('/')[1] ?? '';
+      expect(version).toMatch(VERSION);
+      const plugin = files.find(
+        (other) => other.name === `${GUARD_PREFIX}${version}/.claude-plugin/plugin.json`,
+      );
+      expect((JSON.parse(plugin?.text ?? '{}') as { version?: string }).version).toBe(version);
+    });
+  });
+
+  it('ships no built guard: hooks/register.mjs is a build output', () => {
+    expect(guardFiles.map((file) => file.name).filter((name) => name.endsWith('.mjs'))).toEqual([]);
+  });
+
+  describe.each(files)('$name', (file) => {
     it('has no emphasis words in capitals', () => {
       // Front matter too: a skill description is read by the model as well.
       expect(file.text).not.toMatch(EMPHASIS);

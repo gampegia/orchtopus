@@ -1,11 +1,10 @@
 // Finds and runs the claude CLI. Always an argument array (never a shell) and
-// the clean child environment. Orchtopus never updates Claude Code; an old or
+// the clean child environment, both through the spawn registry. Orchtopus never updates Claude Code; an old or
 // missing CLI only blocks session starts with a message.
-import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { compareVersions, MIN_CLAUDE_VERSION } from '../../shared/claude-version';
-import { claudeEnv } from '../child-env';
 import { findExeOnPath, pathOf } from '../exe-on-path';
+import { spawnFile } from '../process/spawn';
 
 export interface ClaudeCommand {
   command: string;
@@ -66,36 +65,27 @@ export function resolveClaudeCommand(input: {
   return exe === null ? null : { command: exe, prefixArgs: [] };
 }
 
-export function runClaude(
+export async function runClaude(
   cmd: ClaudeCommand,
   args: readonly string[],
   opts: { cwd: string; timeoutMs: number },
 ): Promise<ClaudeResult> {
-  return new Promise((resolve, reject) => {
-    execFile(
-      cmd.command,
-      [...cmd.prefixArgs, ...args],
-      {
-        cwd: opts.cwd,
-        env: claudeEnv(),
-        timeout: opts.timeoutMs,
-        windowsHide: true,
-        maxBuffer: 16 * 1024 * 1024,
-        encoding: 'utf8',
-      },
-      (error, stdout, stderr) => {
-        if (error === null) {
-          resolve({ code: 0, stdout, stderr });
-        } else if (typeof error.code === 'number') {
-          resolve({ code: error.code, stdout, stderr });
-        } else if (typeof error.code !== 'string' && (error.killed || error.signal != null)) {
-          resolve({ code: null, stdout, stderr });
-        } else {
-          reject(new ClaudeSpawnError(cmd.command));
-        }
-      },
-    );
+  const outcome = await spawnFile('claude', {
+    file: cmd.command,
+    args: [...cmd.prefixArgs, ...args],
+    cwd: opts.cwd,
+    timeoutMs: opts.timeoutMs,
+    maxBuffer: 16 * 1024 * 1024,
   });
+  switch (outcome.kind) {
+    case 'exit':
+      return { code: outcome.code, stdout: outcome.stdout, stderr: outcome.stderr };
+    case 'timeout':
+      return { code: null, stdout: outcome.stdout, stderr: outcome.stderr };
+    case 'not-found':
+    case 'failed':
+      throw new ClaudeSpawnError(cmd.command);
+  }
 }
 
 /** The leading `x.y.z` of `claude --version` output, or null. */

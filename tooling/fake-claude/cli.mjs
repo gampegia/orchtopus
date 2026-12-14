@@ -3,11 +3,12 @@
 // the commands Orchtopus uses with scripted background sessions:
 //   --version | --bg [flags] [prompt] | --bg --resume <uuid> | agents --json
 //   [--all] [--cwd p] | attach <id> | stop <id> | rm <id> | (no args: trust
-//   prompt) | --fake-cleanup | --fake-release <name> <gate>
+//   prompt) | plugin list --json | plugin validate <path> --json |
+//   auth status --json | --fake-cleanup | --fake-release <name> <gate>
 // Run it as `node tooling/fake-claude/cli.mjs <args>`. State lives in
 // $ORCH_FAKE_CLAUDE_HOME (default $CLAUDE_CONFIG_DIR/fake); the scenario
 // comes from $ORCH_FAKE_SCENARIOS (a JSON object from session name to
-// scenario), else $ORCH_FAKE_SCENARIO, else basic. A scenario step
+// scenario name or an inline scenario object), else $ORCH_FAKE_SCENARIO, else basic. A scenario step
 // {"gate":"<gate>"} waits until `--fake-release <name> <gate>` is run.
 // Limits: gate files are keyed by session name and removed only by
 // --fake-cleanup, so a later session with the same name passes its gate at
@@ -28,6 +29,7 @@ import {
   fakeHome,
   findSession,
   gateFile,
+  hookOutFile,
   isAlive,
   isTrusted,
   listSessions,
@@ -56,6 +58,7 @@ const BG_FLAGS = {
   '--model': 'model',
   '--effort': 'effort',
   '--resume': 'resume',
+  '--debug-file': 'debugFile',
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -66,10 +69,18 @@ function out(text) {
 
 function parseBgArgs(args) {
   const flags = {};
+  const pluginDirs = [];
   const prompt = [];
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
     if (arg === '--bg') continue;
+    if (arg === '--plugin-dir') {
+      const value = args[i + 1];
+      if (value === undefined) throw new FakeError(`error: option '${arg}' needs a value`);
+      pluginDirs.push(value);
+      i += 1;
+      continue;
+    }
     if (arg.startsWith('--')) {
       const key = BG_FLAGS[arg];
       if (key === undefined) throw new FakeError(`error: unknown option '${arg}'`);
@@ -81,10 +92,12 @@ function parseBgArgs(args) {
       prompt.push(arg);
     }
   }
+  if (pluginDirs.length > 0) flags.pluginDirs = pluginDirs;
   return { flags, prompt: prompt.join(' ') };
 }
 
-function scenarioName(sessionName) {
+/** The scenario of a session: a name, or the scenario object itself when the map holds one. */
+function scenarioChoice(sessionName) {
   const map = process.env.ORCH_FAKE_SCENARIOS?.trim();
   if (map) {
     let parsed;
@@ -95,12 +108,15 @@ function scenarioName(sessionName) {
     }
     const byName = parsed?.[sessionName];
     if (typeof byName === 'string') return byName;
+    // An inline scenario lets a test build its commands (a seeded secret) at run time.
+    if (byName !== null && typeof byName === 'object' && Array.isArray(byName.steps)) return byName;
   }
   return process.env.ORCH_FAKE_SCENARIO?.trim() || 'basic';
 }
 
 function loadScenario(sessionName) {
-  const name = scenarioName(sessionName);
+  const name = scenarioChoice(sessionName);
+  if (typeof name === 'object') return name;
   if (!/^[a-z0-9-]+$/.test(name)) throw new FakeError(`fake claude: bad scenario '${name}'`, 2);
   try {
     return JSON.parse(fs.readFileSync(path.join(HERE, 'scenarios', `${name}.json`), 'utf8'));
@@ -310,6 +326,7 @@ async function rm(id) {
   fs.rmSync(sessionFile(home, record.id), { force: true });
   fs.rmSync(logFile(home, record.id), { force: true });
   fs.rmSync(ranFile(home, record.id), { force: true });
+  fs.rmSync(hookOutFile(home, record.id), { force: true });
   await out(`removed · ${record.id}\n`);
 }
 
@@ -375,6 +392,65 @@ function interactive() {
   });
 }
 
+/**
+ * The mods the fake reports, from `<fake home>/plugins.json`:
+ * `{ "list": [...], "validate": { "<installPath>": {...} }, "auth": {...}, "listDelayMs": 0 }`,
+ * each part optional.
+ * The shapes follow the recorded outputs in src/main/base-setup/fixtures (plugin-list.json,
+ * validate-*.json, auth-status.json). Without the file: no mods, a plain login.
+ */
+function fakeMods() {
+  let saved = {};
+  try {
+    saved = JSON.parse(fs.readFileSync(path.join(fakeHome(), 'plugins.json'), 'utf8'));
+  } catch {
+    // No file: the defaults below.
+  }
+  return {
+    list: Array.isArray(saved.list) ? saved.list : [],
+    // `listFails: true` plays a plugin list that cannot be read (exit 1, nothing on stdout);
+    // a list entry with `fakeIfFile: "<path>"` is listed only where `<cwd>/<path>` exists.
+    listFails: saved.listFails === true,
+    // `listDelayMs` makes the list answer late (a slow CLI; the start-cancel e2e test).
+    listDelayMs:
+      Number.isInteger(saved.listDelayMs) && saved.listDelayMs > 0 ? saved.listDelayMs : 0,
+    validate: saved.validate && typeof saved.validate === 'object' ? saved.validate : {},
+    auth: saved.auth ?? { loggedIn: true, subscriptionType: 'fake-plan', planTier: 'fake-tier' },
+  };
+}
+
+async function plugin(args) {
+  const [sub, target] = args;
+  if (!args.includes('--json')) {
+    throw new FakeError(`fake claude: unsupported arguments: plugin ${args.join(' ')}`, 2);
+  }
+  const mods = fakeMods();
+  if (sub === 'list') {
+    if (mods.listDelayMs > 0) await sleep(mods.listDelayMs);
+    if (mods.listFails) throw new FakeError('fake claude: plugin list failed', 1);
+    // A test knob, not CLI behaviour: an entry with `fakeIfFile` is listed only in a folder
+    // that holds that file (a project mod one checkout enables and another does not).
+    const listed = mods.list
+      .filter(
+        (entry) =>
+          typeof entry?.fakeIfFile !== 'string' ||
+          fs.existsSync(path.join(process.cwd(), entry.fakeIfFile)),
+      )
+      .map((entry) => {
+        if (typeof entry?.fakeIfFile !== 'string') return entry;
+        const rest = { ...entry };
+        delete rest.fakeIfFile;
+        return rest;
+      });
+    await out(`${JSON.stringify(listed)}\n`);
+  } else if (sub === 'validate' && target !== undefined && target !== '--json') {
+    // A path the fake does not know validates as a mod without hooks.
+    await out(`${JSON.stringify(mods.validate[target] ?? { success: true, contents: [] })}\n`);
+  } else {
+    throw new FakeError(`fake claude: unsupported arguments: plugin ${args.join(' ')}`, 2);
+  }
+}
+
 function release(name, gate) {
   const file = gateFile(fakeHome(), name, gate);
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -384,7 +460,12 @@ function release(name, gate) {
 async function main(args) {
   const [first, second, third] = args;
   if (args.includes('--version') || args.includes('-v')) {
-    await out(`${FAKE_VERSION} (Claude Code)\n`);
+    // ORCH_FAKE_VERSION plays an older or newer CLI (the version gate).
+    await out(`${process.env.ORCH_FAKE_VERSION?.trim() || FAKE_VERSION} (Claude Code)\n`);
+  } else if (first === 'plugin') {
+    await plugin(args.slice(1));
+  } else if (first === 'auth' && second === 'status' && args.includes('--json')) {
+    await out(`${JSON.stringify(fakeMods().auth)}\n`);
   } else if (first === '--fake-cleanup') {
     await cleanup();
   } else if (first === '--fake-release') {

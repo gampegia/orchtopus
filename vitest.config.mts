@@ -21,7 +21,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'unit',
-          include: ['src/**/*.test.ts', 'tooling/**/*.test.ts'],
+          include: ['src/**/*.test.{ts,tsx}', 'tooling/**/*.test.ts'],
           exclude: [...configDefaults.exclude, ...processTestFiles],
           environment: 'node',
           ...timeouts,

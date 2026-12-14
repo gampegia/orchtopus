@@ -1,0 +1,301 @@
+{
+  "permissions": {
+    "allow": ["Bash(npm run lint)"],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(./secrets/**)",
+      "Read(~/.ssh/**)",
+      "Read(~/AppData/Roaming/Orchtopus/secret/**)",
+      "Read(~/AppData/Roaming/Orchtopus/api-token)",
+      "Edit(~/AppData/Roaming/Orchtopus/**)",
+      "Edit(~/.claude/settings*.json)",
+      "Edit(~/.claude/dev-mods/**)"
+    ],
+    "disableBypassPermissionsMode": "disable"
+  },
+  "autoMode": {
+    "environment": [
+      "$defaults",
+      "Source control: the git remotes of acme-app are https://github.com/acme/acme-app.git, git@gitlab.com:acme/acme-app.git; pushing this session's own feature branch there is routine."
+    ]
+  },
+  "worktree": { "bgIsolation": "none" },
+  "statusLine": {
+    "type": "command",
+    "command": "\"C:/Users/demo/AppData/Roaming/Orchtopus/bin/orchtopus-hook.cmd\" statusline"
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\Windows\\System32\\cmd.exe",
+            "args": [
+              "/d",
+              "/c",
+              "C:\\Users\\demo\\AppData\\Roaming\\Orchtopus\\bin\\orchtopus-hook.cmd",
+              "state"
+            ],
+            "async": true
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\Windows\\System32\\cmd.exe",
+            "args": [
+              "/d",
+              "/c",
+              "C:\\Users\\demo\\AppData\\Roaming\\Orchtopus\\bin\\orchtopus-hook.cmd",
+              "state"
+            ],
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\Windows\\System32\\cmd.exe",
+            "args": [
+              "/d",
+              "/c",
+              "C:\\Users\\demo\\AppData\\Roaming\\Orchtopus\\bin\\orchtopus-hook.cmd",
+              "state"
+            ],
+            "async": true
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\Windows\\System32\\cmd.exe",
+            "args": [
+              "/d",
+              "/c",
+              "C:\\Users\\demo\\AppData\\Roaming\\Orchtopus\\bin\\orchtopus-hook.cmd",
+              "check"
+            ],
+            "timeout": 600,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\Windows\\System32\\cmd.exe",
+            "args": [
+              "/d",
+              "/c",
+              "C:\\Users\\demo\\AppData\\Roaming\\Orchtopus\\bin\\orchtopus-hook.cmd",
+              "check"
+            ],
+            "timeout": 600,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\Windows\\System32\\cmd.exe",
+            "args": [
+              "/d",
+              "/c",
+              "C:\\Users\\demo\\AppData\\Roaming\\Orchtopus\\bin\\orchtopus-hook.cmd",
+              "pr-block"
+            ],
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\Windows\\System32\\cmd.exe",
+            "args": [
+              "/d",
+              "/c",
+              "C:\\Users\\demo\\AppData\\Roaming\\Orchtopus\\bin\\orchtopus-hook.cmd",
+              "state"
+            ],
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\Windows\\System32\\cmd.exe",
+            "args": [
+              "/d",
+              "/c",
+              "C:\\Users\\demo\\AppData\\Roaming\\Orchtopus\\bin\\orchtopus-hook.cmd",
+              "state"
+            ],
+            "async": true
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\Windows\\System32\\cmd.exe",
+            "args": [
+              "/d",
+              "/c",
+              "C:\\Users\\demo\\AppData\\Roaming\\Orchtopus\\bin\\orchtopus-hook.cmd",
+              "state"
+            ],
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\Windows\\System32\\cmd.exe",
+            "args": [
+              "/d",
+              "/c",
+              "C:\\Users\\demo\\AppData\\Roaming\\Orchtopus\\bin\\orchtopus-hook.cmd",
+              "state"
+            ],
+            "async": true
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\Windows\\System32\\cmd.exe",
+            "args": [
+              "/d",
+              "/c",
+              "C:\\Users\\demo\\AppData\\Roaming\\Orchtopus\\bin\\orchtopus-hook.cmd",
+              "state"
+            ],
+            "async": true
+          }
+        ]
+      }
+    ],
+    "MessageDisplay": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\Windows\\System32\\cmd.exe",
+            "args": [
+              "/d",
+              "/c",
+              "C:\\Users\\demo\\AppData\\Roaming\\Orchtopus\\bin\\orchtopus-hook.cmd",
+              "state"
+            ],
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\Windows\\System32\\cmd.exe",
+            "args": [
+              "/d",
+              "/c",
+              "C:\\Users\\demo\\AppData\\Roaming\\Orchtopus\\bin\\orchtopus-hook.cmd",
+              "ask"
+            ],
+            "timeout": 600
+          }
+        ]
+      }
+    ],
+    "PreSkillShellCommand": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\Windows\\System32\\cmd.exe",
+            "args": [
+              "/d",
+              "/c",
+              "C:\\Users\\demo\\AppData\\Roaming\\Orchtopus\\bin\\orchtopus-hook.cmd",
+              "skill-check"
+            ],
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\Windows\\System32\\cmd.exe",
+            "args": [
+              "/d",
+              "/c",
+              "C:\\Users\\demo\\AppData\\Roaming\\Orchtopus\\bin\\orchtopus-hook.cmd",
+              "state"
+            ],
+            "async": true
+          }
+        ]
+      }
+    ]
+  },
+  "disableAllHooks": false,
+  "env": {
+    "CLAUDE_CODE_SIMPLE": "",
+    "CLAUDE_CODE_SAFE_MODE": "",
+    "CLAUDE_CODE_PERSONAL_HOOKS_OFF": "",
+    "CLAUDE_CODE_RESTRICTED": "",
+    "CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG": "",
+    "CLAUDE_CODE_PLUGIN_DIR_WATCH": "0",
+    "ORCHTOPUS_SESSION": "sess-1",
+    "ORCHTOPUS_STATE": "C:\\Users\\demo\\AppData\\Roaming\\Orchtopus",
+    "ORCHTOPUS_GUARD_URL": "",
+    "ORCHTOPUS_GUARD_TOKEN": "",
+    "ORCHTOPUS_GUARD_LAYERS": ""
+  }
+}

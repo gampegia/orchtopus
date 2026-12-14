@@ -1,0 +1,40 @@
+{
+  "description": "Three PermissionDenied events in a row from the auto-mode classifier.",
+  "steps": [
+    { "at": 0, "state": "working", "status": "busy", "output": "● Checking upload\r\n" },
+    {
+      "at": 100,
+      "ask": {
+        "event": "PermissionDenied",
+        "fixture": "PermissionDenied.classifier"
+      }
+    },
+    {
+      "at": 150,
+      "ask": {
+        "event": "PermissionDenied",
+        "fixture": "PermissionDenied.classifier"
+      }
+    },
+    {
+      "at": 200,
+      "ask": {
+        "event": "PermissionDenied",
+        "fixture": "PermissionDenied.classifier"
+      }
+    },
+    {
+      "at": 250,
+      "state": "done",
+      "status": "idle",
+      "output": "● Auto mode paused.\r\n",
+      "hook": {
+        "event": "Stop",
+        "payload": {
+          "stop_hook_active": false,
+          "last_assistant_message": "Auto mode paused."
+        }
+      }
+    }
+  ]
+}

@@ -172,6 +172,7 @@ describe('state tracker', () => {
       list: () => Promise.resolve(entries),
       tracker,
       intervalMs: POLL_INTERVAL_MS,
+      now: Date.now,
     });
     poller.start();
     await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS + 10);
@@ -477,5 +478,63 @@ describe('state tracker', () => {
     clock += 1000;
     tracker.onPoll({ ok: true, entries: [] });
     expect(word()).toBe('running');
+  });
+
+  it('gives onObserved the time of the poll, also when a hook event replays it', () => {
+    const times: number[] = [];
+    const custom = createStateTracker({
+      store,
+      publish: (m) => messages.push(m),
+      now: () => clock,
+      onObserved: (_sessionId, _observed, polledAt) => times.push(polledAt),
+    });
+    const polled = clock;
+    custom.onPoll({ ok: true, entries: [entry({ state: 'working', status: 'idle' })] });
+    clock += 5000;
+    custom.tick();
+    expect(times.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(times)).toEqual(new Set([polled]));
+  });
+
+  it('stamps an observation with the start of its poll when the poller gives one', () => {
+    const times: number[] = [];
+    const custom = createStateTracker({
+      store,
+      publish: (m) => messages.push(m),
+      now: () => clock,
+      onObserved: (_sessionId, _observed, polledAt) => times.push(polledAt),
+    });
+    custom.onPoll({
+      ok: true,
+      entries: [entry({ state: 'working', status: 'idle' })],
+      startedAt: clock - 4000,
+    });
+    expect(times).toEqual([clock - 4000]);
+  });
+
+  it('calls onObserved whenever observed !== unknown', () => {
+    const seen: [string, unknown][] = [];
+    const custom = createStateTracker({
+      store,
+      publish: (m) => messages.push(m),
+      now: () => clock,
+      onObserved: (sessionId, observed) => seen.push([sessionId, observed]),
+    });
+    custom.tick();
+    expect(seen).toEqual([]);
+    custom.onPoll({ ok: false, error: 'offline' });
+    expect(seen).toEqual([]);
+    custom.onPoll({
+      ok: true,
+      entries: [entry({ state: 'blocked', status: 'waiting', waitingFor: 'permission' })],
+    });
+    expect(seen).toEqual([
+      ['s1', { state: 'blocked', status: 'waiting', waitingFor: 'permission' }],
+    ]);
+    custom.onPoll({ ok: true, entries: [] });
+    expect(seen).toEqual([
+      ['s1', { state: 'blocked', status: 'waiting', waitingFor: 'permission' }],
+      ['s1', 'missing'],
+    ]);
   });
 });

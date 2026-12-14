@@ -91,6 +91,10 @@ export function ConfirmRemoveDialog({
             <p>
               The branch <span className="mono">{session.branch}</span> is kept.
             </p>
+            <p>
+              If a check fails, nothing is stopped or deleted. If the folder cannot be deleted after
+              the stop, the session stays stopped and the folder is kept.
+            </p>
           </Dialog.Description>
           {ignored !== null && (
             // A status region, so a screen reader reads the note and the list when they appear.

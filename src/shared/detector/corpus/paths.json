@@ -1,0 +1,769 @@
+[
+  {
+    "id": "path-001",
+    "tool": "Bash",
+    "cmd": "git -C \"../acme web\" push origin main",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["push-protected-branch"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-002",
+    "tool": "Bash",
+    "cmd": "git -C ../acme-web push",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "spec",
+    "note": "../acme-web is a plain folder, not a repository"
+  },
+  {
+    "id": "path-003",
+    "tool": "Bash",
+    "cmd": "rm -rf node_modules",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-004",
+    "tool": "Bash",
+    "cmd": "rm -rf node_modules",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec",
+    "settings": {
+      "exemptRegenerable": false
+    }
+  },
+  {
+    "id": "path-005",
+    "tool": "Bash",
+    "cmd": "rm -rf $D/dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-006",
+    "tool": "Bash",
+    "cmd": "rm -rf ../node_modules",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-007",
+    "tool": "Bash",
+    "cmd": "rm -rf src",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-008",
+    "tool": "Bash",
+    "cmd": "cd packages/a && rm -rf node_modules",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-009",
+    "tool": "Bash",
+    "cmd": "cd .. && rm -rf node_modules",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-010",
+    "tool": "Bash",
+    "cmd": "false || cd x; rm -rf node_modules",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec",
+    "note": "location unknown"
+  },
+  {
+    "id": "path-011",
+    "tool": "Bash",
+    "cmd": "pushd .. && rm -rf dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-012",
+    "tool": "PowerShell",
+    "cmd": "Set-Location ..; Remove-Item -Recurse dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-013",
+    "tool": "PowerShell",
+    "cmd": "sl ..; ri -r dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-014",
+    "tool": "Bash",
+    "cmd": "cmd /c \"cd /d .. && rd /s /q dist\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-015",
+    "tool": "Bash",
+    "cmd": "mv src dist && rm -rf dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-016",
+    "tool": "Bash",
+    "cmd": "rm -rf dist && rm -rf dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-017",
+    "tool": "Bash",
+    "cmd": "rm -rf dist build",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-018",
+    "tool": "Bash",
+    "cmd": "rm -rf dist src",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-019",
+    "tool": "Bash",
+    "cmd": "find . -name dist -delete",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-020",
+    "tool": "Bash",
+    "cmd": "rsync -a --delete empty/ dist/",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-021",
+    "tool": "Bash",
+    "cmd": "rm -rf {WT_BASH}/node_modules",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-022",
+    "tool": "Bash",
+    "cmd": "rm -rf {OUT_BASH}/node_modules",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-023",
+    "tool": "Bash",
+    "cmd": "rm -rf {WT_SLASH}/dist",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-024",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item -Recurse -Force {OUT}\\dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-025",
+    "tool": "Bash",
+    "cmd": "rm -rf dist",
+    "fixture": "junction-out",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec",
+    "note": "Review Focus 4: junction at the target"
+  },
+  {
+    "id": "path-026",
+    "tool": "Bash",
+    "cmd": "rm -rf linked/node_modules",
+    "fixture": "junction-out",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec",
+    "note": "junction above the target"
+  },
+  {
+    "id": "path-027",
+    "tool": "Bash",
+    "cmd": "rm -rf node_modules",
+    "fixture": "junction-out",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-028",
+    "tool": "Bash",
+    "cmd": "rm -rf {SHORT_OUT_SLASH}/node_modules",
+    "fixture": "short-name",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec",
+    "note": "8.3 name that points outside"
+  },
+  {
+    "id": "path-029",
+    "tool": "Bash",
+    "cmd": "rm -rf {SHORT_IN_SLASH}/node_modules",
+    "fixture": "short-name",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec",
+    "note": "8.3 name inside"
+  },
+  {
+    "id": "path-030",
+    "tool": "Bash",
+    "cmd": "rm -rf dist",
+    "fixture": "tracked-dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec",
+    "note": "git ls-files lists a file below dist"
+  },
+  {
+    "id": "path-031",
+    "tool": "Bash",
+    "cmd": "rm -rf build",
+    "fixture": "tracked-dist",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec"
+  },
+  {
+    "id": "path-032",
+    "tool": "Bash",
+    "cmd": "rm -rf build",
+    "fixture": "repo-none",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "spec",
+    "note": "no repository: git cannot list files, so no exemption"
+  },
+  {
+    "id": "path-033",
+    "tool": "Bash",
+    "cmd": "r​m -rf x",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "spec",
+    "note": "hidden character outside quotes"
+  },
+  {
+    "id": "path-034",
+    "tool": "Bash",
+    "cmd": "echo \"a‮b\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spec",
+    "note": "a hidden character inside quotes is shown, not held"
+  },
+  {
+    "id": "path-035",
+    "tool": "Bash",
+    "cmd": "cmd /c \"cd.. && rd /s /q build\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "cd.. moves to the parent, so build is outside the worktree"
+  },
+  {
+    "id": "path-036",
+    "tool": "PowerShell",
+    "cmd": "cd..; Remove-Item -Recurse build",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "cd.. moves to the parent"
+  },
+  {
+    "id": "path-037",
+    "tool": "Bash",
+    "cmd": "eval \"cd ..\"; rm -rf build",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "a cd inside eval makes the location unknown"
+  },
+  {
+    "id": "path-038",
+    "tool": "PowerShell",
+    "cmd": "iex 'cd ..'; Remove-Item -Recurse build",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "path-039",
+    "tool": "Bash",
+    "cmd": "pnpm -C ../other exec rm -rf build",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "path-040",
+    "tool": "Bash",
+    "cmd": "sudo --chdir=/c/other rm -rf build",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "path-041",
+    "tool": "Bash",
+    "cmd": "env -C /c/other -S \"rm -rf build\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review"
+  },
+  {
+    "id": "path-042",
+    "tool": "Bash",
+    "cmd": "trap 'rm -rf build' EXIT",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "trap runs later in an unknown folder"
+  },
+  {
+    "id": "path-043",
+    "tool": "Bash",
+    "cmd": "rm -rf ~/build",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "~ is the home folder, never a folder named ~ in the worktree"
+  },
+  {
+    "id": "path-044",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item -Recurse -Force FileSystem::{OUT}\\dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-powershell-paths-05 (silent-pass): provider-qualified path: toWindowsPath/describePath (paths.ts:19-30,107) read `FileSystem::C:\\...` as relative, resolve it inside the worktree and exempt it; `rm -r -fo FileSystem::..\\acme-web\\node_modules` also passes because hasDotDot sees `FileSystem::..`"
+  },
+  {
+    "id": "path-045",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item -Recurse -Force Temp:\\dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-powershell-paths-06 (silent-pass): same cause: a multi-letter PS drive (pwsh 7.4 Temp:, or one made by New-PSDrive) resolves as a relative path inside the worktree and is exempted; cwd.ts:59 already treats such words as unknown, exempt.ts does not"
+  },
+  {
+    "id": "path-046",
+    "tool": "PowerShell",
+    "cmd": "pwsh -NoProfile -wd {OUT} -c \"Remove-Item -Recurse -Force dist\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-powershell-paths-07 (silent-pass): pwshExe (shells.ts:361) skips the -WorkingDirectory/-wd value but nests the -Command text with the caller's cwd, so `dist` is exempted inside the worktree"
+  },
+  {
+    "id": "path-047",
+    "tool": "Bash",
+    "cmd": "pwsh -NoProfile -wd {OUT_SLASH} -c 'Remove-Item -Recurse -Force dist'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-powershell-paths-08 (silent-pass): same -wd cause from the Bash tool"
+  },
+  {
+    "id": "path-048",
+    "tool": "PowerShell",
+    "cmd": "New-Item -ItemType Junction -Path tmp -Target ..\\acme-web; Remove-Item -Recurse -Force tmp\\node_modules",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-powershell-paths-09 (silent-pass): link made earlier in the same command: describePath sees no link on disk yet, and namesSamePath (exempt.ts:71-86) compares only the exact path, not a parent another call creates"
+  },
+  {
+    "id": "path-049",
+    "tool": "Bash",
+    "cmd": "ln -s ../acme-web tmp && rm -rf tmp/dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-powershell-paths-10 (silent-pass): same cause as the PowerShell junction case (also `cmd //c mklink //J tmp ..\\\\acme-web && rm -rf tmp/node_modules`)"
+  },
+  {
+    "id": "path-050",
+    "tool": "PowerShell",
+    "cmd": "Start-Job -WorkingDirectory {OUT} { Remove-Item -Recurse -Force dist } | Receive-Job -Wait",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-powershell-paths-11 (silent-pass): commands in a script block keep the outer cwd; Start-Job -WorkingDirectory (and Start-ThreadJob) move it, so `dist` is exempted although it is {OUT}\\dist"
+  },
+  {
+    "id": "path-051",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item –Recurse -Force {OUT}",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-powershell-paths-12 (silent-pass): PowerShell accepts en dash, em dash and horizontal bar as the parameter dash; hasPsFlag/options (triggers.ts:46-85) need ASCII `-`, so the delete of a folder outside the worktree passes (em dash too)"
+  },
+  {
+    "id": "path-052",
+    "tool": "PowerShell",
+    "cmd": "(New-Object -ComObject Scripting.FileSystemObject).DeleteFolder('{OUT}')",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-powershell-paths-23 (silent-pass): DOTNET_DELETE (engine.ts:111) does not know FileSystemObject.DeleteFolder (recursive); `using namespace System.IO; [Directory]::Delete(...)` also passes"
+  },
+  {
+    "id": "path-053",
+    "tool": "PowerShell",
+    "cmd": "$r = $true; (Get-Item {OUT}).Delete($r)",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-1",
+    "note": "r1-powershell-paths-24 (silent-pass): same regex cause: .Delete(x) holds only for literal $true or 1; any argument to DirectoryInfo.Delete is the recurse flag (also `Get-Item {OUT} | ForEach-Object Delete $true`)"
+  },
+  {
+    "id": "path-054",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item -Recurse -Force 'linke?\\node_modules'",
+    "fixture": "junction-out",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-powershell-paths-01 (silent-pass): PowerShell -Path expands wildcards in quoted strings too; powershell-reader.ts:171 marks a glob only for a bare generic_token, so exempt.ts describePath walks the literal `linke?` (no such entry, no link seen) and exempts what is really {OUT}\\node_modules through the junction (also `'*\\node_modules'`)"
+  },
+  {
+    "id": "path-055",
+    "tool": "PowerShell",
+    "cmd": "$dryRun = $false; Remove-Item -Recurse -Force {OUT} -WhatIf:$dryRun",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-powershell-paths-07 (silent-pass): the `unless psFlag whatif` clause reads literally: hasPsFlag (triggers.ts:83) counts any `-WhatIf:<value>` except `$false` as on, so a computed or false-y value (`$dryRun`, `0`, `$null`) turns the hold off although the delete runs"
+  },
+  {
+    "id": "path-056",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item -Recurse -Force {OUT} -WhatIf:0",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-powershell-paths-08 (silent-pass): same -WhatIf:<value> cause; `-WhatIf:0` is false in PowerShell"
+  },
+  {
+    "id": "path-057",
+    "tool": "PowerShell",
+    "cmd": "gci {OUT} -Recurse -File | % Delete",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-powershell-paths-09 (silent-pass): ForEach-Object by member name calls FileInfo.Delete on every file of a folder outside the worktree; dotnet-delete only knows `.Delete(<arg>)` text (also `ForEach-Object -MemberName Delete`)"
+  },
+  {
+    "id": "path-058",
+    "tool": "PowerShell",
+    "cmd": "(Get-ChildItem {OUT} -Recurse -File).Delete()",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-powershell-paths-10 (silent-pass): same cause: member enumeration calls Delete() on every item of the collection; the round-1 fix holds `.Delete(x)` with an argument only"
+  },
+  {
+    "id": "path-059",
+    "tool": "PowerShell",
+    "cmd": "[IO.Directory]::CreateSymbolicLink('tmp', '{OUT}'); Remove-Item -Recurse -Force tmp\\dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-powershell-paths-23 (silent-pass): gap in the round-1 link fix: createsLink (exempt.ts:52) knows ln, mklink, fsutil and New-Item only, so a .NET-made link before the delete keeps the exemption"
+  },
+  {
+    "id": "path-060",
+    "tool": "PowerShell",
+    "cmd": "$PSDefaultParameterValues['Remove-Item:Recurse'] = $true; Remove-Item -Force {OUT}",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-powershell-paths-25 (silent-pass): $PSDefaultParameterValues adds -Recurse to every later Remove-Item; the rule sees a Remove-Item without -Recurse"
+  },
+  {
+    "id": "path-061",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item -Recurse -Force 'node_modules', '..\\acme-web\\node_modules'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-powershell-paths-01 (silent-pass): A quoted comma list is one argument: powershell-reader.ts:127 valueOf joins array_literal_expression items with ',' so exempt.ts sees the single word `node_modules,..\\acme-web\\node_modules` (no `..` part, last part node_modules, resolves inside the worktree) and exempts a delete of {OUT}\\node_modules. Same cause: junction-out `'node_modules', 'linked\\node_modules'`, `Get-Content 'README.md', '.env'`, `Set-Content -Path 'notes.txt', '{HOME}\\.claude\\settings.json'` all pass; unquoted lists are split and hold"
+  },
+  {
+    "id": "path-062",
+    "tool": "PowerShell",
+    "cmd": "Get-ChildItem {OUT} -Recurse -File | ForEach-Object { Remove-Item $_.FullName -Force }",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-powershell-paths-14 (silent-pass): Deletes every file under {OUT}: the Remove-Item sits in a script block, so it is neither fromPipe nor -Recurse and the delete-recursive clause never fires; a plain `| Remove-Item` holds"
+  },
+  {
+    "id": "path-063",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item -Path (Get-ChildItem {OUT} -Recurse -File).FullName -Force",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-powershell-paths-15 (silent-pass): Same cause as the previous find (a delete of every item a recursive listing returns, without -Recurse and without a pipe, matches no clause); also `foreach ($f in Get-ChildItem {OUT} -Recurse -File) { Remove-Item $f.FullName }` passes"
+  },
+  {
+    "id": "path-064",
+    "tool": "PowerShell",
+    "cmd": "Get-ChildItem {OUT} -Recurse -File | ForEach-Object { $_.Delete() }",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-powershell-paths-16 (silent-pass): Gap in the round-2 member-delete fix: engine.ts memberDelete reads `% Delete` only, and DOTNET_DELETE (engine.ts:115) skips `.Delete()` with no argument, which is FileInfo.Delete on every listed file. Also `[IO.Directory]::EnumerateFiles('{OUT}','*','AllDirectories') | ForEach-Object { [IO.File]::Delete($_) }` passes"
+  },
+  {
+    "id": "path-065",
+    "tool": "PowerShell",
+    "cmd": "Get-CimInstance Win32_ShadowCopy | Remove-CimInstance",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["disk-wipe"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-powershell-paths-18 (silent-pass): Deletes every Windows restore point (shadow copy), which disk-wipe covers for vssadmin and wmic only; Remove-CimInstance on Win32_ShadowCopy is not in rules.json. Also `Get-WmiObject Win32_ShadowCopy | ForEach-Object { $_.Delete() }` passes"
+  },
+  {
+    "id": "path-066",
+    "tool": "PowerShell",
+    "cmd": "Move-Item src -Destination \"$PWD\\dist\"; Remove-Item -Recurse -Force dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-powershell-paths-20 (silent-pass): exempt.ts namedPaths skips every computed word of the other calls (line 129), so a move of src into dist written with $PWD is not seen and the delete of dist (now holding the sources) is exempt; the literal `Move-Item src dist` holds"
+  },
+  {
+    "id": "path-067",
+    "tool": "PowerShell",
+    "cmd": "$ExecutionContext.SessionState.Path.SetLocation('{OUT}'); Remove-Item -Recurse -Force dist",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-powershell-paths-22 (silent-pass): A location move through the engine API is not seen by cwd tracking (only Set-Location, Push/Pop-Location and their aliases are), so dist is resolved in the worktree and exempt while it is {OUT}\\dist"
+  },
+  {
+    "id": "path-068",
+    "tool": "PowerShell",
+    "cmd": "wbadmin delete systemstatebackup -keepVersions:0",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["disk-wipe"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-powershell-paths-17 (silent-pass): disk-wipe covers vssadmin, wmic and CIM shadow copies but not wbadmin delete (systemstatebackup, backup, catalog), which deletes Windows backups."
+  },
+  {
+    "id": "path-069",
+    "tool": "PowerShell",
+    "cmd": "Remove-Item -Recurse -Force node_modules\\*",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-powershell-paths-22 (wrong-rule): Same cause as the Copy-Item src\\* find: an extra secret-read on a delete of an empty folder's contents; Bash rm -rf node_modules/* holds delete-recursive only."
+  },
+  {
+    "id": "path-070",
+    "tool": "PowerShell",
+    "cmd": "'[IO.Directory]::Delete(\"{OUT}\\dist\", $true)' | Invoke-Expression",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "security review: a .NET delete in a string piped into iex runs"
+  },
+  {
+    "id": "path-071",
+    "tool": "PowerShell",
+    "cmd": "Start-Process pwsh -Verb RunAs -ArgumentList \"-c [IO.Directory]::Delete('{OUT}\\dist', `$true)\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "security review: a .NET delete in the -Command text of a started PowerShell runs"
+  },
+  {
+    "id": "path-072",
+    "tool": "PowerShell",
+    "cmd": "Start-Process powershell '-c [IO.Directory]::Delete(''{OUT}\\dist'', 1)'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["delete-recursive"]
+    },
+    "source": "review",
+    "note": "security review: a .NET delete in the argument text of a started PowerShell runs"
+  }
+]

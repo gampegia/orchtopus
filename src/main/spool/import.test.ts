@@ -175,6 +175,20 @@ describe('importSpool', () => {
     expect(received()).toHaveLength(3);
   });
 
+  it('imports a line that carries last_assistant_message without it', async () => {
+    addSession();
+    const item = {
+      ...envelope({ hook: 'Stop' }),
+      fields: { stop_hook_active: false, last_assistant_message: 'spooled assistant text' },
+    };
+    writeSpool([JSON.stringify(item)]);
+    await expect(importSpool(store, paths)).resolves.toMatchObject({ imported: 1, damaged: 0 });
+    const stored = JSON.stringify(readEvents(store.db));
+    expect(stored).toContain(item.id);
+    expect(stored).not.toContain('last_assistant_message');
+    expect(stored).not.toContain('spooled assistant text');
+  });
+
   it('matches by worktree folder when the Claude session id is not known yet', async () => {
     addSession(null);
     const inside = envelope({
@@ -327,7 +341,7 @@ for (let i = 0; i < 200; i++) {
           const child = spawn(
             process.execPath,
             ['--no-warnings', appender, paths.spoolFile, `w${String(n)}`],
-            { stdio: 'ignore' },
+            { stdio: 'ignore', windowsHide: true },
           );
           child.on('error', reject);
           child.on('exit', (code) => {

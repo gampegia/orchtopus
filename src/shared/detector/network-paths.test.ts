@@ -1,0 +1,102 @@
+// Re-review N1 (spec 5.3 "Network paths"): the detector never touches a network path. A URL
+// or a UNC path (`\\host\share`, `//host/share`) is checked by its name only: no realpath, no
+// lstat, no read through the injected fs and no git call in such a folder. An SMB lookup of a
+// remote host can stall the app's main thread for seconds and can send credentials.
+import { describe, expect, it, vi } from 'vitest';
+
+const touched = vi.hoisted(() => [] as string[]);
+
+vi.mock('node:fs', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs')>();
+  const realpathSync = Object.assign(
+    (p: string, ...rest: unknown[]) => {
+      touched.push(p);
+      return (real.realpathSync as (...a: unknown[]) => string)(p, ...rest);
+    },
+    {
+      native: (p: string) => {
+        touched.push(p);
+        return real.realpathSync.native(p);
+      },
+    },
+  );
+  const lstatSync = (p: string, ...rest: unknown[]) => {
+    touched.push(p);
+    return (real.lstatSync as (...a: unknown[]) => unknown)(p, ...rest);
+  };
+  return { ...real, default: { ...real, realpathSync, lstatSync }, realpathSync, lstatSync };
+});
+
+const { analyze } = await import('./analyze');
+const { detectorDeps, gitStub, memoryFs, shellInput } =
+  await import('./test-helpers/detector-deps');
+
+/** A network path after Windows normalising; `\\?\C:\` and `\\.\C:\` are local. */
+const isNetwork = (p: string): boolean => {
+  const w = p.replace(/\//g, '\\');
+  if (/^\\\\[?.]\\unc\\/i.test(w)) return true;
+  if (/^\\\\[?.]\\/.test(w)) return false;
+  return w.startsWith('\\\\');
+};
+
+async function run(command: string, tool = 'Bash') {
+  touched.length = 0;
+  const fs = memoryFs({});
+  const git = gitStub();
+  const started = performance.now();
+  const result = await analyze(shellInput(command, { tool }), detectorDeps({ fs, git }));
+  return {
+    ms: performance.now() - started,
+    verdict: result.verdict,
+    network: [...touched, ...fs.reads, ...git.calls].filter((p) =>
+      isNetwork(p.replace(/^\w+\(/, '')),
+    ),
+  };
+}
+
+describe('network paths are never touched', () => {
+  it.each([
+    'git clone https://github.com/acme/acme-web',
+    'git ls-remote https://github.com/acme/acme-web',
+    'git remote add origin ssh://git@github.com/acme/acme-web.git',
+    'git clone git@github.com:acme/acme-web.git',
+    'git fetch https://gitlab.com/acme/acme-web main:refs/remotes/x',
+  ])('%s passes fast with no fs call on a network path', async (command) => {
+    const { ms, verdict, network } = await run(command);
+    expect(verdict).toEqual({ kind: 'pass' });
+    expect(network).toEqual([]);
+    expect(ms).toBeLessThan(200);
+  });
+
+  it('a UNC word is checked by its name only', async () => {
+    const read = await run('cat //fileserver/share/notes.txt');
+    expect(read.verdict).toEqual({ kind: 'pass' });
+    expect(read.network).toEqual([]);
+    const secret = await run('cat //fileserver/share/.ssh/id_rsa');
+    expect(secret.verdict).toEqual({ kind: 'hold', ruleIds: ['secret-read'] });
+    expect(secret.network).toEqual([]);
+    const settings = await run(
+      'Set-Content \\\\fileserver\\share\\.claude\\settings.json x',
+      'PowerShell',
+    );
+    expect(settings.verdict).toEqual({ kind: 'hold', ruleIds: ['self-config'] });
+    expect(settings.network).toEqual([]);
+  });
+
+  it('a delete on a UNC path holds without a look at the share', async () => {
+    const { verdict, network } = await run(
+      'Remove-Item -Recurse \\\\fileserver\\share\\dist',
+      'PowerShell',
+    );
+    expect(verdict).toEqual({ kind: 'hold', ruleIds: ['delete-recursive'] });
+    expect(network).toEqual([]);
+  });
+
+  it('a cd into a share reads no package.json and runs no git there', async () => {
+    const npm = await run('Set-Location \\\\fileserver\\share; npm run build', 'PowerShell');
+    expect(npm.network).toEqual([]);
+    const push = await run('Set-Location \\\\fileserver\\share; git push', 'PowerShell');
+    expect(push.network).toEqual([]);
+    expect(push.verdict).toEqual({ kind: 'hold', ruleIds: ['unreadable-command'] });
+  });
+});

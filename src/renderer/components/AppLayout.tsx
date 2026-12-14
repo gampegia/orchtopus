@@ -6,6 +6,7 @@ import {
   type LayoutStorage,
 } from 'react-resizable-panels';
 import { EmptyState } from './EmptyState';
+import { InboxScreen } from './InboxScreen';
 import { SessionList } from './SessionList';
 import { SessionPane } from './SessionPane';
 import { StatusBar } from './StatusBar';
@@ -85,10 +86,13 @@ function MainColumn(): React.JSX.Element {
   const projects = useAppStore((store) => store.state.projects);
   const session = useAppStore(selectedSession);
   const openDialog = useAppStore((store) => store.openDialog);
+  const inbox = useAppStore((store) => store.view === 'inbox');
 
   let content: React.JSX.Element | null;
   if (!ready) {
     content = null;
+  } else if (inbox) {
+    content = <InboxScreen />;
   } else if (projects.length === 0) {
     content = (
       <EmptyState

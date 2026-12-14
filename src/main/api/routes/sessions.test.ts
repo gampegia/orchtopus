@@ -22,12 +22,16 @@ function stubService() {
       Promise.resolve({ id: 's1', state: 'running' } as SessionView),
     ),
     open: vi.fn<SessionService['open']>(() => Promise.resolve({ terminalId: 't1' })),
-    stop: vi.fn<SessionService['stop']>(() => Promise.resolve()),
+    stop: vi.fn<SessionService['stop']>(() => Promise.resolve('stopped')),
     remove: vi.fn<SessionService['remove']>(() => Promise.resolve()),
     reveal: vi.fn<SessionService['reveal']>(() => Promise.resolve()),
     vscodeAvailable: vi.fn<SessionService['vscodeAvailable']>(() => Promise.resolve(false)),
     rewriteSessionFiles: vi.fn<SessionService['rewriteSessionFiles']>(() => Promise.resolve()),
+    refreshRules: vi.fn<SessionService['refreshRules']>(() => Promise.resolve()),
+    rewriteProject: vi.fn<SessionService['rewriteProject']>(() => Promise.resolve()),
+    write: vi.fn<SessionService['write']>(() => Promise.resolve()),
     resumePending: vi.fn<SessionService['resumePending']>(() => Promise.resolve()),
+    cancelStart: vi.fn<SessionService['cancelStart']>(() => undefined),
   } satisfies SessionService;
 }
 
@@ -40,7 +44,7 @@ async function setup() {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
-  return { service, send };
+  return { service, send, api };
 }
 
 const START = {
@@ -69,6 +73,18 @@ describe('session routes', () => {
     expect(res.status).toBe(422);
     expect(await res.json()).toMatchObject({ field: 'task' });
     expect(service.start).not.toHaveBeenCalled();
+  });
+
+  it('POST /v1/sessions/:id/open passes resume: true to the service', async () => {
+    const { service, send } = await setup();
+    expect((await send('POST', '/v1/sessions/s1/open', { cols: 120, rows: 30 })).status).toBe(200);
+    expect(service.open).toHaveBeenLastCalledWith('s1', { cols: 120, rows: 30 }, { resume: false });
+    const res = await send('POST', '/v1/sessions/s1/open', { cols: 120, rows: 30, resume: true });
+    expect(res.status).toBe(200);
+    expect(service.open).toHaveBeenLastCalledWith('s1', { cols: 120, rows: 30 }, { resume: true });
+    expect(
+      (await send('POST', '/v1/sessions/s1/open', { cols: 1, rows: 1, resume: 'yes' })).status,
+    ).toBe(422);
   });
 
   it('open, stop, remove and reveal validate their bodies', async () => {
@@ -120,5 +136,44 @@ describe('session routes', () => {
     });
     expect(bad.status).toBe(422);
     expect(await bad.json()).toMatchObject({ field: 'deleteIgnored.digest' });
+  });
+
+  it('POST /v1/sessions/starts/:requestId/cancel asks the service and answers 204 at once', async () => {
+    const { service, send } = await setup();
+    const res = await send('POST', '/v1/sessions/starts/request-0001/cancel', {});
+    expect(res.status).toBe(204);
+    expect(service.cancelStart).toHaveBeenCalledWith('request-0001');
+  });
+
+  it('the cancel route passes 404 and 409 on and checks the id and the body', async () => {
+    const { service, send } = await setup();
+    service.cancelStart.mockImplementationOnce(() => {
+      throw new HttpError(404, 'This start does not exist.');
+    });
+    expect((await send('POST', '/v1/sessions/starts/request-0002/cancel', {})).status).toBe(404);
+    service.cancelStart.mockImplementationOnce(() => {
+      throw new HttpError(409, 'Too late to cancel.');
+    });
+    const late = await send('POST', '/v1/sessions/starts/request-0003/cancel', {});
+    expect(late.status).toBe(409);
+    expect(await late.json()).toMatchObject({ error: 'Too late to cancel.' });
+    expect((await send('POST', '/v1/sessions/starts/x/cancel', {})).status).toBe(422);
+    expect(
+      (await send('POST', '/v1/sessions/starts/request-0004/cancel', { force: true })).status,
+    ).toBe(422);
+    expect(service.cancelStart).toHaveBeenCalledTimes(2);
+  });
+
+  it('the cancel route needs the ui token', async () => {
+    const { service, api } = await setup();
+    const path = '/v1/sessions/starts/request-0001/cancel';
+    const init = {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    };
+    expect((await fetch(api.url(path), init)).status).toBe(401);
+    expect((await api.hookRequest('upload-fix', path, init)).status).toBe(403);
+    expect(service.cancelStart).not.toHaveBeenCalled();
   });
 });

@@ -1,0 +1,5 @@
+{
+  "loggedIn": true,
+  "subscriptionType": "<string: plan name>",
+  "planTier": "<string: plan tier>"
+}

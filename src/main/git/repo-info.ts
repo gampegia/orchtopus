@@ -1,9 +1,11 @@
 // Project detection: is a folder the top level of a normal Git repository,
 // what is its default branch, which remotes does it have (credentials
 // stripped) and which provider hosts `origin`.
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { findNetworkLink, realpathLocal } from '../paths/links';
 import { GitMissingError, gitOut, runGit } from './git';
+import { refNameProblem } from './ref-names';
 import { stripCredentials } from './remote-url';
 
 export interface RemoteInfo {
@@ -33,6 +35,16 @@ export type RepoInspection =
 const FALLBACK_DEFAULT_BRANCH = 'main';
 
 export async function inspectRepo(path: string): Promise<RepoInspection> {
+  // First of all: the folder check and git would open the link target, which contacts the host
+  // of a network share.
+  if (findNetworkLink(path) !== null) {
+    return {
+      ok: false,
+      reason: 'not-a-repo',
+      message:
+        'This folder is, or lies behind, a link to a network location. Pick a folder on a local drive.',
+    };
+  }
   if (!isDirectory(path)) {
     return { ok: false, reason: 'not-a-repo', message: 'The folder does not exist.' };
   }
@@ -122,6 +134,8 @@ async function listRemotes(root: string): Promise<RemoteInfo[]> {
   const names = (await gitOut(['remote'], root)) ?? '';
   const remotes: RemoteInfo[] = [];
   for (const name of names.split(/\r?\n/).filter((n) => n !== '')) {
+    // A name that starts with a dash would be read by `get-url` as an option.
+    if (refNameProblem('remote', name) !== null) continue;
     const res = await runGit(['remote', 'get-url', name], { cwd: root });
     if (res.code === 0) remotes.push({ name, url: stripCredentials(res.stdout.trim()) });
   }
@@ -158,12 +172,14 @@ function isDirectory(path: string): boolean {
   }
 }
 
+/** The resolved path, made canonical when that is safe: a network link or a missing path keeps it. */
 function canonical(path: string): string {
   let p = resolve(path);
   try {
-    p = realpathSync.native(p);
+    p = realpathLocal(p);
   } catch {
-    // Keep the resolved path when it cannot be canonicalised.
+    // Keep the resolved path when it cannot be canonicalised, and for a link that leads to a
+    // network location (NetworkLinkError): realpath would contact the host.
   }
   return process.platform === 'win32' ? p.toLowerCase() : p;
 }

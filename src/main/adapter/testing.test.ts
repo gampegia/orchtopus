@@ -9,7 +9,10 @@ import { removeDir, sleep } from './testing';
 describe('removeDir', () => {
   it('waits for a child that holds the folder as its cwd', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'orch-remove-'));
-    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 800)'], { cwd: dir });
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 800)'], {
+      cwd: dir,
+      windowsHide: true,
+    });
     await new Promise<void>((resolve) =>
       child.once('spawn', () => {
         resolve();

@@ -1,0 +1,4 @@
+{
+  "description": "Orchtopus guard hooks module, built from src/guard-mod/register.ts",
+  "modules": ["./register.mjs"]
+}

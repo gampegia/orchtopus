@@ -5,8 +5,8 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
-import { isTerminalEscapeKey } from './terminal-focus';
-import { buildXtermTheme, xtermFont } from './xterm-theme';
+import { terminalKeyFilter } from './terminal-focus';
+import { buildTerminalOptions } from './xterm-theme';
 
 /** The host element keeps its xterm, so e2e tests can read the buffer. */
 export type TerminalHost = HTMLDivElement & { orchtopusTerminal?: Terminal };
@@ -20,14 +20,13 @@ const readToken = (name: string): string =>
   getComputedStyle(document.documentElement).getPropertyValue(name);
 
 export interface MountOptions {
-  /** Called on F6, which xterm then does not send: the way out, since Tab goes to the PTY. */
+  /** Called on F6, which xterm then does not send: the way out, since Tab goes to the PTY. App keys never reach the PTY either. */
   onEscape?: () => void;
 }
 
 export function mountXterm(host: TerminalHost, options: MountOptions = {}): MountedXterm {
   const term = new Terminal({
-    ...xtermFont(readToken),
-    theme: buildXtermTheme(readToken),
+    ...buildTerminalOptions(readToken),
     allowProposedApi: true,
     smoothScrollDuration: 0,
     cursorBlink: false,
@@ -39,14 +38,8 @@ export function mountXterm(host: TerminalHost, options: MountOptions = {}): Moun
   term.loadAddon(new Unicode11Addon());
   term.unicode.activeVersion = '11';
   const { onEscape } = options;
-  if (onEscape !== undefined) {
-    term.attachCustomKeyEventHandler((event) => {
-      if (!isTerminalEscapeKey(event)) return true;
-      event.preventDefault();
-      onEscape();
-      return false;
-    });
-  }
+  // An app key (the inbox) is not for the PTY: xterm skips it and the window handler gets it.
+  term.attachCustomKeyEventHandler((event) => terminalKeyFilter(event, onEscape));
   term.open(host);
   host.orchtopusTerminal = term;
   try {
@@ -68,7 +61,10 @@ export function mountXterm(host: TerminalHost, options: MountOptions = {}): Moun
 
   const media = window.matchMedia('(prefers-color-scheme: dark)');
   const retheme = (): void => {
-    term.options.theme = buildXtermTheme(readToken);
+    // The theme and the contrast ratio both follow the colour mode.
+    const { theme, minimumContrastRatio } = buildTerminalOptions(readToken);
+    term.options.theme = theme;
+    term.options.minimumContrastRatio = minimumContrastRatio;
   };
   media.addEventListener('change', retheme);
 

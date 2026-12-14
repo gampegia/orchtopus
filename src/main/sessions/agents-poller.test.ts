@@ -20,6 +20,7 @@ function fakeTracker(): StateTracker & { results: PollResult[] } {
     onProcessStarted: () => undefined,
     onStartFailed: () => undefined,
     clearStarting: () => undefined,
+    setNotice: () => undefined,
     tick: () => undefined,
     agentsReachable: () => true,
   };
@@ -30,6 +31,22 @@ afterEach(() => {
 });
 
 describe('agents poller', () => {
+  it('stamps a good poll with the time it started, not when the list came back', async () => {
+    const tracker = fakeTracker();
+    let ms = 1000;
+    const poller = createAgentsPoller({
+      list: () => {
+        ms += 2500;
+        return Promise.resolve([]);
+      },
+      tracker,
+      intervalMs: 1000,
+      now: () => ms,
+    });
+    await poller.pollNow();
+    expect(tracker.results).toEqual([{ ok: true, entries: [], startedAt: 1000 }]);
+  });
+
   it('skips a tick while a poll is in flight', async () => {
     vi.useFakeTimers();
     const tracker = fakeTracker();
@@ -40,7 +57,7 @@ describe('agents poller', () => {
           release = resolve;
         }),
     );
-    const poller = createAgentsPoller({ list, tracker, intervalMs: 1000 });
+    const poller = createAgentsPoller({ list, tracker, intervalMs: 1000, now: Date.now });
     poller.start();
     await vi.advanceTimersByTimeAsync(1000);
     expect(list).toHaveBeenCalledTimes(1);
@@ -49,9 +66,10 @@ describe('agents poller', () => {
     const manual = poller.pollNow();
     expect(list).toHaveBeenCalledTimes(1);
 
+    const startedAt = Date.now() - 3000;
     release([]);
     await manual;
-    expect(tracker.results).toEqual([{ ok: true, entries: [] }]);
+    expect(tracker.results).toEqual([{ ok: true, entries: [], startedAt }]);
     await vi.advanceTimersByTimeAsync(1000);
     expect(list).toHaveBeenCalledTimes(2);
     poller.stop();
@@ -70,6 +88,7 @@ describe('agents poller', () => {
         list: () => Promise.reject(error),
         tracker,
         intervalMs: 1000,
+        now: Date.now,
       });
       await poller.pollNow();
       expect(tracker.results).toEqual([{ ok: false, error: error.message }]);
@@ -86,6 +105,7 @@ describe('agents poller', () => {
       list: () => Promise.resolve([]),
       tracker,
       intervalMs: 1000,
+      now: Date.now,
     });
     await expect(poller.pollNow()).rejects.toThrow('tracker broke');
     expect(onPoll).toHaveBeenCalledTimes(1);

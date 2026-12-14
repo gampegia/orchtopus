@@ -39,6 +39,21 @@ function notFlag(value: string, what: string): string {
   return value;
 }
 
+const LAUNCH_FLAGS: ReadonlySet<string> = new Set(['--plugin-dir', '--debug-file']);
+
+/**
+ * The per-session flags as pairs of a known flag and a value that is not a flag, so a value can
+ * never smuggle in another option.
+ */
+function checkLaunchFlags(flags: readonly string[]): string[] {
+  if (flags.length % 2 !== 0) throw new StartError('Invalid session flags.');
+  for (let i = 0; i < flags.length; i += 2) {
+    if (!LAUNCH_FLAGS.has(flags[i] ?? '')) throw new StartError('Invalid session flags.');
+    notFlag(flags[i + 1] ?? '', 'session flag value');
+  }
+  return [...flags];
+}
+
 /** The `--bg` argv in the pinned order; unset optional values are left out. */
 export function buildStartArgs(input: StartInput): string[] {
   if (!MODES.has(input.mode)) throw new StartError('Invalid permission mode.');
@@ -52,6 +67,7 @@ export function buildStartArgs(input: StartInput): string[] {
     notFlag(input.systemPromptFile, 'system prompt file'),
   ];
   if (input.agentsJson !== null) args.push('--agents', notFlag(input.agentsJson, 'agents'));
+  args.push(...checkLaunchFlags(input.launchFlags ?? []));
   for (const dir of input.pluginDirs) args.push('--plugin-dir', notFlag(dir, 'plugin folder'));
   if (input.model !== null) args.push('--model', input.model);
   if (input.effort !== null) args.push('--effort', input.effort);
@@ -182,12 +198,18 @@ export function createBackgroundAdapter(deps: {
 
     list,
 
-    resume: async (ref) => {
+    resume: async (ref, launchFlags = []) => {
       const sessionId = checkId(ref.sessionId, 'session id');
+      let flags: string[];
+      try {
+        flags = checkLaunchFlags(launchFlags);
+      } catch (error) {
+        throw new AdapterError(error instanceof Error ? error.message : 'Invalid session flags.');
+      }
       const cwd = await cwdOf(ref);
       let res: ClaudeResult;
       try {
-        res = await runClaude(cmd, ['--bg', '--resume', sessionId], {
+        res = await runClaude(cmd, ['--bg', '--resume', sessionId, ...flags], {
           cwd,
           timeoutMs: START_TIMEOUT_MS,
         });

@@ -1,0 +1,24 @@
+{
+  "description": "PermissionRequest for a Bash command; waits at blocked/waiting until answered by hook or terminal gate.",
+  "steps": [
+    { "at": 0, "state": "working", "status": "busy", "output": "● Running node script\r\n" },
+    {
+      "at": 100,
+      "ask": {
+        "event": "PermissionRequest",
+        "fixture": "PermissionRequest.bash-print",
+        "terminalGate": "terminal-yes"
+      }
+    },
+    {
+      "at": 150,
+      "state": "done",
+      "status": "idle",
+      "output": "● Done.\r\n",
+      "hook": {
+        "event": "Stop",
+        "payload": { "stop_hook_active": false, "last_assistant_message": "Done." }
+      }
+    }
+  ]
+}

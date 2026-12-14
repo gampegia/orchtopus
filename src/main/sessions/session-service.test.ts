@@ -1,13 +1,13 @@
 // The session service against the fake claude CLI, a temp repository with a remote and a temp
 // data folder. Polls are driven by hand (tracker.onPoll with the adapter's list).
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { STILL_STARTING_MESSAGE, type StreamMessage } from '../../shared/api-types';
 import type { HookEnvelope } from '../../shared/hook-envelope';
-import type { AgentAdapter } from '../adapter/agent-adapter';
+import { StartError, type AgentAdapter } from '../adapter/agent-adapter';
 import { createBackgroundAdapter } from '../adapter/background-adapter';
 import { createTerminalRegistry, type TerminalRegistry } from '../adapter/terminals';
 import {
@@ -20,6 +20,8 @@ import {
 } from '../adapter/testing';
 import { HttpError } from '../api/router';
 import { createHookRoutes, setEnvelopeListener } from '../api/routes/hooks';
+import { createHookTokens, type HookTokens } from '../api/hook-tokens';
+import { hookCaller, routeRequest } from '../api/testing';
 import { createAppContext, type AppContext } from '../app-context';
 import { hookInvocation } from '../base-setup/settings';
 import {
@@ -29,10 +31,18 @@ import {
 } from '../base-setup/building-blocks';
 import { claudeConfigPaths } from '../claude/claude-home';
 import { filterByCwd } from '../claude/agents';
-import { resolveDataPaths, sessionFiles, type DataPaths } from '../data-folder';
+import {
+  debugLogFile,
+  hookTokenFile,
+  resolveDataPaths,
+  sessionFiles,
+  type DataPaths,
+} from '../data-folder';
 import { runGit } from '../git/git';
 import {
+  checkNewWorktree,
   checkRemovable,
+  copyIntoWorktree,
   createWorktree,
   IGNORED_FILES_MESSAGE,
   ignoredDigest,
@@ -44,11 +54,18 @@ import { createActionRunner, type ActionRunner } from '../store/actions';
 import { openStore, readEvents, type Store } from '../store/event-log';
 import { getSession, getSessionState, listActionsOfKind, listSessions } from '../store/projections';
 import { makeTempDir, type TempDir } from '../store/testing';
+import { skipUnlessLinksAllowed } from '../test-helpers/links';
 import { createTempRepo, git, type TempRepo } from '../test-helpers/temp-repo';
+import { sha256Hex } from '../../shared/hash';
+import { splitStartParams } from './start-params';
 import { createStateTracker, type StateTracker } from './state-tracker';
+import type { SessionStartChecks } from './start-checks';
+import { failClosedChecks } from './testing';
 import {
+  CANCEL_TOO_LATE,
   createSessionService,
   INTERRUPTED_TWICE,
+  START_CANCELLED,
   vscodeFileUrl,
   type SessionService,
   type SessionServiceDeps,
@@ -72,6 +89,7 @@ let projects: ProjectService;
 let adapter: AgentAdapter;
 let projectId: string;
 let published: StreamMessage[];
+let hookTokens: HookTokens;
 let counter = 0;
 let extraRepos: TempRepo[] = [];
 
@@ -91,6 +109,7 @@ beforeEach(async () => {
   temp = makeTempDir();
   paths = resolveDataPaths({ env: { ORCHTOPUS_DATA_DIR: temp.dir }, appData: temp.dir });
   store = openStore(paths.stateDb);
+  hookTokens = createHookTokens({ paths });
   repo = await createTempRepo({ withRemote: true });
   trust(repo.root);
   ctx = createAppContext({ paths, store });
@@ -154,6 +173,8 @@ function deps(overrides: Partial<SessionServiceDeps> = {}): SessionServiceDeps {
     sessionView: ctx.sessionView,
     shell: { openPath: () => Promise.resolve(''), openExternal: () => Promise.resolve() },
     whereCode: () => Promise.resolve(false),
+    hookTokens,
+    checks: failClosedChecks(),
     ...overrides,
   };
 }
@@ -244,6 +265,17 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(hints.some((h) => h.includes('turn hooks off'))).toBe(false);
   });
 
+  it('start answers 409 for a data folder the hook command line cannot carry, before session.created', async () => {
+    const odd = { ...paths, launcher: join(paths.binDir, 'a&b', 'orchtopus-hook.cmd') };
+    const req = input();
+    const error = await rejection(service({ paths: odd }).start(req));
+    expect(error.status).toBe(409);
+    expect(error.message).toMatch(/Move the data folder to a path without/);
+    expect(readEvents(store.db).some((e) => e.type === 'session.created')).toBe(false);
+    expect(actions.get(req.requestId)).toBeUndefined();
+    expect(actions.pending()).toHaveLength(0);
+  });
+
   it('start creates the worktree, files and a running session', async () => {
     const view = await service().start(input());
     expect(view.state).toBe('running');
@@ -271,6 +303,29 @@ describe('session service', { timeout: 60_000 }, () => {
     const project = ctx.snapshot().projects.find((p) => p.id === projectId);
     expect(project?.lastStart).toEqual({ model: null, effort: null, mode: 'auto' });
     expect(published.some((m) => m.kind === 'session' && m.session.id === view.id)).toBe(true);
+  });
+
+  it('the second mods pass of a start reuses the first scan; a resume scans afresh (F1)', async () => {
+    const base = failClosedChecks();
+    const passes: Parameters<SessionStartChecks['prepareMods']>[0][] = [];
+    const scan = { byCwd: new Map(), loginText: '{}' };
+    const checks: SessionStartChecks = {
+      ...base,
+      prepareMods: (session) => {
+        passes.push(session);
+        return Promise.resolve({ allowedMods: [], disabledPluginIds: [], notice: null, scan });
+      },
+    };
+    const s = service({ checks });
+    const view = await s.start(input());
+    expect(passes.map((p) => p.cwds)).toEqual([[repo.root], [repo.root, worktree()]]);
+    expect(passes[0]?.earlier).toBeUndefined();
+    expect(passes[1]?.earlier).toBe(scan);
+    await s.stop(view.id);
+    await poll();
+    await s.open(view.id, SIZE, { resume: true });
+    expect(passes[2]?.cwds).toEqual([worktree()]);
+    expect(passes[2]?.earlier).toBeUndefined();
   });
 
   it('start logs action.started before git worktree add runs', async () => {
@@ -345,6 +400,133 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(branch).toMatchObject({ status: 422, field: 'branch' });
   });
 
+  it('start logs promptSha256 and promptLength, never the text', async () => {
+    const prompt = 'acme-first-prompt-42';
+    const req = input({ prompt });
+    await service().start(req);
+    for (const event of readEvents(store.db)) {
+      expect(JSON.stringify(event.payload)).not.toContain(prompt);
+    }
+    const started = readEvents(store.db).find(
+      (e) =>
+        e.type === 'action.started' &&
+        (e.payload as { actionId?: string }).actionId === req.requestId,
+    );
+    expect((started?.payload as { params: unknown }).params).toMatchObject({
+      promptSha256: sha256Hex(prompt),
+      promptLength: prompt.length,
+    });
+    expect(actions.get(req.requestId)?.params).not.toHaveProperty('prompt');
+  });
+
+  it('the prompt reaches adapter.start from memory', async () => {
+    const prompts: (string | null)[] = [];
+    const spying: AgentAdapter = {
+      ...adapter,
+      start: (startInput) => {
+        prompts.push(startInput.prompt);
+        return adapter.start(startInput);
+      },
+    };
+    const view = await service({ adapter: spying }).start(input({ prompt: 'acme-first-prompt' }));
+    expect(prompts).toEqual(['acme-first-prompt']);
+    expect(getSessionState(store.db, view.id)?.notice).toBeNull();
+    expect(view.notice).toBeNull();
+  });
+
+  it('a start resumed after a crash before claude-bg starts without the prompt and sets the notice "The first prompt was not sent. Send it again in the terminal."', async () => {
+    const req = input({ prompt: 'acme-first-prompt' });
+    // The first run "crashed" right after its action was logged: the text was only in memory.
+    actions.begin('session.start', splitStartParams(req).stored, req.requestId);
+    const prompts: (string | null)[] = [];
+    const spying: AgentAdapter = {
+      ...adapter,
+      start: (startInput) => {
+        prompts.push(startInput.prompt);
+        return adapter.start(startInput);
+      },
+    };
+    await service({ adapter: spying }).resumePending();
+    expect(prompts).toEqual([null]);
+    expect(bgCalls().flat().join(' ')).not.toContain('acme-first-prompt');
+    const sessionId = listSessions(store.db)[0]?.id ?? '';
+    const notice = 'The first prompt was not sent. Send it again in the terminal.';
+    expect(getSessionState(store.db, sessionId)?.notice).toBe(notice);
+    expect(ctx.sessionView(sessionId)?.notice).toBe(notice);
+    expect(actions.get(req.requestId)?.status).toBe('done');
+  });
+
+  it('a retry with the same requestId after a crash sends the logged prompt again, without the notice', async () => {
+    const req = input({ prompt: 'acme-first-prompt' });
+    actions.begin('session.start', splitStartParams(req).stored, req.requestId);
+    const prompts: (string | null)[] = [];
+    const spying: AgentAdapter = {
+      ...adapter,
+      start: (startInput) => {
+        prompts.push(startInput.prompt);
+        return adapter.start(startInput);
+      },
+    };
+    const view = await service({ adapter: spying }).start(req);
+    expect(prompts).toEqual(['acme-first-prompt']);
+    expect(view.notice).toBeNull();
+  });
+
+  it('a retry whose prompt differs from the logged hash starts without it', async () => {
+    const req = input({ prompt: 'acme-first-prompt' });
+    actions.begin('session.start', splitStartParams(req).stored, req.requestId);
+    const prompts: (string | null)[] = [];
+    const spying: AgentAdapter = {
+      ...adapter,
+      start: (startInput) => {
+        prompts.push(startInput.prompt);
+        return adapter.start(startInput);
+      },
+    };
+    const view = await service({ adapter: spying }).start({ ...req, prompt: 'something else' });
+    expect(prompts).toEqual([null]);
+    expect(view.notice).toBe('The first prompt was not sent. Send it again in the terminal.');
+  });
+
+  it('a start whose validate step fails keeps no prompt in memory', async () => {
+    const req = input({ prompt: 'acme-first-prompt' });
+    let failValidate = true;
+    const flaky: ActionRunner = {
+      ...actions,
+      step: (actionId, name, run) => {
+        if (name === 'validate' && failValidate) {
+          failValidate = false;
+          return Promise.reject(new Error('disk full'));
+        }
+        return actions.step(actionId, name, run);
+      },
+    };
+    const prompts: (string | null)[] = [];
+    const spying: AgentAdapter = {
+      ...adapter,
+      start: (startInput) => {
+        prompts.push(startInput.prompt);
+        return adapter.start(startInput);
+      },
+    };
+    const s = service({ actions: flaky, adapter: spying });
+    await expect(s.start(req)).rejects.toThrow('disk full');
+    // The same service continues the logged action; a retry without the text must not find it.
+    const view = await s.start({ ...req, prompt: null });
+    expect(prompts).toEqual([null]);
+    expect(view.notice).toBe('The first prompt was not sent. Send it again in the terminal.');
+  });
+
+  it('a start without a prompt stores promptLength 0', async () => {
+    const req = input({ prompt: null });
+    const view = await service().start(req);
+    expect(actions.get(req.requestId)?.params).toMatchObject({
+      promptSha256: null,
+      promptLength: 0,
+    });
+    expect(view.notice).toBeNull();
+  });
+
   it('interrupted after claude-bg adopts the session found by cwd', async () => {
     const req = input();
     // The first run "crashes": claude --bg ran, but its result never reached the log.
@@ -374,7 +556,7 @@ describe('session service', { timeout: 60_000 }, () => {
     await poll();
     expect(ctx.sessionView(view.id)?.state).toBe('stopped');
 
-    const { terminalId } = await s.open(view.id, SIZE);
+    const { terminalId } = await s.open(view.id, SIZE, { resume: true });
     expect(bgCalls().at(-1)).toEqual(['--bg', '--resume', row?.claudeSessionId]);
     expect(registry.get(terminalId)).toBeDefined();
     await poll();
@@ -382,6 +564,44 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(ctx.sessionView(view.id)?.terminal.id).toBe(terminalId);
     // A second open returns the live terminal; nothing is resumed again.
     expect((await s.open(view.id, SIZE)).terminalId).toBe(terminalId);
+    expect(bgCalls().filter((argv) => argv.includes('--resume'))).toHaveLength(1);
+  });
+
+  // Task 20c: the resume gate (fix round 1, F6). Since Task 18 only the Resume action resumes,
+  // so the gate runs there and its reason wins over the generic Resume text.
+  it('open refuses to resume on a Claude Code below the floor', async () => {
+    let version = '2.1.332';
+    const s = service({ cliStatus: () => ({ found: true, version, supported: true }) });
+    const view = await s.start(input());
+    await s.stop(view.id);
+    await poll();
+    version = '2.1.331';
+    await expect(s.open(view.id, SIZE, { resume: true })).rejects.toThrow(
+      'Claude Code 2.1.331 is older than 2.1.332, the minimum for Orchtopus sessions. Update it with: claude update',
+    );
+    expect(bgCalls().filter((argv) => argv.includes('--resume'))).toHaveLength(0);
+  });
+
+  // Task 20c: the resume gate (fix round 1, F6). Since Task 18 only the Resume action resumes,
+  // so the gate runs there and its reason wins over the generic Resume text.
+  it('open refuses to resume a session whose files could not be rewritten', async () => {
+    const s = service();
+    const view = await s.start(input());
+    await s.stop(view.id);
+    await poll();
+    const files = sessionFiles(paths, view.id);
+    rmSync(files.modsAllowed);
+    mkdirSync(files.modsAllowed);
+    await s.rewriteSessionFiles();
+    await expect(s.open(view.id, SIZE, { resume: true })).rejects.toThrow(
+      'The settings of this session could not be rewritten when Orchtopus started, so it cannot resume safely. Restart Orchtopus; if this happens again, start a new session.',
+    );
+    expect(bgCalls().filter((argv) => argv.includes('--resume'))).toHaveLength(0);
+
+    // Task 20c: a later successful rewrite in the same app run clears the refusal.
+    rmSync(files.modsAllowed, { recursive: true });
+    await s.rewriteSessionFiles();
+    await s.open(view.id, SIZE, { resume: true });
     expect(bgCalls().filter((argv) => argv.includes('--resume'))).toHaveLength(1);
   });
 
@@ -403,8 +623,9 @@ describe('session service', { timeout: 60_000 }, () => {
     };
     setEnvelopeListener(tracker.onEnvelope);
     try {
-      const route = createHookRoutes({ store })['POST /v1/hooks/events'];
-      expect((await route?.({ params: {}, body: envelope }))?.status).toBe(202);
+      const route = createHookRoutes({ store, audit: () => undefined })['POST /v1/hooks/events'];
+      const req = routeRequest({ body: envelope, caller: hookCaller(view.id) });
+      expect((await route?.(req))?.status).toBe(202);
     } finally {
       setEnvelopeListener(null);
     }
@@ -418,7 +639,7 @@ describe('session service', { timeout: 60_000 }, () => {
     const record = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
     writeFileSync(file, JSON.stringify({ ...record, sessionId: cleared }));
 
-    await s.open(view.id, SIZE);
+    await s.open(view.id, SIZE, { resume: true });
     expect(bgCalls().at(-1)).toEqual(['--bg', '--resume', cleared]);
   });
 
@@ -439,7 +660,7 @@ describe('session service', { timeout: 60_000 }, () => {
     await poll();
     expect(ctx.sessionView(view.id)?.state).toBe('failed');
 
-    const { terminalId } = await s.open(view.id, SIZE);
+    const { terminalId } = await s.open(view.id, SIZE, { resume: true });
     expect(bgCalls().at(-1)).toEqual(['--bg', '--resume', row.claudeSessionId]);
     expect(registry.get(terminalId)).toBeDefined();
   });
@@ -453,7 +674,7 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(ctx.sessionView(view.id)?.state).toBe('stopped');
     // The PTY of a process that is gone may not have reported its exit yet.
     const closeSession = vi.spyOn(registry, 'closeSession');
-    const { terminalId } = await s.open(view.id, SIZE);
+    const { terminalId } = await s.open(view.id, SIZE, { resume: true });
     expect(closeSession).toHaveBeenCalledWith(view.id);
     expect(terminalId).not.toBe(first.terminalId);
     expect(registry.get(terminalId)).toBeDefined();
@@ -485,6 +706,157 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(registry.get(terminalId)).toBeDefined();
   });
 
+  it('open on a stopped session without resume answers 409 and starts nothing', async () => {
+    const s = service();
+    const view = await s.start(input());
+    await s.stop(view.id);
+    await poll();
+    expect(ctx.sessionView(view.id)?.state).toBe('stopped');
+    const resumeSpy = vi.spyOn(adapter, 'resume');
+    const error = await rejection(s.open(view.id, SIZE));
+    expect(error.status).toBe(409);
+    expect(error.message).toBe('This session is stopped. Press Resume to start it again.');
+    expect(resumeSpy).not.toHaveBeenCalled();
+    expect(listActionsOfKind(store.db, 'session.open')).toHaveLength(0);
+    expect(bgCalls().filter((argv) => argv.includes('--resume'))).toHaveLength(0);
+  });
+
+  it('open on a failed session without resume answers 409 and starts nothing', async () => {
+    const s = service();
+    const view = await s.start(input());
+    const row = getSession(store.db, view.id);
+    const [entry] = filterByCwd(await adapter.list(), worktree());
+    if (entry?.pid == null || row?.shortId == null) throw new Error('no fake session');
+    process.kill(entry.pid);
+    await waitFor(async () => {
+      const e = filterByCwd(await adapter.list(), worktree())[0];
+      return e !== undefined && e.status === null;
+    });
+    const file = join(fake.root, 'cfg', 'fake', 'sessions', `${row.shortId}.json`);
+    const record = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    writeFileSync(file, JSON.stringify({ ...record, state: 'failed' }));
+    await poll();
+    expect(ctx.sessionView(view.id)?.state).toBe('failed');
+    const resumeSpy = vi.spyOn(adapter, 'resume');
+    const error = await rejection(s.open(view.id, SIZE, { resume: false }));
+    expect(error.status).toBe(409);
+    expect(error.message).toBe('This session is stopped. Press Resume to start it again.');
+    expect(resumeSpy).not.toHaveBeenCalled();
+    expect(listActionsOfKind(store.db, 'session.open')).toHaveLength(0);
+  });
+
+  it('open with resume: true resumes first, then attaches', async () => {
+    const s = service();
+    const view = await s.start(input());
+    await s.stop(view.id);
+    await poll();
+    const resumeSpy = vi.spyOn(adapter, 'resume');
+    const attachSpy = vi.spyOn(registry, 'openForSession');
+    const { terminalId } = await s.open(view.id, SIZE, { resume: true });
+    expect(resumeSpy).toHaveBeenCalledTimes(1);
+    expect(attachSpy).toHaveBeenCalledTimes(1);
+    expect(resumeSpy.mock.invocationCallOrder[0]).toBeLessThan(
+      attachSpy.mock.invocationCallOrder[0] ?? 0,
+    );
+    expect(registry.get(terminalId)).toBeDefined();
+  });
+
+  it('write asks stillMay right before it types and types nothing when it says no', async () => {
+    const s = service();
+    const view = await s.start(input());
+    const { terminalId } = await s.open(view.id, SIZE);
+    const handle = registry.get(terminalId);
+    if (!handle) throw new Error('no terminal');
+    const typed = vi.spyOn(handle, 'write');
+    const stillMay = vi.fn(() => false);
+    // Type check only: a caller cannot leave the recheck out.
+    // @ts-expect-error stillMay is required
+    const withoutRecheck = (): Promise<void> => s.write(view.id, 'hello\r');
+    expect(typeof withoutRecheck).toBe('function');
+    await expect(s.write(view.id, 'hello\r', stillMay)).rejects.toThrow();
+    expect(stillMay).toHaveBeenCalledTimes(1);
+    expect(typed).not.toHaveBeenCalled();
+    stillMay.mockReturnValue(true);
+    await s.write(view.id, 'hello\r', stillMay);
+    expect(typed).toHaveBeenCalledWith('hello\r');
+    expect(stillMay.mock.invocationCallOrder.at(-1) ?? 0).toBeLessThan(
+      typed.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it('open on a running session works without resume', async () => {
+    const s = service();
+    const view = await s.start(input());
+    const resumeSpy = vi.spyOn(adapter, 'resume');
+    const { terminalId } = await s.open(view.id, SIZE);
+    expect(registry.get(terminalId)).toBeDefined();
+    expect(resumeSpy).not.toHaveBeenCalled();
+  });
+
+  /** A junction at `<folder>/.claude` (the test is skipped first when links are not allowed). */
+  function linkDotClaude(folder: string): void {
+    const target = join(temp.dir, 'elsewhere');
+    mkdirSync(target, { recursive: true });
+    symlinkSync(target, join(folder, '.claude'), 'junction');
+  }
+
+  it('start refuses a repository whose .claude is a link before anything is logged', async (t) => {
+    skipUnlessLinksAllowed(t, temp.dir);
+    linkDotClaude(repo.root);
+    const req = input();
+    try {
+      const error = await rejection(service().start(req));
+      expect(error.status).toBe(409);
+      expect(error.message).toContain('.claude in the repository is a link');
+      expect(actions.get(req.requestId)).toBeUndefined();
+      expect(readEvents(store.db).some((e) => e.type === 'session.created')).toBe(false);
+    } finally {
+      rmSync(join(repo.root, '.claude'), { recursive: true, force: true });
+    }
+  });
+
+  it("start fails with the reason when the worktree's .claude is a link", async (t) => {
+    skipUnlessLinksAllowed(t, temp.dir);
+    try {
+      const view = await service({
+        git: {
+          createWorktree: async (args) => {
+            const created = await createWorktree(args);
+            linkDotClaude(worktree());
+            return created;
+          },
+        },
+      }).start(input());
+      expect(view.state).toBe('failed');
+      expect(view.stateReason).toContain('.claude in the worktree is a link');
+      expect(bgCalls()).toHaveLength(0);
+    } finally {
+      rmSync(join(worktree(), '.claude'), { recursive: true, force: true });
+    }
+  });
+
+  it('open with resume refuses a worktree whose .claude is a link and logs nothing', async (t) => {
+    skipUnlessLinksAllowed(t, temp.dir);
+    const s = service();
+    const view = await s.start(input());
+    await s.stop(view.id);
+    await poll();
+    expect(ctx.sessionView(view.id)?.state).toBe('stopped');
+    linkDotClaude(worktree());
+    const resumeSpy = vi.spyOn(adapter, 'resume');
+    try {
+      const error = await rejection(s.open(view.id, SIZE, { resume: true }));
+      expect(error.status).toBe(409);
+      expect(error.message).toContain('.claude in the worktree is a link');
+      expect(resumeSpy).not.toHaveBeenCalled();
+      // Refused before anything is logged: the session stays stopped, no open action exists.
+      expect(ctx.sessionView(view.id)?.state).toBe('stopped');
+      expect(listActionsOfKind(store.db, 'session.open')).toHaveLength(0);
+    } finally {
+      rmSync(join(worktree(), '.claude'), { recursive: true, force: true });
+    }
+  });
+
   it('a session that never started answers open with 409', async () => {
     trust(join(repo.root, '..', 'elsewhere'));
     const s = service();
@@ -505,6 +877,166 @@ describe('session service', { timeout: 60_000 }, () => {
     const after = ctx.sessionView(view.id);
     expect(after?.state).toBe('failed');
     expect(after?.stateReason).toMatch(/Workspace not trusted/);
+  });
+
+  it('start issues a hook token before the files step', async () => {
+    const seen: { settingsExisted: boolean }[] = [];
+    const s = service({
+      hookTokens: {
+        ...hookTokens,
+        issue: (id) => {
+          seen.push({ settingsExisted: existsSync(sessionFiles(paths, id).settings) });
+          return hookTokens.issue(id);
+        },
+      },
+    });
+    const view = await s.start(input());
+    expect(seen).toEqual([{ settingsExisted: false }]);
+    const token = readFileSync(hookTokenFile(paths, view.id), 'utf8');
+    expect(hookTokens.sessionFor(token)).toBe(view.id);
+    // The token never reaches the event log.
+    expect(JSON.stringify(readEvents(store.db))).not.toContain(token);
+  });
+
+  it('remove deletes the token and the session debug log', async () => {
+    const s = service();
+    const view = await s.start(input());
+    const token = readFileSync(hookTokenFile(paths, view.id), 'utf8');
+    const debugLog = debugLogFile(paths, view.id);
+    mkdirSync(join(debugLog, '..'), { recursive: true });
+    writeFileSync(debugLog, 'debug output');
+    await s.remove(view.id, true);
+    expect(existsSync(hookTokenFile(paths, view.id))).toBe(false);
+    expect(existsSync(debugLog)).toBe(false);
+    expect(hookTokens.sessionFor(token)).toBeNull();
+  });
+
+  it('a crash right after session.removed leaves no hook token and no debug log', async () => {
+    const view = await service().start(input());
+    const debugLog = debugLogFile(paths, view.id);
+    mkdirSync(join(debugLog, '..'), { recursive: true });
+    writeFileSync(debugLog, 'debug output');
+    // The process dies as soon as session.removed is in the log.
+    const crashing = new Proxy(store, {
+      get(target, key, receiver) {
+        if (key !== 'append') return Reflect.get(target, key, receiver) as unknown;
+        return (event: Parameters<Store['append']>[0]) => {
+          const result = target.append(event);
+          if (event.type === 'session.removed') throw new Error('crash');
+          return result;
+        };
+      },
+    });
+    await expect(service({ store: crashing }).remove(view.id, true)).rejects.toThrow();
+    expect(getSession(store.db, view.id)).toBeUndefined();
+    expect(existsSync(hookTokenFile(paths, view.id))).toBe(false);
+    expect(existsSync(debugLog)).toBe(false);
+  });
+
+  it('rewriteSessionFiles leaves the hook tokens to the startup (Task 20c)', async () => {
+    const view = await service().start(input());
+    rmSync(hookTokenFile(paths, view.id));
+    // A restart: the startup loads the tokens (or rewrites them all) before the files.
+    await service({ hookTokens: createHookTokens({ paths }) }).rewriteSessionFiles();
+    expect(existsSync(hookTokenFile(paths, view.id))).toBe(false);
+  });
+
+  it('a pending start on the same branch refuses another task with that branch (422, field branch)', async () => {
+    actions.begin(
+      'session.start',
+      { projectId, task: 'image-resize', branch: 'orch/shared' },
+      'req-pending-1',
+    );
+    const error = await rejection(
+      service().start(input({ task: 'upload-fix', branch: 'orch/shared' })),
+    );
+    expect(error.status).toBe(422);
+    expect(error.field).toBe('branch');
+    expect(error.message).toContain('orch/shared');
+    expect(listSessions(store.db)).toHaveLength(0);
+  });
+
+  it('a pending start in the same project with a different branch does not block', async () => {
+    actions.begin(
+      'session.start',
+      { projectId, task: 'image-resize', branch: 'orch/image-resize' },
+      'req-pending-3',
+    );
+    const view = await service().start(input({ task: 'upload-fix', branch: 'orch/upload-fix' }));
+    expect(view.state).toBe('running');
+  });
+
+  it('a start answers 409 while a remove of its project is pending', async () => {
+    actions.begin('project.remove', { projectId }, 'req-remove-1');
+    const req = input();
+    const error = await rejection(service().start(req));
+    expect(error.status).toBe(409);
+    expect(error.message).toBe('This project is being removed.');
+    expect(actions.get(req.requestId)).toBeUndefined();
+    expect(readEvents(store.db).some((e) => e.type === 'session.created')).toBe(false);
+  });
+
+  it('a pending start in another project does not block', async () => {
+    actions.begin(
+      'session.start',
+      { projectId: 'acme-web', task: 'image-resize', branch: 'orch/shared' },
+      'req-pending-2',
+    );
+    const view = await service().start(input({ task: 'upload-fix', branch: 'orch/shared' }));
+    expect(view.state).toBe('running');
+  });
+
+  it('a start whose project was removed between validate and begin answers 404', async () => {
+    const req = input();
+    const error = await rejection(
+      service({
+        git: {
+          checkNewWorktree: async () => {
+            await projects.remove(projectId);
+            return null;
+          },
+        },
+      }).start(req),
+    );
+    expect(error.status).toBe(404);
+    expect(actions.get(req.requestId)).toBeUndefined();
+    expect(listSessions(store.db)).toHaveLength(0);
+  });
+
+  it('stop on a stopped session ends as already-stopped and calls no CLI', async () => {
+    const s = service();
+    const view = await s.start(input());
+    expect(await s.stop(view.id)).toBe('stopped');
+    await poll();
+    expect(ctx.sessionView(view.id)?.state).toBe('stopped');
+    const stopSpy = vi.spyOn(adapter, 'stop');
+    expect(await s.stop(view.id)).toBe('already-stopped');
+    expect(stopSpy).not.toHaveBeenCalled();
+    expect(listActionsOfKind(store.db, 'session.stop').at(-1)?.result).toBe('already-stopped');
+  });
+
+  it('remove stops a timed-out --bg found by worktree path', async () => {
+    // claude --bg created the session, but its answer came too late: no ids were recorded.
+    const timedOut: AgentAdapter = {
+      ...adapter,
+      start: async (startInput) => {
+        await adapter.start(startInput);
+        throw new StartError('Claude Code did not answer in time.');
+      },
+    };
+    const stopSpy = vi.spyOn(timedOut, 'stop');
+    const s = service({ adapter: timedOut });
+    const view = await s.start(input());
+    expect(view.state).toBe('failed');
+    expect(getSession(store.db, view.id)?.claudeSessionId).toBeNull();
+    const [entry] = filterByCwd(await adapter.list(), worktree());
+    if (entry === undefined) throw new Error('the fake holds no session for the worktree');
+
+    await s.remove(view.id, true);
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(stopSpy.mock.calls[0]?.[0].shortId).toBe(entry.id);
+    expect(existsSync(worktree())).toBe(false);
+    expect(getSession(store.db, view.id)).toBeUndefined();
   });
 
   it('remove refuses a dirty worktree and keeps everything', async () => {
@@ -871,7 +1403,7 @@ describe('session service', { timeout: 60_000 }, () => {
       );
       return Promise.resolve();
     });
-    await s.open(view.id, SIZE);
+    await s.open(view.id, SIZE, { resume: true });
     expect(begunAtClose).toBe(true);
   });
 
@@ -946,5 +1478,363 @@ describe('session service', { timeout: 60_000 }, () => {
     const without = service({ whereCode: () => Promise.resolve(false) });
     expect(await without.vscodeAvailable()).toBe(false);
     expect((await rejection(without.reveal(view.id, 'vscode'))).status).toBe(409);
+  });
+});
+
+/** A promise a test opens by hand; `reached` turns true once code waits on it. */
+function gate(): { wait: () => Promise<void>; release: () => void; reached: () => boolean } {
+  let open = (): void => undefined;
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  let reached = false;
+  return {
+    wait: () => {
+      reached = true;
+      return opened;
+    },
+    release: () => {
+      open();
+    },
+    reached: () => reached,
+  };
+}
+
+/** The checks with the first prepareMods call (the one before the session row) held. */
+function checksHeldBeforeRow(held: ReturnType<typeof gate>) {
+  const checks = failClosedChecks();
+  let calls = 0;
+  return {
+    ...checks,
+    prepareMods: async (session: Parameters<typeof checks.prepareMods>[0]) => {
+      calls += 1;
+      if (calls === 1) await held.wait();
+      return checks.prepareMods(session);
+    },
+  };
+}
+
+describe('cancel a start', { timeout: 60_000 }, () => {
+  it('says the cancel texts the user sees, word for word', () => {
+    expect(START_CANCELLED).toBe('Start cancelled.');
+    expect(CANCEL_TOO_LATE).toBe(
+      'Too late to cancel: the session is already starting. Remove it once it shows.',
+    );
+  });
+
+  it('a cancel before the session row fails the start and leaves nothing behind', async () => {
+    const held = gate();
+    const s = service({ checks: checksHeldBeforeRow(held) });
+    const req = input();
+    const started = rejection(s.start(req));
+    await waitFor(() => held.reached());
+    s.cancelStart(req.requestId);
+    held.release();
+    expect(await started).toMatchObject({ status: 409, message: START_CANCELLED });
+    expect(actions.get(req.requestId)).toMatchObject({ status: 'failed', error: START_CANCELLED });
+    expect(listSessions(store.db)).toHaveLength(0);
+    expect(existsSync(worktree())).toBe(false);
+    expect(bgCalls()).toHaveLength(0);
+    // The cancel is logged before the start acts on it.
+    const types = readEvents(store.db).map((e) =>
+      e.type === 'action.step' ? `step:${(e.payload as { name: string }).name}` : e.type,
+    );
+    expect(types.indexOf('step:cancel')).toBeGreaterThan(-1);
+    expect(types.indexOf('step:cancel')).toBeLessThan(types.indexOf('action.failed'));
+    expect(types).not.toContain('session.created');
+  });
+
+  it('a cancel after the worktree and files exist removes all of it and the unused branch', async () => {
+    const held = gate();
+    const listing: AgentAdapter = {
+      ...adapter,
+      list: async () => {
+        await held.wait();
+        return adapter.list();
+      },
+    };
+    const s = service({ adapter: listing });
+    const req = input();
+    const started = rejection(s.start(req));
+    // The takeover check runs after the worktree, the hook token and the files.
+    await waitFor(() => held.reached());
+    const [row] = listSessions(store.db);
+    if (row === undefined) throw new Error('no session row');
+    expect(existsSync(worktree())).toBe(true);
+    expect(existsSync(hookTokenFile(paths, row.id))).toBe(true);
+    const debugLog = debugLogFile(paths, row.id);
+    mkdirSync(join(debugLog, '..'), { recursive: true });
+    writeFileSync(debugLog, 'debug output');
+    s.cancelStart(req.requestId);
+    held.release();
+    expect(await started).toMatchObject({ status: 409, message: START_CANCELLED });
+    expect(getSession(store.db, row.id)).toBeUndefined();
+    expect(existsSync(worktree())).toBe(false);
+    expect(existsSync(hookTokenFile(paths, row.id))).toBe(false);
+    expect(existsSync(debugLog)).toBe(false);
+    expect(existsSync(sessionFiles(paths, row.id).dir)).toBe(false);
+    // The branch this start made has no commit: it goes too.
+    expect(git(repo.root, ['branch', '--list', 'orch/upload-fix'])).toBe('');
+    expect(readEvents(store.db).some((e) => e.type === 'session.removed')).toBe(true);
+    expect(published.some((m) => m.kind === 'session-removed' && m.sessionId === row.id)).toBe(
+      true,
+    );
+    expect(actions.get(req.requestId)).toMatchObject({ status: 'failed', error: START_CANCELLED });
+    expect(bgCalls()).toHaveLength(0);
+  });
+
+  it('a cancel keeps a branch the start adopted instead of making it', async () => {
+    const held = gate();
+    const s = service({
+      git: {
+        createWorktree: async (args) => {
+          await held.wait();
+          return createWorktree(args);
+        },
+      },
+    });
+    const req = input();
+    const started = rejection(s.start(req));
+    await waitFor(() => held.reached());
+    // Someone makes the branch after the start checked it; the worktree add adopts it.
+    git(repo.root, ['branch', 'orch/upload-fix', 'main']);
+    s.cancelStart(req.requestId);
+    held.release();
+    expect(await started).toMatchObject({ status: 409, message: 'Start cancelled.' });
+    expect(existsSync(worktree())).toBe(false);
+    expect(git(repo.root, ['branch', '--list', 'orch/upload-fix'])).toContain('orch/upload-fix');
+  });
+
+  it('a cancel keeps the branch once it holds a commit', async () => {
+    const held = gate();
+    const listing: AgentAdapter = {
+      ...adapter,
+      list: async () => {
+        await held.wait();
+        return adapter.list();
+      },
+    };
+    const s = service({ adapter: listing });
+    const req = input();
+    const started = rejection(s.start(req));
+    await waitFor(() => held.reached());
+    writeFileSync(join(worktree(), 'notes.txt'), 'work\n');
+    git(worktree(), ['add', 'notes.txt']);
+    git(worktree(), ['commit', '-m', 'work']);
+    s.cancelStart(req.requestId);
+    held.release();
+    expect(await started).toMatchObject({ status: 409, message: START_CANCELLED });
+    expect(existsSync(worktree())).toBe(false);
+    expect(listSessions(store.db)).toHaveLength(0);
+    expect(git(repo.root, ['branch', '--list', 'orch/upload-fix'])).toContain('orch/upload-fix');
+  });
+
+  it('a cancel once claude-bg began answers 409 too late and the start completes', async () => {
+    const held = gate();
+    const gated: AgentAdapter = {
+      ...adapter,
+      start: async (startInput) => {
+        await held.wait();
+        return adapter.start(startInput);
+      },
+    };
+    const s = service({ adapter: gated });
+    const req = input();
+    const started = s.start(req);
+    await waitFor(() => held.reached());
+    expect(() => {
+      s.cancelStart(req.requestId);
+    }).toThrow(expect.objectContaining({ status: 409, message: CANCEL_TOO_LATE }) as Error);
+    held.release();
+    const view = await started;
+    expect(view.state).toBe('running');
+    expect(existsSync(worktree())).toBe(true);
+    expect(
+      readEvents(store.db).some(
+        (e) => e.type === 'action.step' && (e.payload as { name: string }).name === 'cancel',
+      ),
+    ).toBe(false);
+  });
+
+  it('a cancelled start is not started again after a crash', async () => {
+    const held = gate();
+    const s = service({
+      git: {
+        copyIntoWorktree: async (...args) => {
+          // The app "crashes" here: this attempt never goes on.
+          await held.wait();
+          return copyIntoWorktree(...args);
+        },
+      },
+    });
+    const req = input();
+    void s.start(req).catch(() => undefined);
+    await waitFor(() => held.reached());
+    const [row] = listSessions(store.db);
+    if (row === undefined) throw new Error('no session row');
+    s.cancelStart(req.requestId);
+    // The next app run continues the pending start: it honours the logged cancel.
+    await service().resumePending();
+    expect(bgCalls()).toHaveLength(0);
+    expect(getSession(store.db, row.id)).toBeUndefined();
+    expect(existsSync(worktree())).toBe(false);
+    expect(actions.get(req.requestId)).toMatchObject({ status: 'failed', error: START_CANCELLED });
+  });
+
+  it('a cancel whose cleanup is refused leaves a failed start with the reason', async () => {
+    const held = gate();
+    const listing: AgentAdapter = {
+      ...adapter,
+      list: async () => {
+        await held.wait();
+        return adapter.list();
+      },
+    };
+    const s = service({ adapter: listing });
+    const req = input();
+    const started = s.start(req);
+    await waitFor(() => held.reached());
+    // An untracked file: removeWorktree never deletes it, so the cleanup stops.
+    writeFileSync(join(worktree(), 'draft.txt'), 'work in progress\n');
+    s.cancelStart(req.requestId);
+    held.release();
+    const reason =
+      'Start cancelled. The worktree has uncommitted changes or untracked files. Commit or remove them first.';
+    const view = await started;
+    expect(view.state).toBe('failed');
+    expect(view.stateReason).toBe(reason);
+    expect(actions.get(req.requestId)).toMatchObject({ status: 'failed', error: reason });
+    expect(existsSync(join(worktree(), 'draft.txt'))).toBe(true);
+    expect(getSession(store.db, view.id)).toBeDefined();
+    expect(bgCalls()).toHaveLength(0);
+  });
+
+  it('a logged cancel is honoured even after two cut-off attempts', async () => {
+    const held = gate();
+    const s = service({
+      git: {
+        copyIntoWorktree: async (...args) => {
+          await held.wait();
+          return copyIntoWorktree(...args);
+        },
+      },
+    });
+    const req = input();
+    void s.start(req).catch(() => undefined);
+    await waitFor(() => held.reached());
+    s.cancelStart(req.requestId);
+    // The first run "crashes" here, a second one is cut off too.
+    actions.begin('session.start', actions.get(req.requestId)?.params, req.requestId);
+    expect(actions.get(req.requestId)?.attempts).toBe(2);
+    await service().resumePending();
+    expect(actions.get(req.requestId)).toMatchObject({ status: 'failed', error: START_CANCELLED });
+    expect(listSessions(store.db)).toHaveLength(0);
+    expect(existsSync(worktree())).toBe(false);
+    expect(bgCalls()).toHaveLength(0);
+  });
+
+  it('a start resumed after claude --bg ran refuses a cancel as too late and adopts', async () => {
+    const req = input();
+    const crashing: AgentAdapter = {
+      ...adapter,
+      start: async (startInput) => {
+        await adapter.start(startInput);
+        return new Promise<never>(() => undefined);
+      },
+    };
+    void service({ adapter: crashing }).start(req);
+    await waitFor(async () => filterByCwd(await adapter.list(), worktree()).length > 0, 20_000);
+    // A new app run: the closed cancel window is in the log.
+    const s = service();
+    expect(() => {
+      s.cancelStart(req.requestId);
+    }).toThrow(expect.objectContaining({ status: 409, message: CANCEL_TOO_LATE }) as Error);
+    const view = await s.start(req);
+    expect(view.state).not.toBe('failed');
+    expect(bgCalls()).toHaveLength(1);
+    expect(existsSync(worktree())).toBe(true);
+    expect(actions.get(req.requestId)?.status).toBe('done');
+  });
+
+  it('a session the takeover check finds is adopted, even when a cancel came during the check', async () => {
+    const req = input();
+    // The first run stops in its takeover check, before the cancel window closed, while a
+    // background session runs in the worktree (started outside this start).
+    const stuck: AgentAdapter = { ...adapter, list: () => new Promise<never>(() => undefined) };
+    void service({ adapter: stuck }).start(req);
+    await waitFor(() =>
+      listSessions(store.db).some((row) => existsSync(sessionFiles(paths, row.id).settings)),
+    );
+    const [row] = listSessions(store.db);
+    if (row === undefined) throw new Error('no session row');
+    const files = sessionFiles(paths, row.id);
+    await adapter.start({
+      cwd: worktree(),
+      settingsFile: files.settings,
+      systemPromptFile: files.systemPrompt,
+      name: 'upload-fix',
+      mode: 'auto',
+      model: null,
+      effort: null,
+      prompt: null,
+      agentsJson: null,
+      pluginDirs: [],
+      launchFlags: [],
+    });
+    const held = gate();
+    const listing: AgentAdapter = {
+      ...adapter,
+      list: async () => {
+        await held.wait();
+        return adapter.list();
+      },
+    };
+    const s = service({ adapter: listing });
+    const resumed = s.start(req);
+    await waitFor(() => held.reached());
+    s.cancelStart(req.requestId);
+    held.release();
+    const view = await resumed;
+    expect(view.state).not.toBe('failed');
+    expect(existsSync(worktree())).toBe(true);
+    expect(getSession(store.db, row.id)).toBeDefined();
+    expect(actions.get(req.requestId)?.status).toBe('done');
+    expect(bgCalls()).toHaveLength(1);
+  });
+
+  it('a cancel while the start is still being checked stops it before anything is logged', async () => {
+    const held = gate();
+    const s = service({
+      git: {
+        checkNewWorktree: async (...args) => {
+          await held.wait();
+          return checkNewWorktree(...args);
+        },
+      },
+    });
+    const req = input();
+    const started = rejection(s.start(req));
+    await waitFor(() => held.reached());
+    s.cancelStart(req.requestId);
+    held.release();
+    expect(await started).toMatchObject({ status: 409, message: START_CANCELLED });
+    expect(actions.get(req.requestId)).toBeUndefined();
+    expect(listSessions(store.db)).toHaveLength(0);
+  });
+
+  it('answers 404 for an unknown start and 409 for a finished one', async () => {
+    const s = service();
+    expect(() => {
+      s.cancelStart('request-unknown');
+    }).toThrow(expect.objectContaining({ status: 404 }) as Error);
+    const req = input();
+    await s.start(req);
+    expect(() => {
+      s.cancelStart(req.requestId);
+    }).toThrow(expect.objectContaining({ status: 409, message: CANCEL_TOO_LATE }) as Error);
+    actions.begin('project.add', { path: repo.root }, 'request-other-kind');
+    expect(() => {
+      s.cancelStart('request-other-kind');
+    }).toThrow(expect.objectContaining({ status: 404 }) as Error);
   });
 });

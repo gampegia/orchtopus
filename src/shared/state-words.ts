@@ -1,6 +1,6 @@
 // Words, signals and short texts the shell shows for session states and app status. Pure.
 import type { AppStatus, SessionStateWord, SessionView } from './api-types';
-import { isUntestedVersion, MIN_CLAUDE_VERSION, TESTED_CLAUDE_VERSION } from './claude-version';
+import { MIN_CLAUDE_VERSION } from './claude-version';
 
 /** The signal colour of a state word (DESIGN.md section 3). */
 export type StateSignal = 'running' | 'permission' | 'idle' | 'danger';
@@ -8,6 +8,7 @@ export type StateSignal = 'running' | 'permission' | 'idle' | 'danger';
 /** Order of the status bar counts: what needs the user first. */
 export const STATE_WORDS: readonly SessionStateWord[] = [
   'needs-you',
+  'stalled',
   'running',
   'failed',
   'idle',
@@ -17,6 +18,7 @@ export const STATE_WORDS: readonly SessionStateWord[] = [
 export const STATE_LABEL: Record<SessionStateWord, string> = {
   running: 'running',
   'needs-you': 'needs you',
+  stalled: 'stalled',
   idle: 'idle',
   stopped: 'stopped',
   failed: 'failed',
@@ -26,6 +28,7 @@ export const STATE_LABEL: Record<SessionStateWord, string> = {
 export const STATE_SIGNAL: Record<SessionStateWord, StateSignal> = {
   running: 'running',
   'needs-you': 'permission',
+  stalled: 'danger',
   idle: 'idle',
   stopped: 'idle',
   failed: 'danger',
@@ -84,11 +87,6 @@ export function statusNotices(input: {
     });
   } else if (!agentsReachable) {
     notices.push({ text: 'Claude Code not reachable', problem: true });
-  } else if (isUntestedVersion(cli.version)) {
-    notices.push({
-      text: `Claude Code ${cli.version} has not been tested (tested: ${TESTED_CLAUDE_VERSION})`,
-      problem: false,
-    });
   }
   if (spoolDamaged > 0) {
     notices.push({

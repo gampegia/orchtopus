@@ -1,7 +1,11 @@
 // Turns a hook envelope into an event of the log, for the hook route and the spool import alike.
 import { resolve, sep } from 'node:path';
 import type { HookReceivedPayload, StatuslineReceivedPayload } from '../../shared/events';
-import type { EnvelopeValue, HookEnvelope } from '../../shared/hook-envelope';
+import {
+  MEMORY_ONLY_FIELDS,
+  type EnvelopeValue,
+  type HookEnvelope,
+} from '../../shared/hook-envelope';
 import type { Db } from '../store/db';
 import type { NewEvent } from '../store/event-rows';
 import { listSessions, type SessionRow } from '../store/projections';
@@ -64,6 +68,13 @@ function statuslinePayload(fields: Record<string, EnvelopeValue>): StatuslineRec
   return payload;
 }
 
+const MEMORY_ONLY: ReadonlySet<string> = new Set(MEMORY_ONLY_FIELDS);
+
+/** The fields without the memory-only ones, which never enter the log. */
+function withoutMemoryOnly(fields: Record<string, EnvelopeValue>): Record<string, EnvelopeValue> {
+  return Object.fromEntries(Object.entries(fields).filter(([key]) => !MEMORY_ONLY.has(key)));
+}
+
 /**
  * The event for an envelope; its id is the envelope id, so a second delivery is a duplicate.
  * `spooled` marks an envelope from the spool import: the projections never take a session id
@@ -87,7 +98,7 @@ export function envelopeToEvent(
     hookEventName: envelope.hook,
     data: {
       claudeSessionId: envelope.sessionId,
-      fields: envelope.fields,
+      fields: withoutMemoryOnly(envelope.fields),
       ...(options.spooled === true ? { spooled: true } : {}),
     },
   };

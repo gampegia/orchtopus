@@ -28,7 +28,7 @@ const installer = join(repoRoot, 'scripts', 'install-git-hooks.mjs');
 const shimDir = join(import.meta.dirname, 'fixtures', 'fake-gitleaks');
 
 const gitRoot = resolve(
-  execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim(),
+  execFileSync('git', ['--exec-path'], { encoding: 'utf8', windowsHide: true }).trim(),
   '..',
   '..',
   '..',
@@ -67,9 +67,9 @@ const msgRevList = (ref: string): string =>
   `git cannot list the commits to push for ${ref}. Fix the repository state, then push again.`;
 
 function findRealGitleaks(): string | undefined {
-  const probe = spawnSync('gitleaks', ['version'], { encoding: 'utf8' });
+  const probe = spawnSync('gitleaks', ['version'], { encoding: 'utf8', windowsHide: true });
   if (probe.status !== 0) return undefined;
-  const where = spawnSync('where', ['gitleaks'], { encoding: 'utf8' });
+  const where = spawnSync('where', ['gitleaks'], { encoding: 'utf8', windowsHide: true });
   const first = where.stdout.split(/\r?\n/)[0];
   return first ? dirname(first) : undefined;
 }
@@ -150,6 +150,7 @@ function git(cwd: string, args: string[], env: NodeJS.ProcessEnv): string {
     env,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
   }).trim();
 }
 
@@ -250,6 +251,7 @@ function runHook(
     input: lines.join('\n') + '\n',
     encoding: 'utf8',
     env: sandboxEnv({ appdata: f.appdata, ...o }),
+    windowsHide: true,
   });
 }
 
@@ -666,6 +668,7 @@ describe('pre-push gate', { timeout: 120_000 }, () => {
         cwd,
         encoding: 'utf8',
         env: sandboxEnv({ gitleaks: 'none', appdata: join(tmp, 'install-appdata'), ...rest }),
+        windowsHide: true,
       });
     }
 
@@ -696,6 +699,7 @@ describe('pre-push gate', { timeout: 120_000 }, () => {
           cwd: wt,
           encoding: 'utf8',
           env: sandboxEnv({ appdata: f.appdata, ...o }),
+          windowsHide: true,
         });
 
       const log = logPath();
@@ -776,6 +780,7 @@ describe('pre-push gate', { timeout: 120_000 }, () => {
       const cfg = spawnSync('git', ['config', '--local', 'core.hooksPath'], {
         cwd: f.work,
         env: f.env,
+        windowsHide: true,
       });
       expect(cfg.status).toBe(1);
 
@@ -818,6 +823,7 @@ describe('pre-push gate', { timeout: 120_000 }, () => {
           cwd: f.work,
           encoding: 'utf8',
           env: sandboxEnv({ gitleaks: 'none', appdata: f.appdata }),
+          windowsHide: true,
         });
         expect(r.status, r.stderr).toBe(0);
       };
@@ -826,6 +832,7 @@ describe('pre-push gate', { timeout: 120_000 }, () => {
           cwd: f.work,
           encoding: 'utf8',
           env: sandboxEnv({ gitleaks: 'real', appdata: f.appdata, ...o }),
+          windowsHide: true,
         });
       const remoteTip = (f: Fixture, branch: string): string =>
         git(f.work, ['ls-remote', '--heads', 'origin', branch], f.env).split(/\s/)[0] ?? '';

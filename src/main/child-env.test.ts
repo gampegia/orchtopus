@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { claudeEnv, cleanEnv } from './child-env';
+import { claudeEnv, cleanEnv, gitEnv } from './child-env';
 
 describe('cleanEnv', () => {
   it('drops Claude Code, Electron and API redirect variables and keeps the rest', () => {
@@ -168,5 +168,118 @@ describe('claudeEnv', () => {
       if (before === undefined) Reflect.deleteProperty(process.env, key);
       else process.env[key] = before;
     }
+  });
+});
+
+describe('gitEnv', () => {
+  it('gitEnv drops every GIT_* except GIT_SSH, GIT_SSH_COMMAND, GIT_SSH_VARIANT, GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM and the extras', () => {
+    const env = gitEnv(
+      { GIT_TERMINAL_PROMPT: '0' },
+      {
+        PATH: 'C:/bin',
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: 'core.hooksPath',
+        GIT_CONFIG_VALUE_0: 'C:/evil',
+        GIT_CONFIG_PARAMETERS: "'core.pager=x'",
+        GIT_EXEC_PATH: 'C:/evil',
+        git_dir: 'C:/elsewhere/.git',
+        GIT_SSH: 'C:/ssh.exe',
+        GIT_SSH_COMMAND: 'ssh -i key',
+        GIT_SSH_VARIANT: 'ssh',
+        GIT_CONFIG_GLOBAL: 'C:/cfg/gitconfig',
+        GIT_TRACE: '1',
+      },
+    );
+    const gitKeys = Object.keys(env)
+      .filter((key) => key.toUpperCase().startsWith('GIT_'))
+      .sort();
+    expect(gitKeys).toEqual([
+      'GIT_CONFIG_GLOBAL',
+      'GIT_OPTIONAL_LOCKS',
+      'GIT_SSH',
+      'GIT_SSH_COMMAND',
+      'GIT_SSH_VARIANT',
+      'GIT_TERMINAL_PROMPT',
+    ]);
+    expect(env['PATH']).toBe('C:/bin');
+  });
+
+  it('gitEnv keeps GIT_CONFIG_GLOBAL and GIT_CONFIG_NOSYSTEM and drops GIT_CONFIG_COUNT', () => {
+    const env = gitEnv(
+      {},
+      {
+        GIT_CONFIG_GLOBAL: 'C:/cfg/gitconfig',
+        git_config_nosystem: '1',
+        GIT_CONFIG_COUNT: '2',
+      },
+    );
+    expect(env['GIT_CONFIG_GLOBAL']).toBe('C:/cfg/gitconfig');
+    expect(env['git_config_nosystem']).toBe('1');
+    expect(Object.keys(env).map((key) => key.toUpperCase())).not.toContain('GIT_CONFIG_COUNT');
+  });
+
+  it('gitEnv sets the posture', () => {
+    const env = gitEnv(
+      {},
+      {
+        PATH: 'C:/bin',
+        GIT_ASKPASS: 'C:/helper.exe',
+        SSH_ASKPASS: 'C:/helper.exe',
+        git_askpass: 'C:/other.exe',
+        GIT_DIR: 'C:/elsewhere/.git',
+        lc_all: 'de_CH.UTF-8',
+      },
+    );
+    expect(env).toMatchObject({
+      PATH: 'C:/bin',
+      GIT_TERMINAL_PROMPT: '0',
+      GIT_OPTIONAL_LOCKS: '0',
+      GCM_INTERACTIVE: 'never',
+      LC_ALL: 'C',
+      SSH_ASKPASS_REQUIRE: 'never',
+    });
+    const keys = Object.keys(env).map((key) => key.toUpperCase());
+    expect(keys).not.toContain('GIT_ASKPASS');
+    expect(keys).not.toContain('SSH_ASKPASS');
+    expect(keys).not.toContain('GIT_DIR');
+    expect(keys.filter((key) => key === 'LC_ALL')).toHaveLength(1);
+  });
+
+  it('gitEnv still drops CLAUDECODE and ELECTRON_RUN_AS_NODE', () => {
+    const env = gitEnv({}, { PATH: 'C:/bin', CLAUDECODE: '1', ELECTRON_RUN_AS_NODE: '1' });
+    expect(env).not.toHaveProperty('CLAUDECODE');
+    expect(env).not.toHaveProperty('ELECTRON_RUN_AS_NODE');
+  });
+
+  it('an extra wins over a base value of another case', () => {
+    const env = gitEnv({ PATH: 'C:/extra' }, { Path: 'C:/base', git_ssh: 'C:/ssh.exe' });
+    expect(env['PATH']).toBe('C:/extra');
+    expect(Object.keys(env).filter((key) => key.toUpperCase() === 'PATH')).toEqual(['PATH']);
+    expect(env['git_ssh']).toBe('C:/ssh.exe');
+  });
+
+  it('reads the parent process environment by default', () => {
+    const before = process.env['ORCHTOPUS_DEMO_VAR'];
+    process.env['ORCHTOPUS_DEMO_VAR'] = 'x';
+    try {
+      expect(gitEnv()['ORCHTOPUS_DEMO_VAR']).toBe('x');
+    } finally {
+      if (before === undefined) Reflect.deleteProperty(process.env, 'ORCHTOPUS_DEMO_VAR');
+      else process.env['ORCHTOPUS_DEMO_VAR'] = before;
+    }
+  });
+});
+
+describe('claudeEnv and GIT_*', () => {
+  it('claudeEnv keeps GIT_AUTHOR_NAME and drops GIT_DIR', () => {
+    const env = claudeEnv({
+      PATH: 'C:/bin',
+      GIT_AUTHOR_NAME: 'Demo',
+      GIT_DIR: 'C:/elsewhere/.git',
+      GIT_WORK_TREE: 'C:/elsewhere',
+    });
+    expect(env['GIT_AUTHOR_NAME']).toBe('Demo');
+    expect(env).not.toHaveProperty('GIT_DIR');
+    expect(env).not.toHaveProperty('GIT_WORK_TREE');
   });
 });

@@ -1,0 +1,14 @@
+{
+  "success": true,
+  "contents": [
+    {
+      "type": "hooks",
+      "modules": [
+        {
+          "module": "./register.mjs",
+          "hooks": [{ "pattern": "tool.call", "isGate": true }]
+        }
+      ]
+    }
+  ]
+}

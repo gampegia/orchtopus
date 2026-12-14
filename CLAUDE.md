@@ -62,8 +62,8 @@ Quality comes first; the rules below keep sessions lean without lowering it (use
 - Rules the user gives in chat go into `CLAUDE.md` or auto memory the same day, never only into the conversation [EV-C3].
 - Never switch the model of a running session [EV-M9]. [text]
 - Task leads orchestrate only; subagents do the work. Agents reply in 10 lines or fewer; large output goes into a file and the reply names the path [EV-C6, EV-C8].
-- No timers or CI polling in task sessions; the top lead watches CI with one background `gh pr checks <n> --watch` and tells the task session [EV-H20].
-- Targeted tests while iterating; one full `npm run check` before push; e2e only when UI or startup changed [EV-H21].
+- No timers or CI polling in task sessions; the top lead watches CI with one background `gh pr checks <n> --watch` and tells the task session [EV-H25].
+- Targeted tests while iterating; one full `npm run check` before push; e2e only when UI or startup changed [EV-H26].
 - Check plan usage when woken. From about 60 % of the 5-hour window, running steps finish and no new task starts until the reset; the user may lift this for a given day [EV-P4].
 - Fan-outs follow the plan's independent lanes, within Claude Code's defaults; there is no fixed cap on parallel agents [EV-P1]. Plans mark from the start which tasks can run in parallel.
 - A follow-up to an agent that just finished (re-review, small fix) goes to the same agent, not to a new one.
@@ -106,9 +106,13 @@ Node.js 24, npm. Run from the repository root.
 | Only the unit project / only the process project | `npm run test:unit` / `npm run test:process` |
 | Install the pre-push gate (also runs on `npm ci` outside CI; needs gitleaks) | `npm run hooks:install` |
 | End-to-end test of the built app (Playwright) | `npm run e2e` |
+| Hook cold start: five fresh runs of the built launcher (Bash, PowerShell) against the bare Electron start; fails above twice the spec 3.7 ceiling (run `npm run build` first) | `npm run bench:hook` |
 | Native modules load in Electron (node-pty, better-sqlite3) | `npm run smoke:native` |
+| Packaged build keeps the fuse settings and the hook launcher works | `npm run smoke:packaged` |
 | Dependency audit | `npm run audit` |
 | Build / preview the build | `npm run build` / `npm run start` |
 | Unsigned directory build in `release/win-unpacked/` | `npm run package` |
+
+Tests never put a window in the foreground: e2e runs with `ORCHTOPUS_BACKGROUND_WINDOW=1` (window off screen, out of the taskbar, never focused), and new window, dialog, toast or spawn code honours that mode; every child process gets `windowsHide: true`. [text]
 
 CI (`.github/workflows/ci.yml`) calls only these npm scripts on `windows-latest`, plus gitleaks. Add a new check as an npm script first.

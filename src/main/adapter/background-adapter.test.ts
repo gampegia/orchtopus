@@ -191,7 +191,7 @@ describe('background adapter', { timeout: 30_000 }, () => {
         "import { spawnSync } from 'node:child_process';",
         'const args = process.argv.slice(2);',
         "if (args.includes('--bg')) {",
-        `  spawnSync(process.execPath, [${JSON.stringify(fake.cmd.prefixArgs[0])}, ...args], { stdio: 'ignore' });`,
+        `  spawnSync(process.execPath, [${JSON.stringify(fake.cmd.prefixArgs[0])}, ...args], { stdio: 'ignore', windowsHide: true });`,
         "  process.stdout.write('backgrounded · 0badc0de · upload-fix\\n');",
         '} else {',
         `  await import(${JSON.stringify(pathToFileURL(fake.cmd.prefixArgs[0] ?? '').href)});`,
@@ -236,6 +236,33 @@ describe('background adapter', { timeout: 30_000 }, () => {
     const [entry] = await a.list();
     expect(entry?.sessionId).toBe(started.sessionId);
     expect(entry?.status).not.toBeNull();
+  });
+
+  it('start and resume refuse session flags that are odd in count, unknown or a flag as value', async () => {
+    const bad = [
+      ['--plugin-dir'],
+      ['--settings', 'C:\\other\\settings.json'],
+      ['--debug-file', '--dangerously-skip-permissions'],
+    ];
+    const a = adapter();
+    const dir = fake.folder('acme-app');
+    const ref = { sessionId: '00000000-0000-4000-8000-000000000000', shortId: '00000000' };
+    for (const launchFlags of bad) {
+      expect(() => buildStartArgs(input(dir, { launchFlags }))).toThrow(StartError);
+      await expect(a.start(input(dir, { launchFlags }))).rejects.toThrow(StartError);
+      await expect(a.resume(ref, launchFlags)).rejects.toThrow(AdapterError);
+    }
+    expect(() => buildStartArgs(input(dir, { launchFlags: ['--plugin-dir'] }))).toThrow(
+      'Invalid session flags.',
+    );
+    expect(() => buildStartArgs(input(dir, { launchFlags: ['--settings', 'x'] }))).toThrow(
+      'Invalid session flags.',
+    );
+    expect(() => buildStartArgs(input(dir, { launchFlags: ['--debug-file', '-x'] }))).toThrow(
+      'Invalid session flag value.',
+    );
+    await expect(a.resume(ref, ['--settings', 'x'])).rejects.toThrow('Invalid session flags.');
+    expect(bgCalls()).toEqual([]);
   });
 
   it('stop uses the short id', async () => {

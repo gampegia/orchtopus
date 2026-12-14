@@ -159,7 +159,9 @@ test('shows every setup item with a word', async () => {
   // hooks-disabled only appears while a settings file sets disableAllHooks (not in the test setup).
   await expect(items).toHaveCount(SETUP_ITEM_IDS.filter((id) => id !== 'hooks-disabled').length);
   for (const item of await items.all()) {
-    await expect(item.locator('[data-status-word]')).toHaveText(/^(ok|hint|problem|info)$/);
+    await expect(item.locator('[data-status-word]')).toHaveText(
+      /^(Ready|Suggestion|Needs fixing|Note)$/,
+    );
   }
   await expect(addDialog().getByText('main', { exact: true })).toBeVisible();
   await expect(addDialog().getByLabel('Branch prefix')).toHaveValue('orch/');

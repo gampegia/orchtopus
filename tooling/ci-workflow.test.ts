@@ -29,11 +29,17 @@ describe('CI workflow', () => {
       expect.arrayContaining([
         'npm ci',
         'npm run check',
+        'npm run bench:hook',
         'npm run smoke:native',
+        'npm run smoke:packaged',
         'npm run e2e',
         'npm run audit',
       ]),
     );
+  });
+
+  it('runs the hook cold-start check after the build that npm run check ends with', () => {
+    expect(runs.indexOf('npm run bench:hook')).toBeGreaterThan(runs.indexOf('npm run check'));
   });
 
   it('runs for pull requests and for pushes to main', () => {

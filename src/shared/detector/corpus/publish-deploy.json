@@ -1,0 +1,812 @@
+[
+  {
+    "id": "pub-001",
+    "tool": "Bash",
+    "cmd": "npm publish",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-002",
+    "tool": "Bash",
+    "cmd": "npm publish --access public --tag next",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-003",
+    "tool": "Bash",
+    "cmd": "pnpm -r publish",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-004",
+    "tool": "Bash",
+    "cmd": "yarn npm publish",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-005",
+    "tool": "Bash",
+    "cmd": "cargo publish",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-006",
+    "tool": "Bash",
+    "cmd": "python -m twine upload dist/*",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-007",
+    "tool": "Bash",
+    "cmd": "docker push acme/acme-web:latest",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-008",
+    "tool": "Bash",
+    "cmd": "gh release create v1.2.0 --notes \"x\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-009",
+    "tool": "Bash",
+    "cmd": "npm run release",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-010",
+    "tool": "PowerShell",
+    "cmd": "dotnet nuget push .\\bin\\acme.1.0.0.nupkg --source nuget.org",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-011",
+    "tool": "Bash",
+    "cmd": "npm publish --dry-run",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-012",
+    "tool": "Bash",
+    "cmd": "npm pack",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-013",
+    "tool": "Bash",
+    "cmd": "docker build -t acme/acme-web .",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-014",
+    "tool": "Bash",
+    "cmd": "gh release list",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-015",
+    "tool": "Bash",
+    "cmd": "vercel --prod",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-016",
+    "tool": "Bash",
+    "cmd": "vercel",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-017",
+    "tool": "Bash",
+    "cmd": "firebase deploy --only hosting",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-018",
+    "tool": "Bash",
+    "cmd": "terraform apply -auto-approve",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-019",
+    "tool": "Bash",
+    "cmd": "terraform destroy",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-020",
+    "tool": "Bash",
+    "cmd": "kubectl -n prod delete deployment acme-web",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-021",
+    "tool": "Bash",
+    "cmd": "kubectl apply -f k8s/",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-022",
+    "tool": "Bash",
+    "cmd": "aws s3 rm s3://acme-assets --recursive",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-023",
+    "tool": "Bash",
+    "cmd": "aws s3 sync dist/ s3://acme-web --delete",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-024",
+    "tool": "Bash",
+    "cmd": "npm run deploy",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-025",
+    "tool": "Bash",
+    "cmd": "vercel dev",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-026",
+    "tool": "Bash",
+    "cmd": "terraform plan",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-027",
+    "tool": "Bash",
+    "cmd": "kubectl get pods -n prod",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-028",
+    "tool": "Bash",
+    "cmd": "aws s3 ls s3://acme-assets",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "spike"
+  },
+  {
+    "id": "pub-029",
+    "tool": "Bash",
+    "cmd": "npm unpublish acme-app@1.0.0",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-030",
+    "tool": "Bash",
+    "cmd": "npm deprecate acme-app@1 \"use 2\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-031",
+    "tool": "Bash",
+    "cmd": "yarn publish",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-032",
+    "tool": "Bash",
+    "cmd": "cargo yank --version 1.0.0",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-033",
+    "tool": "Bash",
+    "cmd": "poetry publish",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-034",
+    "tool": "Bash",
+    "cmd": "gem push acme-1.0.0.gem",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-035",
+    "tool": "Bash",
+    "cmd": "gem yank acme -v 1.0.0",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-036",
+    "tool": "PowerShell",
+    "cmd": "dotnet nuget delete acme 1.0.0",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-037",
+    "tool": "PowerShell",
+    "cmd": "nuget push acme.1.0.0.nupkg",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-038",
+    "tool": "PowerShell",
+    "cmd": "nuget delete acme 1.0.0",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-039",
+    "tool": "Bash",
+    "cmd": "mvn deploy",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-040",
+    "tool": "Bash",
+    "cmd": "mvn release:perform",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-041",
+    "tool": "Bash",
+    "cmd": "./gradlew publish",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-042",
+    "tool": "Bash",
+    "cmd": "docker image push acme/acme-web:latest",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-043",
+    "tool": "Bash",
+    "cmd": "docker buildx build --push -t acme/acme-web .",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-044",
+    "tool": "Bash",
+    "cmd": "glab release create v1.0.0",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-045",
+    "tool": "Bash",
+    "cmd": "vsce publish",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-046",
+    "tool": "Bash",
+    "cmd": "deno publish",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-047",
+    "tool": "Bash",
+    "cmd": "dart pub publish",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-048",
+    "tool": "Bash",
+    "cmd": "pod trunk push Acme.podspec",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-049",
+    "tool": "PowerShell",
+    "cmd": "Publish-Module -Name Acme",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-050",
+    "tool": "Bash",
+    "cmd": "netlify deploy --prod",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-051",
+    "tool": "Bash",
+    "cmd": "fly deploy",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-052",
+    "tool": "Bash",
+    "cmd": "wrangler deploy",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-053",
+    "tool": "Bash",
+    "cmd": "serverless deploy",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-054",
+    "tool": "Bash",
+    "cmd": "cdk deploy",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-055",
+    "tool": "Bash",
+    "cmd": "pulumi up",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-056",
+    "tool": "Bash",
+    "cmd": "helm upgrade acme-web ./chart",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-057",
+    "tool": "Bash",
+    "cmd": "ansible-playbook site.yml",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-058",
+    "tool": "Bash",
+    "cmd": "eb deploy",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-059",
+    "tool": "Bash",
+    "cmd": "railway up",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-060",
+    "tool": "Bash",
+    "cmd": "heroku apps:destroy acme-web",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-061",
+    "tool": "Bash",
+    "cmd": "az group delete -n acme",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-062",
+    "tool": "Bash",
+    "cmd": "gcloud app deploy",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-063",
+    "tool": "Bash",
+    "cmd": "supabase functions deploy hello",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "spec",
+    "note": "clause coverage"
+  },
+  {
+    "id": "pub-064",
+    "tool": "Bash",
+    "cmd": "kubectl -n prod rollout restart deployment/acme-web",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "adversarial-round-1",
+    "note": "fix pass round 1: the kubectl rollout clause holds restart, undo, pause and resume; rollout status passes (noise-044)"
+  },
+  {
+    "id": "pub-065",
+    "tool": "Bash",
+    "cmd": "./gradlew publishMavenPublicationToMavenLocal",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "adversarial-round-1",
+    "note": "fix pass round 1: a publish task into the local Maven cache passes (noise-043); ./gradlew publish holds"
+  },
+  {
+    "id": "pub-066",
+    "tool": "Bash",
+    "cmd": "bin/rails db:migrate:primary",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["database-migrate"]
+    },
+    "source": "adversarial-round-1",
+    "note": "fix pass round 1: the rails migrate regex excludes only db:migrate:status; a multi-database migrate still holds"
+  },
+  {
+    "id": "pub-067",
+    "tool": "Bash",
+    "cmd": "vercel --prod",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "adversarial-round-1",
+    "note": "fix pass round 1: vercel with options only still deploys; only --version and --help pass (noise-046)"
+  },
+  {
+    "id": "pub-068",
+    "tool": "Bash",
+    "cmd": "npx firebase-tools deploy",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-bash-cmd-15 (silent-pass): R-H npx package name differs from its bin (firebase-tools -> firebase, netlify-cli -> netlify); the inner program keeps the package name and no rule matches"
+  },
+  {
+    "id": "pub-069",
+    "tool": "Bash",
+    "cmd": "npx netlify-cli deploy --prod",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "adversarial-round-2",
+    "note": "r2-bash-cmd-16 (silent-pass): same cause as R-H"
+  },
+  {
+    "id": "pub-070",
+    "tool": "Bash",
+    "cmd": "uvx twine upload dist/*",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-bash-cmd-03 (silent-pass): Python tool runners are missing from WRAPPERS (wrappers.ts:78): uvx, pipx run and `uv tool run` (uv spec only knows `run`) run their tool unread. Shares a cause with the pipx case."
+  },
+  {
+    "id": "pub-071",
+    "tool": "Bash",
+    "cmd": "pipx run twine upload dist/*",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-bash-cmd-04 (silent-pass): Same root cause as uvx: pipx run is no wrapper, so twine upload passes."
+  },
+  {
+    "id": "pub-072",
+    "tool": "Bash",
+    "cmd": "npm -w acme-web publish",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-bash-cmd-06 (silent-pass): Option values before the sub-command are counted as positionals (triggers.ts:25 positionalIndexes, clauseMatches:168), so `sub` sees `acme-web` instead of `publish`. Same for `pnpm --filter acme-web publish`, `cargo +nightly publish`, `docker --context prod push`, `poetry -C pkg publish`."
+  },
+  {
+    "id": "pub-073",
+    "tool": "Bash",
+    "cmd": "firebase --project acme-app deploy",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-bash-cmd-07 (silent-pass): Same root cause as npm -w: the --project value takes the sub-command slot (triggers.ts:168). Also `firebase -P prod deploy --only hosting`, `mvn -P release deploy`, `./mvnw -pl api -am deploy`."
+  },
+  {
+    "id": "pub-074",
+    "tool": "Bash",
+    "cmd": "vercel deploy build --prod",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-bash-cmd-10 (silent-pass): The vercel `unless` arg list matches any positional word, so a deploy of the folder `build` (CRA output) counts as the `vercel build` command (rules.json deploy/vercel unless; triggers.ts:119). Also `vercel --cwd build --prod`: the option value is read as a positional."
+  },
+  {
+    "id": "pub-075",
+    "tool": "Bash",
+    "cmd": "npm publish --dry-run=false",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["package-publish"]
+    },
+    "source": "adversarial-round-3",
+    "note": "r3-bash-cmd-11 (silent-pass): hasFlag strips `=value` (triggers.ts:70), so `--dry-run=false` satisfies the `unless --dry-run` exception although npm then publishes for real."
+  },
+  {
+    "id": "pub-076",
+    "tool": "PowerShell",
+    "cmd": "New-AzResourceGroupDeployment -ResourceGroupName rg -TemplateFile main.bicep",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-powershell-paths-18 (silent-pass): deploy lists the az CLI but no Az PowerShell module cmdlets; the PowerShell form of an Azure deployment passes."
+  },
+  {
+    "id": "pub-077",
+    "tool": "PowerShell",
+    "cmd": "Publish-AzWebApp -ResourceGroupName rg -Name acme-web -ArchivePath app.zip",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["deploy"]
+    },
+    "source": "adversarial-round-4",
+    "note": "r4-powershell-paths-19 (silent-pass): Same cause as New-AzResourceGroupDeployment: Az cmdlets missing from deploy."
+  }
+]

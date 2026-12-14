@@ -7,11 +7,15 @@ import {
   dialog,
   ipcMain,
   nativeTheme,
+  Notification,
+  powerMonitor,
   protocol,
+  screen,
   session,
   shell,
 } from 'electron';
 import { APP_ORIGIN, APP_SCHEME } from '../shared/app-origin';
+import { IPC_OPEN_CASE, IPC_QUIT_REQUESTED } from '../shared/preload-api';
 import { DEFAULT_API_PORT, type ApiServer } from './api/server';
 import { buildingBlocksDir } from './base-setup/building-blocks';
 import { claudeConfigPaths } from './claude/claude-home';
@@ -20,13 +24,29 @@ import { APP_SCHEME_PRIVILEGES, createAppProtocolHandler } from './app-protocol'
 import { resolveDataPaths } from './data-folder';
 import { registerIpc } from './ipc';
 import { loadRenderer, resolveRendererTarget } from './load-renderer';
+import { openLogFile, type LogFile } from './log-file';
+import { createActivationRouter } from './notify/activation';
+import { configureNotificationIdentity } from './notify/identity';
+import { isWindowFocused } from './notify/rules';
+import { createQuitGate, isRendererUsable } from './quit-gate';
 import { denyAllPermissions, hardenWebContents } from './security';
-import { showMainWindow } from './show-window';
+import {
+  focusMainWindow as bringWindowForward,
+  showMainWindow,
+  withBackgroundWindowOptions,
+} from './show-window';
 import { runStartup, type RunningApp } from './startup';
+import { describeStartupFailure, showStartupFailure } from './startup-failure';
 import { createMainWindowOptions, pageBackgroundColor, titleBarOverlay } from './window-options';
+
+// Opened once the instance lock is taken (a second instance must not rotate the log).
+let logFile: LogFile | null = null;
+// The API token, known once the API listens; the log never holds it.
+let apiToken: string | null = null;
 
 const warn = (message: string): void => {
   console.warn(message);
+  logFile?.log(message);
 };
 
 // Before any child process: without it libuv looks for a bare command (git, where) in the
@@ -46,6 +66,15 @@ app.setPath('userData', paths.electronUserData);
 // second instance would open the same state.db, attach the same PTYs and overwrite api.json.
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.exit(0);
+else {
+  logFile = openLogFile(paths.logsDir, {
+    now: () => new Date(),
+    secrets: () => (apiToken === null ? [] : [apiToken]),
+  });
+}
+
+// Before the app is ready: Electron writes the toast shortcut and COM registration with these.
+if (primaryInstance) configureNotificationIdentity(app, warn);
 
 const renderer = resolveRendererTarget({
   packaged: app.isPackaged,
@@ -66,22 +95,51 @@ app.on('web-contents-created', (_event, contents) => {
 let running: RunningApp | null = null;
 let mainWindow: BrowserWindow | null = null;
 
+// A window close goes through the gate: the renderer shows the quit sheet when cases wait.
+const quitGate = createQuitGate({
+  rendererAlive: () => {
+    const window = mainWindow;
+    return window !== null && !window.isDestroyed() && isRendererUsable(window.webContents);
+  },
+  askRenderer: () => {
+    mainWindow?.webContents.send(IPC_QUIT_REQUESTED);
+  },
+  quit: () => {
+    app.quit();
+  },
+});
+
+function focusMainWindow(): void {
+  bringWindowForward(mainWindow, process.env);
+}
+
 // A second start brings the running window to the front instead.
-app.on('second-instance', () => {
-  const window = mainWindow;
-  if (window === null || window.isDestroyed()) return;
-  if (window.isMinimized()) window.restore();
-  window.show();
-  window.focus();
+app.on('second-instance', focusMainWindow);
+
+// A toast click: show the window and leave the target in one slot for the renderer. A click that
+// arrives before the window exists, or before the page listens, waits there until it is taken.
+const activation = createActivationRouter({
+  showWindow: focusMainWindow,
+  notifyRenderer: () => {
+    const window = mainWindow;
+    if (window !== null && !window.isDestroyed() && isRendererUsable(window.webContents)) {
+      window.webContents.send(IPC_OPEN_CASE);
+    }
+  },
+  log: warn,
 });
 
 function createMainWindow(): void {
   const window = new BrowserWindow(
-    createMainWindowOptions({
-      preloadPath: join(__dirname, '../preload/index.js'),
-      dark: nativeTheme.shouldUseDarkColors,
-      devTools: !app.isPackaged,
-    }),
+    withBackgroundWindowOptions(
+      createMainWindowOptions({
+        preloadPath: join(__dirname, '../preload/index.js'),
+        dark: nativeTheme.shouldUseDarkColors,
+        devTools: !app.isPackaged,
+      }),
+      process.env,
+      screen.getAllDisplays(),
+    ),
   );
   mainWindow = window;
   window.once('ready-to-show', () => {
@@ -96,6 +154,16 @@ function createMainWindow(): void {
     window.setTitleBarOverlay(titleBarOverlay(dark));
   };
   nativeTheme.on('updated', updateBackground);
+  window.on('close', (event) => {
+    quitGate.onClose(event);
+  });
+  // Windows logoff and shutdown never wait for the sheet.
+  window.on('query-session-end', () => {
+    quitGate.allowClose();
+  });
+  window.on('session-end', () => {
+    quitGate.allowClose();
+  });
   window.on('closed', () => {
     nativeTheme.off('updated', updateBackground);
     if (mainWindow === window) mainWindow = null;
@@ -119,6 +187,8 @@ function registerConnectionIpc(server: ApiServer): void {
       return result.canceled ? null : (result.filePaths[0] ?? null);
     },
     allowedOrigins,
+    quitGate,
+    takePendingCase: () => activation.takePending(),
     connection: () => ({
       baseUrl: `http://127.0.0.1:${String(server.port)}`,
       token: server.token(),
@@ -141,6 +211,8 @@ async function startServices(): Promise<void> {
   running = await runStartup({
     paths,
     hookSource: { exePath: process.execPath, helperBundle: join(__dirname, 'hook-helper.js') },
+    // `npm run build:guard` writes the guard next to the main bundle (out/guard-mod/hooks).
+    guardBuildDir: join(__dirname, '../guard-mod/hooks'),
     claude: findClaude(),
     buildingBlocksDir: buildingBlocksDir(app.isPackaged, process.resourcesPath, app.getAppPath()),
     claudePaths: claudeConfigPaths(process.env, homedir()),
@@ -153,9 +225,22 @@ async function startServices(): Promise<void> {
       openExternal: (url) => shell.openExternal(url),
     },
     log: warn,
+    notifications: {
+      Notification,
+      windows: () =>
+        BrowserWindow.getAllWindows().map((window) => ({ focused: isWindowFocused(window) })),
+    },
+    powerMonitor,
+    registration: {
+      packaged: app.isPackaged,
+      // The per-user Start menu, where the installer puts the shortcut with the toast identity.
+      startMenuDir: join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+      readShortcut: (path) => shell.readShortcutLink(path),
+    },
     // The API is up before the window loads, so the renderer can connect at once; it shows no
     // sessions until the snapshot says ready.
     onApiReady: (server) => {
+      apiToken = server.token();
       registerConnectionIpc(server);
       createMainWindow();
     },
@@ -167,6 +252,11 @@ if (primaryInstance) {
   app
     .whenReady()
     .then(async () => {
+      // Early, before any window: Windows may start the app for a toast click and hand it over
+      // at once (research EV-N3).
+      Notification.handleActivation((details) => {
+        activation.handle(details);
+      });
       denyAllPermissions(session.defaultSession);
       protocol.handle(
         APP_SCHEME,
@@ -174,9 +264,24 @@ if (primaryInstance) {
       );
       await startServices();
     })
-    .catch((error: unknown) => {
-      console.error(error);
-      app.exit(1);
+    .catch(async (error: unknown) => {
+      const failure = describeStartupFailure(error, () => (apiToken === null ? [] : [apiToken]));
+      // Never the raw error: its text can hold the API token or a URL with credentials.
+      console.error(`Startup failed while ${failure.words}: ${failure.detail}`);
+      logFile?.log(`Startup failed while ${failure.words}: ${failure.detail}`);
+      if (error instanceof Error && error.stack !== undefined) logFile?.log(error.stack);
+      try {
+        await showStartupFailure(failure, {
+          showMessageBox: (options) => dialog.showMessageBox(options),
+          openPath: (path) => shell.openPath(path),
+          exit: (code) => {
+            app.exit(code);
+          },
+          logFolder: paths.logsDir,
+        });
+      } catch {
+        app.exit(1);
+      }
     });
 }
 
@@ -188,6 +293,8 @@ app.on('window-all-closed', () => {
 // supervisor), close the API (which deletes api.json) and the store before the process ends.
 let shutDown = false;
 app.on('before-quit', (event) => {
+  // Whoever asked to quit, the window closes without the sheet from here on.
+  quitGate.allowClose();
   if (shutDown) return;
   event.preventDefault();
   shutDown = true;

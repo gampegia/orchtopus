@@ -1,7 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
-import { connectStore } from './state/store';
+import { connectNotificationTargets, connectStore } from './state/store';
 
 const container = document.getElementById('root');
 if (!container) {
@@ -10,6 +10,8 @@ if (!container) {
 
 // One event stream for the window's lifetime; it reconnects by itself.
 connectStore();
+// A notification click opens a case card, or the inbox.
+connectNotificationTargets(window.orchtopus);
 
 createRoot(container).render(
   <StrictMode>

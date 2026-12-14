@@ -14,7 +14,7 @@ import {
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join, relative, resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTempRepo, git, type TempRepo } from '../test-helpers/temp-repo';
 import { runGit } from './git';
 import {
@@ -22,6 +22,7 @@ import {
   checkRemovable,
   copyIntoWorktree,
   createWorktree,
+  deleteUnusedBranch,
   ensureWorktreesExcluded,
   ignoredDigest,
   isSafeCopyEntry,
@@ -179,6 +180,35 @@ describe('createWorktree', () => {
     expect(git(r.root, ['symbolic-ref', '--short', 'HEAD'])).toBe('main');
   });
 
+  it('says whether it made the branch', async () => {
+    const { root } = await repo();
+    await ensureWorktreesExcluded(root);
+    const made = await createWorktree({
+      root,
+      task: 'upload-fix',
+      branch: 'orch/upload-fix',
+      base: 'main',
+    });
+    expect(made.createdBranch).toBe(true);
+    // Registered and present: nothing is added.
+    const again = await createWorktree({
+      root,
+      task: 'upload-fix',
+      branch: 'orch/upload-fix',
+      base: 'main',
+    });
+    expect(again.createdBranch).toBe(false);
+    // A branch that already exists is adopted, not made.
+    git(root, ['branch', 'orch/report-export', 'main']);
+    const adopted = await createWorktree({
+      root,
+      task: 'report-export',
+      branch: 'orch/report-export',
+      base: 'main',
+    });
+    expect(adopted.createdBranch).toBe(false);
+  });
+
   it('creates the branch without upstream', async () => {
     const r = await repo({ withRemote: true });
     await ensureWorktreesExcluded(r.root);
@@ -278,6 +308,34 @@ describe('createWorktree', () => {
       base: 'main',
     });
     expect(existsSync(join(path, 'README.md'))).toBe(true);
+  });
+});
+
+describe('deleteUnusedBranch', () => {
+  async function madeBranch(task: string): Promise<{ root: string; path: string }> {
+    const { root } = await repo();
+    await ensureWorktreesExcluded(root);
+    const { path } = await createWorktree({ root, task, branch: `orch/${task}`, base: 'main' });
+    return { root, path };
+  }
+
+  it('deletes a branch that never moved since it was created, once no worktree has it', async () => {
+    const { root, path } = await madeBranch('upload-fix');
+    expect(await deleteUnusedBranch(root, 'orch/upload-fix')).toBe('kept');
+    expect(await removeWorktree(root, path, NO_COPY)).toBe('removed');
+    expect(await deleteUnusedBranch(root, 'orch/upload-fix')).toBe('deleted');
+    expect(git(root, ['branch', '--list', 'orch/upload-fix'])).toBe('');
+  });
+
+  it('keeps a branch with a commit, and a branch that does not exist', async () => {
+    const { root, path } = await madeBranch('report-export');
+    writeFileSync(join(path, 'notes.txt'), 'work\n');
+    git(path, ['add', 'notes.txt']);
+    git(path, ['commit', '-m', 'work']);
+    expect(await removeWorktree(root, path, NO_COPY)).toBe('removed');
+    expect(await deleteUnusedBranch(root, 'orch/report-export')).toBe('kept');
+    expect(git(root, ['branch', '--list', 'orch/report-export'])).toContain('orch/report-export');
+    expect(await deleteUnusedBranch(root, 'orch/no-such-branch')).toBe('kept');
   });
 });
 
@@ -415,10 +473,28 @@ describe('resolveBase', () => {
       const { port } = server.address() as AddressInfo;
       const r = await repo();
       git(r.root, ['remote', 'add', 'origin', `http://127.0.0.1:${String(port)}/acme-app.git`]);
-      const failed = await resolveBase(r.root, 'origin', 'main', false);
-      expect(failed.fetchFailed).toBe(true);
-      expect(failed.message).toContain('Fetching main from origin failed');
-      expect(failed.message).toMatch(/[^\s] Sign in with git in a terminal, then try again\.$/);
+      // Plain http needs the user's own global allowance; the app's fetch allows https, ssh and file.
+      const refused = await resolveBase(r.root, 'origin', 'main', false);
+      expect(refused).toEqual({
+        base: '',
+        fetchFailed: true,
+        message: "Fetching main from origin failed: fatal: transport 'http' not allowed",
+      });
+      const globalFile = join(r.root, '..', `${r.root.split(/[\\/]/).pop() ?? 'repo'}-gitconfig`);
+      writeFileSync(
+        globalFile,
+        '[user]\n\tname = Demo\n\temail = demo@example.test\n[protocol "http"]\n\tallow = always\n',
+      );
+      vi.stubEnv('GIT_CONFIG_GLOBAL', globalFile);
+      try {
+        const failed = await resolveBase(r.root, 'origin', 'main', false);
+        expect(failed.fetchFailed).toBe(true);
+        expect(failed.message).toContain('Fetching main from origin failed');
+        expect(failed.message).toMatch(/[^\s] Sign in with git in a terminal, then try again\.$/);
+      } finally {
+        vi.unstubAllEnvs();
+        rmSync(globalFile, { force: true });
+      }
     } finally {
       await new Promise<void>((done) => {
         server.close(() => {
@@ -847,9 +923,17 @@ function leadsOutsideText(path: string): string {
 const NEVER = { copyList: [], started: false } as const;
 const REPORT = { task: 'report-export', branch: 'orch/report-export', base: 'main' } as const;
 
-/** A resumed start on `root` must end with the branch checked out and nothing locked. */
-async function expectRepairedByCreate(root: string, path: string): Promise<void> {
-  expect(await createWorktree({ root, ...REPORT })).toEqual({ path });
+/**
+ * A resumed start on `root` must end with the branch checked out and nothing locked.
+ * `createdBranch`: true only when the repair itself had to make the branch again; a branch the
+ * killed add left is adopted (false), so a cancel never deletes it (fail-safe).
+ */
+async function expectRepairedByCreate(
+  root: string,
+  path: string,
+  createdBranch: boolean,
+): Promise<void> {
+  expect(await createWorktree({ root, ...REPORT })).toEqual({ path, createdBranch });
   expect(git(root, ['worktree', 'list', '--porcelain'])).not.toMatch(/^locked/m);
   expect(existsSync(join(path, 'README.md'))).toBe(true);
   expect(git(path, ['symbolic-ref', '--short', 'HEAD'])).toBe('orch/report-export');
@@ -894,14 +978,14 @@ describe('locked initializing', () => {
   it('a resumed start repairs a killed add', async () => {
     const r = await repo({ dirName: UMLAUT });
     const path = await killedAdd(r.root, 'report-export');
-    await expectRepairedByCreate(r.root, path);
+    await expectRepairedByCreate(r.root, path, false);
   });
 
   it('repairs a locked entry whose folder is already gone (crash between delete and unlock)', async () => {
     const r = await repo({ dirName: UMLAUT });
     const path = await killedAdd(r.root, 'report-export');
     rmSync(path, { recursive: true, force: true });
-    await expectRepairedByCreate(r.root, path);
+    await expectRepairedByCreate(r.root, path, false);
     const again = await killedAdd(r.root, 'report-export');
     rmSync(again, { recursive: true, force: true });
     expect(await checkRemovable(r.root, again, NEVER)).toEqual({ kind: 'never-started' });
@@ -913,14 +997,14 @@ describe('locked initializing', () => {
     const path = await killedAdd(r.root, 'report-export');
     rmSync(path, { recursive: true, force: true });
     git(r.root, ['worktree', 'unlock', path]);
-    await expectRepairedByCreate(r.root, path);
+    await expectRepairedByCreate(r.root, path, false);
   });
 
   it('repairs a locked entry without HEAD', async () => {
     const r = await repo({ dirName: UMLAUT });
     const path = await killedAdd(r.root, 'report-export');
     rmSync(join(adminDir(r.root, 'report-export'), 'HEAD'));
-    await expectRepairedByCreate(r.root, path);
+    await expectRepairedByCreate(r.root, path, false);
     const again = await killedAdd(r.root, 'report-export');
     rmSync(join(adminDir(r.root, 'report-export'), 'HEAD'));
     await expectRepairedByRemove(r.root, again);
@@ -930,7 +1014,7 @@ describe('locked initializing', () => {
     const r = await repo({ dirName: UMLAUT });
     const path = await killedAdd(r.root, 'report-export');
     git(r.root, ['branch', '-D', 'orch/report-export']);
-    await expectRepairedByCreate(r.root, path);
+    await expectRepairedByCreate(r.root, path, true);
     expect(gitExitCode(r.root, ['config', 'branch.orch/report-export.merge'])).toBe(1);
   });
 
@@ -1124,11 +1208,14 @@ describe('ignored files on remove', () => {
       const locked = join(path, 'config', 'a.json');
       const user = process.env['USERNAME'] ?? '';
       // Read denied: lstat works, open fails (EPERM), as for a file another process locks.
-      execFileSync('icacls', [locked, '/deny', `${user}:(R)`], { stdio: 'ignore' });
+      execFileSync('icacls', [locked, '/deny', `${user}:(R)`], {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
       try {
         expect(await listIgnoredForRemove(root, path, ['config'])).toEqual(['config/']);
       } finally {
-        execFileSync('icacls', [locked, '/remove:d', user], { stdio: 'ignore' });
+        execFileSync('icacls', [locked, '/remove:d', user], { stdio: 'ignore', windowsHide: true });
       }
     },
   );
@@ -1157,7 +1244,11 @@ describe('ignored files on remove', () => {
     // " R README-new.md\0README.md\0", so the source field starts with R.
     renameSync(join(path, 'README.md'), join(path, 'README-new.md'));
     git(path, ['add', '-N', 'README-new.md']);
-    const status = execFileSync('git', ['status', '--porcelain'], { cwd: path, encoding: 'utf8' });
+    const status = execFileSync('git', ['status', '--porcelain'], {
+      cwd: path,
+      encoding: 'utf8',
+      windowsHide: true,
+    });
     expect(status).toMatch(/^ R README\.md -> README-new\.md$/m);
     expect(await listIgnoredForRemove(root, path, [])).toEqual(['Ä.log']);
   });

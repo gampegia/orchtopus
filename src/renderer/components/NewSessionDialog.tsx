@@ -40,7 +40,7 @@ export function NewSessionDialog({
   project: ProjectView;
   onClose: () => void;
 }): React.JSX.Element {
-  const select = useAppStore((store) => store.select);
+  const selectPending = useAppStore((store) => store.selectPending);
   const remote = baseRemote(project);
   const [task, setTask] = useState('');
   const [taskTouched, setTaskTouched] = useState(false);
@@ -59,6 +59,10 @@ export function NewSessionDialog({
   const changed = (): void => {
     requestId.current = null;
   };
+  // The id of the start running now; a field edit while it runs does not touch it.
+  const inFlight = useRef<string | null>(null);
+  // Set once the user cancelled a running start: its late answer changes nothing.
+  const cancelled = useRef(false);
 
   const form = newSessionFormState({
     task,
@@ -75,6 +79,7 @@ export function NewSessionDialog({
       return;
     }
     requestId.current ??= crypto.randomUUID();
+    inFlight.current = requestId.current;
     setPending(true);
     setFailure(null);
     apiClient()
@@ -90,14 +95,34 @@ export function NewSessionDialog({
         requestId: requestId.current,
       })
       .then((session) => {
+        if (cancelled.current) return;
+        inFlight.current = null;
         setPending(false);
-        select(session.id);
+        selectPending(session.id);
         onClose();
       })
       .catch((reason: unknown) => {
+        if (cancelled.current) return;
+        inFlight.current = null;
         setPending(false);
         if (reason instanceof ApiRequestError) requestId.current = null;
         setFailure(failureOf(reason));
+      });
+  };
+
+  /**
+   * Cancels the running start (fire and forget: the server stops it at its next checkpoint and
+   * removes what it made) and closes at once; nothing gets selected.
+   */
+  const cancelStart = (): void => {
+    const id = inFlight.current;
+    cancelled.current = true;
+    onClose();
+    if (id === null) return;
+    apiClient()
+      .post(`/v1/sessions/starts/${encodeURIComponent(id)}/cancel`, {})
+      .catch((reason: unknown) => {
+        console.warn('Could not cancel the session start:', reason);
       });
   };
 
@@ -115,8 +140,14 @@ export function NewSessionDialog({
   return (
     <Dialog.Root
       open
-      onOpenChange={(open) => {
-        if (!open && !pending) onClose();
+      onOpenChange={(open, details) => {
+        if (open) return;
+        if (!pending) {
+          onClose();
+          return;
+        }
+        // While a start runs only Cancel and Esc stop it; a click outside is ignored.
+        if (details.reason === 'close-press' || details.reason === 'escape-key') cancelStart();
       }}
     >
       <Dialog.Portal>
@@ -343,9 +374,7 @@ export function NewSessionDialog({
               </p>
             )}
             <div className="dialog-actions">
-              <Dialog.Close className="btn ghost" disabled={pending}>
-                Cancel
-              </Dialog.Close>
+              <Dialog.Close className="btn ghost">Cancel</Dialog.Close>
               <button type="submit" className="btn primary" disabled={pending}>
                 {pending ? 'Starting' : 'Start session'}
               </button>
