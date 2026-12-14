@@ -1,7 +1,7 @@
 # M3 wave 1: needs-you fixes and the hard-block set: design
 
 Date: 2026-12-14
-Status: draft for user approval; red-team review rounds 1 and 2 addressed (round 1: 12 blocking, 13 should-fix; round 2: 3 blocking, 3 should-fix)
+Status: approved by the user on 2026-12-14, with the recommended option in each of the four decisions (section "Decisions for the user"); red-team review rounds 1 and 2 addressed (round 1: 12 blocking, 13 should-fix; round 2: 3 blocking, 3 should-fix)
 Base: `main` at 143b51a (all of M2). Integration branch: `feat/m3-workflow`; every task below is its own PR into it.
 Measured against: `docs/specs/2026-11-30-m2-needs-you-design.md` (cited as "M2 spec"), the product spec `docs/specs/2026-11-26-orchtopus-product-design.md` section 5.4, the user's picks in `docs/specs/2026-11-30-m2-prep-decisions.md`, the contract run `docs/spikes/2026-11-30-m2-contract-run.md` (findings F1 to F10) and the adversarial rounds in `docs/adversarial/` (`summary.json`).
 Scope source: `docs/progress.md` → Next → 3 and 4, plus a code verification of each item on 2026-12-14 (file and line references below are at 143b51a).
@@ -310,6 +310,8 @@ Sizes (agent days: S 0.5, M 1, L 3): Task 0 M (1). Lane 1: A1 server M, D1 S, A2
 - The state x route grid (M2 spec 4.7) gains the rows for `session-removed`, `wait-ended`, the hold routes and (if kept) the trust route.
 
 ## Decisions for the user
+
+Decided on 2026-12-14: the user chose the recommended option in all four.
 
 1. **C2, force push.** Recommended: keep it a hold you can release with the 1 s hold (your pick 1 of 2026-11-30); a push to a protected branch stays a hard block; the product spec 5.4 gets a note. Alternative: a hard block as the product spec 5.4 says; then a session can never force push, also not to its own rebased branch.
 2. **C3, default on.** Recommended: hold unknown programs and inline code by default in every project, with a per-project switch in the UI to turn it off. Alternative: off by default and on per project; then most projects keep today's silent passes.
