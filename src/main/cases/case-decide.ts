@@ -23,8 +23,14 @@ import {
   newEffects,
 } from './case-service-helpers';
 import type { CaseCore } from './case-core';
+import type { LifecycleQueries } from './case-lifecycle';
 
-export function createCaseDecide(core: CaseCore) {
+export function createCaseDecide(
+  core: CaseCore,
+  // Lane 2 (A7) calls `deadlineOf` and `rejoinOpen` before the compare-and-set; unread so far.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  _queries: LifecycleQueries,
+) {
   const {
     deps,
     store,

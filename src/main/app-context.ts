@@ -1,6 +1,7 @@
 // What the main process shares between its parts: data paths, the store, the app status and
 // the views the API serves. Later tasks (terminals, tracker, startup) update status, ready and
 // terminal state through it; `publish` forwards to the event stream once the API is up.
+import type { SessionCases } from './cases/types';
 import type { DataPaths } from './data-folder';
 import { createModsNoticeStore } from './sessions/mods-notice-store';
 import type { Store } from './store/event-log';
@@ -16,6 +17,7 @@ import {
 import type {
   AppSnapshot,
   AppStatus,
+  CaseView,
   InboxView,
   NeedsYouCount,
   ProjectView,
@@ -62,6 +64,15 @@ const NO_TERMINAL: TerminalState = { id: null, status: 'none' };
 export interface CaseSource {
   inbox: () => InboxView;
   count: () => NeedsYouCount;
+  /** M3 wave 1 (A4): the cases of one session; without it a session counts none. */
+  sessionCases?(sessionId: string): SessionCases;
+  /** M3 wave 1 (A4): case changes; without it there is no subscription. */
+  onChange?(fn: (c: CaseView) => void): () => void;
+}
+
+/** The cases of one session from a source: `{ counted: 0, stalled: false }` without one. */
+export function sessionCasesOf(source: CaseSource | null, sessionId: string): SessionCases {
+  return source?.sessionCases?.(sessionId) ?? { counted: 0, stalled: false };
 }
 
 /**

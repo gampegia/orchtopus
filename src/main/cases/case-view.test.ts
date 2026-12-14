@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { OpenCaseRequest } from '../../shared/api-types';
+import { GUARD_INSTALL_TEXT, type OpenCaseRequest } from '../../shared/api-types';
 import { TRUNCATED_MARKER } from '../../shared/wire-values';
 import type { SessionRow } from '../store/projections';
+import { noticeFromEvent } from './case-service-helpers';
 import {
   closedTextOf,
   LABEL_MAX,
@@ -151,5 +152,24 @@ describe('closedTextOf (spec 4.2, F5)', () => {
     expect(closedTextOf('auto-block', 'closed-elsewhere', 'tool-finished')).toBeNull();
     expect(closedTextOf('permission', 'decided', 'tool-finished')).toBeNull();
     expect(closedTextOf('permission', 'closed-elsewhere', null)).toBeNull();
+  });
+});
+
+describe('notices (M3 wave 1)', () => {
+  it('a guard-install integrity event maps to a guard-install notice with GUARD_INSTALL_TEXT', () => {
+    const row = {
+      id: 'integrity.changed:guard-install',
+      at: '2026-12-01T09:00:00.000Z',
+      payload: JSON.stringify({ kind: 'guard-install' }),
+    };
+    expect(noticeFromEvent(row)).toEqual({
+      id: row.id,
+      kind: 'guard-install',
+      at: row.at,
+      text: GUARD_INSTALL_TEXT,
+    });
+    expect(GUARD_INSTALL_TEXT).toBe(
+      'The Orchtopus guard could not be installed, so no session can start. Restart Orchtopus; if this stays, open the log folder.',
+    );
   });
 });

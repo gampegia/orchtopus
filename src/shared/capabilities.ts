@@ -37,11 +37,30 @@ export const ROUTES: readonly RouteSpec[] = [
   { method: 'POST', path: '/v1/cases/:id/redeliver', capability: 'ui', beforeReady: '503' },
   { method: 'GET', path: '/v1/inbox', capability: 'ui', beforeReady: 'open' },
   { method: 'POST', path: '/v1/notifications/reset', capability: 'ui', beforeReady: '503' },
+  // M3 wave 1: the server-measured hold (A8), and the program and trust of a case (C3c).
+  { method: 'POST', path: '/v1/cases/:id/hold', capability: 'ui', beforeReady: '503' },
+  {
+    method: 'DELETE',
+    path: '/v1/cases/:id/hold/:holdId',
+    capability: 'ui',
+    beforeReady: '503',
+  },
+  { method: 'GET', path: '/v1/cases/:id/program', capability: 'ui', beforeReady: '503' },
+  { method: 'POST', path: '/v1/cases/:id/trust', capability: 'ui', beforeReady: '503' },
   // Projects.
   { method: 'POST', path: '/v1/projects/inspect', capability: 'ui', beforeReady: '503' },
   { method: 'POST', path: '/v1/projects', capability: 'ui', beforeReady: '503' },
   { method: 'DELETE', path: '/v1/projects/:id', capability: 'ui', beforeReady: '503' },
   { method: 'POST', path: '/v1/projects/:id/setup-check', capability: 'ui', beforeReady: '503' },
+  // M3 wave 1 (C3c): the detector settings and trusted programs of a project.
+  { method: 'GET', path: '/v1/projects/:id/detector', capability: 'ui', beforeReady: '503' },
+  { method: 'POST', path: '/v1/projects/:id/detector', capability: 'ui', beforeReady: '503' },
+  {
+    method: 'DELETE',
+    path: '/v1/projects/:id/trusted/:trustId',
+    capability: 'ui',
+    beforeReady: '503',
+  },
   // Sessions.
   { method: 'POST', path: '/v1/sessions', capability: 'ui', beforeReady: '503' },
   { method: 'POST', path: '/v1/sessions/:id/open', capability: 'ui', beforeReady: '503' },

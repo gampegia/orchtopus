@@ -56,15 +56,23 @@ const DIGEST_FIELDS: ReadonlySet<string> = new Set(['input_hash', 'prompt_sha256
  * Fields the hooks route reads from the raw request body and keeps in memory only: never in an
  * envelope, the event log or the spool. `parseEnvelope` drops them.
  */
-export const MEMORY_ONLY_FIELDS = ['last_assistant_message'] as const;
+export const MEMORY_ONLY_FIELDS = ['last_assistant_message', 'tool_input'] as const;
 
 export interface MemoryOnlyFields {
   /** `Stop.last_assistant_message`, capped at `MAX_ASSISTANT_MESSAGE_LENGTH`. */
   last_assistant_message?: string;
+  /**
+   * M3 wave 1 (A1): the tool call of a `PermissionDenied`, within `MAX_MEMORY_TOOL_INPUT`.
+   * Named here; `memoryOnlyFields` does not read it yet (lane 1 does).
+   */
+  tool_input?: { tool: string; input: unknown };
 }
 
 /** Cap of `last_assistant_message` in UTF-16 code units, marker included. */
 export const MAX_ASSISTANT_MESSAGE_LENGTH = 16_000;
+
+/** Cap of `tool_input`: UTF-16 code units of `canonicalJson({ tool, input })` (M3 wave 1). */
+export const MAX_MEMORY_TOOL_INPUT = 16_000;
 export { TRUNCATED_MARKER };
 
 /** The memory-only fields of a raw hook request body (`{ ..., fields: { ... } }`). */

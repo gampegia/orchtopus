@@ -29,8 +29,9 @@ export {
 export function createCaseService(deps: CaseServiceDeps): CaseService {
   const core = createCaseCore(deps);
   const opening = createCaseOpen(core);
-  const deciding = createCaseDecide(core);
+  // The lifecycle first: a decision asks its deadline and rejoin queries (M3 wave 1, A7).
   const lifecycle = createCaseLifecycle(core);
+  const deciding = createCaseDecide(core, lifecycle.queries);
   const derived = createCaseDerived(core);
   return {
     open: opening.open,
@@ -54,5 +55,12 @@ export function createCaseService(deps: CaseServiceDeps): CaseService {
         core.listeners.delete(fn);
       };
     },
+    closeForRemoval: core.closeForRemoval,
+    closeOrphans: core.closeOrphans,
+    sessionCases: core.sessionCases,
+    startHold: core.startHold,
+    cancelHold: core.cancelHold,
+    claimHold: core.claimHold,
+    callOf: core.callOf,
   };
 }

@@ -15,7 +15,7 @@ import type {
   OpenCaseRequest,
   OpenCaseResponse,
 } from '../../shared/api-types';
-import { caseKeyString, type Verdict } from '../../shared/cases';
+import { caseKeyString, type ClassifyHost, type Verdict } from '../../shared/cases';
 import { hashToolInput } from '../../shared/hash';
 import {
   generateDecisionKeys,
@@ -447,6 +447,7 @@ export class FakeApp {
       askerNonce: string;
       sessionId: string;
       cwd: string;
+      host?: ClassifyHost;
     };
     return json(
       200,
@@ -459,6 +460,8 @@ export class FakeApp {
         rulesVersion: 'test',
         verdict: this.verdict,
         expiresAt: new Date(this.clock.nowMs() + SIGNATURE_TTL_S * 1000).toISOString(),
+        // As the app: the verdict names its host only when the request did (M3 wave 1).
+        ...(req.host === undefined ? {} : { host: req.host }),
       }),
     );
   }

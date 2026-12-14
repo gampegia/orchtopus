@@ -10,7 +10,7 @@ import {
 } from '../store/projections';
 import { REJOIN_S } from '../timings';
 import { decisionOfRow, type OpenEffects } from './check-order';
-import type { CaseSignal } from './types';
+import type { CaseSignal, StalledOpen } from './types';
 import {
   RAN_WITHOUT_HOLD_TEXT,
   ASKER_GONE,
@@ -21,6 +21,14 @@ import {
   newEffects,
 } from './case-service-helpers';
 import type { CaseCore } from './case-core';
+
+/** What the lifecycle knows that a decision asks about (M3 wave 1, A7). */
+export interface LifecycleQueries {
+  /** When the last asker of a case stops waiting: the latest deadline it knows of. */
+  deadlineOf(row: CaseRow): number | null;
+  /** True while the restart rejoin window is open for this case. */
+  rejoinOpen(caseId: string): boolean;
+}
 
 export function createCaseLifecycle(core: CaseCore) {
   const {
@@ -206,6 +214,13 @@ export function createCaseLifecycle(core: CaseCore) {
     return valid.length === 0 ? null : Math.max(...valid);
   }
 
+  /** True while the restart rejoin window is open and the case is one that may rejoin. */
+  function rejoinOpen(caseId: string): boolean {
+    return (
+      rejoin !== null && deps.clock().getTime() < rejoin.until && rejoin.caseIds.includes(caseId)
+    );
+  }
+
   function sweep(): void {
     const now = deps.clock();
     const effects = newEffects();
@@ -296,7 +311,7 @@ export function createCaseLifecycle(core: CaseCore) {
     settle(effects);
   }
 
-  function reopenAfterRestart(): void {
+  function reopenAfterRestart(): { stalledOpen: StalledOpen[] } {
     // Every release of the last run ends with the app (spec 1.4, 2.2).
     const effects = newEffects();
     effects.touched.push(...store.transaction(() => releases.expireAll({}, 'restart')));
@@ -323,7 +338,10 @@ export function createCaseLifecycle(core: CaseCore) {
         .map((row) => row.id),
     };
     settle(effects);
+    // M3 wave 1: the open stalled cases a later task hands back; none yet.
+    return { stalledOpen: [] };
   }
 
-  return { signal, sweep, onSessionResumed, reopenAfterRestart };
+  const queries: LifecycleQueries = { deadlineOf, rejoinOpen };
+  return { signal, sweep, onSessionResumed, reopenAfterRestart, queries };
 }

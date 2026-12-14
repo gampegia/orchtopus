@@ -149,6 +149,13 @@ describe('corpus', () => {
     expect(CORPUS_FILES.length).toBe(10);
   });
 
+  it('m3-wave1 is a corpus source; other sources stay refused', () => {
+    expect('m3-wave1').toMatch(CORPUS_SOURCE);
+    for (const source of ['m3-wave2', 'adversarial-round-0', 'm3-wave1x']) {
+      expect(source).not.toMatch(CORPUS_SOURCE);
+    }
+  });
+
   describe('verdict kind and rule ids equal expect', () => {
     for (const c of CASES.filter((x) => x.limit !== true)) {
       it(`${c.id}: ${c.tool} ${JSON.stringify(c.cmd)}`, async (ctx) => {

@@ -25,7 +25,8 @@ const REMEMBER_ALLOWED = 1000;
 type FeedView = Pick<CaseView, 'id' | 'sessionId' | 'kind' | 'state'>;
 
 export interface CaseFeedsDeps {
-  cases: Pick<CaseService, 'onChange' | 'inbox'>;
+  /** The feeds read only the view, not the change meta (M3 wave 1). */
+  cases: Pick<CaseService, 'inbox'> & { onChange(fn: (c: CaseView) => void): () => void };
   /** The stored decision kind of a case, or null (the view does not carry it). */
   decisionOf: (caseId: string) => Decision['kind'] | null;
   stall: Pick<StallTracker, 'onBlockingCases'>;

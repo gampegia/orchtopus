@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import type { OpenCaseRequest } from '../../shared/api-types';
 import { FIRST_PROMPT_MAX } from '../../shared/new-session-form';
+import { HttpError } from './router';
 import {
   answerQuerySchema,
   classifyRequestSchema,
   decisionBodySchema,
+  detectorSettingsBodySchema,
   folderPathSchema,
   openCaseSchema,
   openSessionSchema,
+  parseBody,
   redeliverBodySchema,
   startSessionSchema,
+  trustBodySchema,
 } from './schemas';
 
 describe('folderPathSchema', () => {
@@ -158,4 +162,61 @@ describe('case schemas', () => {
       classifyRequestSchema.safeParse({ v, sessionId, tool, input, cwd, askerNonce }).success,
     ).toBe(true);
   });
+
+  it('classifyRequestSchema accepts host and refuses host: "other"', () => {
+    const { v, sessionId, tool, input, cwd, askerNonce } = open;
+    const classify = { v, sessionId, tool, input, cwd, askerNonce };
+    for (const host of ['tool-call', 'skill', 'process-run']) {
+      expect(classifyRequestSchema.parse({ ...classify, host }).host).toBe(host);
+    }
+    expect(classifyRequestSchema.parse(classify).host).toBeUndefined();
+    expect(classifyRequestSchema.safeParse({ ...classify, host: 'other' }).success).toBe(false);
+  });
+
+  it('a decision body with a holdId of 31 hex chars is 422', () => {
+    const decision = { kind: 'allow' };
+    const holdId = 'a'.repeat(32);
+    expect(parseBody(decisionBodySchema, { decision, holdMs: 1000, holdId })).toEqual({
+      decision,
+      holdMs: 1000,
+      holdId,
+    });
+    expect(parseBody(decisionBodySchema, { decision, holdMs: null, holdId: null }).holdId).toBe(
+      null,
+    );
+    expect(parseBody(redeliverBodySchema, { holdMs: null, holdId }).holdId).toBe(holdId);
+    for (const [schema, body] of [
+      [decisionBodySchema, { decision, holdMs: null, holdId: 'a'.repeat(31) }],
+      [redeliverBodySchema, { holdMs: null, holdId: 'a'.repeat(31) }],
+      [redeliverBodySchema, { holdMs: null, holdId: 'A'.repeat(32) }],
+    ] as const) {
+      const error = refusal(() => parseBody(schema, body));
+      expect(error?.status).toBe(422);
+      expect(error?.field).toBe('holdId');
+    }
+  });
+
+  it('the trust and detector settings bodies are strict', () => {
+    const holdId = 'b'.repeat(32);
+    expect(trustBodySchema.parse({ holdId })).toEqual({ holdId });
+    expect(trustBodySchema.safeParse({ holdId: 'b'.repeat(31) }).success).toBe(false);
+    expect(trustBodySchema.safeParse({ holdId, extra: 1 }).success).toBe(false);
+    expect(detectorSettingsBodySchema.parse({ holdUnknownPrograms: false })).toEqual({
+      holdUnknownPrograms: false,
+    });
+    expect(detectorSettingsBodySchema.safeParse({ holdUnknownPrograms: 'no' }).success).toBe(false);
+    expect(
+      detectorSettingsBodySchema.safeParse({ holdUnknownPrograms: true, extra: 1 }).success,
+    ).toBe(false);
+  });
 });
+
+function refusal(run: () => unknown): HttpError | null {
+  try {
+    run();
+    return null;
+  } catch (error) {
+    if (error instanceof HttpError) return error;
+    throw error;
+  }
+}

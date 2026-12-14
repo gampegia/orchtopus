@@ -26,6 +26,7 @@ import { validateTaskName } from '../../shared/task-name';
 import type { AgentAdapter, SessionRef, TerminalSize } from '../adapter/agent-adapter';
 import type { TerminalRegistry } from '../adapter/terminals';
 import type { HookTokens } from '../api/hook-tokens';
+import type { RemovalEffects } from '../cases/types';
 import { HttpError } from '../api/router';
 import type { BuildingBlock } from '../base-setup/building-blocks';
 import {
@@ -128,6 +129,11 @@ export interface SessionServiceDeps {
   git?: Partial<GitOps>;
   sleep?: (ms: number) => Promise<void>;
   log?: (message: string) => void;
+  /**
+   * M3 wave 1 (A2): runs inside the transaction of the `session.removed` append and may only
+   * append; its `settle` runs once that transaction committed. Default: no effects.
+   */
+  beforeRemove?: (sessionId: string) => RemovalEffects;
 }
 
 export interface SessionService {
@@ -1237,14 +1243,33 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     await rm(debugLogFile(paths, row.id), { force: true }).catch((error: unknown) => {
       log(`Could not delete the debug log of ${row.id}: ${message(error)}`);
     });
-    store.append({
-      id: `session:${row.id}:removed`,
-      type: 'session.removed',
-      at: clock(),
-      projectId: row.projectId,
-      sessionId: row.id,
-      payload: {},
-    });
+    const appendRemoved = (): void => {
+      store.append({
+        id: `session:${row.id}:removed`,
+        type: 'session.removed',
+        at: clock(),
+        projectId: row.projectId,
+        sessionId: row.id,
+        payload: {},
+      });
+    };
+    const { beforeRemove } = deps;
+    if (beforeRemove === undefined) {
+      appendRemoved();
+    } else {
+      // What closes the session's cases commits with session.removed or not at all; its side
+      // effects (stream, toasts, PTY, memory) leave the process only after the commit (A2).
+      const effects = store.transaction(() => {
+        const removal = beforeRemove(row.id);
+        appendRemoved();
+        return removal;
+      });
+      try {
+        effects.settle();
+      } catch (error) {
+        log(`Could not settle the removal of ${row.id}: ${message(error)}`);
+      }
+    }
     await rm(sessionFiles(paths, row.id).dir, { recursive: true, force: true }).catch(
       (error: unknown) => {
         log(`Could not delete the session files of ${row.id}: ${message(error)}`);

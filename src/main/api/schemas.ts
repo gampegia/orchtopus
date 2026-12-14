@@ -203,16 +203,31 @@ export const decisionSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('dismiss') }),
 ]);
 
+/** A server-measured hold (M3 wave 1, A8): 16 random bytes as lowercase hex. */
+const holdIdSchema = z
+  .string()
+  .regex(/^[0-9a-f]{32}$/, { error: 'Use 32 lowercase hex characters' });
+
 /** POST /v1/cases/:id/decision. A danger allow below HOLD_MS is refused by the service (422). */
 export const decisionBodySchema = z.strictObject({
   decision: decisionSchema,
   holdMs: holdMsSchema,
+  holdId: holdIdSchema.nullable().optional(),
 });
 
 /** POST /v1/cases/:id/redeliver (ruling C3). */
-export const redeliverBodySchema = z.strictObject({ holdMs: holdMsSchema });
+export const redeliverBodySchema = z.strictObject({
+  holdMs: holdMsSchema,
+  holdId: holdIdSchema.nullable().optional(),
+});
 
-/** POST /v1/danger/classify (`ClassifyRequest`). */
+/** POST /v1/cases/:id/trust (M3 wave 1, C3c): the trust action needs a live hold. */
+export const trustBodySchema = z.strictObject({ holdId: holdIdSchema });
+
+/** POST /v1/projects/:id/detector (M3 wave 1, C3c). */
+export const detectorSettingsBodySchema = z.strictObject({ holdUnknownPrograms: z.boolean() });
+
+/** POST /v1/danger/classify (`ClassifyRequest`). `host` absent means `tool-call`. */
 export const classifyRequestSchema = z.strictObject({
   v: z.literal(1),
   sessionId: caseSessionIdSchema,
@@ -220,4 +235,5 @@ export const classifyRequestSchema = z.strictObject({
   input: toolInputSchema,
   cwd: cwdSchema,
   askerNonce: askerNonceSchema,
+  host: z.enum(['tool-call', 'skill', 'process-run']).optional(),
 });

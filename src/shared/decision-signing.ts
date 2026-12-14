@@ -9,6 +9,7 @@ import { createPublicKey, generateKeyPairSync, sign, verify, type KeyObject } fr
 import { canonicalJson } from './canonical-json';
 import { MAX_CLOCK_SKEW_S, SIGNATURE_TTL_S } from './signed-types';
 import { isIsoTime, isText } from './wire-values';
+import type { ClassifyHost } from './cases';
 import type {
   AnswerBody,
   HelloFields,
@@ -49,6 +50,9 @@ const VERDICT_KEYS = [
   'verdict',
   'expiresAt',
 ];
+/** A verdict asked for a named host also signs `host` (M3 wave 1). */
+const VERDICT_KEYS_WITH_HOST = [...VERDICT_KEYS, 'host'];
+const HOSTS: readonly unknown[] = ['tool-call', 'skill', 'process-run'] satisfies ClassifyHost[];
 const OUTCOMES: readonly unknown[] = ['allow', 'deny', 'closed', 'park'];
 
 type Fields = Record<string, unknown>;
@@ -143,7 +147,8 @@ function isVerdict(value: unknown): boolean {
 function isVerdictBody(value: unknown): value is VerdictBody {
   return (
     isFields(value) &&
-    hasExactKeys(value, VERDICT_KEYS) &&
+    (hasExactKeys(value, VERDICT_KEYS) ||
+      (hasExactKeys(value, VERDICT_KEYS_WITH_HOST) && HOSTS.includes(value['host']))) &&
     hasBoundFields(value) &&
     isText(value['rulesVersion']) &&
     isVerdict(value['verdict'])
@@ -187,15 +192,23 @@ type Bound = Pick<AnswerBody, 'askerNonce' | 'sessionId' | 'inputHash' | 'cwd' |
 const MAX_LIFETIME_MS = (SIGNATURE_TTL_S + MAX_CLOCK_SKEW_S) * 1000;
 
 /**
- * Field checks after the signature and the case id: nonce, session, input hash, cwd, then time.
+ * Field checks after the signature and the case id: nonce, session, input hash, cwd, the host
+ * of a verdict (`hosts`: signed and expected, each `tool-call` when absent), then time.
  * Time fails closed: an invalid `now` is `expired`; an expiry further away than the signature
  * lifetime plus the clock skew is `malformed` (the app never signs one).
  */
-function mismatch(body: Bound, expect: Omit<VerifyExpect, 'caseId'>): VerifyResult<never> | null {
+function mismatch(
+  body: Bound,
+  expect: Omit<VerifyExpect, 'caseId'>,
+  hosts?: { signed: ClassifyHost; expected: ClassifyHost },
+): VerifyResult<never> | null {
   if (body.askerNonce !== expect.askerNonce) return { ok: false, reason: 'nonce-mismatch' };
   if (body.sessionId !== expect.sessionId) return { ok: false, reason: 'session-mismatch' };
   if (body.inputHash !== expect.inputHash) return { ok: false, reason: 'input-mismatch' };
   if (body.cwd !== expect.cwd) return { ok: false, reason: 'cwd-mismatch' };
+  if (hosts !== undefined && hosts.signed !== hosts.expected) {
+    return { ok: false, reason: 'host-mismatch' };
+  }
   const now = expect.now.getTime();
   const expiresAt = Date.parse(body.expiresAt);
   if (!(now < expiresAt)) return { ok: false, reason: 'expired' };
@@ -242,11 +255,14 @@ export function signVerdict(key: KeyObject, body: VerdictBody): SignedVerdict {
   return { body, sig: signMessage(key, VERDICT_CONTEXT, body) };
 }
 
-/** As `verifyAnswer`; a verdict carries no case id. */
+/**
+ * As `verifyAnswer`; a verdict carries no case id. `expect.host` (default `tool-call`) must equal
+ * the signed host (absent: `tool-call`), so a verdict asked for one host never passes another.
+ */
 export function verifyVerdict(
   publicKeyPem: string,
   signed: unknown,
-  expect: Omit<VerifyExpect, 'caseId'>,
+  expect: Omit<VerifyExpect, 'caseId'> & { host?: ClassifyHost },
 ): VerifyResult<VerdictBody> {
   const parts = signedParts(signed);
   if (parts === null || !isVerdictBody(parts.body)) return { ok: false, reason: 'malformed' };
@@ -256,7 +272,11 @@ export function verifyVerdict(
   if (!verifyMessage(publicKeyPem, VERDICT_CONTEXT, parts.body, parts.sig)) {
     return { ok: false, reason: 'bad-signature' };
   }
-  return mismatch(parts.body, expect) ?? { ok: true, body: parts.body };
+  const hosts = {
+    signed: parts.body.host ?? 'tool-call',
+    expected: expect.host ?? 'tool-call',
+  } as const;
+  return mismatch(parts.body, expect, hosts) ?? { ok: true, body: parts.body };
 }
 
 function helloBody(fields: HelloFields): HelloFields {

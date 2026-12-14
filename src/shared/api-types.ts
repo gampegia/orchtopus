@@ -15,7 +15,7 @@
 // `AnswerPollResponse` (404 for a case the app does not know); `POST /v1/danger/classify`
 // `ClassifyRequest` → `SignedVerdict`; `GET /v1/hello` → `HelloResponse`; `GET /v1/inbox` →
 // `InboxView`.
-import type { CaseKind, CaseState, ReleaseState } from './cases';
+import type { CaseKind, CaseState, ClassifyHost, Decision, ReleaseState } from './cases';
 import type { SignedAnswer } from './signed-types';
 
 export const API_VERSION = 1;
@@ -152,6 +152,24 @@ export function isIgnoredFilesError(body: unknown): body is IgnoredFilesError {
 
 /** The 409 message of open, stop and remove while the session's start is still running. */
 export const STILL_STARTING_MESSAGE = 'This session is still starting.';
+
+/** The text of a `wait-ended` 409 (M3 wave 1, A7). */
+export const WAIT_ENDED_TEXT = 'The wait ended before your answer arrived. Answer in the terminal.';
+
+/**
+ * The 409 of a permission or question decision after the asker stopped waiting (M3 wave 1, A7).
+ * Sent through `HttpError.details`, as `IgnoredFilesError`.
+ */
+export interface WaitEndedError extends ApiError {
+  code: 'wait-ended';
+}
+
+/** True for the body of a `wait-ended` 409. */
+export function isWaitEndedError(body: unknown): body is WaitEndedError {
+  if (typeof body !== 'object' || body === null) return false;
+  const b = body as Partial<Record<keyof WaitEndedError, unknown>>;
+  return b.code === 'wait-ended' && typeof b.error === 'string';
+}
 
 export interface HealthResponse {
   apiVersion: typeof API_VERSION;
@@ -304,13 +322,20 @@ export interface NeedsYouCount {
   count: number;
 }
 
-/** A red `integrity.changed` entry in the inbox; not a case. */
+/**
+ * A red `integrity.changed` entry in the inbox; not a case. `guard-install`: the guard could not
+ * be installed at startup (M3 wave 1, E2).
+ */
 export interface NoticeView {
   id: string;
-  kind: 'integrity';
+  kind: 'integrity' | 'guard-install';
   at: string;
   text: string;
 }
+
+/** The inbox text of a `guard-install` notice (M3 wave 1, E2). */
+export const GUARD_INSTALL_TEXT =
+  'The Orchtopus guard could not be installed, so no session can start. Restart Orchtopus; if this stays, open the log folder.';
 
 export interface InboxView {
   ready: boolean;
@@ -368,6 +393,8 @@ export interface ClassifyRequest {
   input: unknown;
   cwd: string;
   askerNonce: string;
+  /** Absent means `tool-call`; the signed verdict carries it only when the request did. */
+  host?: ClassifyHost;
 }
 
 /** `sig` is `signHello` over the asker's nonce, the port and the app's pid. */
@@ -376,4 +403,58 @@ export interface HelloResponse {
   port: number;
   pid: number;
   sig: string;
+}
+
+// M3 wave 1 (A8, C3c). Hold routes: `POST /v1/cases/:id/hold` → `HoldStartResponse`,
+// `DELETE /v1/cases/:id/hold/:holdId` → 204. The server measures the hold; a decision or a
+// redeliver names it by `holdId` (2.3 drops `holdMs` from both bodies). Trust and detector
+// routes: `GET /v1/cases/:id/program` → `ProgramInfoView`, `POST /v1/cases/:id/trust`
+// `TrustBody`, `GET /v1/projects/:id/detector` → `DetectorSettingsView`,
+// `POST /v1/projects/:id/detector` `DetectorSettingsBody`,
+// `DELETE /v1/projects/:id/trusted/:trustId`.
+
+export interface HoldStartResponse {
+  holdId: string;
+}
+
+/** Body of `POST /v1/cases/:id/decision`. */
+export interface DecisionBody {
+  decision: Decision;
+  holdMs: number | null;
+  holdId?: string | null;
+}
+
+/** Body of `POST /v1/cases/:id/redeliver`. */
+export interface RedeliverBody {
+  holdMs: number | null;
+  holdId?: string | null;
+}
+
+/** The program of a case's command and whether the trust action may add it. */
+export interface ProgramInfoView {
+  program: string | null;
+  path: string | null;
+  trust: { allowed: true } | { allowed: false; reason: string };
+}
+
+/** Body of `POST /v1/cases/:id/trust`: the trust action needs a live hold. */
+export interface TrustBody {
+  holdId: string;
+}
+
+export interface TrustedProgramView {
+  trustId: string;
+  program: string;
+  path: string;
+  addedAt: string;
+}
+
+export interface DetectorSettingsView {
+  holdUnknownPrograms: boolean;
+  trusted: TrustedProgramView[];
+}
+
+/** Body of `POST /v1/projects/:id/detector`. */
+export interface DetectorSettingsBody {
+  holdUnknownPrograms: boolean;
 }

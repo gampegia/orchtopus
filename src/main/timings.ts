@@ -40,6 +40,9 @@ export const RELEASE_CLAIM_GRACE_ON = false;
 /** O: how long the danger button must be held to allow once (spec Done when 2). */
 export const HOLD_MS = 1000;
 
+/** O: a server-measured hold older than this cannot be claimed (M3 wave 1 spec A8). */
+export const HOLD_MAX_AGE_MS = 10_000;
+
 /** D: Claude Code's Bash tool limit when the call sets no `timeout` (spec 4.4). */
 export const BASH_DEFAULT_LIMIT_S = 120;
 

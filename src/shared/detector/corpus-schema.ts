@@ -39,7 +39,7 @@ export const FIXTURES = [
 ] as const;
 export type FixtureName = (typeof FIXTURES)[number];
 
-export const CORPUS_SOURCE = /^(spike|review|M1|spec|adversarial-round-[1-9]\d*)$/;
+export const CORPUS_SOURCE = /^(spike|review|M1|spec|m3-wave1|adversarial-round-[1-9]\d*)$/;
 
 export type CorpusExpect =
   | { verdict: 'pass' }

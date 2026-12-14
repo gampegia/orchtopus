@@ -600,4 +600,45 @@ describe('case routes', () => {
       await detectorApi.stop();
     }
   });
+
+  it('POST /v1/danger/classify signs host only when the request carried one (M3 wave 1)', async () => {
+    const input = { command: 'git push --force origin main' };
+    const ask = async (host?: string): Promise<unknown> => {
+      const res = await api.hookRequest(SESSION, '/v1/danger/classify', {
+        method: 'POST',
+        headers: jsonHeaders,
+        body: JSON.stringify({
+          v: 1,
+          sessionId: SESSION,
+          tool: 'Bash',
+          input,
+          cwd: WORKTREE,
+          askerNonce: nonce(),
+          ...(host === undefined ? {} : { host }),
+        }),
+      });
+      expect(res.status).toBe(200);
+      return res.json();
+    };
+    const expectFor = (signed: unknown) => ({
+      askerNonce: (signed as { body: { askerNonce: string } }).body.askerNonce,
+      sessionId: SESSION,
+      inputHash: hashToolInput('Bash', input),
+      cwd: WORKTREE,
+      now: clock(),
+    });
+    const plain = await ask();
+    expect(Object.keys((plain as { body: object }).body)).not.toContain('host');
+    expect(verifyVerdict(keys.publicKeyPem, plain, expectFor(plain)).ok).toBe(true);
+    const screened = await ask('process-run');
+    expect((screened as { body: { host?: string } }).body.host).toBe('process-run');
+    expect(verifyVerdict(keys.publicKeyPem, screened, expectFor(screened))).toEqual({
+      ok: false,
+      reason: 'host-mismatch',
+    });
+    expect(
+      verifyVerdict(keys.publicKeyPem, screened, { ...expectFor(screened), host: 'process-run' })
+        .ok,
+    ).toBe(true);
+  });
 });

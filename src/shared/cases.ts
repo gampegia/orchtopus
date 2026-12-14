@@ -76,7 +76,9 @@ export type CaseSignalKind =
   | 'tool-finished'
   | 'next-turn'
   | 'turn-stopped'
-  | 'session-gone';
+  | 'session-gone'
+  // M3 wave 1 (A2): the user removed the session; lane 1 adds it to `VALID_CLOSE_SIGNALS`.
+  | 'session-removed';
 
 export type CloseSignal = CaseSignalKind | 'restart';
 
@@ -86,12 +88,21 @@ export type Verdict =
   | { kind: 'hold'; ruleIds: string[] }
   | { kind: 'hard-block'; ruleId: string; reason: string };
 
+/**
+ * Who asks for a verdict (M3 wave 1, C3b and C3c): a tool call (the helper's `check` mode, the
+ * guard's `tool.call`), the helper's skill check, or the guard's screen of another mod's
+ * `process.run`. The new holds apply to `tool-call` only.
+ */
+export type ClassifyHost = 'tool-call' | 'skill' | 'process-run';
+
 export interface ClassifyInput {
   tool: string;
   input: unknown;
   cwd: string;
   worktree: string;
   projectId: string;
+  /** Absent means `tool-call`. */
+  host?: ClassifyHost;
 }
 
 export type Classify = (input: ClassifyInput) => Promise<Verdict>;

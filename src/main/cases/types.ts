@@ -43,6 +43,46 @@ export interface CaseSignal {
    */
   inputHash?: string;
   cwd?: string;
+  /** M3 wave 1 (A9): how the terminal answered, when the observation shows it. */
+  direction?: 'allowed' | 'not-allowed';
+}
+
+/** What a case change listener learns besides the view. Task 0 passes `{ live: false }`. */
+export interface CaseChangeMeta {
+  live: boolean;
+}
+
+/**
+ * What closing a removed session's cases left to do (M3 wave 1, A2). `closeForRemoval` runs
+ * inside the caller's `store.transaction` and only appends; `settle` runs the side effects once
+ * the transaction committed.
+ */
+export interface RemovalEffects {
+  settle(): void;
+}
+
+/** An open stalled case found at restart (M3 wave 1). */
+export interface StalledOpen {
+  sessionId: string;
+  caseId: string;
+  lastEventAt: number;
+}
+
+/**
+ * The cases of one session (M3 wave 1, A4). `counted`: open or parked cases with `counted` true,
+ * without `auto-paused` and `stalled`; `stalled`: an open `stalled` case exists.
+ */
+export interface SessionCases {
+  counted: number;
+  stalled: boolean;
+}
+
+/** The full tool call of a case, from app memory only (never logged). */
+export interface CaseCall {
+  sessionId: string;
+  tool: string;
+  input: unknown;
+  cwd: string;
 }
 
 /** Types a PTY turn into a session when it is safe (spec 1.5); built in Task 5b. */
@@ -128,6 +168,8 @@ export interface CaseServiceDeps {
   audit: (e: AuditEntry) => void;
   blastSummary?: (caseId: string) => string | null;
   computeBlast?: (input: ClassifyInput & { sessionId?: string }) => Promise<BlastResult>;
+  /** M3 wave 1: when this app run started (ISO time); not read yet. */
+  runStartedAt?: string;
 }
 
 export interface CaseService {
@@ -149,13 +191,35 @@ export interface CaseService {
   openDerived(r: DerivedCaseRequest): Promise<CaseView | null>;
   closeDerived(sessionId: string, kind: CaseKind, reason: string): void;
   importParked(records: readonly ParkRecord[]): void;
-  reopenAfterRestart(): void;
+  /** Task 0 returns `stalledOpen: []` after today's work. */
+  reopenAfterRestart(): { stalledOpen: StalledOpen[] };
   onSessionResumed(sessionId: string): void;
   sweep(): void;
   count(): NeedsYouCount;
   inbox(): InboxView;
   get(caseId: string): CaseView | undefined;
-  onChange(fn: (c: CaseView) => void): () => void;
+  onChange(fn: (c: CaseView, meta: CaseChangeMeta) => void): () => void;
+  /**
+   * Closes the open cases of a session being removed (M3 wave 1, A2). Called inside the
+   * caller's `store.transaction`; appends only; side effects only in `settle`. Stub: nothing.
+   */
+  closeForRemoval(sessionId: string): RemovalEffects;
+  /** Closes cases whose session is gone (M3 wave 1). Stub: nothing. */
+  closeOrphans(): void;
+  /** Stub: `{ counted: 0, stalled: false }`. */
+  sessionCases(sessionId: string): SessionCases;
+  /** Starts a server-measured hold on a case (M3 wave 1, A8). Stub: 404. */
+  startHold(caseId: string): { holdId: string };
+  /** Cancels a hold (pointer up early or away). Stub: 404. */
+  cancelHold(caseId: string, holdId: string): void;
+  /**
+   * Uses a hold and returns its server-measured length in ms. Throws
+   * `HttpError(422, HOLD_MESSAGE, 'holdId')` unless the hold is live, not cancelled, of this
+   * case, unused, at least `HOLD_MS` and at most `HOLD_MAX_AGE_MS` old. Stub: 404.
+   */
+  claimHold(caseId: string, holdId: string): number;
+  /** The full call of a case from app memory; null once freed or never kept. */
+  callOf(caseId: string): CaseCall | null;
 }
 
 /** The parts of a request an answer is bound to. */

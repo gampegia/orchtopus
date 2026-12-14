@@ -85,10 +85,22 @@ export interface RuleFile {
   reasons: { protectedBranch: string; pr: string; perRule: Record<string, string> };
 }
 
+/** A program the user trusts in a project (M3 wave 1, C3c). */
+export interface TrustedProgram {
+  /** Lowercase, extension stripped. */
+  name: string;
+  /** The resolved absolute path. */
+  path: string;
+}
+
 export interface RuleSettings {
   disabled: string[];
   enabled: string[];
   exemptRegenerable: boolean;
+  /** M3 wave 1 (C3c), not yet written or read: hold a command whose program is unknown. */
+  holdUnknownPrograms?: boolean;
+  /** M3 wave 1 (C3c), not yet written or read: programs the user trusts in this project. */
+  trustedPrograms?: TrustedProgram[];
 }
 
 export interface ActiveRules {

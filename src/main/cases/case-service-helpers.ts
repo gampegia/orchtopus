@@ -1,5 +1,5 @@
 // Constants and pure helpers of the case service (spec 1, 2.2, 4.1 to 4.3).
-import type { NoticeView } from '../../shared/api-types';
+import { GUARD_INSTALL_TEXT, type NoticeView } from '../../shared/api-types';
 import type { CaseKind, CaseSignalKind, CloseSignal, Decision } from '../../shared/cases';
 import type { CaseDecidedPayload, IntegrityChangedPayload } from '../../shared/events';
 import { sha256Hex } from '../../shared/hash';
@@ -119,6 +119,9 @@ export function cmpText(a: string, b: string): number {
 
 export function noticeFromEvent(row: { id: string; at: string; payload: string }): NoticeView {
   const payload = JSON.parse(row.payload) as IntegrityChangedPayload;
+  if (payload.kind === 'guard-install') {
+    return { id: row.id, kind: 'guard-install', at: row.at, text: GUARD_INSTALL_TEXT };
+  }
   const text =
     payload.kind === 'ran-without-hold'
       ? RAN_WITHOUT_HOLD_TEXT
