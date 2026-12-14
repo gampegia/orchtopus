@@ -78,13 +78,47 @@ writeJson(join(P.logs, 's6.json'), {
   startStatus: start.status,
   startOut: out.replace(/[0-9a-f]{8}/g, '<id>').slice(0, 400),
   states,
-  entryBefore: entry && { kind: entry.kind, status: entry.status, state: entry.state, waitingFor: entry.waitingFor },
+  entryBefore: entry && {
+    kind: entry.kind,
+    status: entry.status,
+    state: entry.state,
+    waitingFor: entry.waitingFor,
+  },
   transcriptBefore: before,
-  fork: { answer: f.answer, tools: f.initTools, newId: f.sessionId !== uuid, exit: fork.code, stderr: fork.stderr.slice(0, 300), usage: f.usage && { cc: f.usage.cache_creation_input_tokens, cr: f.usage.cache_read_input_tokens } },
+  fork: {
+    answer: f.answer,
+    tools: f.initTools,
+    newId: f.sessionId !== uuid,
+    exit: fork.code,
+    stderr: fork.stderr.slice(0, 300),
+    usage: f.usage && {
+      cc: f.usage.cache_creation_input_tokens,
+      cr: f.usage.cache_read_input_tokens,
+    },
+  },
   transcriptAfterFork: afterFork,
-  entryAfter: entryAfter && { kind: entryAfter.kind, status: entryAfter.status, state: entryAfter.state },
+  entryAfter: entryAfter && {
+    kind: entryAfter.kind,
+    status: entryAfter.status,
+    state: entryAfter.state,
+  },
   stop: stop.status,
   rm: rm.status,
   check: { answer: c.answer, exit: check.code, sameId: c.sessionId === uuid },
 });
-console.log(JSON.stringify({ id: Boolean(id), states, fork: f.answer, before, afterFork, stop: stop.status, rm: rm.status, check: c.answer }, null, 1));
+console.log(
+  JSON.stringify(
+    {
+      id: Boolean(id),
+      states,
+      fork: f.answer,
+      before,
+      afterFork,
+      stop: stop.status,
+      rm: rm.status,
+      check: c.answer,
+    },
+    null,
+    1,
+  ),
+);

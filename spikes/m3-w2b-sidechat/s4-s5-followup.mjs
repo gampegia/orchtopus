@@ -45,7 +45,14 @@ writeJson(join(P.logs, 's4.json'), {
   origTranscriptBefore: origBefore,
   origTranscriptAfter: transcriptStat(s1.orig),
 });
-console.log('S4', JSON.stringify({ answer: s4.answer, tools: s4.initTools, same: s4.sessionId === s1.fork.sessionId }));
+console.log(
+  'S4',
+  JSON.stringify({
+    answer: s4.answer,
+    tools: s4.initTools,
+    same: s4.sessionId === s1.fork.sessionId,
+  }),
+);
 
 // S5
 const agentsBefore = listAgents();
@@ -71,7 +78,9 @@ const run = runClaude(
 const polls = [];
 while (run.child.exitCode === null) {
   const l = listAgents();
-  polls.push(Array.isArray(l) ? l.map((a) => ({ kind: a.kind, status: a.status, sid: a.sessionId })) : l);
+  polls.push(
+    Array.isArray(l) ? l.map((a) => ({ kind: a.kind, status: a.status, sid: a.sessionId })) : l,
+  );
   await sleep(1500);
 }
 const r5 = await run.done;
@@ -79,10 +88,21 @@ const s5 = summarize(r5.events);
 recordStarted({ test: 's5', kind: 'print-fork-nopersist', sessionId: s5.sessionId });
 await sleep(1500);
 const agentsAfter = listAgents();
-const resumeTry = await runClaude([...streamFlags, ...BASE, ...SIDE, '--resume', s5.sessionId, 'Reply OK.']).done;
+const resumeTry = await runClaude([
+  ...streamFlags,
+  ...BASE,
+  ...SIDE,
+  '--resume',
+  s5.sessionId,
+  'Reply OK.',
+]).done;
 const mark = (list) =>
   Array.isArray(list)
-    ? list.map((a) => ({ kind: a.kind, status: a.status, isNoPersistFork: a.sessionId === s5.sessionId }))
+    ? list.map((a) => ({
+        kind: a.kind,
+        status: a.status,
+        isNoPersistFork: a.sessionId === s5.sessionId,
+      }))
     : list;
 writeJson(join(P.logs, 's5.json'), {
   answer: s5.answer,
@@ -93,7 +113,9 @@ writeJson(join(P.logs, 's5.json'), {
   transcriptOfFork: transcriptStat(s5.sessionId),
   agentsBefore: mark(agentsBefore),
   agentsDuring: polls.map((p) =>
-    Array.isArray(p) ? p.map((a) => ({ kind: a.kind, status: a.status, isNoPersistFork: a.sid === s5.sessionId })) : p,
+    Array.isArray(p)
+      ? p.map((a) => ({ kind: a.kind, status: a.status, isNoPersistFork: a.sid === s5.sessionId }))
+      : p,
   ),
   agentsAfter: mark(agentsAfter),
   resumeAttempt: {
@@ -104,4 +126,11 @@ writeJson(join(P.logs, 's5.json'), {
   },
   started: readJsonl(P.started).length,
 });
-console.log('S5', JSON.stringify({ answer: s5.answer, file: transcriptStat(s5.sessionId), resumeExit: resumeTry.code }));
+console.log(
+  'S5',
+  JSON.stringify({
+    answer: s5.answer,
+    file: transcriptStat(s5.sessionId),
+    resumeExit: resumeTry.code,
+  }),
+);

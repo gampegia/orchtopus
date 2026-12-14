@@ -10,7 +10,10 @@ if (!existsSync(join(P.repo, '.git'))) {
   git('init', '-q', '-b', 'main');
   git('config', 'user.name', 'Acme Dev');
   git('config', 'user.email', 'dev@acme.invalid');
-  writeFileSync(join(P.repo, 'README.md'), '# acme-web\n\nThrowaway project for the side chat spike.\n');
+  writeFileSync(
+    join(P.repo, 'README.md'),
+    '# acme-web\n\nThrowaway project for the side chat spike.\n',
+  );
   git('add', '.');
   git('commit', '-q', '-m', 'Initial commit');
 }

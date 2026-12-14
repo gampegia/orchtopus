@@ -43,7 +43,11 @@ writeJson(join(P.logs, 's1b.json'), {
   plugins: init?.plugins?.map((p) => p.name ?? p),
   skillsCount: init?.skills?.length,
   order: eventOrder(r.events),
-  usage: f.usage && { i: f.usage.input_tokens, cc: f.usage.cache_creation_input_tokens, cr: f.usage.cache_read_input_tokens },
+  usage: f.usage && {
+    i: f.usage.input_tokens,
+    cc: f.usage.cache_creation_input_tokens,
+    cr: f.usage.cache_read_input_tokens,
+  },
   cost: f.costUsd,
   origBefore: before,
   origAfter: transcriptStat(s1.orig),

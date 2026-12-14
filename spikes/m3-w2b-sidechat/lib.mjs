@@ -160,9 +160,7 @@ export function eventOrder(events) {
 
 /** ms since spawn of the first text delta (time to first token). */
 export function firstTokenMs(events) {
-  return events.find(
-    (e) => e.type === 'stream_event' && e.event?.delta?.type === 'text_delta',
-  )?._t;
+  return events.find((e) => e.type === 'stream_event' && e.event?.delta?.type === 'text_delta')?._t;
 }
 
 export function recordStarted(rec) {

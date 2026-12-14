@@ -50,12 +50,10 @@ const o = runClaude(
 );
 const raced = await Promise.race([toolSeen.then(() => 'tool'), o.done.then(() => 'ended')]);
 let fork;
-let forkStartMs;
 let transcriptAtFork;
 if (raced === 'tool') {
   await sleep(4000);
   transcriptAtFork = transcriptStat(orig);
-  forkStartMs = Date.now();
   fork = await runClaude([
     ...streamFlags,
     ...BASE,
@@ -94,4 +92,17 @@ writeJson(join(P.logs, 's2.json'), {
     transcriptAfter: transcriptStat(orig),
   },
 });
-console.log(JSON.stringify({ raced, fork: f?.answer, forkTools: f?.initTools, forkEndedWhileOrigRunning, orig: os.answer, origSubtype: os.resultSubtype }, null, 1));
+console.log(
+  JSON.stringify(
+    {
+      raced,
+      fork: f?.answer,
+      forkTools: f?.initTools,
+      forkEndedWhileOrigRunning,
+      orig: os.answer,
+      origSubtype: os.resultSubtype,
+    },
+    null,
+    1,
+  ),
+);
