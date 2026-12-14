@@ -8,6 +8,8 @@
 
 **Tech Stack:** as M2 (Electron 45.5, React 19, TypeScript 6.0, better-sqlite3 13, node-pty 1.1, ws 8, zod 4, unbash 6.0.5, web-tree-sitter 0.27.2, tree-sitter-powershell 0.26.6, Vitest, Playwright). No new dependency.
 
+**Status:** approved by the user on 2026-12-14, together with the six spec amendments listed below.
+
 **Spec:** `docs/specs/2026-12-14-m3-wave1-needs-you-fixes-design.md` (approved 2026-12-14; it wins for this wave; ids A1 to E3 refer to its sections). The user chose the recommended option in all four decisions: force push stays a hold (no code change); unknown programs and inline code are held by default with a per-project switch; the trust action is in, in the recommended form; computed text around a PR command stays a hold. Inputs: `docs/specs/2026-11-30-m2-needs-you-design.md` ("M2 spec"), `docs/spikes/2026-11-30-m2-contract-run.md`, `docs/adversarial/`.
 
 **Changes after the plan red-team (2026-12-14), shown to the user at plan approval.** Spec amendments, each marked in the spec with the date and "lead ruling after the plan red-team":
@@ -350,6 +352,7 @@ Crossings, each a named hunk with its order:
 - [ ] **Step 1:** Make the test explain itself: on failure it prints the fake's record and the last polled entry (`expect(entry, JSON.stringify({ record, entry })).toMatchObject(...)`).
 - [ ] **Step 2:** Run it 30 times under CPU load (one busy-loop `node` process per core, started in the background and stopped by its pid afterwards): `for i in $(seq 30); do npm run test:process -- src/main/sessions/session-service.test.ts -t "open resumes a failed session"; done`. Record the failure count and each failure's printed record.
 - [ ] **Step 3:** Test the hypothesis first (the fake writes the record again after the kill). If reproduced: fix the cause in the fake or the test, no retry; 30 runs again → 0 failures. If not reproduced in the time box: ship the diagnostics only and hand the hypothesis to the lead for Gotchas.
+- [ ] **Step 3b:** Second flake, seen on CI for PR 77 (docs only): "open waits for a start that is still running, then attaches" failed with `HttpError: This session never started; remove it and start again` (`session-service.ts:1041`, from `:1114`). Inside the same time box, check whether an `open` can read the session row before the running start has stored `claudeSessionId` and `shortId`. A real race is a product fix with a failing test first (no retry, no longer wait in the test); otherwise make this test explain itself as in Step 1.
 - [ ] **Step 4:** `npm run check` → exit 0. Commit `test(sessions): make the resume-failed flake explain itself` (plus `fix(fake-claude): ...` if fixed).
 
 ---

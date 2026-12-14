@@ -2,7 +2,7 @@
 
 The current plan's task status outranks this file.
 
-Last update: 2026-12-13 (M2 implementation and the F1 fix merged into `feat/m2-needs-you`, PRs 38 to 73; Task 23 contract run recorded; next is the PR of `feat/m2-needs-you` into `main`; lead: Fable 5.2)
+Last update: 2026-12-14 (M2 merged into `main` with PR 75; M3 wave 1 spec and plan approved and merged into `feat/m3-workflow`, PRs 76 and 77; next is the wave 1 implementation lead session; lead: Fable 5.2)
 
 ## Goal
 
@@ -14,11 +14,21 @@ Orchtopus: a Windows desktop app (Electron, TypeScript) that runs and supervises
 - M2 preparation is merged (below).
 - M2 brainstorming, spec and plan are merged (PR 29, below). The user approved spec and plan on 2026-12-01.
 - M2 implementation: Tasks 2 to 22 and the F1 fix are merged into `feat/m2-needs-you` (PRs 38 to 73, below). Task 23, the contract run with the real CLI, is recorded in `docs/spikes/2026-11-30-m2-contract-run.md`; the checks only a person can do are listed under Next.
+- M2 is merged into `main` (PR 75, merge commit 143b51a, 2026-12-14).
+- M3 runs in two waves (user decision 2026-12-14) on the integration branch `feat/m3-workflow`. Wave 1 fixes the needs-you defects and closes the hard-block set: spec `docs/specs/2026-12-14-m3-wave1-needs-you-fixes-design.md`, plan `docs/plans/2026-12-14-m3-wave1-needs-you-fixes.md`, both approved by the user on 2026-12-14. Implementation has not started. Wave 2 (workflow: phases, gates, spec and plan view, side chat, advisor, Stop hook check) gets its own brainstorming and spec.
 - The M1 fix wave is merged (below): every item of its spec is fixed with a test or moved to `docs/backlog.md` ("M1 fix wave leftovers") with a reason.
 
 ## Milestone history
 
 M0 and M1: see [`progress-archive.md`](progress-archive.md).
+
+### M3 wave 1 brainstorming, spec and plan (2026-12-14, merged into `feat/m3-workflow`: PRs 76 and 77)
+superpowers 7.0.2 (brainstorming, writing-plans). Scope: the M2 carry-over items, each verified against the code first (two read-only checks; 13 confirmed, 2 partly, 1 outside the threat model), plus the rest of the hard-block set.
+- User decisions (2026-12-14): two waves, fix wave first; force push stays a hold (pick 1 of 2026-11-30 confirmed); unknown programs and inline code are held by default, with a per-project switch; the trust action is in, with the 1 s hold; computed text around a PR command stays a hold.
+- Spec: red-team read twice (round 1: 12 blocking, 13 other; round 2: 3 blocking, 3 other), all applied. Plan: red-team read twice (11 blocking, 11 other; 2 blocking, 3 other), all applied. The plan red-team amended the approved spec in six marked places (listed in the plan header); the user approved them with the plan.
+- Plan: 23 tasks (Task 0, 21 tasks in lanes 1 to 5, Task W), about 29 agent days, long pole about 17.5 (lane 4, the detector).
+- Rejected on purpose: measuring detector noise on the user's Claude Code transcripts (private data, an internal format). A blind-authored frozen command set and a held-out set replace it.
+Agents: carry-over checks, spec, plan and red-team reviews Opus (high); privacy reviews and review pages Sonnet. Lead: Fable 5.2.
 
 ### M2 implementation and contract run (2026-12-01 to 2026-12-13, on `feat/m2-needs-you`: PRs 38 to 73)
 Plan `docs/plans/2026-11-30-m2-needs-you.md`. superpowers 7.0.2 (subagent-driven development, worktrees, two-stage review). One session per task under a lead.
@@ -66,18 +76,14 @@ Agents: spec sections 2 to 5 and the T1/T2 spike Opus (high); plan lane details,
 
 ## Next
 
-1. **Lead:** open the PR of `feat/m2-needs-you` into `main`, then start M3 with a new lead session.
-2. **User checks** (only a person can do them; rows in `docs/spikes/2026-11-30-m2-contract-run.md`): the card on screen within 2 s (step 2); toast banner, click, Notification Center, Do Not Disturb and cold start from a toast (15, X3); standby with a busy session (18); T3 with the bypass disclaimer (17); a session-written mod in `~/.claude/dev-mods/` with K6 (12 part 4).
-3. **Open follow-ups from M2:**
-   - F3: an open question case keeps the stall tick off; needs a spec decision.
-   - F5: store the direction of a terminal answer, so a card can say "Not allowed in the terminal".
-   - F8: the danger hold is a client-sent `holdMs` number; F9: a 0.2 s `needs-you` flicker at `UserPromptSubmit`.
-   - PR 70 leftover (b); `acme-mod` is used but not on the demo-name list in `CLAUDE.md`; an inbox notice when the guard install fails; spec N5.
-   - About 30 obsolete worktrees under `.claude/worktrees/` to clean up.
-   - The takeover check can adopt an old stopped session with the same folder and task name: the start reports success and the session shows `stopped`.
-   - `checkChain` may report a false positive on 2.1.332 logs with one module per line (see Gotchas from M2).
-   - Cancel during a start waits for a running `claude` or git call (up to 15 s); a Cancel that reaches the server before the start request gets 404 and the start continues.
-4. **M3** starts after the merge; first proposal from Task 22: hold unknown command forms by default.
+1. **Fresh implementation lead session (Fable 5.2)** runs `docs/plans/2026-12-14-m3-wave1-needs-you-fixes.md` with subagent-driven development: Task 0 first and alone, then lanes 1 to 5 in parallel worktrees, each task one PR into `feat/m3-workflow`.
+   - The lead tests and debugs itself; the user is not needed for test runs. Drive the app through the local API, scripts and a window that does not take focus.
+   - Task 4.0 (blind noise sets) starts right after Task 0. Its authors work outside the repository with a written brief only. The lead keeps the held-out file outside every checkout and commits only its SHA-256 at the freeze.
+   - Every PR is rebased on the current `feat/m3-workflow` and checked again before merge (plan, Global Constraints).
+2. **Wave 2** (workflow features) starts with its own brainstorming with the user; it can be prepared while lane 4 of wave 1 still runs.
+3. **User checks** (only a person can do them; rows in `docs/spikes/2026-11-30-m2-contract-run.md`): the card on screen within 2 s (step 2); toast banner, click, Notification Center, Do Not Disturb and cold start from a toast (15, X3); standby with a busy session (18); T3 with the bypass disclaimer (17); a session-written mod in `~/.claude/dev-mods/` with K6 (12 part 4). Not executed by agents: they need a person at the screen or a change to a safety or system setting.
+4. **Open after wave 1's scope** (not in the plan): F3 (an open question case keeps the stall tick off; wave 2's stall design); the `checkChain` false positive on 2.1.332; an own blocking Stop hook (PR 70 leftover b; wave 2); the F1 leftovers (Cancel waits up to 15 s, the 404 race); the guard's token going once to a stale port after a crash; the empty protected-branch list without session context; a content hash for installed mods (needs a timing spike).
+5. **Housekeeping:** the private-names list for the pre-push gate is missing on the build machine, so only gitleaks runs there; old worktrees under `.claude/worktrees/` were cleaned up on 2026-12-14 (a live M3 worktree was removed with them once: keep `m3-*` worktrees).
 
 Backlog ideas live in `docs/backlog.md`.
 
@@ -188,6 +194,12 @@ From the fix-wave Defer list and the 47 non-blocking findings of the final revie
 - The agent harness rejects long `sleep` calls, so the stalled card (step 11) was not reachable live with default times.
 - The mod load order (guard first) is observed, not promised. Repeat T1 on every Claude Code update.
 - On 2.1.332 each debug chain line names one module, not a comma list. `checkChain` therefore reports any user mod with its own line on a guard event as ahead of the guard, wherever it sits in the chain; in this run only `@builtin` modules had such lines.
+
+## Gotchas from M3 wave 1 planning
+
+- A second load flake in `src/main/sessions/session-service.test.ts` showed on CI for PR 77 (docs only): "open waits for a start that is still running, then attaches" failed with `HttpError: This session never started; remove it and start again` (`session-service.ts:1041`, called from `:1114`). Cause not proven. It may be a real race (an open that reads the row before the running start has stored its ids), so plan Task 3.3 looks at it together with the E3 flake.
+- A subagent of a lead that runs in another folder cannot read notes outside the trusted folders of that session. Put notes for agents inside the worktree or pass the content in the brief.
+- Review pages are not committed (review-page template spec); the lead builds them outside the repository and sends them to the user.
 
 ## Gotchas from the M1 fix wave
 
