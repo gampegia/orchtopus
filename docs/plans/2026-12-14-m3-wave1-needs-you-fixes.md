@@ -21,7 +21,7 @@ Plan changes: Task 0 now carries stub handlers for every new route (and the one 
 
 **Execution:** subagent-driven development. Task 0 runs first and alone. Then lanes 1 to 5 run in parallel, each in its own worktree (`isolation: "worktree"`, reset to the lane tip, `npm ci`; Gotchas from the M1 fix wave), tasks inside a lane in order. Each task loop: implementer, `spec-reviewer`, then `code-reviewer` (plus the reviewers named per task), at most 2 fix rounds, then the lead decides; a third round only for a security miss [EV-H1]. The lead merges each task's PR into `feat/m3-workflow` after its reviews have no open blocking finding. One PR of `feat/m3-workflow` into `main` at the end, after Task W and the privacy review.
 
-**Models:** implementer Opus medium by default, high where a task names a hard part; Sonnet only for mechanical or authoring work. Reviews: `spec-reviewer`, `ui-reviewer`, `privacy-reviewer` Sonnet medium; `code-reviewer`, `security-reviewer` Opus high (agent files; the lead may pass `effort: medium` per call for a small, non-risky diff). Implementation lead: Opus 5.5 high.
+**Models:** implementer Opus medium by default, high where a task names a hard part; Sonnet only for mechanical or authoring work. Reviews: `spec-reviewer`, `ui-reviewer`, `privacy-reviewer` Sonnet medium; `code-reviewer`, `security-reviewer` Opus high (agent files; the lead may pass `effort: medium` per call for a small, non-risky diff). Implementation lead: Fable 5.2 high (user decision for M3) [EV-M2].
 
 ## Global Constraints
 
