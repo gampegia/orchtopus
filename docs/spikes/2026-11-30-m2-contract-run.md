@@ -53,7 +53,7 @@ Found in this run; ids as in the run report. Status as of 2026-12-13.
 
 | Id | Severity | Finding | Status |
 |---|---|---|---|
-| F1 | medium | A session start takes about 28 s (`takeover-check-1` alone about 15 s); Cancel does nothing meanwhile | Diagnosed; the fix is in progress as a separate PR |
+| F1 | medium | A session start takes about 28 s (`takeover-check-1` alone about 15 s); Cancel does nothing meanwhile | Fixed in PR 73 (238437a): session start median 34.2 s to 12.2 s to terminal ready (real CLI 2.1.332, 3 starts each, base `local`), through a validate cache keyed by path and content hash, a worktree-only second mod check, and at most 4 parallel `claude` calls. Cancel works during a start and leaves no session, worktree or branch behind (a branch is deleted only if this start created it and it has no commit). Limits: Cancel waits for a running `claude` or git call, up to 15 s; a Cancel that reaches the server before the start request gets 404 and the start continues |
 | F2 | low | The new-session dialog defaults to Mode Auto and Model and Effort Default | Open |
 | F3 | medium | An open question case counts as blocking, so a hung `!` command (no hooks fire) never gets a stalled card (`src/main/sessions/case-feeds.ts`, `src/main/sessions/stall-tracker.ts`) | Unchanged; the behaviour follows the spec, so it needs a spec decision |
 | F4 | info | "Plugins changed. Run /reload-plugins to activate." comes from Claude Code's first sync of the account's synced plugins, not from the guard | Claude Code behaviour; nothing to fix |
