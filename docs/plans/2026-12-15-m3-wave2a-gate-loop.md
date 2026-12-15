@@ -4,7 +4,7 @@
 
 **Goal:** The user sees the phase of every session, reads a spec, a plan or a short statement in the app, sends notes or approves exactly the revision he read, and the session goes on without him touching the terminal.
 
-**Architecture:** The session reports a ready document with a marker command that the `check` hook denies with a receipt. The app hashes and snapshots the document, opens one case of the new kind `gate` on the M2 case model, and sends the user's decision back as a typed turn. Task 0 fixes every shared name, event, route and stub first and wires all of them in `startup.ts`; then lanes A to F run in parallel against those names, each with fakes of the others; I1 to I3 join them. Documents are parsed, checked, rebuilt and compared in a worker; the review page is shown from its own scheme in a scriptless frame.
+**Architecture:** The session reports a ready document with a marker command that the `check` hook denies with a receipt. The app hashes and snapshots the document, opens one case of the new kind `gate` on the M2 case model, and sends the user's decision back as a typed turn. Task 0 (two PRs, 0a and 0b) fixes every shared name, event, route and stub first and wires all of them in `startup.ts`; then lanes A to F run in parallel against those names, each with fakes of the others; I1 to I3 join them. Documents are parsed, checked, rebuilt and compared in a worker; the review page is shown from its own scheme in a scriptless frame.
 
 **Tech Stack:** as M2 and wave 1 (Electron 45.5, React 19, TypeScript 6.0, better-sqlite3 13, node-pty 1.1, ws 8, zod 4, unbash 6.0.5, web-tree-sitter 0.27.2, tree-sitter-powershell 0.26.6, Vitest, Playwright, zustand). New dependencies, lane D only (Plan decision 18): an HTML parser and a Markdown parser.
 
@@ -12,7 +12,7 @@
 
 **Spec:** `docs/specs/2026-12-14-m3-wave2a-gate-loop-design.md` (approved by the user on 2026-12-15 with the recommended option in all four decisions; it wins for this slice; ids G1 to G6, P1 to P4, V1 to V7, W1 to W5, F1 to F3, T1 to T4 and C1 to C15 refer to it). Screens: `docs/design/explorations/2026-12-14-gate-loop/`, variants 1A, 2A and 3A, picked by the user on 2026-12-15. Where the exploration's words differ ("Request changes"), the spec's words win ("Ask for changes"). Other inputs: the M2 spec, the wave 1 plan `docs/plans/2026-12-14-m3-wave1-needs-you-fixes.md`, the spike record `docs/spikes/2026-12-14-m3-w2-gates.md`, the template spec `docs/specs/2026-11-28-review-page-template-design.md`.
 
-**Execution:** subagent-driven development. Task 0 runs first and alone. Then the lanes run in parallel, each in its own worktree (`isolation: "worktree"`, reset to the lane tip, `npm ci`), tasks inside a lane in order unless a task's "Depends on" says otherwise. Each task loop: implementer, `spec-reviewer`, then `code-reviewer` (plus the reviewers named per task), at most 2 fix rounds, then the lead decides; a third round only for a security miss [EV-H1]. The lead merges each task's PR into `feat/m3-workflow` after its reviews have no open blocking finding.
+**Execution:** subagent-driven development. Task 0a, then Task 0b run first (only D1 and D3 may merge before them, see Parallel lanes). "Task 0" without a letter means both. Then the lanes run in parallel, each in its own worktree (`isolation: "worktree"`, reset to the lane tip, `npm ci`), tasks inside a lane in order unless a task's "Depends on" says otherwise. Each task loop: implementer, `spec-reviewer`, then `code-reviewer` (plus the reviewers named per task), at most 2 fix rounds, then the lead decides; a third round only for a security miss [EV-H1]. The lead merges each task's PR into `feat/m3-workflow` after its reviews have no open blocking finding.
 
 **Models:** implementer Opus medium by default, high where a task names a hard part [EV-M4]; Sonnet medium only for mechanical or authoring work [EV-M7]. Reviews: `spec-reviewer`, `ui-reviewer`, `privacy-reviewer` Sonnet medium [EV-M6]; `code-reviewer`, `security-reviewer` Opus high [EV-M5] (the lead may pass `effort: medium` per call for a small, non-risky diff). Implementation lead: Fable 5.2 high, as in wave 1 (user decision for M3) [EV-M2].
 
@@ -22,7 +22,7 @@ Decisions of this plan where the spec left room, or where the code or wave 1 dif
 
 1. **`deliverable` goes into `PtyDeliveryDeps`, and that type is in `src/main/cases/pty-delivery.ts`**, not in `cases/types.ts` as the spec says. Task 0 edits it there. It is asked in `stillMay` and also in `tick`, so no terminal is attached for a turn that may not be typed.
 2. **Turns that belong to no case** (a raise, "Ask it to report", "Ask the session to write it") use a turn key `turn:<uuid>` in the delivery. `confirmDelivery` returns early for a key without a case row, so M2's code stays unchanged.
-3. **The log of app-typed turns** is the event `turn.queued` with the id `turn:<session id>:<prompt sha256>`, appended at enqueue; `turn.delivered` follows for a turn without a case. "Typed by the app" is a lookup by event id.
+3. **The log of app-typed turns** is the event `turn.queued` with the id `turn:<session id>:<prompt sha256>`, appended at enqueue; `turn.delivered` follows for a turn without a case. "Typed by the app" is a lookup by event id. Task 0b adds only the two inert delivery hooks; Task A2, which needs them for the stale rule, turns the logging and the lookup on for every app-typed turn, M2 decisions included.
 4. **Idempotent reports** use the event id `gate:<session id>:<tool use id>` on `gate.reported` (or `gate.report-stale`); the stored outcome is read back by id. No table is needed for it.
 5. **One migration (5)**: `sessions.workflow`, `session_state.last_user_prompt_at` (the stale rule) and the table `session_phases`. All inert until the lanes use them.
 6. **Two more gate events** than section 8 lists: `gate.reported` (needed by G2 step 2) and `gate.page-checked` (the page status arrives after the answer, V3). Also `phase.document-seen`, `notice.raised`, `turn.queued`, `turn.delivered`. All carry ids, hashes, counts and codes only.
@@ -33,13 +33,17 @@ Decisions of this plan where the spec left room, or where the code or wave 1 dif
 11. **A raise turn lost by a restart** is shown as "not delivered" in the session header, and the same button sends it again. It is never re-sent on its own (the M2 rule for decisions). The spec is silent here.
 12. **The worker gets bytes, not paths.** Lane A opens the file once, checks that handle and reads it asynchronously; decoding, normalising and hashing run in the worker. Report, hash and snapshot therefore use the same bytes.
 13. **The real document path** is kept in a sidecar file beside the snapshot (`<hash>.json`), because the log holds it only redacted and capped.
-14. **The draft file also keeps the sent turn** (text, code, notes file name) until `case.delivered`. "Send again types the same text" after a restart needs it, and the log may hold only hashes. A notes file name contains the code, so it is not logged; V5 finds the file by its logged SHA-256.
+14. **The draft file also keeps the sent turn** (text, code, notes file name, text and hash) until `case.delivered`, and it is written **before** `case.decided` is logged. "Send again types the same text" after a restart needs it, and the log may hold only hashes; written later, a crash in between would lose the code for good. A `sent` part whose code hash matches no decision is discarded, at once when the transaction refuses and at the next start after a crash. Decisions on one case run one after another, so two clicks never mix two codes. A notes file name contains the code, so it is not logged; V5 finds the file by its logged SHA-256.
 15. **New view fields are optional** (`CaseView.gate?`, `SessionView.workflow?`, `phase?`, `need?`), so existing fixtures compile and Task 0 changes no view. `StartSessionInput.workflow` absent means `none` on the server; the dialog always sends it.
 16. **Page status `pending`** until the check after the report is done; the card then says nothing about the page.
 17. **A spec or plan folder that a report cannot name** (non-ASCII letters, `..`, an absolute path, a segment `isPlainSegment` refuses, more than 120 characters) is refused when the settings are saved, with the reason.
 18. **Parsers:** `parse5` for HTML and `mdast-util-from-markdown` with the GFM extensions for Markdown, pinned exactly; the line diff is our own code. Task D2 confirms licences and the newest releases before adding them and may choose others with the same properties.
 19. **`RaiseToFull.tsx` is lane C's component**, created as an empty stub by Task 0; lane E places it in the header and on the Short card. The words "Workflow off" at the project heading are lane E's (the file is in `src/renderer/**`).
-20. **Contract steps are C1 to C15.** Corpus cases carry `source: "m3-wave2a"`. The fixture `PreToolUse.skill` already exists for 2.1.332; B1.1 checks it against the spike and adds the missing ones.
+20. **Contract steps are C1 to C15.** Corpus cases carry `source: "m3-wave2a"` (Task B2.2 adds it to `CORPUS_SOURCE`). The fixture `PreToolUse.skill` already exists for 2.1.332; B1.1 checks it against the spike and adds the missing ones.
+21. **A report from a subagent is refused twice.** The helper refuses it without a network call or a saved record. The body and the record also have an optional `agentId`, and the app refuses with `subagent` when it is set (G2 acceptance), so another sender or an older helper cannot slip one through.
+22. **A gate decision without `revision` is a 422**, in the request schema and again in the service. Only the gate kinds need the field.
+23. **The superpowers version** comes from the `claude plugin list --json` call that every start already makes. The docs name a `version` field, the recorded fixture has none, so it may be null; then the contract check reads the plugin's own `plugin.json`. The entry is the enabled one whose id starts with `superpowers@`. Nothing is kept between starts; within one start the second pass reuses the folder it already listed.
+24. **The gate rows of the state x route grid get their own file**, `gate-grid.test.ts`, and the gate card its own component behind one branch in `CaseCard.tsx`, so that lanes A and E share no file with wave 1's task 4.9.
 
 ## Global Constraints
 
@@ -125,7 +129,7 @@ Five inputs the spec implies that no section's acceptance reaches, most likely f
 
 1. **The session is still writing the document, or writes it in two steps, when the report arrives.** Expected: revision, snapshot and page check come from one read of one open file handle; a later write shows as drift, never as a snapshot whose text does not match its hash. Test `a document rewritten during the report gives one consistent revision, then drift` in Task A1.
 2. **Two reports in one reply.** Claude runs parallel tool calls, so a spec and a plan report, or the same report live and from the sweep import, reach the app at the same moment. Expected: reports of one session run one after another; one case opens, the other report gets its refusal or the stored outcome. Test `a spec and a plan report sent at the same time open one gate` in Task A2.
-3. **The app dies between `case.decided` and the notes file, or between the file and the typed turn.** Expected: the card says "Not delivered"; "Send again" writes the missing file from the draft with the same code and types the same line. Test `a crash after case.decided and before the notes file: Send again writes the file and types the same turn` in Task A6.
+3. **The app dies in the middle of sending a decision.** Expected, before `case.decided`: the gate is still open, the notes are kept, and the unused code is discarded. Expected after it, with or without the notes file: the card says "Not delivered"; "Send again" writes the missing file from the draft with the same code and types the same line, for an approval too. Tests `a crash before case.decided keeps the gate open and the notes, and discards the sent part` and `a crash after case.decided, before or after the notes file: Send again types the same turn` in Task A6.
 4. **Paths with characters that mean something elsewhere.** A state folder under `C:\Users\demo (work)\` or with a non-ASCII user name inside the `Read(...)` allow rule, a worktree path with spaces, a project whose `specDir` has an umlaut. Expected: the rule names exactly the session's folder (or the start is refused with a reason), and such a `specDir` is refused when saved. Tests `the for-session allow rule with parentheses, brackets and non-ASCII letters in the state path` in Task C1 and `a spec folder that a report cannot name is refused` in Task C5.
 5. **Markdown that parsers read differently.** Setext headings, `#` lines in fenced code or HTML comments, a fence that never closes, a heading inside a list or quote, headings that differ only in inline code or hidden characters. Expected: coverage, section list, Markdown view and diff use one unit list from one parser, so no part of the document is in none of them. Test `every line of the Markdown belongs to exactly one unit, over the odd-headings corpus` in Task D4.
 
@@ -135,7 +139,7 @@ Five inputs the spec implies that no section's acceptance reaches, most likely f
 
 | Lane | Branch prefix | Tasks (in order) |
 |---|---|---|
-| 0 shared names | `feat/m3w2a-t0` | 0 |
+| 0 shared names | `feat/m3w2a-t0a`, `feat/m3w2a-t0b` | 0a → 0b |
 | A gate core | `feat/m3w2a-gates-*` | A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → A9 |
 | B1 fake CLI | `feat/m3w2a-fake-*` | B1.1 |
 | B2 helper and guard | `feat/m3w2a-helper-*` | B2.1 → B2.2 |
@@ -158,6 +162,8 @@ Each file has one owning lane after Task 0. Tests live beside their file and bel
 | `src/shared/workflow.ts` (new) | Levels, settings with defaults, phase types | Task 0 |
 | `src/shared/plain-segment.ts` (new) | `isPlainSegment`, moved from `app-protocol.ts` | Task 0 |
 | `src/shared/{cases,events,api-types,capabilities,state-words,state-layout,hook-envelope,hash,client-state}.ts` | Shared names | Task 0 |
+| `src/main/base-setup/fallback-c.ts`, `src/main/sessions/start-checks.ts` | The plugin list, its parser and the superpowers entry | Task 0b |
+| `src/renderer/components/CaseCard.tsx`, `src/renderer/cases/card-model.ts`, `src/main/cases/hook-output.ts` | The branch to the gate card, inert rows | Task 0 (then wave 1's 4.9 for the first two) |
 | `src/main/cases/{types,case-service,pty-delivery}.ts` | Case service contract, delivery dependencies | Task 0 |
 | `src/main/{startup,app-context,data-folder,app-protocol}.ts`, `src/main/api/{schemas,hook-tokens}.ts`, `src/main/api/routes/{cases,sessions,projects}.ts` | Wiring, paths, request shapes, token MAC, small handlers | Task 0 |
 | `src/main/store/{migrations,projections}.ts` | Migration 5, dispatch to the gate and phase projections | Task 0 |
@@ -167,14 +173,16 @@ Each file has one owning lane after Task 0. Tests live beside their file and bel
 | `src/main/gates/{gate-service,projection,for-session,kept-copies}.ts` (stubs by Task 0) | Gate service, gate facts projection, the two folder writers | A |
 | `src/main/gates/{safe-path,document,snapshots,reports,decisions,viewed,watch,drafts,turns,notes-file,delivery-check,raise-level,hint,view}.ts` (new) | One part of the gate service each | A |
 | `src/main/cases/{case-core,case-decide,case-lifecycle,case-derived,case-view,case-service-helpers,signals,transitions}.ts` | Gate rows and branches of the case service | A |
-| `src/main/cases/case-gate.ts` (stub by Task 0) | The gate writes of the case service (`GateCases`) | A |
-| `src/main/cases/state-route-grid.test.ts` | Gate rows of the grid | A |
+| `src/main/cases/case-gate.ts` (stub by Task 0) | The gate writes of the case service (`GateCases`) and `needOf` | A |
+| `src/main/cases/gate-grid.test.ts` (new) | Gate rows of the grid; `state-route-grid.test.ts` stays as wave 1 leaves it | A |
 | `src/main/api/routes/gates.ts` (stub by Task 0) | Report, viewed, use-file, draft and ask routes | A |
 | `src/main/spool/gates.ts` (stub by Task 0) | Import of spooled reports | A |
 | `tooling/fake-claude/**` | Fixtures, scenarios, the deny assertion | B1 |
 | `src/hook-helper/modes/check.ts`, `modes/gate.ts` (new), `gate-spool.ts` (new), `envelope.ts`, `testing/fake-app.ts` | Recogniser, receipt, saved report, new envelope fields | B2 |
 | `src/guard-mod/{register,pr-lexer}.ts`, `src/main/guard/guard-parity.test.ts` | Passing the exact form, parity | B2 |
 | `src/shared/detector/rules.json`, `rules-schema.ts`, `corpus/gate-form.json` (new) | Rule `gate-form` | B2 |
+| `src/shared/detector/corpus-schema.ts` | `CORPUS_SOURCE` takes `m3-wave2a` | B2 |
+| `tooling/building-blocks.test.ts` | Version from a version folder; which files the emphasis check reads | D |
 | `building-blocks/workflow-instruction.md`, `workflow-gates-full.md` (new), `workflow-gates-short.md` (new) | What the session is told | C |
 | `src/main/base-setup/{building-blocks,settings}.ts`, `golden/*` | Rendering, hook entry, allow rule | C |
 | `src/main/sessions/session-service.ts` | Level at start, session files, raise | C |
@@ -188,7 +196,7 @@ Each file has one owning lane after Task 0. Tests live beside their file and bel
 | `src/main/review-protocol.ts` (stub by Task 0) | Scheme handler, live view ids, note links | D |
 | `src/main/api/routes/review-views.ts` (stub by Task 0) | Opening a view, changes, marks | D |
 | `src/main/{security,navigation,index}.ts`, the CSP meta tag in `src/renderer/index.html`, `electron.vite.config.ts`, `package.json`, `package-lock.json` | Frame hosting, worker entry, the two parsers | D |
-| `src/renderer/**` except lane C's files and `index.html` | Card, view, rail, phase line, keys | E |
+| `src/renderer/**` except lane C's files, `index.html`, `CaseCard.tsx`, `card-model.ts` and `ProjectMenu.tsx` | Card, view, rail, phase line, keys | E |
 | `e2e/gate-*.spec.ts`, `e2e/helpers/gates.ts` (new) | Gate flows in the built app | E |
 | `src/main/phases/{projection,phase-service}.ts` (stubs by Task 0), `reducer.ts`, `went-on.ts` (new) | Phase projection, files seen, the "kept working" notice | F |
 | `src/main/phases/superpowers-contract.ts` (stub by Task 0), `building-blocks/superpowers-contract/1.0.0/contract.json`, `tooling/fixtures/superpowers/7.0.2/**`, `tooling/superpowers-contract.test.ts` (new) | The superpowers contract in CI and at run time | F |
@@ -199,14 +207,27 @@ Each file has one owning lane after Task 0. Tests live beside their file and bel
 Crossings, each with its order:
 
 - **`tooling/vitest-process-files.mts`**: any lane adds a line; the later PR rebases it.
-- **`tooling/building-blocks.test.ts`**: Task 0 makes it take the version from a version folder, so lanes C, D and F add blocks without editing it.
+- **`tooling/building-blocks.test.ts`**: D1 edits it, once, and merges before C1 and F2. A file under `review-page/<doc>/<version>/` or `superpowers-contract/<version>/` takes its version from the folder, and the emphasis check skips JSON under `superpowers-contract/` (its patterns quote superpowers' own text, such as "REQUIRED SUB-SKILL", and no model reads the file).
 - **`RaiseToFull.tsx`**: Task 0 creates an empty component; E1 and E5 place it; C4 fills it. Either order works.
 - **`hook-envelope.ts` and `envelope.ts`**: Task 0 names and checks the new fields; B2.1 fills them in the helper; lane F tests with hand-made envelopes.
 - **A and D**: lane A calls `ReviewEngine`, lane D's route calls `GateService.snapshot`, `viewBase` and `previousNotes`. Both sides test with fakes; the real join is I1. Task 0's stub engine already computes fingerprints, so lane A never waits for D2.
 - **A and F**: the hint (A9) reads `PhaseReader.phaseOf`; the "kept working" notice (F1) reads events and case rows of the store. Fakes and hand-made events on both sides.
 - **C and A**: C1 and C4 call `ForSessionWriter.write` and `raiseLevel`; fakes until A1 and A7 are merged.
-- **C and F**: `session-service.ts` reports the plugins it read through `onPluginsRead`, which Task 0 declares and calls; F2 implements the receiver.
+- **C and F**: `session-service.ts` reports the plugins it read through `onPluginsRead`, which Task 0b declares, fills from `start-checks.ts` and calls; F2 implements the receiver and edits neither file.
 - **D and E**: `index.html` is D's only. Note clicks and forwarded keys arrive as the stream message `review-input`, which Task 0 declares; D6 sends it, E3 and E6 read it.
+
+Crossings with wave 1's lane 4, which still runs while this slice starts (day numbers count from the start of wave 1):
+
+| File | Wave 1 | This slice | Order |
+|---|---|---|---|
+| `src/renderer/cases/card-model.ts`, `src/renderer/components/CaseCard.tsx` | 4.9 (from day 13) | 0a (row), 0b (one branch, one line) | 0b is merged by about day 9.5; 4.9 starts on that tip. If 4.9 is merged first, 0a and 0b rebase. The hunks are disjoint: 4.9 touches the danger card only. E1 does not edit either file |
+| `src/main/cases/state-route-grid.test.ts` | 4.9 (trust rows) | none; `gate-grid.test.ts` instead | no crossing |
+| `src/renderer/components/ProjectMenu.tsx` | 4.9 (opens the dialog) | none; "Workflow off" goes into `SessionList.tsx` beside it (`:108`) | no crossing |
+| `src/renderer/components/ProjectSettingsDialog.tsx` | 4.9 creates it | C5 | C5 after 4.9 |
+| `package.json`, `package-lock.json` | 4.5 (one script, merged about day 7) | D2 (two dependencies, the worker) | D2 merges after 4.5 and rebases; the lock file is made anew by the install, never merged by hand |
+| `src/shared/detector/**`, `src/hook-helper/modes/**`, `src/guard-mod/**`, `guard-parity.test.ts` | until 4.10 (day 17) | B2.1, B2.2 only, `corpus-schema.ts` included | B2 after 4.10 |
+| `src/main/base-setup/settings.ts`, golden files | 4.4, 4.8 (day 13) | C1 | C1 after 4.8 |
+| `docs/evidence/claude-code-setup.md`, `docs/progress.md`, `docs/backlog.md` | 4.1, 5.1, W | I3, W | after wave 1's Task W |
 
 ## Preconditions
 
@@ -214,44 +235,42 @@ The documents this plan rests on (the spec, the explorations and the spike recor
 
 | Wave 1 task | Needed before | Verify: symbol in file |
 |---|---|---|
-| 0 | Task 0 | `'session-removed'`* in `src/shared/cases.ts`; `beforeRemove`* in `src/main/sessions/session-service.ts`; `sessionCases`* in `src/main/app-context.ts` |
-| 1.1 | Task 0 | file `src/main/integration/cases-wave1.test.ts` |
-| 1.2 | Task 0 | `redact` in `src/hook-helper/envelope.ts` |
-| 1.3 | Task 0, A | `'session-removed'` in `src/main/cases/case-service-helpers.ts` (`VALID_CLOSE_SIGNALS`) |
-| 1.4 | Task 0, A | `signalAccepts` in `src/main/cases/case-service-helpers.ts` |
+| 0 | 0a | `'session-removed'`* in `src/shared/cases.ts`; `beforeRemove`* in `src/main/sessions/session-service.ts`; `sessionCases`* in `src/main/app-context.ts` |
+| 1.1 | 0a | file `src/main/integration/cases-wave1.test.ts` |
+| 1.2 | 0a | `redact` in `src/hook-helper/envelope.ts` |
+| 1.3 | 0a, A | `'session-removed'` in `src/main/cases/case-service-helpers.ts` (`VALID_CLOSE_SIGNALS`) |
+| 1.4 | 0a, A | `signalAccepts` in `src/main/cases/case-service-helpers.ts` |
 | 1.5 | A | `observedPolledAt` in `src/main/cases/signals.ts` |
-| 1.6 | Task 0, A | `live: true` in `src/main/cases/case-core.ts` |
+| 1.6 | 0a, A | `live: true` in `src/main/cases/case-core.ts` |
 | 1.7 | A | `directionOf` in `src/main/cases/signals.ts` |
-| 1.8 | Task 0 | `guard-install` in `src/main/startup.ts` |
+| 1.8 | 0a | `guard-install` in `src/main/startup.ts` |
 | 2.1 | A | `A1_REFUSAL_TEXT` under `src/` |
-| 2.2 | Task 0, E | `waitEnded` in `src/renderer/cases/case-actions.ts` |
-| 2.3 | Task 0, A, E | file `src/main/cases/holds.ts`; no `holdMs` inside `DecisionBody` in `src/shared/api-types.ts` |
-| 3.1 | Task 0, E, F | `overlayWord` in `src/main/sessions/state-rules.ts` |
-| 3.2 | Task 0, B1, C | `TAKEOVER_SKEW_MS` under `src/main/sessions/` |
-| 3.3 | Task 0, B1, C | `JSON.stringify({ record, entry })` in `src/main/sessions/session-service.test.ts` |
+| 2.2 | 0a, E | `waitEnded` in `src/renderer/cases/case-actions.ts` |
+| 2.3 | 0a, A, E | file `src/main/cases/holds.ts`; no `holdMs` inside `DecisionBody` in `src/shared/api-types.ts` |
+| 3.1 | 0a, E, F | `overlayWord` in `src/main/sessions/state-rules.ts` |
+| 3.2 | 0a, B1, C | `TAKEOVER_SKEW_MS` under `src/main/sessions/` |
+| 3.3 | 0a, B1, C | `JSON.stringify({ record, entry })` in `src/main/sessions/session-service.test.ts` |
 | 4.4 | C | `.claude/plugins/**` in `src/main/base-setup/golden/settings-2.1.332.json` |
+| 4.5 | D2 (merge) | `"noise:rate"` in `package.json` |
 | 4.6 | B2 | file `src/shared/detector/known-programs.ts` |
 | 4.7 | B2 | `scriptArgument` under `src/shared/detector/` |
 | 4.8 | B2, C | `sessionPathext` under `src/`; file `src/shared/detector/exe-on-path.ts` |
-| 4.9 | C5 only | file `src/renderer/components/ProjectSettingsDialog.tsx` |
+| 4.9 | C5 only (see the crossings for `CaseCard.tsx` and `card-model.ts`) | file `src/renderer/components/ProjectSettingsDialog.tsx` |
 | 4.10 | B2 | folder `docs/adversarial/round-5/`; file `src/shared/detector/noise-sets/everyday-holdout.json` |
 
-Wave 1's 4.3 is not needed. Lane D starts at once with D1 to D5; only its route and hosting (D6) need Task 0. D2 to D5 take `ReviewEngine` from this plan's Task 0 text until Task 0 is merged.
+0a needs the same wave 1 tasks as 0b, because it edits files that wave 1's lanes 1 to 3 own until they end. Wave 1's 4.3 is not needed: it moves `links.ts`, and `src/main/paths/links.ts` keeps exporting it. What lane D may merge before Task 0 is under Parallel lanes.
 
 ---
 
-## Task 0: Shared names, stubs, routes and wiring (lane 0, runs first and alone)
+## Task 0: Shared names, stubs, routes and wiring (lane 0: 0a, then 0b)
 
-**Agent:** implementer Opus high. Reason: seven lanes build on these names, and a wrong capability row or an own-turn mistake is a security defect. Reviews: spec-reviewer, code-reviewer, security-reviewer. Size 2.
+**Agent:** implementer Opus high for both. Reason: seven lanes build on these names, and a wrong capability row or an own-turn mistake is a security defect. Two PRs, each reviewed alone: **0a** (1 day) holds what compiles and computes without the app, **0b** (1.5 days) what is stored, served and wired.
 
 **Prerequisite (lead):** the docs branches and wave 1 tasks 0, 1.1 to 1.8, 2.1 to 2.3 and 3.1 to 3.3 are merged (see Preconditions).
 
-**Files:**
-- Create: the new `src/shared/` files, `src/main/notices.ts`, `src/main/gates/types.ts`, `src/main/review-page/types.ts`, and the stubs named in the file table (`gates/{gate-service,projection,for-session,kept-copies}.ts`, `cases/case-gate.ts`, `spool/gates.ts`, `api/routes/{gates,review-views}.ts`, `review-page/engine.ts`, `review-protocol.ts`, `phases/{projection,phase-service,superpowers-contract}.ts`, `renderer/components/RaiseToFull.tsx`)
-- Modify: the Task 0 files of the file table; `src/main/sessions/session-service.ts` (input field, deps, `raiseWorkflow` stub, the `onPluginsRead` call); `src/main/projects/{project-config,project-service}.ts` (optional `workflow`, stub methods); `src/main/cases/{case-service-helpers,case-derived,case-view}.ts` (table rows, notice query, the `gate` view line); `src/main/index.ts` (one line: `windowShown`); `src/renderer/cases/{card-model,order}.ts`, `src/renderer/components/CaseWord.tsx`, `src/renderer/state/store.ts` (rows and fields only); `src/shared/detector/corpus-schema.ts`; `tooling/{pure-modules,building-blocks}.test.ts`
-- Test: a test beside every new pure module; `src/main/cases/pty-delivery.test.ts`, `src/main/store/projections.test.ts`, `src/main/store/migrations.test.ts`, `src/main/api/hook-tokens.test.ts`, `src/main/api/schemas.test.ts`, `src/main/app-context.test.ts`, `src/main/notices.test.ts`, `src/main/notify/toast-xml.test.ts`, `src/shared/capabilities.test.ts`, `src/main/startup.test.ts`. `src/main/integration/routes-complete.test.ts` stays green unchanged.
+**Rule:** both parts are behaviour-neutral. No new event is logged, no prompt is classified differently, no card looks different. Existing tests pass unchanged, except the pins named in each part, which list all kinds, routes or layout keys. Stubs answer 404 "Not built yet", `null`, `false` or nothing, as named below.
 
-**Rule:** behaviour-neutral. Existing tests pass unchanged, except a pin that lists all kinds, events, routes, ranks or layout keys.
+The interfaces come first, for both parts; the files and steps of 0a and 0b follow them.
 
 **Interfaces (Produces; every lane consumes these names as written).** Where a type already exists, only the addition is shown.
 
@@ -348,15 +367,18 @@ export function normaliseMarkdown(raw: string): string {
 `src/shared/gate-record.ts` (pure) and `src/shared/hash.ts`:
 
 ```ts
+/** `toolUseId` and `agentId`: they go into event ids and a file name, so no separator or dot. */
+export const GATE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 export interface GateSpoolRecord {
-  v: 1; sessionId: string; toolUseId: string; doc: GateDoc; path: string; cwd: string;
+  v: 1; sessionId: string; toolUseId: string; agentId?: string;
+  doc: GateDoc; path: string; cwd: string;
   /** The helper's time, ISO. */
   at: string;
   /** HMAC-SHA-256 over `gateRecordText`, keyed by the hook token, lowercase hex. */
   mac: string;
 }
-export function gateRecordText(r: Omit<GateSpoolRecord, 'mac'>): string; // JSON array form
-export function parseGateRecord(text: string): GateSpoolRecord | null;   // strict: no extra key
+export function gateRecordText(r: Omit<GateSpoolRecord, 'mac'>): string; // JSON array form; a missing agentId is null in it
+export function parseGateRecord(text: string): GateSpoolRecord | null;   // strict: no extra key; GATE_ID on both ids
 export function gateRecordFileName(r: Pick<GateSpoolRecord, 'toolUseId'>): string;
 // hash.ts (Node only)
 export function hmacSha256Hex(key: string, text: string): string;
@@ -413,7 +435,10 @@ export interface SessionNeed { kind: CaseKind; doc?: GateDoc }
 /** On a text question card: the session seems to wait without having reported (P3). */
 export interface GateHint { doc: GateDoc; unverified: boolean }
 
-export interface GateReportBody { doc: GateDoc; path: string; cwd: string; toolUseId: string; at: string }
+/** `agentId`: the hook input's `agent_id`, when it has one; the app then refuses with `subagent`. */
+export interface GateReportBody {
+  doc: GateDoc; path: string; cwd: string; toolUseId: string; agentId?: string; at: string;
+}
 export interface GateViewedBody { revision: string; form: 'page' | 'markdown' | 'card' }
 export interface GateDraftBody { notes: GateNote[]; general: string }
 export interface GateDraftView extends GateDraftBody { savedAt: string | null }
@@ -540,15 +565,15 @@ export type ReviewInput =
 | `GET /v1/projects/:id/workflow` | `ui` | `routes/projects.ts` | → `WorkflowStatusView` |
 | `POST /v1/projects/:id/workflow` | `ui` | `routes/projects.ts` | `WorkflowSettings` → `ProjectView` |
 
-Decisions use the existing `POST /v1/cases/:id/decision`; "Send again" and "Send anyway" both use `POST /v1/cases/:id/redeliver`. `src/main/api/schemas.ts` gains a strict schema per body (`gateReportBodySchema`, `gateViewedBodySchema`, `gateDraftBodySchema`, `gateAskBodySchema`, `openReviewBodySchema`, `reviewMarksBodySchema`, `raiseWorkflowBodySchema`), the two gate decisions in `decisionSchema` with the note limits, and `revision: z.string().regex(/^[0-9a-f]{64}$/).optional()`; `startSessionSchema` gains optional `workflow`. `workflowSettingsSchema` lives in `src/main/projects/project-config.ts`.
+Decisions use the existing `POST /v1/cases/:id/decision`; "Send again" and "Send anyway" both use `POST /v1/cases/:id/redeliver`. `src/main/api/schemas.ts` gains a strict schema per body (`gateReportBodySchema`, `gateViewedBodySchema`, `gateDraftBodySchema`, `gateAskBodySchema`, `openReviewBodySchema`, `reviewMarksBodySchema`, `raiseWorkflowBodySchema`), and the two gate decisions in `decisionSchema` with the note limits. `gateReportBodySchema` checks `toolUseId` and `agentId` with `GATE_ID`. `decisionBodySchema` (not `decisionSchema`) gains `revision: z.string().regex(/^[0-9a-f]{64}$/).optional()` and a `superRefine`: `approve` or `request-changes` without `revision` is refused, "Name the revision you read" (`parseBody` answers 422). `startSessionSchema` gains optional `workflow`. `workflowSettingsSchema` lives in `src/main/projects/project-config.ts`.
 
 `src/main/cases/types.ts`:
 
 ```ts
 // CaseService: decide(caseId, input: { decision: Decision; holdMs: number | null; revision?: string })
 // CaseService additions:
-readonly gates: GateCases;
-/** The highest-ranked open case of the session, or null. Stub: null. */
+readonly gates: GateCases; // createCaseGate(core)
+/** The highest-ranked open case of the session, or null. Calls `needOf(core, id)`; stub: null. */
 needOf(sessionId: string): SessionNeed | null;
 
 /** The gate writes of the case service. Each appends, then publishes. Stubs throw 404. */
@@ -571,9 +596,12 @@ export interface GateCases {
 gatePort?: () => GatePort;
 
 export interface GatePort {
-  /** Reads and checks the document; nothing is logged. Throws HttpError with a GateErrorCode. */
+  /**
+   * Reads and checks the document and makes the code; nothing is logged or written. Throws
+   * HttpError with a GateErrorCode. `decide` refuses a gate decision without a revision (422) first.
+   */
   prepareDecision(
-    row: CaseRow, decision: GateDecision, revision: string | undefined,
+    row: CaseRow, decision: GateDecision, revision: string,
   ): Promise<PreparedGateDecision>;
   /** For "Send again" and "Send anyway". */
   prepareResend(row: CaseRow): Promise<{ text: string }>;
@@ -584,11 +612,20 @@ export interface GatePort {
 }
 export interface PreparedGateDecision {
   decided: GateDecidedFacts;
-  /** Inside the transaction, before `case.decided` is appended. Throws like `prepareDecision`. */
+  /**
+   * 1. Before the transaction: writes the draft's `sent` part (turn, code, notes file name, text
+   * and hash). When it fails, the decision fails and nothing is logged.
+   */
+  persist(): Promise<void>;
+  /** 2. Inside the transaction, before `case.decided` is appended. Throws like `prepareDecision`. */
   recheck(row: CaseRow): void;
-  /** After the commit: writes the draft's sent part and the notes file; returns the turn. */
+  /** 3a. The transaction refused: removes the `sent` part again; the notes stay. */
+  discard(): Promise<void>;
+  /** 3b. After the commit: writes the notes file, if there is one; returns the turn to enqueue. */
   commit(): Promise<{ text: string }>;
 }
+// The gate branch of `decide` runs prepare, persist, transaction, then discard or commit, one
+// decision per case at a time. A case that is no longer open is answered before `persist`.
 ```
 
 `src/main/cases/pty-delivery.ts`, `PtyDeliveryDeps` additions (all optional, so M2's tests stay unchanged):
@@ -596,9 +633,9 @@ export interface PreparedGateDecision {
 ```ts
 /** Asked in `tick` and again in `stillMay`. Absent: true. Synchronous: compares stamps only. */
 deliverable?(turnKey: string): boolean;
-/** Called by `enqueue` before the turn can be typed; `startup.ts` appends `turn.queued`. */
+/** Called by `enqueue` before the turn can be typed. Wired to `GateService.onQueued`. */
 onQueued?(turn: { turnKey: string; sessionId: string; promptSha256: string }): void;
-/** True when the log holds `turn.queued` for this hash; `isOwnPrompt` uses it after a restart. */
+/** Asked by `isOwnPrompt` for a hash it does not know itself. Wired to `GateService.wasQueued`. */
 wasQueued?(sessionId: string, promptSha256: string): boolean;
 ```
 
@@ -644,7 +681,10 @@ export interface GateService extends GatePort {
   viewBase(caseId: string, revision: string): Promise<GateSnapshot | null>;
   previousNotes(caseId: string, revisionNo: number):
     Promise<{ revisionNo: number; notes: GateNote[]; general: string | null } | null>;
+  /** Stubs: `deliverable` true, `onQueued` nothing, `wasQueued` false. A2 fills the last two. */
   deliverable(turnKey: string): boolean;
+  onQueued(turn: { turnKey: string; sessionId: string; promptSha256: string }): void;
+  wasQueued(sessionId: string, promptSha256: string): boolean;
   onEnvelope(envelope: HookEnvelope, sessionId: string): void;
   onTurnConfirmed(turnKey: string, sessionId: string): void;
   onSessionRemoved(sessionId: string): void;
@@ -663,6 +703,18 @@ export interface GateServiceDeps {
   log(message: string): void;
 }
 export function createGateService(deps: GateServiceDeps): GateService; // gate-service.ts, stub
+// The other factories that startup.ts and case-service.ts call. Stubs in 0b, filled by lane A.
+export function createForSession(deps: {
+  paths: StatePaths; log(message: string): void;
+}): ForSessionWriter; // for-session.ts
+export function createKeptCopies(deps: {
+  paths: DataPaths; log(message: string): void;
+}): KeptCopies; // kept-copies.ts
+export function createGateRoutes(deps: {
+  gates: GateService; store: Store; audit: AuditSink;
+}): RouteTable; // api/routes/gates.ts
+export function createCaseGate(core: CaseCore): GateCases; // cases/case-gate.ts
+export function needOf(core: CaseCore, sessionId: string): SessionNeed | null; // cases/case-gate.ts
 ```
 
 `src/main/review-page/types.ts`:
@@ -693,54 +745,96 @@ export interface ReviewViews {
 }
 ```
 
-Task 0's `createReviewEngine({ buildingBlocksDir, log })` answers `fingerprint` in process, `checkPage` with status `missing`, and rejects the rest with 404. `createReviewViews()` in `review-protocol.ts` is complete here (a map and listeners); lane D adds the protocol handler beside it.
+Task 0's `createReviewEngine({ buildingBlocksDir, log })` answers `fingerprint` in process, `checkPage` with status `missing`, and rejects the rest with 404. `createReviewViews()` in `review-protocol.ts` is complete here (a map and listeners); lane D adds the protocol handler beside it. `createReviewViewRoutes(deps: { gates: Pick<GateService, 'snapshot' | 'viewBase' | 'previousNotes'>; engine: ReviewEngine; views: ReviewViews }): RouteTable` in `routes/review-views.ts` is a 404 stub that D6 fills.
 
 Other main-side names:
 
-- `src/main/phases/`: `createPhaseService(deps: { store; clock; notices: Notices; publishSession(id): void; contract: SuperpowersContract; settings(projectId): WorkflowSettings; log }): PhaseReader & { onEnvelope(envelope: HookEnvelope, sessionId: string): void; tick(): void; close(): void }`; `applyPhaseEvent(db: Db, event: StoredEvent): void`; `createSuperpowersContract(deps: { buildingBlocksDir; notices: Notices; log }): SuperpowersContract` with `stepOf(skill: string): PhaseStep | null` and `checkInstalled(plugin: { version: string; path: string } | null): Promise<void>`.
-- `src/main/gates/projection.ts`: `applyGateEvent(db: Db, event: StoredEvent): void`. `applyEvent` calls it for `gate.*`, and `applyPhaseEvent` for every event, after the existing branches.
+- `src/main/phases/`: `createPhaseService(deps: { store; clock; notices: Notices; publishSession(id): void; contract: SuperpowersContract; settings(projectId): WorkflowSettings; log }): PhaseReader & { onEnvelope(envelope: HookEnvelope, sessionId: string): void; tick(): void; close(): void }`; `applyPhaseEvent(db: Db, event: StoredEvent): void`; `createSuperpowersContract(deps: { buildingBlocksDir; notices: Notices; log }): SuperpowersContract` with `stepOf(skill: string): PhaseStep | null` and `checkInstalled(plugin: InstalledPlugin | null): Promise<void>`.
+- `src/main/gates/projection.ts`: `applyGateEvent(db: Db, event: StoredEvent): void`. `applyEvent` calls both for every event, after the existing branches. `gates/projection.ts` writes `session_state.last_user_prompt_at` (A2), `phases/projection.ts` the table `session_phases` (F1); both tables are in `PROJECTION_TABLES` (`projections.ts:142`), where 0b adds `session_phases`, so a rebuild empties them. `SessionRow` (`projections.ts:40`) gains `workflow: WorkflowLevel` from migration 5.
 - `src/main/notices.ts`: `createNotices(deps: { store; publish; clock }): Notices`, `Notices.raise(payload: EventPayloads['notice.raised'], where: { sessionId?: string; projectId?: string }): void`; `noticeText(payload, names): string`.
 - `src/main/spool/gates.ts`: `importGateRecords(deps: { paths: StatePaths; gates: Pick<GateService, 'importRecord'>; log }): Promise<void>` (stub: nothing).
 - `HookTokens.macFor(sessionId: string, text: string): string | null` (null without a token).
-- `STATE_LAYOUT.gateSpoolDir = ['spool', 'gates']`, `draftsDir = ['secret', 'drafts']`; `SessionFiles.forSession`, `SessionFiles.reviews`; `gateDraftFile(paths, caseId)`; `projectDocsDir(paths, projectId, doc)`.
+- `STATE_LAYOUT.gateSpoolDir = ['spool', 'gates']`, `draftsDir = ['secret', 'drafts']`, and the same two fields in `StatePaths` (`data-folder.ts` compares the two at compile time); `SESSION_FILE_LAYOUT.forSession = ['for-session']` and `reviews = ['reviews']` with the same two fields in `SessionFiles`; `gateDraftFile(paths, caseId)`; `projectDocsDir(paths, projectId, doc)`.
 - `src/shared/hook-envelope.ts`: `HOOK_FIELDS` gains `skill_name`, `expansion_type`, `command_name`, `command_source`; `parseEnvelope` keeps `skill_name` and `command_name` only when they match `SKILL_NAME = /^[a-z0-9:_-]{1,64}$/`, the other two only when they match `/^[A-Za-z_-]{1,64}$/`.
-- `src/main/app-context.ts`: `CaseSource.needOf?`; `attachWorkflow(source: { phaseOf(id): PhaseView | null; raiseStateOf(id): SessionWorkflowView['raise'] }): void`; `SessionRow.workflow: WorkflowLevel` from migration 5.
-- `src/main/sessions/session-service.ts`: `StartSessionInput.workflow?: WorkflowLevel`; `SessionService.raiseWorkflow(id): Promise<void>` (stub 404); `SessionServiceDeps` gains optional `buildingBlocksDir: string`, `forSession: ForSessionWriter`, `raiseLevel(sessionId, fullBlock): Promise<void>` and `onPluginsRead(plugin: { version: string; path: string } | null): void` (called once per start with the installed superpowers plugin).
+- `src/main/app-context.ts`: `CaseSource.needOf?`; `attachWorkflow(source: { phaseOf(id): PhaseView | null; raiseStateOf(id): SessionWorkflowView['raise'] }): void`.
+- `src/main/sessions/session-service.ts`: `StartSessionInput.workflow?: WorkflowLevel`; `SessionService.raiseWorkflow(id): Promise<void>` (stub 404); `SessionServiceDeps` gains optional `buildingBlocksDir: string`, `forSession: ForSessionWriter`, `raiseLevel(sessionId, fullBlock): Promise<void>` and `onPluginsRead(plugin: InstalledPlugin | null): void`, called once per start and once per resume, after the pass whose plan the session's files are written with; null when superpowers is not installed, disabled, or in the pass's `disabledPluginIds`.
+- `src/main/base-setup/fallback-c.ts` (the one parser of the plugin list): `interface InstalledPlugin { version: string | null; path: string }`; `installedPlugin(listText: string, name: string): InstalledPlugin | null` (the enabled entry whose id starts with `<name>@` and has an `installPath`; project or local scope before user scope). `src/main/sessions/start-checks.ts`: `detect` keeps the list text it already reads; `ModsScan.superpowers?: ReadonlyMap<string, InstalledPlugin | null>` by folder, so `earlier` carries it inside one start; `PreparedMods.superpowers?: InstalledPlugin | null` is the entry of the last folder of `cwds`, the one the session runs in. No extra `claude` call.
 - `src/main/projects/`: `workflow: workflowSettingsSchema.optional()` in `projectConfigSchema`; `ProjectService.workflowStatus(id): Promise<WorkflowStatusView>` and `setWorkflow(id, settings): Promise<ProjectView>` (stubs 404).
 - `src/main/base-setup/building-blocks.ts`: `WORKFLOW_GATES_FULL = 'workflow-gates-full.md'`, `WORKFLOW_GATES_SHORT = 'workflow-gates-short.md'`.
-- `NotifyCase.doc?: GateDoc`; `toastXml(kind, caseId, urgent, doc?)`; `ToastRecordEntry.doc?`. `StartupDeps.reviewViews?: ReviewViews`, `StartupDeps.windowShown?: () => boolean` (absent: false, so nothing counts as viewed).
+- `NotifyCase.doc?: GateDoc`; `toastXml(kind, caseId, urgent, doc?)`; `ToastRecordEntry.doc?`. `StartupDeps.reviewViews?: ReviewViews` (absent, as in most tests: `deps.reviewViews ?? createReviewViews()`; `index.ts` passes its own, because D6's protocol handler reads the same object), `StartupDeps.windowShown?: () => boolean` (absent: false, so nothing counts as viewed).
 - `src/renderer/state/store.ts`: `MainView = 'sessions' | 'inbox' | 'document'`; `documentView: { caseId: string; revision: string | null } | null`; `ViewEntry = { view: MainView; sessionId: string | null; caseId: string | null; focusId: string | null }`; `viewHistory: readonly ViewEntry[]` (empty, no writer yet).
 - Table rows for `gate`: `CASE_RANK` and `RANK` (`gate` 2, auto-block 3, stalled 4, auto-paused 5), `OFFERED` (`approve`, `request-changes`), `NOTIFY_DEFAULTS` (true), toast titles, `toast-record` kinds, `KIND_LABEL`, `KIND_SIGNAL` (`plan`), and the wave 1 function `signalAccepts` (accepts `next-turn`, `session-gone`, `session-removed`, `level-raised`). `VALID_CLOSE_SIGNALS` gains `level-raised`.
 
-**Wiring in `startup.ts` (this task only; no lane edits it later):** build engine, views, notices, contract, phases and gates around the case service; `gatePort: () => gates`; the three delivery dependencies; one fan-out for envelopes (signals, then gates, then phases, each caught and logged by name, so one failure never stops the next); `importGateRecords` after the parked import in `importOnce`, and as "Gate import" in the tick list (it skips while one run is active); "Gate tick" and "Phase tick" in the tick list; `gates.reopenAfterRestart` before ready; `onTurnConfirmed` after `confirmDelivery`; `onSessionRemoved` in the removal hook; `ReviewViews.onInput` published as `review-input`; the two new route files; `isTracked` as `git ls-files --error-unmatch -- <path>` through the one git runner; the toast call passes `doc` and takes `live` from the change meta of wave 1 task 1.6.
+**Wiring in `startup.ts` (0b only; no lane edits it later):** build engine, views, notices, contract, phases and gates around the case service; `gatePort: () => gates`; the three delivery dependencies, wired to `gates.deliverable`, `gates.onQueued` and `gates.wasQueued` through late-bound closures; one fan-out for envelopes (signals, then gates, then phases, each caught and logged by name, so one failure never stops the next); `importGateRecords` after the parked import in `importOnce`, and as "Gate import" in the tick list (it skips while one run is active); "Gate tick" and "Phase tick" in the tick list; `gates.reopenAfterRestart` before ready; `onTurnConfirmed` after `confirmDelivery`; `onSessionRemoved` in the removal hook (`removed.onRemoved`); `ReviewViews.onInput` published as `review-input`; the two new route files; `isTracked` as `git ls-files --error-unmatch -- <path>` through the one git runner; the toast call passes `doc` and takes `live` from the change meta of wave 1 task 1.6.
 
-- [ ] **Step 1: Verify the preconditions.** Run every check of the Preconditions table marked "Task 0". Expected: each finds its symbol. Stop and report otherwise. Then `npm run check` → exit 0 (the base is green).
+### Task 0a: Pure shared modules, types and tables
+
+**Deliverable:** every shared name of this slice compiles, the pure modules work, and every table that lists case kinds has its inert `gate` row.
+**Size:** M (1). **Reviews:** spec-reviewer, code-reviewer, security-reviewer (the report pattern, the record, the MAC). **Depends on:** the Preconditions marked "0a". **Unblocks:** B1.1, and every lane that only reads types.
+
+**Files:**
+- Create: `src/shared/{gate-report,gate-record,gate-markdown,gate-limits,gates,review-view,workflow,plain-segment}.ts`, `src/main/gates/types.ts`, `src/main/review-page/types.ts`, each pure module with its test
+- Modify: `src/shared/{cases,events,api-types,state-words,hook-envelope,hash,client-state}.ts`; `src/main/cases/types.ts` (only the new declarations `GateCases`, `GatePort`, `PreparedGateDecision`; no member of an existing interface); `src/main/api/hook-tokens.ts` (`macFor`); `src/main/app-protocol.ts` (imports `isPlainSegment`)
+- Modify, one `gate` row or branch each: `src/main/cases/case-service-helpers.ts` (`OFFERED`, `VALID_CLOSE_SIGNALS`, `signalAccepts`), `src/main/cases/case-derived.ts` (`CASE_RANK`), `src/main/cases/hook-output.ts` (`answerOutput` `:97` throws `A gate case has no asker`), `src/main/notify/{rules,toast-xml,toast-record,toast-service}.ts`, `src/renderer/cases/{card-model,order}.ts` (`KIND_LABEL`, the `openState` switch `:172`, `titleOf`; `RANK`), `src/renderer/components/CaseWord.tsx` (`KIND_SIGNAL`), `src/renderer/test-helpers/case-fixtures.ts` (`:55`)
+- Modify: `tooling/pure-modules.test.ts`
+- Test, pins that change: the kind lists in `src/shared/cases.test.ts`, `src/main/cases/transitions.test.ts`, `src/main/notify/rules.test.ts`, and `HOOK_FIELDS` in `src/shared/hook-envelope.test.ts`
+
+`TITLES` in `toast-xml.ts` is `Record<CaseKind, string>` today; it becomes `Record<Exclude<CaseKind, 'gate'>, string>` beside `GATE_TITLES: Readonly<Record<GateDoc, string>>`, and `toastXml` picks by `doc` (a gate without `doc` gets the spec title). If the typecheck names one more exhaustive table, it gets its row here too.
+
+- [ ] **Step 1: Verify the preconditions.** Run every check of the Preconditions table marked "0a". Expected: each finds its symbol. Stop and report otherwise. Then `npm run check` → exit 0 (the base is green).
 - [ ] **Step 2: Failing tests for the pure modules.**
   - `gate-report.test.ts`: `accepts` with `it.each`: `orchtopus-gate spec docs/superpowers/specs/report-export.md`, `orchtopus-gate plan "docs/my plans/report-export.md"`, `orchtopus-gate short .orchtopus\short.md`. `rejects` with `it.each`: a trailing newline, two spaces, `cd x && orchtopus-gate spec y.md`, `orchtopus-gate spec y.md > z`, `$(x).md`, `@(x).md`, `{a}.md`, `'y.md'`, `%TEMP%/y.md`, a path in typographic quotes, `C:\work\y.md`, `/y.md`, `../y.md`, `a/../y.md`, `spec.md:alt`, `y.txt`, 241 characters, `orchtopus-gate review y.md`. `each answer gives its exact receipt`; `a revision that is not hex and an openPath outside the pattern never reach a receipt`.
   - `gate-markdown.test.ts`: `drops a BOM, turns CRLF into LF and opens ticked markers` (`- [x] a` → `- [ ] a`, also `*`, `+` and indented); `leaves [x] in fenced code, in inline text and in a longer fence alone`; `is idempotent`.
-  - `gate-record.test.ts`: `a record round-trips; an extra key, a wrong doc, a path outside the pattern and a non-ISO time give null`; `the covered text changes with every field`. `hash.test.ts`: `hmacSha256Hex` against a published HMAC-SHA-256 test vector.
+  - `gate-record.test.ts`: `a record round-trips, with and without agentId; an extra key, a wrong doc, a path outside the pattern and a non-ISO time give null`; `a toolUseId or agentId of "..\\x", "a/b", "" or 129 characters gives null`; `the covered text changes with every field, agentId included`. `hash.test.ts`: `hmacSha256Hex` against a published HMAC-SHA-256 test vector.
   - `workflow.test.ts`: `a project without workflow has the defaults of W2`. `plain-segment.test.ts`: the existing cases of `app-protocol.test.ts`, moved. `hook-envelope.test.ts`: `keeps a valid skill_name and command_name, drops an invalid one, and never keeps prompt or command_args`.
 - [ ] **Step 3:** Run `npx vitest run --project unit src/shared` → FAIL (modules missing). Write the modules, add them to `PURE_MODULES`. Run again → PASS. Commit `feat(shared): gate report, gate, workflow and review view types`.
-- [ ] **Step 4: Failing tests for main.**
-  - `pty-delivery.test.ts`: `a turn that is not deliverable is never attached or typed and stays queued`; `deliverable turning false between tick and the keys types nothing`; `every enqueue reports its hash before the write starts`; `a hash queued before a restart is an own prompt`.
-  - `migrations.test.ts`: `migration 5 on an M2 file: every session has level none`. `projections.test.ts`: `session.created without workflow reads as none`; `session.workflow-set raises the level`; `last_user_prompt_at ignores a prompt whose hash was queued before it`; `rebuild equals incremental apply`.
-  - `hook-tokens.test.ts`: `macFor matches hmacSha256Hex with the session's token and is null without one`. `schemas.test.ts`: `a report body with a decision field is refused`; `51 notes, a 4,001 character note and 40,001 characters in total are refused`. `notices.test.ts`: `the same notice twice is one event and one message`. `toast-xml.test.ts`: the three gate titles; the body is unchanged. `app-context.test.ts`: `without sources a session view has no phase, need or raise`.
-  - `capabilities.test.ts`: `every gate route except the report is ui`.
-- [ ] **Step 5:** Run `npm run test:unit` → FAIL on the new tests only. Implement the types, stubs, rows and the migration. Run `npm run test` → PASS. Commit `feat(gates): shared events, routes, stubs and delivery dependencies`.
-- [ ] **Step 6: Wire `startup.ts`.** Tests first in `startup.test.ts`: `the gate import runs after the hook-event import and on every tick, never twice at once`; `a failing gate listener does not stop the signals`. Run → FAIL, wire, run `npx vitest run --project process src/main/integration/routes-complete.test.ts src/main/startup.test.ts` → PASS.
-- [ ] **Step 7: Renderer rows.** `card-model.test.ts`: `a gate case shows its document as label and the plan signal`; `order.test.ts`: `gate ranks after question and before auto-block`. Run → FAIL, implement, run → PASS.
-- [ ] **Step 8:** `npm run check` → exit 0; `npm run build && npm run e2e` → all pass (no behaviour changed). Commit `feat(gates): wire the gate, phase and review stubs`. PR from `feat/m3w2a-t0`.
+- [ ] **Step 4: Failing tests for the tables and the MAC.** `hook-tokens.test.ts`: `macFor matches hmacSha256Hex with the session's token and is null without one`. `hook-output.test.ts`: `a gate case has no hook answer`. `toast-xml.test.ts`: the three gate titles; the body and the other titles are unchanged. `card-model.test.ts`: `a gate case shows its document as label and the plan signal`. `order.test.ts`: `gate ranks after question and before auto-block`. Run `npm run test:unit` → FAIL on the new tests only.
+- [ ] **Step 5:** Add the declarations, rows and `macFor`. Run `npm run check` → exit 0; `npm run build && npm run e2e` → all pass. Commit `feat(gates): shared types and inert gate rows`. PR from `feat/m3w2a-t0a`.
+
+### Task 0b: Migration, routes, stubs and wiring
+
+**Deliverable:** every route, service, projection and renderer slot of this slice exists as an inert stub and is wired, so that no lane edits a shared file.
+**Size:** M + S (1.5). **Reviews:** spec-reviewer, code-reviewer, security-reviewer (capabilities, delivery dependencies). **Depends on:** 0a. **Unblocks:** A1, C1, D2 to D6, E1, F1, B2.1.
+
+**Files:**
+- Create: `src/main/notices.ts`; the stubs `src/main/gates/{gate-service,projection,for-session,kept-copies}.ts`, `src/main/cases/case-gate.ts`, `src/main/spool/gates.ts`, `src/main/api/routes/{gates,review-views}.ts`, `src/main/review-page/engine.ts`, `src/main/review-protocol.ts`, `src/main/phases/{projection,phase-service,superpowers-contract}.ts`, `src/renderer/components/{RaiseToFull,GateCard,GateHintLine}.tsx`
+- Modify, state: `src/shared/state-layout.ts`, `src/main/data-folder.ts`, `src/main/store/{migrations,projections}.ts`
+- Modify, API and wiring: `src/shared/capabilities.ts`, `src/main/api/schemas.ts`, `src/main/api/routes/{cases,sessions,projects}.ts`, `src/main/{startup,app-context}.ts`, `src/main/index.ts` (two lines: `windowShown`, `reviewViews: createReviewViews()`)
+- Modify, services: `src/main/cases/{types,case-service,pty-delivery,testing}.ts`, `src/main/cases/{case-derived,case-view}.ts` (notice query, the `gate` view line), `src/main/sessions/{session-service,start-checks}.ts`, `src/main/base-setup/{fallback-c,building-blocks}.ts`, `src/main/projects/{project-config,project-service}.ts`
+- Modify, renderer: `src/renderer/state/store.ts` (fields only); `src/renderer/components/CaseCard.tsx`: `CaseCard` (`:46`) returns `GateCard` for `kind === 'gate'`, and the card body renders `GateHintLine` when `view.gateHint` is set. After this, lane E never edits `CaseCard.tsx` or `card-model.ts`.
+- Test, pins that change: the route count in `src/shared/capabilities.test.ts` (`:51`), the four hook routes in `src/main/api/server.test.ts` (`:383`), the layout keys in the data folder test, the schema version in `migrations.test.ts`. `routes-complete.test.ts`, `state-route-grid.test.ts`, `cases-wave1.test.ts` and `stream-equals-snapshot.test.ts` stay green **unchanged**: no new event is logged and no prompt is classified differently.
+
+- [ ] **Step 1: Failing tests, store and paths.** `migrations.test.ts`: `migration 5 on an M2 file: every session has level none`. `projections.test.ts`: `session.created without workflow reads as none`; `session.workflow-set raises the level`; `a rebuild empties session_phases too`. Data folder test: `gateSpoolDir and draftsDir are in STATE_LAYOUT and StatePaths`; `sessionFiles names for-session and reviews inside the session's folder`.
+- [ ] **Step 2: Failing tests, delivery.** `pty-delivery.test.ts`: `a turn that is not deliverable is never attached or typed and stays queued`; `deliverable turning false between tick and the keys types nothing`; `onQueued is called once per enqueue, before the turn can be typed`; `wasQueued true makes a hash an own prompt; without the dependency nothing changes`.
+- [ ] **Step 3: Failing tests, requests and views.** `schemas.test.ts`: `a report body with a decision field is refused`; `a report body takes agentId, and refuses a toolUseId or agentId outside GATE_ID`; `approve and request-changes without revision are 422, an allow without one is accepted`; `51 notes, a 4,001 character note and 40,001 characters in total are refused`. `notices.test.ts`: `the same notice twice is one event and one message`. `app-context.test.ts`: `without sources a session view has no phase, need or raise`. `capabilities.test.ts`: `every gate route except the report is ui`.
+- [ ] **Step 4: Failing tests, the plugin source.** `fallback-c.test.ts`: `installedPlugin finds superpowers@<marketplace>, keeps its version, gives version null without one, skips a disabled entry and one without installPath, and prefers project scope over user scope`. `start-checks.test.ts`: `a pass returns the superpowers entry of the last folder, and a reused folder keeps its entry`. `session-service.test.ts`: `a start and a resume each report the plugin once; null when it is not installed or switched off`.
+- [ ] **Step 5:** Run `npm run test:unit` → FAIL on the new tests only. Implement state, delivery, schemas, stubs and the plugin source. Run `npm run test` → PASS. Commit `feat(gates): migration, routes and stubs`.
+- [ ] **Step 6: Wire `startup.ts` and the renderer slots.** Tests first in `startup.test.ts`: `the gate import runs after the hook-event import and on every tick, never twice at once`; `a failing gate listener does not stop the signals`; `without reviewViews startup makes its own`. `CaseCard.test.tsx`: `a gate case renders GateCard; a question with a gate hint renders the hint line; other cards are unchanged`. Run → FAIL, wire, run `npx vitest run --project process src/main/integration/routes-complete.test.ts src/main/startup.test.ts` → PASS.
+- [ ] **Step 7:** `npm run check` → exit 0; `npm run build && npm run e2e` → all pass (no behaviour changed). Commit `feat(gates): wire the gate, phase and review stubs`. PR from `feat/m3w2a-t0b`.
 
 ---
 
 ## Lane A: gate core
 
-Reviews for every lane A task: spec-reviewer, code-reviewer; security-reviewer on A1, A2, A4, A6, A7 and A8. Tests post to the report route with a hook token and need neither B1 nor B2.
+Reviews for every lane A task: spec-reviewer, code-reviewer; security-reviewer on A1, A2, A4, A5, A6, A7 and A8. Tests post to the report route with a hook token and need neither B1 nor B2.
+
+Who fills which member of `GateService` (every member has one task; later tasks extend it only where named):
+
+| Member | Task |
+|---|---|
+| `report`, `onQueued`, `wasQueued` | A2 |
+| `reopenAfterRestart` (drift of open gates), `viewExtras().title` | A3 |
+| `prepareDecision`, `recheck`, `viewed`, `useFile`, `snapshot`, `viewBase`, `viewExtras().statement` and `changes`, the watcher part of `tick` and `close` | A4 |
+| `draft`, `saveDraft`, `discardDraft`, `viewExtras().draftNotes`, `onSessionRemoved`, the draft clean-up in `reopenAfterRestart` | A5 |
+| `persist`, `discard`, `commit`, `prepareResend`, `previousNotes`, `onTurnConfirmed` for a decision (the draft is deleted) | A6 |
+| `deliverable`, `onEnvelope`, `raiseLevel`, `raiseStateOf`, `viewExtras().waitingFor`, `onTurnConfirmed` for a raise, the verdict part of `tick` and `close` | A7 |
+| `importRecord` | A8 |
+| `ask`, `hintOf`, `onTurnConfirmed` for an ask turn | A9 |
 
 ### Task A1: Safe paths, one-read documents, snapshots and the two folder writers
 
 **Deliverable:** the app reads a reported document safely and exactly once, stores it under its hash, and writes `for-session` and data folder files that no link can redirect.
-**Spec:** G2 steps 5 to 8, W4 (kept copy, index), W5, section 8 (untrusted input). **Size:** M (1). **Agent:** implementer Opus high (hard part: link and race handling on Windows). **Depends on:** Task 0.
+**Spec:** G2 steps 5 to 8, W4 (kept copy, index), W5, section 8 (untrusted input). **Size:** M (1). **Agent:** implementer Opus high (hard part: link and race handling on Windows). **Depends on:** 0b.
 
 **Interfaces:**
 - Consumes: `isPlainSegment`, `isLinkLike`, `ReviewEngine.fingerprint`, `SessionFiles`, `projectDocsDir`, `DOCUMENT_MAX_BYTES`.
@@ -748,22 +842,24 @@ Reviews for every lane A task: spec-reviewer, code-reviewer; security-reviewer o
   - `src/main/gates/safe-path.ts`: `assertNoLinkBelow(root: string, segments: readonly string[]): Promise<void>` (throws `LinkRefused`); `writeBelow(root: string, segments: readonly string[], text: string, mode: 'replace' | 'create'): Promise<SafeWriteResult>`; `removeBelow(root: string, segments: readonly string[]): Promise<void>` (a link is removed as a link).
   - `src/main/gates/document.ts`: `interface FileStamp { size: number; mtimeMs: number; fileId: string }`; `readDocument(worktree: string, path: string): Promise<{ bytes: Uint8Array; stamp: FileStamp; realPath: string } | { refused: GateRefusalCode }>`; `stampOf(worktree: string, path: string): Promise<FileStamp | null>`; `sameDocument(realA: string, realB: string): boolean`.
   - `src/main/gates/snapshots.ts`: `createSnapshots(deps: { paths: StatePaths }): Snapshots` with `add(s: { sessionId: string; doc: GateDoc; fingerprint: Fingerprint; page: string | null; path: string; revisionNo: number; caseId: string }): Promise<void>` and `read(sessionId: string, doc: GateDoc, revision: string): Promise<{ markdown: string; page: string | null; path: string; revisionNo: number } | null>`.
-  - `createForSession(deps: { paths: StatePaths; log }): ForSessionWriter`; `createKeptCopies(deps: { paths: DataPaths; log }): KeptCopies`.
+  - `createForSession` and `createKeptCopies`, with the signatures of Task 0.
 
 <!-- steps: stage 2 -->
 
-### Task A2: The report service and its route
+### Task A2: The report service, its route and the log of app-typed turns
 
-**Deliverable:** `POST /v1/gates/report` opens or updates a gate case, or answers with the right refusal, once per tool call.
-**Spec:** G2 steps 1 to 4, 6, 9 and the rate limit; G3 (opening, `round`, one open gate). **Size:** M (1). **Agent:** implementer Opus high (hard part: idempotency, order and the stale rule together). **Depends on:** A1.
+**Deliverable:** `POST /v1/gates/report` opens or updates a gate case, or answers with the right refusal, once per tool call; a turn the app typed is known as its own after a restart.
+**Spec:** G2 steps 1 to 4, 6, 9 and the rate limit; G3 (opening, `round`, one open gate). **Size:** M + S (1.5). **Agent:** implementer Opus high (hard part: idempotency, order and the stale rule together). **Depends on:** A1.
 
 **Interfaces:**
 - Consumes: `readDocument`, `Snapshots`, `KeptCopies.add`, `ReviewEngine.fingerprint` and `checkPage`, `gateReportEventId`, `session_state.last_user_prompt_at`, `AuditSink`.
 - Produces:
   - `src/main/gates/reports.ts`: `createReports(deps: GateServiceDeps & { snapshots: Snapshots }): { report(sessionId: string, body: GateReportBody, via: 'live' | 'spool'): Promise<GateReportResponse>; takeFile(caseId: string): Promise<CaseView> }`. Reports of one session run one after another.
   - `src/main/cases/case-gate.ts`: `createCaseGate(core: CaseCore): GateCases` with `openOf`, `latestOf`, `open`, `revise`, `reportedAgain`, `pageChecked`.
-  - `src/main/gates/projection.ts`: `applyGateEvent` for `gate.revised`, `gate.page-checked`, `gate.viewed`, `gate.drifted`, `gate.delivery-dropped`.
-  - `createGateRoutes(deps: { gates: GateService; store: Store; audit: AuditSink }): RouteTable` with the report route.
+  - The refusal `subagent` for a body with `agentId` (no case, no snapshot), tested through the route.
+  - `GateService.onQueued` (appends `turn.queued` for **every** typed turn, M2 decisions included) and `wasQueued` (lookup by `turnEventId`). This is the one change to existing behaviour: pins of event sequences gain `turn.queued` before `case.delivered` (`src/main/integration/cases-wave1.test.ts`, the case decision tests, e2e event orders); no other event moves. Tests `a turn typed before a restart is an own prompt after it` and `an auto-block allow the app typed does not make a following report stale`.
+  - `src/main/gates/projection.ts`: `applyGateEvent` for `gate.revised`, `gate.page-checked`, `gate.viewed`, `gate.drifted`, `gate.delivery-dropped`, and `last_user_prompt_at` from a `UserPromptSubmit` whose hash has no `turn.queued` before it.
+  - The report route in `createGateRoutes`.
 
 <!-- steps: stage 2 -->
 
@@ -774,7 +870,7 @@ Reviews for every lane A task: spec-reviewer, code-reviewer; security-reviewer o
 
 **Interfaces:**
 - Consumes: `signalAccepts` (wave 1 task 1.4), `sessionCases`, `closeForRemoval`, `GateCases`.
-- Produces: `CaseService.needOf(sessionId): SessionNeed | null`; `src/main/gates/view.ts`: `gateView(row: CaseRow, extras: ReturnType<GatePort['viewExtras']>): GateView`, used by `caseView`; the text question opens only when no gate case of the session is open; gate rows in `state-route-grid.test.ts`; the property test "no event sequence gives two open gate cases for one session".
+- Produces: `needOf(core, sessionId)` in `case-gate.ts` (`case-service.ts` already calls it); `src/main/gates/view.ts`: `gateView(row: CaseRow, extras: ReturnType<GatePort['viewExtras']>): GateView`, used by `caseView`; the text question opens only when no gate case of the session is open; `gate-grid.test.ts` with the gate rows and every refused transition; the property test "no event sequence gives two open gate cases for one session".
 
 <!-- steps: stage 2 -->
 
@@ -784,30 +880,30 @@ Reviews for every lane A task: spec-reviewer, code-reviewer; security-reviewer o
 **Spec:** G4, G3 (drift after a restart), V3 (what counts as viewed), V5 (the changes list of the card), V7 (`form: 'card'`). **Size:** M (1). **Agent:** implementer Opus high (hard part: the compare-and-set with a file read). **Depends on:** A3.
 
 **Interfaces:**
-- Consumes: `createReports().takeFile`, `readDocument`, `GatePageFacts.coverage`, `windowShown`, `ReviewEngine.changes`, `GateError`.
-- Produces: `src/main/gates/viewed.ts`: `createViewed(deps): { viewed(caseId: string, body: GateViewedBody): Promise<CaseView>; baseOf(caseId: string, revision: string): Promise<GateSnapshot | null> }` (form `page` only with coverage `established`; form `card` only for doc `short` within the caps); `src/main/gates/decisions.ts`: `prepareDecision` and `PreparedGateDecision.recheck`; `src/main/gates/watch.ts`: `createDocumentWatch(deps: { onChange(caseId: string): void; watch?: WatchFn }): { follow(caseId: string, realPath: string): void; unfollow(caseId: string): void; tick(): void; close(): void }`; the gate branch of `case-decide.ts`; `GateService.viewed`, `useFile`, `snapshot`, `viewBase`.
+- Consumes: `createReports().takeFile`, `readDocument`, `GatePageFacts.coverage`, `windowShown`, `ReviewEngine.changes`, `GateError`, `SHORT_MAX_LINES`, `SHORT_MAX_CHARS`.
+- Produces: `src/main/gates/viewed.ts`: `createViewed(deps): { viewed(caseId: string, body: GateViewedBody): Promise<CaseView>; baseOf(caseId: string, revision: string): Promise<GateSnapshot | null> }` (form `page` only with coverage `established`; form `card` only for doc `short` within the caps); `src/main/gates/decisions.ts`: `prepareDecision` and `PreparedGateDecision.recheck`; `src/main/gates/watch.ts`: `createDocumentWatch(deps: { onChange(caseId: string): void; watch?: WatchFn }): { follow(caseId: string, realPath: string): void; unfollow(caseId: string): void; tick(): void; close(): void }`; the gate branch of `case-decide.ts` in the order prepare, persist, transaction, discard or commit, one decision per case at a time (`persist`, `discard` and `commit` write nothing until A6); `GateService.viewed`, `useFile`, `snapshot`, `viewBase`; `shortStatement(markdown: string): GateView['statement']` in `view.ts` (15 lines or 2,000 characters, then `truncated` and `largerThanExpected`). Tests `an approve or a change request without a revision is 422 and logs nothing`, through the service as well as the route, and `a short statement of 16 lines is cut and says so`.
 
 <!-- steps: stage 2 -->
 
-### Task A5: Drafts
+### Task A5: Drafts and what a removed session leaves behind
 
-**Deliverable:** unsent notes survive a restart in the secret folder and are gone when the request is delivered, discarded, or the case or session ends.
-**Spec:** V4 (where notes live), W5. **Size:** S (0.5). **Agent:** implementer Opus medium. **Depends on:** A4.
+**Deliverable:** unsent notes survive a restart in the secret folder and are gone when the request is delivered, discarded, or the case or session ends; removing a session deletes its snapshots, its `for-session` folder and its drafts, and never the target of a link.
+**Spec:** V4 (where notes live), W5 (with its removal acceptance). **Size:** S (0.5). **Agent:** implementer Opus medium. **Depends on:** A4.
 
 **Interfaces:**
 - Consumes: `gateDraftFile`, `writeBelow`, `removeBelow`, the note limits.
-- Produces: `src/main/gates/drafts.ts`: `interface SentTurn { turn: string; code: string; file: { name: string; text: string; sha256: string } | null }`; `interface GateDraftFile { v: 1; caseId: string; notes: GateNote[]; general: string; savedAt: string; sent: SentTurn | null }`; `createDrafts(deps): { load(caseId: string): Promise<GateDraftFile | null>; save(caseId: string, body: GateDraftBody): Promise<GateDraftView>; setSent(caseId: string, sent: SentTurn): Promise<void>; remove(caseId: string): Promise<void>; countOf(caseId: string): number; cleanAtStart(keep: ReadonlySet<string>): Promise<void> }`; the three draft routes.
+- Produces: `src/main/gates/drafts.ts`: `interface SentTurn { turn: string; code: string; file: { name: string; text: string; sha256: string } | null }`; `interface GateDraftFile { v: 1; caseId: string; notes: GateNote[]; general: string; savedAt: string; sent: SentTurn | null }`; `createDrafts(deps): { load(caseId: string): Promise<GateDraftFile | null>; save(caseId: string, body: GateDraftBody): Promise<GateDraftView>; setSent(caseId: string, sent: SentTurn): Promise<void>; clearSent(caseId: string): Promise<void>; remove(caseId: string): Promise<void>; countOf(caseId: string): number; cleanAtStart(input: { open: ReadonlySet<string>; undelivered: ReadonlyMap<string, string> }): Promise<void> }` (`undelivered`: case id → logged code hash; a draft of any other case is deleted, and a `sent` part whose code hash is not the logged one is cleared while the notes stay); the three draft routes; `GateService.onSessionRemoved`. Tests `at start a sent part without its decision is cleared and the notes stay` and `removing a session whose folder holds a junction to a seeded folder leaves the seeded folder whole`.
 
 <!-- steps: stage 2 -->
 
 ### Task A6: Turn texts, the notes file and sending a decision
 
-**Deliverable:** a decision is logged, its notes file is written, and one exact line is queued, in that order, also after a crash in between.
+**Deliverable:** the sent turn is kept, the decision is logged, its notes file is written, and one exact line is queued, in that order, and a crash at any point loses neither the code nor the notes.
 **Spec:** G5 (table of turns, code, notes file, inline form, what the session is told to check), V5 (previous notes). **Size:** M (1). **Agent:** implementer Opus high (hard part: crash order). **Depends on:** A5.
 
 **Interfaces:**
-- Consumes: `ForSessionWriter`, `createDrafts().setSent`, `WorkflowSettings.executionMethod`, `showHidden`, `KeptCopies.markApproved`, `turn.queued`.
-- Produces: `src/main/gates/turns.ts`: `approveTurn(doc: GateDoc, revision: string, code: string, method: ExecutionMethod): string`, `changesTurn(input: { doc: GateDoc; revision: string; code: string; noteCount: number; fileName: string; sha256: string }): string`, `inlineNotesTurn(input: { doc: GateDoc; revision: string; code: string; notes: GateNote[]; general: string | null }): string | null` (null over the limit), `raiseTurn(code: string, fileName: string): string`, `ASK_REPORT_TURN`, `askPageTurn(doc: GateDoc): string`, `newCode(): string`; `src/main/gates/notes-file.ts`: `renderNotes(input: { code: string; doc: GateDoc; revision: string; notes: GateNote[]; general: string | null }): string`, `parseNotes(text: string): { notes: GateNote[]; general: string | null } | null`; `PreparedGateDecision.commit`, `GatePort.prepareResend`, `GateService.previousNotes`; the gate branches of `enqueueTurn`, `deliversByPty` and `reopenAfterRestart`.
+- Consumes: `ForSessionWriter`, `createDrafts().setSent` and `clearSent`, `WorkflowSettings.executionMethod`, `showHidden`, `KeptCopies.markApproved`, `turn.queued`.
+- Produces: `src/main/gates/turns.ts`: `approveTurn(doc: GateDoc, revision: string, code: string, method: ExecutionMethod): string`, `changesTurn(input: { doc: GateDoc; revision: string; code: string; noteCount: number; fileName: string; sha256: string }): string`, `inlineNotesTurn(input: { doc: GateDoc; revision: string; code: string; notes: GateNote[]; general: string | null }): string | null` (null over the limit), `raiseTurn(code: string, fileName: string): string`, `ASK_REPORT_TURN`, `askPageTurn(doc: GateDoc): string`, `newCode(): string`; `src/main/gates/notes-file.ts`: `renderNotes(input: { code: string; doc: GateDoc; revision: string; notes: GateNote[]; general: string | null }): string`, `parseNotes(text: string): { notes: GateNote[]; general: string | null } | null`; `PreparedGateDecision.persist`, `discard` and `commit`, `GatePort.prepareResend` (from the draft's `sent` part only), `GateService.previousNotes`; the gate branches of `enqueueTurn`, `deliversByPty` and `reopenAfterRestart`.
 
 <!-- steps: stage 2 -->
 
@@ -824,7 +920,7 @@ Reviews for every lane A task: spec-reviewer, code-reviewer; security-reviewer o
 
 ### Task A8: Importing saved reports
 
-**Deliverable:** a report saved while the app was away or slow opens its card within one tick or at the next start, without a toast; a record with a wrong MAC opens nothing and leads to the hint.
+**Deliverable:** a report saved while the app was away or slow opens its card within one tick or at the next start, without a toast; a record with a wrong MAC opens nothing and leads to the hint, and a subagent's record is refused.
 **Spec:** G1 (saved reports), G2 step 3 at import. **Size:** S (0.5). **Agent:** implementer Opus medium. **Depends on:** A7.
 
 **Interfaces:**
@@ -851,7 +947,7 @@ Reviews for every lane A task: spec-reviewer, code-reviewer; security-reviewer o
 ### Task B1.1: Gate events, fixtures and scenarios
 
 **Deliverable:** the fake CLI reports a gate, checks that it got deny JSON, ends its turn, and emits typed and started skills.
-**Spec:** T1 (fixtures, scenarios, deny assertion), G1 and P3 (what the scenarios show). **Size:** M (1). **Agent:** implementer Opus medium. **Reviews:** spec-reviewer, code-reviewer, privacy-reviewer (recorded data). **Depends on:** Task 0.
+**Spec:** T1 (fixtures, scenarios, deny assertion), G1 and P3 (what the scenarios show). **Size:** M (1). **Agent:** implementer Opus medium. **Reviews:** spec-reviewer, code-reviewer, privacy-reviewer (recorded data). **Depends on:** 0a.
 
 **Interfaces:**
 - Consumes: `matchGateReport` (tests only), the scenario format of `tooling/fake-claude/scenarios/*.json`.
@@ -866,11 +962,11 @@ Reviews for every lane A task: spec-reviewer, code-reviewer; security-reviewer o
 ### Task B2.1: The helper recognises the report and answers with a receipt
 
 **Deliverable:** the `check` hook denies an exact report with its receipt within 3 s and saves it when the app does not answer; envelopes carry the new skill fields.
-**Spec:** G1 (recogniser, receipts, saved reports, subagents, helper error), P2 (fields), W1 (hook fields). **Size:** M (1). **Agent:** implementer Opus high (hard part: the 3 s budget and the saved record). **Reviews:** spec-reviewer, code-reviewer, security-reviewer. **Depends on:** Task 0, wave 1 task 4.10.
+**Spec:** G1 (recogniser, receipts, saved reports, subagents, helper error), P2 (fields), W1 (hook fields). **Size:** M (1). **Agent:** implementer Opus high (hard part: the 3 s budget and the saved record). **Reviews:** spec-reviewer, code-reviewer, security-reviewer. **Depends on:** 0b, wave 1 task 4.10.
 
 **Interfaces:**
 - Consumes: `matchGateReport`, `receiptText`, `GATE_SAVED_TEXT`, `GATE_HELPER_ERROR_TEXT`, `gateRecordText`, `hmacSha256Hex`, `REPORT_BUDGET_MS`, the verified hello of `src/hook-helper/connection.ts`.
-- Produces: `src/hook-helper/modes/gate.ts`: `runGateReport(io: HelperIo, call: ToolCall, report: GateReport): Promise<HelperResult>` (always a deny), called in `check()` before `detectPrCommand`; `src/hook-helper/gate-spool.ts`: `writeGateRecord(paths: StatePaths, record: GateSpoolRecord): Promise<void>`; the fields `skill_name`, `expansion_type`, `command_name`, `command_source` in `hookFields`; a report route in `testing/fake-app.ts`.
+- Produces: `src/hook-helper/modes/gate.ts`: `runGateReport(io: HelperIo, call: ToolCall, report: GateReport): Promise<HelperResult>` (always a deny), called in `check()` before `detectPrCommand`; a call whose input has an `agent_id` gets the subagent text without a request or a saved record; `src/hook-helper/gate-spool.ts`: `writeGateRecord(paths: StatePaths, record: GateSpoolRecord): Promise<void>`; the fields `skill_name`, `expansion_type`, `command_name`, `command_source` in `hookFields`; a report route in `testing/fake-app.ts`.
 
 <!-- steps: stage 2 -->
 
@@ -881,7 +977,7 @@ Reviews for every lane A task: spec-reviewer, code-reviewer; security-reviewer o
 
 **Interfaces:**
 - Consumes: `matchGateReport`, `GATE_FORM_TEXT`, wave 1's `unknown-program` order.
-- Produces: the rule `gate-form` in `rules.json` (with a new `rulesVersion`); corpus file `corpus/gate-form.json` with `source: "m3-wave2a"`; parity cases in `guard-parity.test.ts`. Consumed by I1.
+- Produces: the rule `gate-form` in `rules.json` (with a new `rulesVersion`); `CORPUS_SOURCE` with `m3-wave2a` in `corpus-schema.ts`, and its test; corpus file `corpus/gate-form.json` with `source: "m3-wave2a"`; parity cases in `guard-parity.test.ts`. Consumed by I1.
 
 <!-- steps: stage 2 -->
 
@@ -894,7 +990,7 @@ Reviews for every lane C task: spec-reviewer, code-reviewer; ui-reviewer with th
 ### Task C1: Instruction blocks, the hook entry and the allow rule
 
 **Deliverable:** each level gets its versioned instruction, the review page README and template, one new state hook and one `Read` rule for its own folder.
-**Spec:** W1 (blocks, golden files), W5 (allow rule), P2 (`UserPromptExpansion`). **Size:** M (1). **Agent:** implementer Opus high (hard part: the wording decides whether sessions report; the rule must name one folder). **Depends on:** Task 0, wave 1 tasks 4.4 and 4.8.
+**Spec:** W1 (blocks, golden files), W5 (allow rule), P2 (`UserPromptExpansion`). **Size:** M (1). **Agent:** implementer Opus high (hard part: the wording decides whether sessions report; the rule must name one folder). **Depends on:** 0b, D1, wave 1 tasks 4.4 and 4.8.
 
 **Interfaces:**
 - Consumes: `WORKFLOW_GATES_FULL`, `WORKFLOW_GATES_SHORT`, `renderTemplate`, `ForSessionWriter`, `GATE_COMMAND`, `WorkflowSettings`.
@@ -954,7 +1050,7 @@ Reviews for every lane D task: spec-reviewer, code-reviewer; security-reviewer o
 
 ### Task D1: The spec template 0.1.0, its contract and the README
 
-**Deliverable:** a session can fill `review-page/spec/0.1.0/template.html` by following one README, and the allowed markup is one data module.
+**Deliverable:** a session can fill `review-page/spec/0.1.0/template.html` by following one README, and the allowed markup is one data module. It creates new files only, plus its one edit of `tooling/building-blocks.test.ts` (see the crossings), and imports nothing from Task 0.
 **Spec:** V1, V2 (allow-list from the template), V3 (`data-source-heading`), "What this slice builds". **Size:** half of the L for the templates (1.5). **Agent:** implementer Opus medium. **Depends on:** nothing.
 
 **Interfaces:**
@@ -965,7 +1061,7 @@ Reviews for every lane D task: spec-reviewer, code-reviewer; security-reviewer o
 ### Task D2: The worker, the page checks and the rebuild
 
 **Deliverable:** a hostile or broken page is rejected with a reason or rebuilt without the bad part, off the main thread and within the limits.
-**Spec:** V2 (off the main thread, rebuild, styles, links, marks), V3 (structure, template, age), W5 (errors by code). **Size:** M + S (1.5). **Agent:** implementer Opus high (hard part: a security boundary). **Depends on:** D1.
+**Spec:** V2 (off the main thread, rebuild, styles, links, marks), V3 (structure, template, age), W5 (errors by code). **Size:** M + S (1.5). **Agent:** implementer Opus high (hard part: a security boundary). **Depends on:** D1; merges after 0b and wave 1 task 4.5.
 
 **Interfaces:**
 - Consumes: `ReviewEngine`, `TemplateContract`, `normaliseMarkdown`, the page limits.
@@ -975,11 +1071,11 @@ Reviews for every lane D task: spec-reviewer, code-reviewer; security-reviewer o
 
 ### Task D3: The plan template 0.1.0
 
-**Deliverable:** a session can fill the plan template with lanes, tasks and verbatim steps, and the structure check accepts exactly that.
-**Spec:** as D1, for plans; V3 (step sources). **Size:** the other half of the L (1.5). **Agent:** implementer Opus medium. **Depends on:** D1; its structure fixtures run once D2 is merged.
+**Deliverable:** a session can fill the plan template with lanes, tasks and verbatim steps, and fixture pairs show a full plan and each structure error.
+**Spec:** as D1, for plans; V3 (step sources). **Size:** the other half of the L (1.5). **Agent:** implementer Opus medium. **Depends on:** D1. Like D1 it creates new files only; D4 runs the structure check over its fixtures.
 
 **Interfaces:**
-- Consumes: `TemplateContract`, `checkStructure`.
+- Consumes: `TemplateContract`, `loadTemplateContract`.
 - Produces: `building-blocks/review-page/plan/0.1.0/{template.html,styles.css}`; fixture pairs `src/main/review-page/fixtures/plan/*.{md,html}`, one of them made from this repository's wave 1 plan.
 
 <!-- steps: stage 2 -->
@@ -987,10 +1083,10 @@ Reviews for every lane D task: spec-reviewer, code-reviewer; security-reviewer o
 ### Task D4: Units and coverage
 
 **Deliverable:** the app says for the preamble and every heading whether the page has a part for it, and says so when it cannot tell.
-**Spec:** V3 (coverage, the result table). **Size:** S (0.5). **Agent:** implementer Opus high (hard part: no part of a document may fall through). **Depends on:** D2.
+**Spec:** V3 (coverage, the result table). **Size:** S (0.5). **Agent:** implementer Opus high (hard part: no part of a document may fall through). **Depends on:** D2, D3.
 
 **Interfaces:**
-- Consumes: `PageTree`, `PREAMBLE`.
+- Consumes: `PageTree`, `PREAMBLE`, `checkStructure`, the plan fixtures of D3.
 - Produces: `src/main/review-page/units.ts`: `interface Unit { index: number; heading: string | null; level: number; firstLine: number; lastLine: number }`, `unitsOf(markdown: string): Unit[]`; `src/main/review-page/coverage.ts`: `coverageOf(units: readonly Unit[], claims: readonly string[]): { established: boolean; missing: Unit[] }`; `ReviewEngine.checkPage` complete.
 
 <!-- steps: stage 2 -->
@@ -1009,11 +1105,11 @@ Reviews for every lane D task: spec-reviewer, code-reviewer; security-reviewer o
 ### Task D6: Hosting: scheme, CSP, navigation, keys and the view route
 
 **Deliverable:** an open view shows its page in a frame that runs nothing and loads nothing else, and a note click or an app key inside it reaches the host.
-**Spec:** V2 (hosting, builder checks with fallbacks), V3 (checks again at opening), V6 (key forwarding). **Size:** M (1). **Agent:** implementer Opus high (hard part: CSP and navigation). **Depends on:** D5, Task 0.
+**Spec:** V2 (hosting, builder checks with fallbacks), V3 (checks again at opening), V6 (key forwarding). **Size:** M (1). **Agent:** implementer Opus high (hard part: CSP and navigation). **Depends on:** D5, 0b.
 
 **Interfaces:**
 - Consumes: `ReviewViews`, `ReviewEngine.build`, `GateService.snapshot`, `viewBase`, `previousNotes` (fakes until A4 and A6 are merged), `CONTENT_SECURITY_POLICY`, `hardenWebContents`.
-- Produces: `src/main/review-protocol.ts`: `REVIEW_SCHEME = 'orchtopus-review'`, `handleReviewRequest(views: ReviewViews, request: Request, rendererOrigin: string): Response`, `reviewNavigation(url: string, views: ReviewViews): 'load' | { viewId: string; n: number } | null`, `forwardedKey(input: Electron.Input): ReviewInput | null`; `createReviewViewRoutes(deps: { gates: Pick<GateService, 'snapshot' | 'viewBase' | 'previousNotes'>; engine: ReviewEngine; views: ReviewViews }): RouteTable`; a record of the builder checks in the PR body, with the fallback taken if one fails.
+- Produces: `src/main/review-protocol.ts`: `REVIEW_SCHEME = 'orchtopus-review'`, `handleReviewRequest(views: ReviewViews, request: Request, rendererOrigin: string): Response`, `reviewNavigation(url: string, views: ReviewViews): 'load' | { viewId: string; n: number } | null`, `forwardedKey(input: Electron.Input): ReviewInput | null`; the three review view routes and the marks route in `createReviewViewRoutes`; a record of the builder checks in the PR body, with the fallback taken if one fails.
 
 <!-- steps: stage 2 -->
 
@@ -1026,11 +1122,11 @@ Reviews for every lane E task: spec-reviewer, code-reviewer, ui-reviewer with th
 ### Task E1: The gate card and the Short card
 
 **Deliverable:** a gate case shows as the card of variant 2A with its state, its reasons and the right buttons, and a short plan can be read and started on its card.
-**Spec:** G3 (card), G4 and G5 (card words for every refusal and drop), V3 (card lines), V7, W4 (tracked document line), P3 (hint line). **Size:** M (1). **Agent:** implementer Opus medium. **Depends on:** Task 0.
+**Spec:** G3 (card), G4 and G5 (card words for every refusal and drop), V3 (card lines), V7, W4 (tracked document line), P3 (hint line). **Size:** M (1). **Agent:** implementer Opus medium. **Depends on:** 0b.
 
 **Interfaces:**
 - Consumes: `GateView`, `GateHint`, `isGateError`, `RaiseToFull`, `APPROVE_GUARD_MS`, `VIEWED_AFTER_MS`.
-- Produces: `src/renderer/cases/gate-model.ts`: `gateCardModel(view: CaseView): GateCardModel` (title, line of changes, page line, problem line, buttons with their disabled reason); `GateCard({ view, now })`, `ShortStatement({ view })`; `src/renderer/cases/gate-actions.ts`: `approve(caseId, revision)`, `requestChanges(caseId, revision, draft)`, `sendAgain(caseId)`, `useFile(caseId)`, `ask(sessionId, body)`, `reportViewed(caseId, body)`; a 409 with a `GateErrorCode` shows its own text, not "Already answered in the terminal".
+- Produces: `src/renderer/cases/gate-model.ts`: `gateCardModel(view: CaseView): GateCardModel` (title, line of changes, page line, problem line, buttons with their disabled reason); `GateCard` and `GateHintLine` (0b placed both in `CaseCard.tsx`, which stays closed), `ShortStatement({ view })`; `src/renderer/cases/gate-actions.ts`: `approve(caseId, revision)`, `requestChanges(caseId, revision, draft)`, `sendAgain(caseId)`, `useFile(caseId)`, `ask(sessionId, body)`, `reportViewed(caseId, body)`; a 409 with a `GateErrorCode` shows its own text, not "Already answered in the terminal".
 
 <!-- steps: stage 2 -->
 
@@ -1074,7 +1170,7 @@ Reviews for every lane E task: spec-reviewer, code-reviewer, ui-reviewer with th
 
 **Interfaces:**
 - Consumes: `PhaseView`, `PHASE_STEP_LABEL`, `PHASE_MARK_LABEL`, `SessionNeed`, `ProjectView.workflow`, `NoticeView.severity`, `RaiseToFull`.
-- Produces: `PhaseLine({ phase })`, `needLabel(need: SessionNeed): string`, info notices in `InboxView`.
+- Produces: "Workflow off" at the project heading in `SessionList.tsx` (not in `ProjectMenu.tsx`); `PhaseLine({ phase })`, `needLabel(need: SessionNeed): string`, info notices in `InboxView`.
 
 <!-- steps: stage 2 -->
 
@@ -1107,7 +1203,7 @@ Reviews for every lane E task: spec-reviewer, code-reviewer, ui-reviewer with th
 ### Task F1: The phase projection, files seen and the "kept working" notice
 
 **Deliverable:** every Full or Short session has a phase rebuilt from the log, green only by an app approval, and a session that works on while its gate waits raises one notice.
-**Spec:** P1, P2, P3 ("Went on without approval"), F1 to F3. **Size:** M (1). **Agent:** implementer Opus high (hard part: out-of-order events and the exceptions of the notice). **Reviews:** spec-reviewer, code-reviewer. **Depends on:** Task 0.
+**Spec:** P1, P2, P3 ("Went on without approval"), F1 to F3. **Size:** M (1). **Agent:** implementer Opus high (hard part: out-of-order events and the exceptions of the notice). **Reviews:** spec-reviewer, code-reviewer. **Depends on:** 0b.
 
 **Interfaces:**
 - Consumes: `case.*`, `gate.*`, `turn.queued`, `hook.received`, `session.workflow-set`, `phase.document-seen`, `SuperpowersContract.stepOf`, `Notices.raise`.
@@ -1118,10 +1214,10 @@ Reviews for every lane E task: spec-reviewer, code-reviewer, ui-reviewer with th
 ### Task F2: The superpowers contract
 
 **Deliverable:** CI fails when the instruction and superpowers 7.0.2 disagree, and the app says in plain words when an installed newer version breaks something it relies on.
-**Spec:** P4. **Size:** M (1). **Agent:** implementer Opus medium. **Reviews:** spec-reviewer, code-reviewer. **Depends on:** F1, C1 (the CI test reads C1's instruction blocks; everything else can be built before).
+**Spec:** P4. **Size:** M (1). **Agent:** implementer Opus medium. **Reviews:** spec-reviewer, code-reviewer. **Depends on:** F1, C1 (the CI test reads C1's instruction blocks; everything else can be built before), D1 (the building-block rules for a version folder and for this JSON).
 
 **Interfaces:**
-- Consumes: `SessionServiceDeps.onPluginsRead`, `Notices.raise`, `WORKFLOW_GATES_FULL`, `WORKFLOW_GATES_SHORT`.
+- Consumes: `SessionServiceDeps.onPluginsRead` with `InstalledPlugin` (a null version is read from `<path>\.claude-plugin\plugin.json`, else it is "unknown"), `Notices.raise`, `WORKFLOW_GATES_FULL`, `WORKFLOW_GATES_SHORT`.
 - Produces: `building-blocks/superpowers-contract/1.0.0/contract.json`; `interface ContractFile { version: string; testedVersions: string[]; skills: { name: string; step: PhaseStep }[]; anchors: { id: string; file: string; pattern: string; meaning: string }[] }`; `loadContract(dir: string): ContractFile` (strict); `runAnchors(contract: ContractFile, skillsDir: string): Promise<{ failed: string[] }>`; `createSuperpowersContract`.
 
 <!-- steps: stage 2 -->
@@ -1199,12 +1295,28 @@ Reviews for every lane E task: spec-reviewer, code-reviewer, ui-reviewer with th
 
 ## Parallel lanes
 
-- **Before Task 0:** D1, then D2 and D3.
-- **At once after Task 0:** A1, B1.1, E1, F1. Task C1 starts when wave 1's 4.8 is merged, B2.1 when 4.10 is.
-- **Joins:** C5 waits for wave 1's 4.9; D6 for Task 0; F2 for Task C1; E7 for A7, C3 and D6; I1 for everything.
-- **Merge order:** Task 0 first; then each PR as its reviews clear; inside a lane in task order; every PR rebased and checked again first.
-- **Long pole of this slice alone:** Task 0 (2) → A1 to A7 (6.5; A8 and A9 run beside E7) → E7 (1) → I1 to I3 (2.5) → W (0.5) = 12.5 agent days. The spec said about 11.5; the difference is Task 0 and W (0.5 each).
-- **With wave 1 counted:** Task 0 starts when wave 1's lanes 1 to 3 are merged (about day 7). B2 is the last lane to end (about day 18.5), so the slice ends about day 21.5.
+- **Lane D and Task 0.** D1 and D3 may merge before Task 0: they add new files only (templates, README, `template-contract.ts`, fixtures) and D1's edit of `tooling/building-blocks.test.ts`. D2, D4 and D5 may be **built** before it, against the types in this plan's text, but they **merge only after 0b**, rebased on it: they import `src/shared/gate-markdown.ts`, `src/shared/gates.ts` and `src/main/review-page/types.ts` (0a) and fill the stub `engine.ts` (0b). Until then their branch carries no copy of a Task 0 file. D6 starts after 0b. No other lane merges anything before 0b, except B1.1, which needs 0a only.
+- **At once after 0b:** A1, E1, F1. C1 starts when wave 1's 4.8 is merged, B2.1 when 4.10 is.
+- **Joins:** C5 waits for wave 1's 4.9; F2 for C1; E7 for A7, C3 and D6; I1 for everything.
+- **Merge order:** D1 and D3 at any time; 0a, 0b; then each PR as its reviews clear; inside a lane in task order; every PR rebased and checked again first.
+- **Long pole of this slice alone:** 0a (1) → 0b (1.5) → A1 to A7 (7; A8 and A9 run beside E7) → E7 (1) → I1 to I3 (2.5) → W (0.5) = **13.5 agent days**. The spec said about 11.5: Task 0 is 1 longer, A2 0.5, and W (0.5) is new.
+
+With wave 1 counted, in agent days from the start of wave 1:
+
+| Work | Starts after | Days |
+|---|---|---|
+| 0a, 0b | wave 1 lanes 1 to 3 (7) | 7 to 8, 8 to 9.5 |
+| A1 to A7, then A8 and A9 | 0b | 9.5 to 16.5, then to 17.5 |
+| E1 to E6 | 0b | 9.5 to 14 |
+| D6 (D1 to D5 are built before) | 0b | 9.5 to 10.5 |
+| C1 to C4, C5 | 4.8 (13), 4.9 (14.5) | 13 to 15.5, then to 16.5 |
+| F1, F2 | 0b, C1 (14) | 9.5 to 10.5, 14 to 15 |
+| E7 | A7 (16.5) | 16.5 to 17.5 |
+| B2.1, B2.2 | 4.10 (17) | 17 to 18.5 |
+| I1 to I3 | B2 (18.5) | 18.5 to 21 |
+| W | I3 | 21 to 21.5 |
+
+**The slice ends about day 21.5, about 4 days after wave 1** (17.5). B2 sets that date, with one day of slack for lane A and E7. If wave 1's 4.10 ends 1.5 days early, lane A and E7 (17.5) become the limit and the slice ends about day 20.5. These are agent days without waiting for reviews or a busy machine.
 
 ## Sizes
 
@@ -1212,8 +1324,8 @@ Agent days (S 0.5, M 1, L 3).
 
 | Lane | Tasks | Days |
 |---|---|---|
-| 0 | Task 0: 2 | 2 |
-| A | A1 1 / A2 1 / A3 0.5 / A4 1 / A5 0.5 / A6 1 / A7 1.5 / A8 0.5 / A9 0.5 | 7.5 |
+| 0 | Task 0a 1 / 0b 1.5 | 2.5 |
+| A | A1 1 / A2 1.5 / A3 0.5 / A4 1 / A5 0.5 / A6 1 / A7 1.5 / A8 0.5 / A9 0.5 | 8 |
 | B1 | B1.1 1 | 1 |
 | B2 | B2.1 1 / B2.2 0.5 | 1.5 |
 | C | C1 1 / C2 0.5 / C3 0.5 / C4 0.5 / C5 1 | 3.5 |
@@ -1221,10 +1333,10 @@ Agent days (S 0.5, M 1, L 3).
 | E | E1 1 / E2 1 / E3 1 / E4 0.5 / E5 0.5 / E6 0.5 / E7 1 | 5.5 |
 | F | F1 1 / F2 1 | 2 |
 | I | I1 1 / I2 1 / I3 0.5 | 2.5 |
-| W | Task W: 0.5 | 0.5 |
-| **Total** | 36 tasks and W | **33** |
+| W | Task W 0.5 | 0.5 |
+| **Total** | 37 tasks and W | **34** |
 
-Against the spec's 32: Task 0 +0.5 (the migration, the wiring of all lanes in `startup.ts`, the notices and the toast titles, so that no lane edits a shared file later) and Task W +0.5 (the spec has no lead verification). Every lane and I1 to I3 equal the spec.
+Against the spec's 32: Task 0 +1 (the migration, the wiring of all lanes, the notices, the toast titles, the plugin source, every factory signature, and a second review round for the split), A2 +0.5 (the log of app-typed turns, which the spec had in Task 0, with the pins it changes), Task W +0.5 (the spec has no lead verification). The other lanes and I1 to I3 equal the spec.
 
 ## Coverage
 
@@ -1233,7 +1345,7 @@ C1 to C5 and F1, F2 in the "Tasks" columns are tasks of lanes C and F, never con
 | Spec item | Tasks |
 |---|---|
 | G1 report form, receipts, saved reports, subagents, other hosts | Task 0 (pattern, texts), B2.1, B2.2, A8 |
-| G2 steps 1 to 4, rate limit | A2 |
+| G2 steps 1 to 4, rate limit | 0b (delivery hooks), A2 |
 | G2 steps 5 to 8 | A1 (checks, snapshot, kept copy), A2 (use) |
 | G2 step 9, page check after the answer | A2, D2, D4 |
 | G3 case kind, facts, key, rank, colour, toast | Task 0, A2, A3, E1, E5 |
@@ -1245,20 +1357,20 @@ C1 to C5 and F1, F2 in the "Tasks" columns are tasks of lanes C and F, never con
 | P1 strip | F1, E5 |
 | P2 signals | Task 0 and B2.1 (fields), C1 (hook), F1 |
 | P3 hint / went on | A9, E1 / F1, E5 |
-| P4 contract | F2, E5 (notice) |
+| P4 contract | 0b (plugin source), F2, E5 (notice) |
 | V1 page file and place | C1 (instruction), D1, A1 |
 | V2 worker, rebuild, hosting | D2, D6, E2 |
 | V3 checks, coverage, fallback | D2, D4, A4 (viewed), E1, E2, E4 |
 | V4 sections, notes, drafts | D5, A5, E3 |
 | V5 changes | D5, A4 (base, card list), A6 (previous notes), E4 |
 | V6 history, keys, accessibility | E2, E6, D6 (keys from the frame) |
-| V7 Short card | E1, A4 |
+| V7 Short card | E1, A4 (statement, cap) |
 | Template table, built column | D1 to D6 |
 | W1 levels | C1, C3 |
 | W2 settings | C5, E5 ("Workflow off") |
 | W3 raise | C4, A7, E1 and E5 (place) |
 | W4 where documents are kept | C1, C2, A1, E1 (tracked line) |
-| W5 folders | A1, A5, C1 |
+| W5 folders | A1, A5 (removal), C1 |
 | F1 to F3 resets | Task F1 |
 | Section 7 | not built (Global Constraints) |
 | Section 8 | Task 0 (payloads, capabilities), A1, B2.1, D2, I1 (sweep) |
