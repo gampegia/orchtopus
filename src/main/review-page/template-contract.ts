@@ -49,6 +49,13 @@ const VERSION = /^\d+\.\d+\.\d+$/;
 const DATA_NAME = /^data-[a-z][a-z0-9-]{0,40}$/;
 // The app adds its own classes during the rebuild; a template may not take that prefix.
 const RESERVED_CLASS = 'orchtopus-';
+const SECTION_NAME = 'data-review-section';
+const DOCS: ReadonlySet<string> = new Set(['spec', 'plan']);
+
+/** A list with at least one entry and no entry twice. */
+function isUniqueList(values: readonly string[]): boolean {
+  return values.length > 0 && new Set(values).size === values.length;
+}
 
 const contractSchema = z
   .object({
@@ -61,8 +68,11 @@ const contractSchema = z
   })
   .strict();
 
+// The pattern has to compile on its own too: an unbalanced one such as `a)|(?:.*` compiles only
+// inside the wrapper and escapes its anchors.
 function compile(pattern: string): RegExp | null {
   try {
+    new RegExp(pattern, 'u');
     return new RegExp(`^(?:${pattern})$`, 'u');
   } catch {
     return null;
@@ -78,7 +88,9 @@ export function loadTemplateContract(
   doc: 'spec' | 'plan',
   version: string,
 ): TemplateContract | null {
-  // Checked before any path is joined, so a version cannot leave its folder.
+  // Checked before any path is joined, so neither can leave its folder; the type alone does not
+  // hold `doc` at run time.
+  if (!DOCS.has(doc)) return null;
   if (!VERSION.test(version)) return null;
   const folder = join(dir, 'review-page', doc, version);
   let raw: unknown;
@@ -94,6 +106,9 @@ export function loadTemplateContract(
   const contract = parsed.data;
   if (contract.version !== version || contract.doc !== doc) return null;
   if (!contract.elements.every((element) => PAGE_ELEMENTS.has(element))) return null;
+  if (!isUniqueList(contract.elements) || !isUniqueList(contract.classes)) return null;
+  if (!isUniqueList(contract.sections.map((section) => section.id))) return null;
+  if (contract.classes.some((name) => name === '' || /\s/u.test(name))) return null;
   if (contract.classes.some((name) => name.startsWith(RESERVED_CLASS))) return null;
   const data: Record<string, RegExp> = {};
   for (const [name, pattern] of Object.entries(contract.data)) {
@@ -101,6 +116,9 @@ export function loadTemplateContract(
     if (!DATA_NAME.test(name) || compiled === null) return null;
     data[name] = compiled;
   }
+  const sectionName = data[SECTION_NAME];
+  if (sectionName === undefined) return null;
+  if (!contract.sections.every((section) => sectionName.test(section.id))) return null;
   return {
     version: contract.version,
     doc: contract.doc,
