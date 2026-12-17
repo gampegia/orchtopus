@@ -21,7 +21,7 @@ Example: `.orchtopus/reviews/spec-2026-12-15-report-export-design.md.html`.
 1. Start from `spec.html` or `plan.html` in the same folder as this README.
 2. Keep the head as the template has it. Change only the `content` of `orchtopus:source`, to the path of the Markdown relative to the worktree.
 3. Use only the template's elements, classes and `data-` names. No links, images, scripts, `style` attributes or style blocks. Orchtopus drops anything else and shows the Markdown instead.
-4. Write `&`, `<` and `>` in text as `&amp;`, `&lt;` and `&gt;`.
+4. Write `&`, `<` and `>` in text as `&amp;`, `&lt;` and `&gt;`. Inside an attribute value, such as `data-source-heading`, also write `"` as `&quot;`.
 5. Keep the template's sections, once each and in its order, with an `h2` as the first child of each. Orchtopus sets the headings' text.
 6. Replace every placeholder text with content from the Markdown. Leave out a part that has no content in the Markdown, and write `<p class="none">None</p>` where a section has nothing.
 
@@ -29,7 +29,7 @@ Example: `.orchtopus/reviews/spec-2026-12-15-report-export-design.md.html`.
 
 Name with `data-source-heading` the text before the first heading and every heading of the Markdown, at every level, a heading inside a quote or a list item included (it counts as a unit of its own, though the app's section list keeps it inside the section around it).
 
-- The name is the heading's text without Markdown marks: no `#`, backticks, `**` or link targets. The text of a link stays.
+- The name is the heading's text without Markdown marks: no `#`, backticks, `**` or link targets. The text of a link stays. A name holds at most 300 characters; a longer heading stays unnamed, and Orchtopus shows it from the Markdown.
 - The text before the first heading is named `(preamble)`.
 - A heading that appears twice needs two names, one on each part that covers it.
 - One part that covers several units keeps one name on itself and adds one empty marker per extra unit: `<span data-source-heading="Non-goals"></span>`.

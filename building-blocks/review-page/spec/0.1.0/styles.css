@@ -20,6 +20,8 @@ body {
   font-weight: var(--weight-regular);
   color: var(--text-primary);
   background: var(--surface-page);
+  /* Long paths, identifiers and URLs wrap instead of widening the page; pre keeps its scroll. */
+  overflow-wrap: anywhere;
 }
 
 /* Sections: the first three form the summary band, the rest run full width */
@@ -32,6 +34,8 @@ section {
 section[data-review-section='summary'],
 section[data-review-section='done-when'] {
   flex: 1 1 calc(var(--size-sidebar) - var(--space-12));
+  /* The needs column's inner padding, so the three band headings share one baseline. */
+  padding-top: var(--space-3);
 }
 
 section[data-review-section='needs'] {
@@ -115,6 +119,7 @@ pre {
   color: var(--text-terminal);
   line-height: var(--leading-meta);
   overflow-x: auto;
+  overflow-wrap: normal;
 }
 
 pre code {
@@ -209,6 +214,7 @@ section[data-review-section='needs'] {
 
 .need p {
   margin: 0;
+  max-width: 72ch;
 }
 
 .need-why {
@@ -235,13 +241,14 @@ section[data-review-section='needs'] {
   color: var(--text-muted);
 }
 
-/* Flow: steps in a row, joined by a hairline */
+/* Flow: steps in rows that wrap, joined by a hairline. The flow clips sideways, so the joint of a
+   step that ends a row, which would point past the edge, is cut away. */
 
 .flow {
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24ch), 1fr));
   gap: var(--space-4);
+  overflow-x: clip;
 }
 
 .flow-step {
@@ -293,6 +300,7 @@ section[data-review-section='needs'] {
 
 .approach p {
   margin: 0;
+  max-width: 72ch;
   color: var(--text-secondary);
 }
 
@@ -335,13 +343,16 @@ table.checks td + td {
   color: var(--text-secondary);
 }
 
-/* Info: lead's calls, quiet, with the label in secondary text */
+/* Info: lead's calls, quiet, with the label at the level of the band headings */
 
 .info-label {
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
   color: var(--text-secondary);
 }
 
 .info-item {
+  max-width: 72ch;
   display: grid;
   gap: var(--space-0-5);
   padding: var(--space-2) 0;
