@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="orchtopus:template" content="review-page/spec@0.1.0" />
+    <meta name="orchtopus:source" content="docs/superpowers/specs/two-risks.md" />
+    <title>Spec review</title>
+    <!--hostile:head-->
+  </head>
+  <body>
+    <section data-review-section="summary">
+      <h2>Summary</h2>
+      <p class="lead" data-source-heading="report-export">
+        Add a CSV export to the acme-app report page.
+      </p>
+    </section>
+    <section data-review-section="needs">
+      <h2>Calls you can correct</h2>
+      <p class="none">None</p>
+    </section>
+    <section data-review-section="done-when" data-count="0">
+      <h2>Done when</h2>
+      <ol class="done-list"></ol>
+      <p class="none">None</p>
+    </section>
+    <section data-review-section="flow">
+      <h2>Flow</h2>
+      <div class="flow">
+        <div class="flow-step">
+          <strong>Export clicked</strong><span class="flow-note">on the report page</span>
+        </div>
+        <div class="flow-step">
+          <strong>Rows read</strong><span class="flow-note">from the table on the page</span>
+        </div>
+        <div class="flow-step">
+          <strong>Cells escaped</strong><span class="flow-note">formula prefixes quoted</span>
+        </div>
+        <div class="flow-step">
+          <strong>File saved</strong><span class="flow-note">report.csv, through the browser</span>
+        </div>
+      </div>
+    </section>
+    <section data-review-section="approach">
+      <h2>Approach</h2>
+      <!--hostile:body-->
+      <h3 class="part" data-review-part="Build" data-source-heading="Plan">Build in the browser</h3>
+      <div class="approach-list">
+        <div class="approach chosen">
+          <span class="mono">Chosen</span><strong>Build the CSV in the browser</strong>
+          <p>From the rows already on the page.</p>
+        </div>
+      </div>
+    </section>
+    <section data-review-section="info">
+      <h2 class="info-label">Info</h2>
+      <div class="info-item" data-source-heading="Risks">
+        <strong>Formula cells</strong>
+        <p class="info-why">A cell that starts with = is read as a formula by spreadsheets</p>
+      </div>
+      <div class="info-item" data-source-heading="Risks">
+        <strong>Large reports</strong>
+        <p class="info-why">A report with 10,000 rows may take a moment to build</p>
+      </div>
+      <div class="info-item" data-source-heading="Risks">
+        <strong>Both risks again</strong>
+        <p class="info-why">A third claim of a heading the Markdown has twice</p>
+      </div>
+    </section>
+    <section data-review-section="source">
+      <h2>Source</h2>
+      <p class="source-line">
+        Read from <code>docs/superpowers/specs/two-risks.md</code> · review-page/spec 0.1.0
+      </p>
+    </section>
+  </body>
+</html>

@@ -1,0 +1,378 @@
+/* review-page/spec 0.1.0: the app's own styles for a spec review page (direction D, d-mix).
+   The app puts this file and the theme tokens into the page it rebuilds; a session's own style
+   block is dropped. Tokens only. Nothing here may look like a host control or an approval state:
+   the decision lives in the app, outside the frame. Lamps are CSS shapes, never images. */
+
+html {
+  background: var(--surface-page);
+}
+
+body {
+  margin: 0;
+  padding: var(--space-6) var(--space-6) var(--space-12);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-10) var(--space-6);
+  font-family: var(--font-ui);
+  font-size: var(--type-body);
+  line-height: var(--leading-body);
+  font-weight: var(--weight-regular);
+  color: var(--text-primary);
+  background: var(--surface-page);
+}
+
+/* Sections: the first three form the summary band, the rest run full width */
+
+section {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+section[data-review-section='summary'],
+section[data-review-section='done-when'] {
+  flex: 1 1 calc(var(--size-sidebar) - var(--space-12));
+}
+
+section[data-review-section='needs'] {
+  flex: 1.25 1 var(--size-sidebar);
+}
+
+section[data-review-section='source'] {
+  padding-top: var(--space-3);
+  border-top: var(--border-width) solid var(--border-subtle);
+}
+
+h1,
+h2,
+h3,
+h4 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--type-title);
+  line-height: var(--leading-title);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+section[data-review-section='summary'] > h2,
+section[data-review-section='needs'] > h2,
+section[data-review-section='done-when'] > h2,
+section[data-review-section='source'] > h2 {
+  margin-bottom: var(--space-2);
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+  color: var(--text-muted);
+}
+
+h3.part {
+  margin-top: var(--space-6);
+  font-size: var(--type-body);
+  line-height: var(--leading-body);
+}
+
+h3.part:first-of-type {
+  margin-top: 0;
+}
+
+p {
+  margin: 0 0 var(--space-2);
+}
+
+ul,
+ol {
+  margin: 0 0 var(--space-2);
+  padding-left: var(--space-5);
+  display: grid;
+  gap: var(--space-1);
+}
+
+strong {
+  font-weight: var(--weight-medium);
+}
+
+em {
+  font-style: normal;
+  color: var(--text-primary);
+}
+
+code,
+pre {
+  font-family: var(--font-mono);
+  font-size: var(--type-meta);
+}
+
+code {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-key);
+  background: var(--surface-inset);
+}
+
+pre {
+  margin: 0 0 var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--surface-terminal);
+  color: var(--text-terminal);
+  line-height: var(--leading-meta);
+  overflow-x: auto;
+}
+
+pre code {
+  padding: 0;
+  background: transparent;
+}
+
+details > summary {
+  cursor: default;
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: var(--type-meta);
+}
+
+.none {
+  color: var(--text-muted);
+  font-size: var(--type-small);
+}
+
+/* Summary */
+
+.lead {
+  margin-bottom: var(--space-3);
+}
+
+section[data-review-section='summary'] > p.muted {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: var(--type-meta);
+  line-height: var(--leading-meta);
+}
+
+section[data-review-section='summary'] > ul {
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+  color: var(--text-secondary);
+}
+
+/* Needs: the calls the user can correct, tinted with the spec signal and labelled in words */
+
+section[data-review-section='needs'] {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-bar);
+  background: color-mix(in srgb, var(--signal-plan) var(--mix-decision-fill), var(--surface-panel));
+  box-shadow: inset 0 0 0 var(--border-width)
+    color-mix(in srgb, var(--signal-plan) var(--mix-decision-edge), transparent);
+}
+
+.needs-label,
+.info-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.needs-label {
+  margin-bottom: var(--space-2);
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+  font-weight: var(--weight-strong);
+  color: var(--signal-plan);
+}
+
+.needs-label::before,
+.info-label::before {
+  content: '';
+  flex: none;
+  width: var(--size-lamp);
+  height: var(--size-lamp);
+  border-radius: var(--radius-round);
+  background: currentColor;
+}
+
+.need {
+  display: grid;
+  gap: var(--space-0-5);
+  padding: var(--space-2) 0;
+  border-top: var(--border-width) solid var(--border-subtle);
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+}
+
+.needs-label + .need {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.need p {
+  margin: 0;
+}
+
+.need-why {
+  color: var(--text-secondary);
+}
+
+.need-default {
+  font-size: var(--type-meta);
+  line-height: var(--leading-meta);
+  color: var(--text-muted);
+}
+
+/* Done when */
+
+.done-list {
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+  color: var(--text-secondary);
+}
+
+.done-list li::marker {
+  font-family: var(--font-mono);
+  font-size: var(--type-meta);
+  color: var(--text-muted);
+}
+
+/* Flow: steps in a row, joined by a hairline */
+
+.flow {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+.flow-step {
+  position: relative;
+  display: grid;
+  gap: var(--space-0-5);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--surface-panel);
+  box-shadow: var(--shadow-row);
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+}
+
+.flow-step:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: calc(-1 * var(--space-4));
+  width: var(--space-4);
+  border-top: var(--border-width) solid var(--border-strong);
+}
+
+.flow-note {
+  font-size: var(--type-meta);
+  line-height: var(--leading-meta);
+  color: var(--text-muted);
+}
+
+/* Approach: options side by side; the chosen one is raised, the others stay inset */
+
+.approach-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--size-sidebar), 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.approach {
+  display: grid;
+  align-content: start;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-bar);
+  background: var(--surface-inset);
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+}
+
+.approach p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.approach .mono {
+  color: var(--text-muted);
+}
+
+.approach.chosen {
+  background: var(--surface-panel);
+  box-shadow: inset 0 0 0 var(--border-width) var(--border-strong);
+}
+
+.approach.rejected strong {
+  color: var(--text-secondary);
+}
+
+table.checks {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+}
+
+table.checks th {
+  padding: 0 var(--space-3) var(--space-1) 0;
+  text-align: left;
+  font-size: var(--type-meta);
+  line-height: var(--leading-meta);
+  font-weight: var(--weight-medium);
+  color: var(--text-muted);
+}
+
+table.checks td {
+  padding: var(--space-2) var(--space-3) var(--space-2) 0;
+  border-top: var(--border-width) solid var(--border-subtle);
+  vertical-align: top;
+}
+
+table.checks td + td {
+  color: var(--text-secondary);
+}
+
+/* Info: lead's calls, quiet, with the label in secondary text */
+
+.info-label {
+  color: var(--text-secondary);
+}
+
+.info-item {
+  display: grid;
+  gap: var(--space-0-5);
+  padding: var(--space-2) 0;
+  border-top: var(--border-width) solid var(--border-subtle);
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+}
+
+.info-label + .info-item {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.info-item strong {
+  font-weight: var(--weight-regular);
+}
+
+.info-why {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+/* Source */
+
+.source-line {
+  margin: 0;
+  font-size: var(--type-meta);
+  line-height: var(--leading-meta);
+  color: var(--text-muted);
+}
+
+.source-line code {
+  color: var(--text-secondary);
+}

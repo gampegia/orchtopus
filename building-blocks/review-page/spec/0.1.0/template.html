@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="orchtopus:template" content="review-page/spec@0.1.0" />
+    <meta name="orchtopus:source" content="Path of the Markdown, relative to the worktree" />
+    <title>Spec review</title>
+  </head>
+  <body>
+    <section data-review-section="summary">
+      <h2>Summary</h2>
+      <p class="lead" data-source-heading="The title heading of the Markdown">
+        One paragraph: the intent, from the Markdown.<span data-source-heading="(preamble)"></span
+        ><span data-source-heading="The intent heading of the Markdown"></span>
+      </p>
+      <p class="muted" data-source-heading="The non-goals heading of the Markdown">Not in scope</p>
+      <ul>
+        <li>One item per thing the spec leaves out</li>
+      </ul>
+    </section>
+    <section data-review-section="needs">
+      <h2>Calls you can correct</h2>
+      <p class="needs-label">Needs you · the number of calls</p>
+      <div class="need" data-need="N1">
+        <strong class="need-title">The call, in a few words</strong>
+        <p class="need-why">Why it was made this way</p>
+        <p class="need-default">Default: what happens if you do not correct it</p>
+      </div>
+    </section>
+    <section data-review-section="done-when" data-count="2">
+      <h2>Done when</h2>
+      <ol class="done-list" data-source-heading="The done-when heading of the Markdown">
+        <li>One check per item of the Markdown's list, in its order</li>
+        <li>The count in data-count is the number of items</li>
+      </ol>
+    </section>
+    <section data-review-section="flow">
+      <h2>Flow</h2>
+      <div class="flow">
+        <div class="flow-step">
+          <strong>A step of the design</strong><span class="flow-note">Where it happens</span>
+        </div>
+        <div class="flow-step">
+          <strong>The next step</strong><span class="flow-note">Where it happens</span>
+        </div>
+      </div>
+    </section>
+    <section data-review-section="approach">
+      <h2>Approach</h2>
+      <h3
+        class="part"
+        data-review-part="Approaches"
+        data-source-heading="The approaches heading of the Markdown"
+      >
+        Approaches
+      </h3>
+      <div class="approach-list">
+        <div class="approach chosen" data-source-heading="The heading of the chosen approach">
+          <span class="mono">Chosen</span><strong>The chosen approach</strong>
+          <p>Its trade-off, in one or two sentences</p>
+        </div>
+        <div class="approach rejected" data-source-heading="The heading of a rejected approach">
+          <span class="mono">Rejected</span><strong>Another approach</strong>
+          <p>Its trade-off, and why it lost</p>
+        </div>
+      </div>
+      <table class="checks">
+        <thead>
+          <tr>
+            <th>Question</th>
+            <th>If it fails</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>A check the design depends on</td>
+            <td>What happens then</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+    <section data-review-section="info">
+      <h2 class="info-label">Info</h2>
+      <div class="info-item" data-source-heading="The heading this item covers">
+        <strong>Something the user should know</strong>
+        <p class="info-why">Why it matters, in one sentence</p>
+      </div>
+    </section>
+    <section data-review-section="source">
+      <h2>Source</h2>
+      <p class="source-line">
+        Read from <code>Path of the Markdown</code> · review-page/spec 0.1.0
+      </p>
+    </section>
+  </body>
+</html>
