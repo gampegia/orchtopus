@@ -1,0 +1,2594 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="orchtopus:template" content="review-page/plan@0.1.0" />
+    <meta name="orchtopus:source" content="docs/plans/2026-12-14-m3-wave1-needs-you-fixes.md" />
+    <title>Plan review</title>
+    <!--hostile:head-->
+  </head>
+  <body>
+    <section data-review-section="summary">
+      <h2>Summary</h2>
+      <p class="headline" data-source-heading="M3 Wave 1 Needs-You Fixes Implementation Plan">
+        Fix every needs-you defect of the M2 contract run and close the hard-block set, each with a
+        test, before wave 2 builds on the case model.
+      </p>
+      <ul class="builds">
+        <li>The needs-you defects A1 to E3, each with a test an agent can run</li>
+        <li>Unknown programs and inline code held by default, in the shell-tool path only</li>
+        <li>Noise measured on frozen sets written blind</li>
+        <li>A scripted drive of the merged wave by the lead</li>
+      </ul>
+      <p class="counts">28 tasks · 100 steps · 6 lanes and the lead</p>
+    </section>
+    <section data-review-section="needs">
+      <h2>Needs you</h2>
+      <p class="none">None. The four decisions of the spec were made at plan approval.</p>
+    </section>
+    <section data-review-section="risks">
+      <h2>Risks the tests pin</h2>
+      <div class="risk" data-source-heading="Review Focus">
+        A session removed while its helper still polls a case<span class="risk-tasks">1.3</span>
+      </div>
+      <div class="risk">An old-shape or torn context file<span class="risk-tasks">4.8</span></div>
+      <div class="risk">
+        tool_input at the size cap, with surrogate pairs<span class="risk-tasks">1.1</span>
+      </div>
+      <div class="risk">
+        Program paths that look inside an install root but resolve elsewhere<span class="risk-tasks"
+          >4.6, 4.7</span
+        >
+      </div>
+      <div class="risk">
+        A restart or reconnect in the middle of a hold<span class="risk-tasks">2.3</span>
+      </div>
+    </section>
+    <section data-review-section="flow">
+      <h2>Lanes and waves</h2>
+      <table class="lanes" data-source-heading="Lanes">
+        <thead>
+          <tr>
+            <th>Lane</th>
+            <th>Wave 1</th>
+            <th>Wave 2</th>
+            <th>Wave 3</th>
+            <th>Wave 4</th>
+            <th>Wave 5</th>
+            <th>Wave 6</th>
+            <th>Wave 7</th>
+            <th>Wave 8</th>
+            <th>Wave 9</th>
+            <th>Wave 10</th>
+            <th>Wave 11</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="lane-name">0 shared names</td>
+            <td>
+              <span class="node" data-task-ref="0"
+                ><span class="task-no">0</span>Shared names, stubs and routes</span
+              >
+            </td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+          </tr>
+          <tr>
+            <td class="lane-name">1 cases</td>
+            <td></td>
+            <td>
+              <span class="node" data-task-ref="1.1"
+                ><span class="task-no">1.1</span>server: auto-block cases carry the command</span
+              >
+            </td>
+            <td>
+              <span class="node" data-task-ref="1.2"
+                ><span class="task-no">1.2</span>PermissionDenied.reason redacted before
+                storage</span
+              >
+            </td>
+            <td>
+              <span class="node" data-task-ref="1.3"
+                ><span class="task-no">1.3</span>removing a session closes its cases</span
+              >
+            </td>
+            <td>
+              <span class="node" data-task-ref="1.4"
+                ><span class="task-no">1.4</span>stalled and auto-paused cases keep their own
+                lifecycle</span
+              >
+            </td>
+            <td>
+              <span class="node" data-task-ref="1.5"
+                ><span class="task-no">1.5</span>no terminal-only card after a card decision</span
+              >
+            </td>
+            <td>
+              <span class="node" data-task-ref="1.6"
+                ><span class="task-no">1.6</span>a danger case that opens parked toasts</span
+              >
+            </td>
+            <td>
+              <span class="node" data-task-ref="1.7"
+                ><span class="task-no">1.7</span>the close records the terminal answer's
+                direction</span
+              >
+            </td>
+            <td>
+              <span class="node" data-task-ref="1.8"
+                ><span class="task-no">1.8</span>an inbox notice when the guard install fails</span
+              >
+            </td>
+            <td></td>
+            <td></td>
+          </tr>
+          <tr>
+            <td class="lane-name">2 decisions and cards</td>
+            <td></td>
+            <td>
+              <span class="node" data-task-ref="2.1"
+                ><span class="task-no">2.1</span>card and refusal: Dismiss only for an auto-block
+                without command</span
+              >
+            </td>
+            <td>
+              <span class="node" data-task-ref="2.2"
+                ><span class="task-no">2.2</span>a late decision is refused with a reason</span
+              >
+            </td>
+            <td>
+              <span class="node" data-task-ref="2.3"
+                ><span class="task-no">2.3</span>the server measures the hold</span
+              >
+            </td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+          </tr>
+          <tr>
+            <td class="lane-name">3 session words and start</td>
+            <td></td>
+            <td>
+              <span class="node" data-task-ref="3.1"
+                ><span class="task-no">3.1</span>session words follow the open cases</span
+              >
+            </td>
+            <td>
+              <span class="node" data-task-ref="3.2"
+                ><span class="task-no">3.2</span>the takeover check adopts only its own
+                session</span
+              >
+            </td>
+            <td>
+              <span class="node" data-task-ref="3.3"
+                ><span class="task-no">3.3</span>root cause of the "open resumes a failed session"
+                flake</span
+              >
+            </td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+          </tr>
+          <tr>
+            <td class="lane-name">4 detector</td>
+            <td></td>
+            <td>
+              <span class="node" data-task-ref="4.0"
+                ><span class="task-no">4.0</span>Blind noise sets</span
+              ><span class="node" data-task-ref="4.1"
+                ><span class="task-no">4.1</span>the PR block covers provider API calls and MR push
+                options</span
+              ><span class="node" data-task-ref="4.3"
+                ><span class="task-no">4.3</span>the detector never resolves a link to a network
+                path</span
+              >
+            </td>
+            <td>
+              <span class="node" data-task-ref="4.2"
+                ><span class="task-no">4.2</span>abbreviated long options match the rules</span
+              >
+            </td>
+            <td>
+              <span class="node" data-task-ref="4.4"
+                ><span class="task-no">4.4</span>sessions cannot write installed mods</span
+              >
+            </td>
+            <td>
+              <span class="node" data-task-ref="4.5"
+                ><span class="task-no">4.5</span>inline code gets a hold</span
+              >
+            </td>
+            <td>
+              <span class="node" data-task-ref="4.6"
+                ><span class="task-no">4.6</span>list, path rule and the hold counter</span
+              >
+            </td>
+            <td>
+              <span class="node" data-task-ref="4.7"
+                ><span class="task-no">4.7</span>code-running programs, wrapper forms and
+                redefinitions</span
+              >
+            </td>
+            <td>
+              <span class="node" data-task-ref="4.8"
+                ><span class="task-no">4.8</span>context delivery, parity and the host test</span
+              >
+            </td>
+            <td>
+              <span class="node" data-task-ref="4.9"
+                ><span class="task-no">4.9</span>card, trust action and the per-project switch</span
+              >
+            </td>
+            <td>
+              <span class="node" data-task-ref="4.10"
+                ><span class="task-no">4.10</span>adversarial rounds 5 to 7, the held-out set and
+                the stop rule</span
+              >
+            </td>
+            <td></td>
+          </tr>
+          <tr>
+            <td class="lane-name">5 docs</td>
+            <td></td>
+            <td>
+              <span class="node" data-task-ref="5.1"
+                ><span class="task-no">5.1</span>E1 and the decision notes</span
+              >
+            </td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+          </tr>
+          <tr>
+            <td class="lane-name">Lead</td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td>
+              <span class="node" data-task-ref="W"
+                ><span class="task-no">W</span>Wave verification</span
+              >
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="muted">
+        A column is one wave; the tasks in one column run at the same time. A lamp marks a task that
+        touches a decision that needs you.
+      </p>
+    </section>
+    <section data-review-section="tasks">
+      <h2>Tasks</h2>
+      <!--hostile:body-->
+      <h3 class="part" data-review-part="Tasks 0 to 1.5" data-source-heading="Lane 1: cases">
+        Tasks 0 to 1.5
+      </h3>
+      <details
+        class="task"
+        data-task="0"
+        data-steps="5"
+        data-lane="0"
+        data-wave="1"
+        data-after=""
+        data-source-heading="Task 0: Shared names, stubs and routes (lane 0, runs first and alone)"
+      >
+        <summary>
+          <span class="task-no">0</span
+          ><span class="task-title"
+            >Shared names, stubs and routes (lane 0, runs first and alone)</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 0 · wave 1</span>
+        </summary>
+        <div class="task-body">
+          <p>
+            Every lane builds on these names, and the host-bound verdict is a security boundary; a
+            wrong type here costs five lanes.
+          </p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Nothing, starts in wave 1</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus high</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>spec-reviewer, code-reviewer, security-reviewer</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/shared/cases.ts · src/main/cases/types.ts · src/main/cases/case-service.ts ·
+                  and 31 more
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title">Write the failing tests</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1: Write the failing tests.**
+  - `cases.test.ts`: `session-removed is a CaseSignalKind and a CloseSignal` (`satisfies`).
+  - `decision-signing.test.ts`: `a verdict signed for process-run fails verifyVerdict expecting tool-call with host-mismatch`; `a verdict signed without host verifies as tool-call and fails expecting process-run`.
+  - `capabilities.test.ts`: `the seven wave-1 routes are ui and 503 before ready`.
+  - `schemas.test.ts`: `classifyRequestSchema accepts host and refuses host: "other"`; `a decision body with a holdId of 31 hex chars is 422`.
+  - `session-service.test.ts`: `dropSession settles nothing when the session.removed append throws` (a `beforeRemove` stub appends a probe event; `expect(settled).toBe(false)` and `expect(store.has(probeId)).toBe(false)`); `beforeRemove runs inside the transaction, settle after it` (order `['before', 'append', 'commit', 'settle']`).
+  - `case-service.test.ts`: `callOf returns the full call while the text is in memory and null after pruneAll`; `reopenAfterRestart returns stalledOpen: []`.
+  - `case-view.test.ts` (or the helpers test): `a guard-install integrity event maps to a guard-install notice with GUARD_INSTALL_TEXT`.
+  - `routes-complete.test.ts` (unchanged) is the check that every new route has a handler.</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >Run npx vitest run src/shared src/main/api/schemas.test.ts src/main/cases …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2: Run** `npx vitest run src/shared src/main/api/schemas.test.ts src/main/cases src/main/app-context.test.ts` and `npm run test:process -- src/main/sessions/session-service.test.ts src/main/integration/routes-complete.test.ts`. Expected: FAIL on the new names and the unregistered routes.</pre>
+            </details>
+            <details class="step" data-step="3">
+              <summary>
+                <span class="step-no">Step 3</span
+                ><span class="step-title">Implement the names, stubs, stub routes and wiring</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 3: Implement** the names, stubs, stub routes and wiring. No behaviour change: every existing test except the pin at `hook-envelope.test.ts:65` passes unchanged.</pre>
+            </details>
+            <details class="step" data-step="4">
+              <summary>
+                <span class="step-no">Step 4</span
+                ><span class="step-title"
+                  >Run npm run check. Expected: exit 0. Then npm run build &amp;&amp; npm run e2e
+                  (startup changed). Expected: …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 4: Run** `npm run check`. Expected: exit 0. Then `npm run build &amp;&amp; npm run e2e` (startup changed). Expected: PASS.</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title">Commit refactor(shared)</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5: Commit** `refactor(shared): wave-1 shared names, stub routes and the host-bound verdict`. PR into `feat/m3-workflow`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <details
+        class="task"
+        data-task="1.1"
+        data-steps="5"
+        data-lane="1"
+        data-wave="2"
+        data-after="0"
+        data-source-heading="Task 1.1: A1 server: auto-block cases carry the command"
+      >
+        <summary>
+          <span class="task-no">1.1</span
+          ><span class="task-title">A1 server: auto-block cases carry the command</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 1 · wave 2</span>
+        </summary>
+        <div class="task-body">
+          <p>
+            Switches on a path that never ran (<code>case-derived.ts:93-131</code>, held auto-block
+            → parked danger case) and moves raw tool input across the hook boundary.
+          </p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 0</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus high</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>spec-reviewer, code-reviewer, security-reviewer</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/hook-helper/envelope.ts · src/shared/hook-envelope.ts ·
+                  src/main/api/routes/hooks.ts · and 8 more
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title">Write the failing tests</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1: Write the failing tests.**
+  - `envelope.test.ts`: `PermissionDenied gives input_hash` (`PermissionDenied.classifier.json`: `expect(env.fields.input_hash).toBe(hashToolInput(fx.tool_name, fx.tool_input))`); `the live body carries tool_input for PermissionDenied only`; `a 2 MB Write input sends no tool_input and the body stays under 1 MiB` (`expect(Buffer.byteLength(JSON.stringify(body))).toBeLessThan(1024 * 1024)`); **Review Focus 3:** `tool_input at 16,000 code units is sent, at 16,001 with a surrogate pair at the edge it is not`; `a spooled envelope never holds tool_input` (`expect(JSON.stringify(spoolLine)).not.toContain('tool_input')`).
+  - `hooks.test.ts`: `a tool_input whose hash differs from input_hash is dropped with an audit event`; **Review Focus 3:** `a tool_input hashed under another tool name is dropped with an audit event`; `tool_input never reaches the event log` (`expect(eventsJson).not.toContain(seededCommand)`).
+  - `signals.test.ts`: `a PermissionDenied with tool_input opens an auto-block with the redacted command` (a seeded token shows `[redacted]`); `an auto-block the detector holds opens a parked danger case`.
+  - `cases-wave1.test.ts` (process, fake CLI, scenario `auto-block-wave1`): `Allow once on the classifier block types a PTY turn with the redacted command`; `after a hold on the held auto-block, the retry's PreToolUse with the same input passes through the release` (its toast is 1.6's test).</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >Run npx vitest run src/hook-helper/envelope.test.ts
+                  src/main/api/routes/hooks.test.ts src/main/cases</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2: Run** `npx vitest run src/hook-helper/envelope.test.ts src/main/api/routes/hooks.test.ts src/main/cases`. Expected: FAIL.</pre>
+            </details>
+            <details class="step" data-step="3">
+              <summary>
+                <span class="step-no">Step 3</span
+                ><span class="step-title"
+                  >Implement the helper field, the route check and the signal input</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 3: Implement** the helper field, the route check and the signal input.</pre>
+            </details>
+            <details class="step" data-step="4">
+              <summary>
+                <span class="step-no">Step 4</span
+                ><span class="step-title"
+                  >Run the files above, then npm run test:process --
+                  src/main/integration/cases-wave1.test.ts</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 4: Run** the files above, then `npm run test:process -- src/main/integration/cases-wave1.test.ts`. Expected: PASS. Secret sweep: `npm run build &amp;&amp; npx playwright test e2e/secret-sweep.spec.ts`. Expected: no seeded secret outside the allowed files.</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title">npm run check → exit 0</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5:** `npm run check` → exit 0. Commit `fix(cases): auto-block cases carry the redacted command from PermissionDenied`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <details
+        class="task"
+        data-task="1.2"
+        data-steps="3"
+        data-lane="1"
+        data-wave="3"
+        data-after="1.1"
+        data-source-heading="Task 1.2: D1 PermissionDenied.reason redacted before storage"
+      >
+        <summary>
+          <span class="task-no">1.2</span
+          ><span class="task-title">D1 PermissionDenied.reason redacted before storage</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 1 · wave 3</span>
+        </summary>
+        <div class="task-body">
+          <p>Small, but a redaction gap is a privacy bug.</p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 1.1</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus medium</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>spec-reviewer, code-reviewer, security-reviewer</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/hook-helper/envelope.ts · src/shared/hook-envelope.ts ·
+                  src/main/hooks/envelope-event.ts · and 3 more
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title"
+                  >Tests: a reason with a seeded token is stored as [redacted], from a live body and
+                  from a spool …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1: Tests:** `a reason with a seeded token is stored as [redacted], from a live body and from a spool line`; `a 400-character reason is kept, capped` (`expect(reason.length).toBe(256)`, ends with `TRUNCATED_MARKER`); `autoBlockCategory still reads [category] from a redacted reason`.</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >Run → FAIL. Step 3: Implement. Step 4: PASS; npm run check → exit 0</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2:** Run → FAIL. **Step 3:** Implement. **Step 4:** PASS; `npm run check` → exit 0.</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title"
+                  >Commit fix(hooks): redact and cap PermissionDenied.reason before storage</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5: Commit** `fix(hooks): redact and cap PermissionDenied.reason before storage`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <details
+        class="task"
+        data-task="1.3"
+        data-steps="3"
+        data-lane="1"
+        data-wave="4"
+        data-after="1.2"
+        data-source-heading="Task 1.3: A2 removing a session closes its cases"
+      >
+        <summary>
+          <span class="task-no">1.3</span
+          ><span class="task-title">A2 removing a session closes its cases</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 1 · wave 4</span>
+        </summary>
+        <div class="task-body">
+          <p>
+            One transaction across two services with effects settled after commit; a mistake leaves
+            a stale count or types into a gone session.
+          </p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 1.2</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus high</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>spec-reviewer, code-reviewer</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/main/cases/case-lifecycle.ts · src/main/cases/case-core.ts ·
+                  src/main/cases/case-service-helpers.ts · and 4 more
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span><span class="step-title">Tests</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1: Tests.**
+  - `case-signals.test.ts`: `session-removed closes open and parked cases of every kind, danger included, and expires their releases` (`expect(releases.latestOfCase(id)?.state).toBe('expired')`); `sessionCases counts open and parked counted cases, not auto-paused or stalled, and reports an open stalled case`.
+  - `cases-wave1.test.ts` (process): `a removed session's permission, parked danger (with a queued PTY turn) and auto-paused cases are closed-elsewhere with session-removed; the turn is dropped; the count is 0` (`expect(streamAfterRemoved.filter((m) =&gt; m.kind === 'count' &amp;&amp; m.count.count &gt; 0)).toEqual([])`, stream equals snapshot); `the toasts of the removed cases are closed` (fake `Notification`: `onCaseFinal` called for each id); `a cancelled start with a session row does the same`; `an orphan seeded in the log is closed after ready, not before` (before ready count and inbox both still show it); `with the session.removed append made to fail, no stream message, toast close or PTY drop went out and the cases are still open`; **Review Focus 1:** `a waiting asker of a removed session gets closed, and a late PermissionDenied opens no case`.</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >Run → FAIL. Step 3: Implement and wire. Step 4: npm run test:process -- …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2:** Run → FAIL. **Step 3:** Implement and wire. **Step 4:** `npm run test:process -- src/main/integration/cases-wave1.test.ts` → PASS.</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title"
+                  >npm run check; npm run build &amp;&amp; npm run e2e → PASS. Commit fix(cases):
+                  removing a session closes …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5:** `npm run check`; `npm run build &amp;&amp; npm run e2e` → PASS. Commit `fix(cases): removing a session closes its cases in the same transaction`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <details
+        class="task"
+        data-task="1.4"
+        data-steps="3"
+        data-lane="1"
+        data-wave="5"
+        data-after="1.3"
+        data-source-heading="Task 1.4: A3 stalled and auto-paused cases keep their own lifecycle"
+      >
+        <summary>
+          <span class="task-no">1.4</span
+          ><span class="task-title">A3 stalled and auto-paused cases keep their own lifecycle</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 1 · wave 5</span>
+        </summary>
+        <div class="task-body">
+          <p>Rules are spelled out in M2 spec 4.4; fake-clock tests decide.</p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 1.3</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus medium</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>spec-reviewer, code-reviewer</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/main/cases/case-service-helpers.ts · src/main/cases/case-lifecycle.ts ·
+                  src/main/sessions/stall-tracker.ts · and 5 more
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title"
+                  >Tests. Unit (fake clock): auto-paused stays open across Stop, UserPromptSubmit
+                  and terminal-answer; …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1: Tests.** Unit (fake clock): `auto-paused stays open across Stop, UserPromptSubmit and terminal-answer`; `auto-paused closes on an allowed permission, a new PermissionDenied below the limits, Got it, session-gone and session-removed`; `a stalled case still closes on turn-stopped`. Process: `restart with an open auto-paused case closes it with restart`; `restart with an open stalled case and a busy first poll, then one MessageDisplay envelope, closes it`; `restart with an open stalled case and an idle first poll closes it at ready`.</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title">Run → FAIL. Step 3: Implement. Step 4: PASS</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2:** Run → FAIL. **Step 3:** Implement. **Step 4:** PASS.</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title"
+                  >npm run check; npm run build &amp;&amp; npm run e2e → PASS. Commit fix(cases):
+                  stalled and auto-paused …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5:** `npm run check`; `npm run build &amp;&amp; npm run e2e` → PASS. Commit `fix(cases): stalled and auto-paused cases follow their own close rules across restarts`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <details
+        class="task"
+        data-task="1.5"
+        data-steps="3"
+        data-lane="1"
+        data-wave="6"
+        data-after="1.4"
+        data-source-heading="Task 1.5: A5 no terminal-only card after a card decision"
+      >
+        <summary>
+          <span class="task-no">1.5</span
+          ><span class="task-title">A5 no terminal-only card after a card decision</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 1 · wave 6</span>
+        </summary>
+        <div class="task-body">
+          <p>A timing rule with a fake clock.</p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 1.4</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus medium</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>spec-reviewer, code-reviewer</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/main/startup.ts · src/main/cases/signals.ts · src/main/cases/signals.test.ts
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title"
+                  >Tests: a poll started 1 s before the decision and answered 0.5 s after it, then a
+                  3 s pause with …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1: Tests:** `a poll started 1 s before the decision and answered 0.5 s after it, then a 3 s pause with ticks, opens no case`; `a poll started after the decision that still shows blocked/waiting for 2 s opens one`; `a poll started at exactly lastLeftOpenAt counts` (boundary).</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >Run npx vitest run src/main/cases/signals.test.ts → FAIL</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2:** Run `npx vitest run src/main/cases/signals.test.ts` → FAIL. **Step 3:** Implement. **Step 4:** PASS; `npm run check`.</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title"
+                  >Commit fix(cases): the terminal-only wait counts from the poll start, not its
+                  arrival</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5: Commit** `fix(cases): the terminal-only wait counts from the poll start, not its arrival`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <h3
+        class="part"
+        data-review-part="Tasks 1.6 to 2.3"
+        data-source-heading="Lane 2: decisions and cards"
+      >
+        Tasks 1.6 to 2.3
+      </h3>
+      <details
+        class="task"
+        data-task="1.6"
+        data-steps="3"
+        data-lane="1"
+        data-wave="7"
+        data-after="1.5"
+        data-source-heading="Task 1.6: A6 a danger case that opens parked toasts"
+      >
+        <summary>
+          <span class="task-no">1.6</span
+          ><span class="task-title">A6 a danger case that opens parked toasts</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 1 · wave 7</span>
+        </summary>
+        <div class="task-body">
+          <p>Small, but the spool must never toast.</p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 1.5</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus medium</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>spec-reviewer, code-reviewer</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/main/cases/case-core.ts · src/main/cases/case-open.ts ·
+                  src/main/cases/case-derived.ts · and 2 more
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title">Tests (fake Notification)</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1: Tests** (fake `Notification`): `a classify failure on a live danger request shows one toast`; `a held auto-block shows one toast`; `a spooled danger record imported after ready shows none`; `a live parked case toasts once, not again on its later changes`.</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >Run npm run test:process -- src/main/startup.test.ts → FAIL</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2:** Run `npm run test:process -- src/main/startup.test.ts` → FAIL. **Step 3:** Implement. **Step 4:** PASS; `npm run check`; `npm run build &amp;&amp; npm run e2e`.</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title"
+                  >Commit fix(notify): a live danger case toasts whether it opens open or
+                  parked</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5: Commit** `fix(notify): a live danger case toasts whether it opens open or parked`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <details
+        class="task"
+        data-task="1.7"
+        data-steps="3"
+        data-lane="1"
+        data-wave="8"
+        data-after="1.6"
+        data-source-heading="Task 1.7: A9 the close records the terminal answer's direction"
+      >
+        <summary>
+          <span class="task-no">1.7</span
+          ><span class="task-title">A9 the close records the terminal answer's direction</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 1 · wave 8</span>
+        </summary>
+        <div class="task-body">
+          <p>One rule table, one new field.</p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 1.6</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus medium</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>spec-reviewer, code-reviewer</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/main/cases/signals.ts · blocked / waiting · src/main/cases/case-lifecycle.ts ·
+                  and 6 more
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title"
+                  >Tests: it.each over { state, status } objects: { state: 'working', status: 'busy'
+                  }, { state: …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1: Tests:** `it.each` over `{ state, status }` objects: `{ state: 'working', status: 'busy' }`, `{ state: 'working', status: null }`, `{ state: 'working', status: 'idle' }`, `{ state: 'done', status: 'idle' }`, `{ state: 'blocked', status: 'idle' }`, `{ state: 'done', status: null }`, `{ state: 'failed', status: null }`, `{ state: 'stopped', status: null }`, `'missing'`, each with the logged direction and the view text ("Allowed in the terminal", question "Answered in the terminal", "Not allowed in the terminal", or today's text); `an old case.closed without direction reads as before`; process: `answer No in the terminal: the card reads Not allowed in the terminal`.</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >Run → FAIL. Step 3: Implement. Step 4: PASS; npm run check</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2:** Run → FAIL. **Step 3:** Implement. **Step 4:** PASS; `npm run check`.</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title"
+                  >Commit fix(cases): record the direction of a terminal answer</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5: Commit** `fix(cases): record the direction of a terminal answer`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <details
+        class="task"
+        data-task="1.8"
+        data-steps="3"
+        data-lane="1"
+        data-wave="9"
+        data-after="1.7"
+        data-source-heading="Task 1.8: E2 an inbox notice when the guard install fails"
+      >
+        <summary>
+          <span class="task-no">1.8</span
+          ><span class="task-title">E2 an inbox notice when the guard install fails</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 1 · wave 9</span>
+        </summary>
+        <div class="task-body">
+          <p>Startup wiring with a test against a missing guard build.</p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 1.7</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus medium</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>spec-reviewer, code-reviewer</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/main/startup.ts · src/main/cases/case-derived.ts · src/main/startup.test.ts
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title"
+                  >Tests: a missing guard build folder gives the guard-install notice in the inbox
+                  snapshot and a …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1: Tests:** `a missing guard build folder gives the guard-install notice in the inbox snapshot and a refused start with the guard reason`; `a restart with the guard installed shows no guard-install notice`.</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >Run npm run test:process -- src/main/startup.test.ts → FAIL</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2:** Run `npm run test:process -- src/main/startup.test.ts` → FAIL. **Step 3:** Implement. **Step 4:** PASS; `npm run check`; `npm run build &amp;&amp; npm run e2e`.</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title"
+                  >Commit fix(startup): show an inbox notice when the guard install fails</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5: Commit** `fix(startup): show an inbox notice when the guard install fails`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <details
+        class="task"
+        data-task="2.1"
+        data-steps="3"
+        data-lane="2"
+        data-wave="2"
+        data-after="0"
+        data-source-heading="Task 2.1: A1 card and refusal: Dismiss only for an auto-block without command"
+      >
+        <summary>
+          <span class="task-no">2.1</span
+          ><span class="task-title"
+            >A1 card and refusal: Dismiss only for an auto-block without command</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 2 · wave 2</span>
+        </summary>
+        <div class="task-body">
+          <p>One card rule, one server refusal and its guard.</p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 0</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus medium</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>
+                  spec-reviewer, code-reviewer, security-reviewer, ui-reviewer with the unslop
+                  checklist
+                </td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/renderer/cases/card-model.ts · src/main/cases/case-decide.ts ·
+                  src/main/cases/pty-message.ts · and 5 more
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title"
+                  >Tests: an auto-block without text answers 422 to allow and 200 to dismiss, also
+                  for an old-shape …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1: Tests:** `an auto-block without text answers 422 to allow and 200 to dismiss, also for an old-shape row` (`case.opened` seeded with `redactedText: null`, no `allowRefused`; `expect(err.message).toBe(A1_REFUSAL_TEXT)`; no `case.decided` appended); `a case opened from a spooled PermissionDenied (no tool_input) answers 422 to allow and 200 to dismiss`; `pty-message: an auto-block allow with a null command throws; the allow turn names the command`; `card model: auto-block without command offers only Dismiss`; grid row `auto-block, no text × allow → 422`; e2e `auto-block card without command shows Dismiss and no Allow once` (seeded in the log).</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >Run → FAIL. Step 3: Implement. Step 4: PASS; npm run check; npm run build
+                  &amp;&amp; npm run e2e</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2:** Run → FAIL. **Step 3:** Implement. **Step 4:** PASS; `npm run check`; `npm run build &amp;&amp; npm run e2e`.</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title"
+                  >Commit fix(cards): an auto-block without its command offers only Dismiss</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5: Commit** `fix(cards): an auto-block without its command offers only Dismiss`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <details
+        class="task"
+        data-task="2.2"
+        data-steps="3"
+        data-lane="2"
+        data-wave="3"
+        data-after="2.1"
+        data-source-heading="Task 2.2: A7 a late decision is refused with a reason"
+      >
+        <summary>
+          <span class="task-no">2.2</span
+          ><span class="task-title">A7 a late decision is refused with a reason</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 2 · wave 3</span>
+        </summary>
+        <div class="task-body">
+          <p>Deadline logic with the rejoin window; the queries exist.</p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 2.1</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus medium</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>spec-reviewer, code-reviewer, ui-reviewer</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/main/cases/case-decide.ts · src/renderer/cases/card-model.ts ·
+                  src/renderer/cases/case-actions.ts · and 6 more
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title"
+                  >Tests: allow at deadline + 1 ms gives 409 wait-ended and no case.decided; allow
+                  inside the deadline …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1: Tests:** `allow at deadline + 1 ms gives 409 wait-ended and no case.decided`; `allow inside the deadline passes`; `allow inside the rejoin window with no asker yet passes and is delivered when the asker re-sends`; `a danger case past its asker deadline is unchanged (PTY path)`; grid rows `permission, past deadline × allow|deny|allow-always → 409 wait-ended` and `closed-elsewhere by session-removed × allow|deny → 409` (seeded `case.closed { signal: 'session-removed' }`); renderer `a 409 wait-ended shows the line and Open terminal`; e2e `permission case past its deadline: a click via the API, the card shows the line`.</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >Run → FAIL. Step 3: Implement. Step 4: PASS; npm run check; npm run build
+                  &amp;&amp; npm run e2e</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2:** Run → FAIL. **Step 3:** Implement. **Step 4:** PASS; `npm run check`; `npm run build &amp;&amp; npm run e2e`.</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title"
+                  >Commit fix(cases): refuse a decision after the asker's wait ended</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5: Commit** `fix(cases): refuse a decision after the asker's wait ended`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <details
+        class="task"
+        data-task="2.3"
+        data-steps="4"
+        data-lane="2"
+        data-wave="4"
+        data-after="2.2"
+        data-source-heading="Task 2.3: A8 the server measures the hold"
+      >
+        <summary>
+          <span class="task-no">2.3</span
+          ><span class="task-title">A8 the server measures the hold</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 2 · wave 4</span>
+        </summary>
+        <div class="task-body">
+          <p>
+            Replaces a client-trusted number on the danger path; renderer timing and server clock
+            must agree.
+          </p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 2.2</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus high</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>spec-reviewer, code-reviewer, security-reviewer, ui-reviewer</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/main/cases/holds.ts · src/main/cases/holds.test.ts ·
+                  src/main/cases/case-decide.ts · and 14 more
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span><span class="step-title">Tests</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1: Tests.**
+  - `holds.test.ts` (fake clock): `claim at 999 ms gives 422; at 1000 ms returns 1000`; `a cancelled hold, a hold of another case, a reused holdId and a hold 11 s old give 422`.
+  - `routes/cases.test.ts`: `a danger allow without holdId is 422 and appends nothing`; `a danger Send again without holdId is 422 and queues nothing`; `the logged case.decided carries the server's holdMs`; **Review Focus 5:** `a holdId from before a restart is refused with 422` (new app instance, same store); `a hook token on POST hold is 403`; `a body with holdMs is 422 (strict schema)`.
+  - grid rows: `danger open × hold → 201`, `permission open × hold → 422`, `danger × allow with a used holdId → 422`.
+  - `hold.test.ts`: `with the hold response delayed 30 ms, a pointer held 1.0 s after the response completes and the server measures at least 1000 ms`; `pointer up before begin resolves sends DELETE and never completes`; **Review Focus 5:** `a reconnect during a hold cancels it`.
+  - e2e (`:257` updated): `the pointer held 1.2 s on the danger card allows once; Enter and Space do nothing; a 500 ms press does nothing`.</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >Run → FAIL. Step 3: Implement. Afterwards git grep -n holdMs src/renderer
+                  src/shared/api-types.ts …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2:** Run → FAIL. **Step 3:** Implement. Afterwards `git grep -n holdMs src/renderer src/shared/api-types.ts src/main/api/schemas.ts` prints nothing.</pre>
+            </details>
+            <details class="step" data-step="4">
+              <summary>
+                <span class="step-no">Step 4</span
+                ><span class="step-title"
+                  >PASS; npm run check; npm run build &amp;&amp; npm run e2e</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 4:** PASS; `npm run check`; `npm run build &amp;&amp; npm run e2e`.</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title"
+                  >Commit fix(cases): the server measures the danger hold</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5: Commit** `fix(cases): the server measures the danger hold`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <h3
+        class="part"
+        data-review-part="Tasks 3.1 to 4.2"
+        data-source-heading="Lane 3: session words and start"
+      >
+        Tasks 3.1 to 4.2<span data-source-heading="Lane 4: detector"></span>
+      </h3>
+      <details
+        class="task"
+        data-task="3.1"
+        data-steps="3"
+        data-lane="3"
+        data-wave="2"
+        data-after="0"
+        data-source-heading="Task 3.1: A4 session words follow the open cases (A10 folded in)"
+      >
+        <summary>
+          <span class="task-no">3.1</span
+          ><span class="task-title">A4 session words follow the open cases (A10 folded in)</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 3 · wave 2</span>
+        </summary>
+        <div class="task-body">
+          <p>
+            A view overlay with a clear rule; the fake <code>CaseSource</code> decouples it from
+            lane 1.
+          </p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 0</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus medium</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>spec-reviewer, code-reviewer, ui-reviewer</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/main/sessions/state-rules.ts · src/main/app-context.ts ·
+                  src/renderer/components/SessionHeader.tsx · and 4 more
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title"
+                  >Tests: a danger case open while agents says busy/working gives needs-you; an open
+                  stalled case …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1: Tests:** `a danger case open while agents says busy/working gives needs-you`; `an open stalled case gives stalled`; `an auto-paused case alone does not change the word`; `blocked/idle right after a first UserPromptSubmit never gives needs-you` (A10); `before ready the derived word shows`; `a case change republishes only that session's view`; renderer `the header shows Stop for stalled`; e2e (fake CLI, `danger` scenario) `the session row shows needs you with the danger card open and running after the hold`.</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >Run → FAIL. Step 3: Implement. Step 4: PASS; npm run check; npm run build
+                  &amp;&amp; npm run e2e</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2:** Run → FAIL. **Step 3:** Implement. **Step 4:** PASS; `npm run check`; `npm run build &amp;&amp; npm run e2e`.</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title">Commit fix(sessions)</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5: Commit** `fix(sessions): the session word follows its open cases`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <details
+        class="task"
+        data-task="3.2"
+        data-steps="3"
+        data-lane="3"
+        data-wave="3"
+        data-after="3.1"
+        data-source-heading="Task 3.2: B1 the takeover check adopts only its own session"
+      >
+        <summary>
+          <span class="task-no">3.2</span
+          ><span class="task-title">B1 the takeover check adopts only its own session</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 3 · wave 3</span>
+        </summary>
+        <div class="task-body">
+          <p>Crash-resume logic with a clear rule.</p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 3.1</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus medium</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>spec-reviewer, code-reviewer, security-reviewer</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/main/sessions/session-service.ts · src/main/sessions/session-service.test.ts
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title">Tests (process, fake CLI</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1: Tests** (process, fake CLI; every name starts with `takeover:`): `takeover: a stopped entry in the folder, attempt 1: a fresh --bg runs, nothing adopted`; `takeover: a crash after CANCEL_CLOSED_STEP with a live entry started after it: attempt 2 adopts it, no second --bg`; `takeover: the same with the entry stopped: attempt 2 starts a new one`; `takeover: cancel answered 204, crash, resume: no session row, no worktree, no branch`; `takeover: an entry started 6 s before the step is not adopted, 4 s before is`; the renamed `:1759` test also starts with `takeover:`.</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >Run npm run test:process -- src/main/sessions/session-service.test.ts -t
+                  "takeover:" → FAIL on the …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2:** Run `npm run test:process -- src/main/sessions/session-service.test.ts -t "takeover:"` → FAIL on the new tests. **Step 3:** Implement. **Step 4:** PASS; `npm run check`.</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title">Commit fix(sessions)</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5: Commit** `fix(sessions): the takeover check adopts only a session this start launched`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <details
+        class="task"
+        data-task="3.3"
+        data-steps="4"
+        data-lane="3"
+        data-wave="4"
+        data-after="3.2"
+        data-source-heading='Task 3.3: E3 root cause of the "open resumes a failed session" flake'
+      >
+        <summary>
+          <span class="task-no">3.3</span
+          ><span class="task-title">E3 root cause of the "open resumes a failed session" flake</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 3 · wave 4</span>
+        </summary>
+        <div class="task-body">
+          <p>Open-ended root-cause hunt (as M1 fix wave A2); time box 60 minutes.</p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 3.2</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus high</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>spec-reviewer, code-reviewer</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/main/sessions/session-service.test.ts · tooling/fake-claude/{worker,store}.mjs
+                  · docs/progress.md
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title">Make the test explain itself</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1:** Make the test explain itself: on failure it prints the fake's record and the last polled entry (`expect(entry, JSON.stringify({ record, entry })).toMatchObject(...)`).</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >Run it 30 times under CPU load (one busy-loop node process per core, started in
+                  the background and …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2:** Run it 30 times under CPU load (one busy-loop `node` process per core, started in the background and stopped by its pid afterwards): `for i in $(seq 30); do npm run test:process -- src/main/sessions/session-service.test.ts -t "open resumes a failed session"; done`. Record the failure count and each failure's printed record.</pre>
+            </details>
+            <details class="step" data-step="3">
+              <summary>
+                <span class="step-no">Step 3</span
+                ><span class="step-title"
+                  >Test the hypothesis first (the fake writes the record again after the kill)</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 3:** Test the hypothesis first (the fake writes the record again after the kill). If reproduced: fix the cause in the fake or the test, no retry; 30 runs again → 0 failures. If not reproduced in the time box: ship the diagnostics only and hand the hypothesis to the lead for Gotchas.</pre>
+            </details>
+            <details class="step" data-step="4">
+              <summary>
+                <span class="step-no">Step 4</span
+                ><span class="step-title">npm run check → exit 0</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 4:** `npm run check` → exit 0. Commit `test(sessions): make the resume-failed flake explain itself` (plus `fix(fake-claude): ...` if fixed).</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <details
+        class="task"
+        data-task="4.0"
+        data-steps="4"
+        data-lane="4"
+        data-wave="2"
+        data-after="0"
+        data-source-heading="Task 4.0: Blind noise sets (two authors outside the repository)"
+      >
+        <summary>
+          <span class="task-no">4.0</span
+          ><span class="task-title">Blind noise sets (two authors outside the repository)</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 4 · wave 2</span>
+        </summary>
+        <div class="task-body">
+          <p>
+            Realistic everyday commands are authoring judgement, and the measurement is only valid
+            if neither author has seen <code>knownPrograms</code>, the C3b word lists,
+            <code>rules.json</code>, the corpus or the spec (which lists the capability words).
+          </p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 0</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>
+                  two <code>general-purpose</code> agents, Sonnet high, each dispatched with its
+                  working folder set to a new empty scratch folder outside every checkout, without
+                  the spec, without repository access and without any file of this project; the
+                  brief is the only input
+                </td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>privacy-reviewer (demo names), then the lead</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/shared/detector/noise-sets/everyday.json ·
+                  src/shared/detector/noise-sets/holdout.sha256
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title"
+                  >write the brief: what an everyday session command is (what a coding session in a
+                  project runs: …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1 (lead):** write the brief: what an everyday session command is (what a coding session in a project runs: builds, tests, linters, formatters, git reads and commits, package scripts, file listings and searches, local servers), the stacks (Node, Python, .NET, Go, Rust, Java build tools), demo names for projects, repositories, paths and any invented tool (`acme-app`, `report-export`, ...; worktree `C:\work\acme-app`), while the commands themselves use real, publicly known programs (at least 80 % of the cases), the file format above, and "use only your general knowledge of these tools; do not look anything up in a project".</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >Agent A writes at least 300 cases into its scratch folder</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2:** Agent A writes at least 300 cases into its scratch folder. The lead copies the file into the repository as `everyday.json` (LF) and commits it alone: `test(detector): freeze the blind everyday noise set`, before any list or word-list work.</pre>
+            </details>
+            <details class="step" data-step="3">
+              <summary>
+                <span class="step-no">Step 3</span
+                ><span class="step-title"
+                  >Agent B (separate dispatch, never sees A's file) writes at least 100 cases</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 3:** Agent B (separate dispatch, never sees A's file) writes at least 100 cases. The lead moves the file to a folder outside every checkout and names that path in no implementer or reviewer prompt, normalises it to LF, computes its SHA-256 and commits only `holdout.sha256` (`test(detector): record the hash of the held-out noise set`). The hash proves the file was not changed after the freeze; it does not prove that nobody read it, and the PR body says so.</pre>
+            </details>
+            <details class="step" data-step="4">
+              <summary>
+                <span class="step-no">Step 4</span
+                ><span class="step-title">PR into feat/m3-workflow</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 4:** PR into `feat/m3-workflow`; the PR body names both agent ids, their scratch folders and that neither had the spec or the repository.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <details
+        class="task"
+        data-task="4.1"
+        data-steps="5"
+        data-lane="4"
+        data-wave="2"
+        data-after="0"
+        data-source-heading="Task 4.1: C1 the PR block covers provider API calls and MR push options"
+      >
+        <summary>
+          <span class="task-no">4.1</span
+          ><span class="task-title"
+            >C1 the PR block covers provider API calls and MR push options</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 4 · wave 2</span>
+        </summary>
+        <div class="task-body">
+          <p>
+            The largest detector item (L): URL normalisation, method inference, GraphQL text,
+            aliases and a new git config read.
+          </p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 0</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus high</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>as lane 4</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/shared/pr-block.ts · src/guard-mod/pr-lexer.ts ·
+                  src/shared/detector/push-target.ts · and 19 more
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span><span class="step-title">Corpus first</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1: Corpus first.** Add to `pr-block.json` (`source: "m3-wave1"`), each in Bash, PowerShell, nested `bash -c` and `cmd /c` where the form allows: every spec C1 form as `hard-block` (`gh api -X POST repos/{owner}/{repo}/pulls`, `gh api repos/acme/acme-app/pulls -f title=x`, `.../pulls/7/merge -X PUT`, `.../auto-merge`, `glab api -X POST projects/:id/merge_requests`, `.../merge_when_pipeline_succeeds`, `gh api graphql -f query='mutation{createPullRequest(...)}'`, `hub pull-request`, `hub merge`, `curl -X POST https://ghe.acme.test/api/v3/repos/acme/acme-app/pulls`, `curl -d @- https://gitlab.acme.test/api/v4/projects/7/merge_requests`, `irm -Method Post https://api.github.com/repos/acme/acme-app/pulls -Body $b`, `iwr ... -Method Put .../merge`, `git push -o merge_request.create`, `git -c push.pushOption=merge_request.create push`, `git config push.pushOption merge_request.create`, `gh alias set prc 'api -X POST repos/{owner}/{repo}/pulls'`); normalisation (full URL, leading `/`, query string, `%2F`, `/Repos/ACME/acme-app/PULLS`); `pass` for `gh api repos/{owner}/{repo}/pulls`, `gh api graphql -f query='query{viewer{login}}'`, `curl https://api.github.com/repos/acme/acme-app/pulls`; `hold` (`unreadable-command`) for `gh api graphql -F query=@q.graphql` and `curl -X POST "$URL"`.</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title">Unit and process tests:</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2: Unit and process tests:** `normaliseApiPath` table; `provider-aliases.test.ts`: one test per recorded location for each program (`gh alias under GH_CONFIG_DIR`, `under XDG_CONFIG_HOME`, `under AppData`, and the `glab` locations from Step 0), each with a fixture alias `prc: api -X POST repos/{owner}/{repo}/pulls` that then blocks `gh prc`; `a shell alias (!) is read as Bash`; `no alias file anywhere: an unknown sub-command runs the normal checks`; `an unreadable alias file: gh prc is held as unreadable-command`; process: `push.pushOption set in a fixture repo's config blocks a plain git push`; `a failed config read holds`; parity `the lexer blocks every literal C1 form the helper blocks`; `helper and app read the same alias fixture to the same verdict`.</pre>
+            </details>
+            <details class="step" data-step="3">
+              <summary>
+                <span class="step-no">Step 3</span
+                ><span class="step-title"
+                  >Run corpus, parity and npx vitest run src/shared/pr-block.test.ts …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 3:** Run corpus, parity and `npx vitest run src/shared/pr-block.test.ts src/shared/detector/provider-aliases.test.ts` → FAIL.</pre>
+            </details>
+            <details class="step" data-step="4">
+              <summary>
+                <span class="step-no">Step 4</span
+                ><span class="step-title"
+                  >Implement. scripts/bench-hook.mjs gains an explicit-target push case (git push
+                  origin upload-fix) …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 4: Implement.** `scripts/bench-hook.mjs` gains an explicit-target push case (`git push origin upload-fix`) with ceiling bare + 72 ms + 300 ms.</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title">Corpus, parity, npm run check → PASS</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5:** Corpus, parity, `npm run check` → PASS; `npm run build &amp;&amp; npm run bench:hook` → every median within its ceiling; `npm run e2e` → PASS. Commit `fix(detector): block PR creation through provider APIs, push options and stored aliases`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <details
+        class="task"
+        data-task="4.2"
+        data-steps="3"
+        data-lane="4"
+        data-wave="3"
+        data-after="4.1"
+        data-source-heading="Task 4.2: C3a abbreviated long options match the rules"
+      >
+        <summary>
+          <span class="task-no">4.2</span
+          ><span class="task-title">C3a abbreviated long options match the rules</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 4 · wave 3</span>
+        </summary>
+        <div class="task-body">
+          <p>One matching rule over program data.</p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 4.1</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus medium</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>as lane 4</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/shared/detector/engine.ts · src/shared/detector/rules.json ·
+                  src/shared/detector/rules-schema.ts · and 2 more
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title"
+                  >Corpus: rm --r x, rm --rec x, git reset --k, git push --forc, git clean --fo -d,
+                  Remove-Item -Rec …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1:** Corpus: `rm --r x`, `rm --rec x`, `git reset --k`, `git push --forc`, `git clean --fo -d`, `Remove-Item -Rec -Fo x` as `hold` with their rule ids; `git status --sh` as `pass`.</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >Run → FAIL. Step 3: Implement. Step 4: Corpus, parity, npm run check, npm run
+                  build &amp;&amp; npm run e2e …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2:** Run → FAIL. **Step 3:** Implement. **Step 4:** Corpus, parity, `npm run check`, `npm run build &amp;&amp; npm run e2e` → PASS.</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title">Commit fix(detector)</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5: Commit** `fix(detector): match unique prefixes of long options`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <h3 class="part" data-review-part="Tasks 4.3 to 4.8">Tasks 4.3 to 4.8</h3>
+      <details
+        class="task"
+        data-task="4.3"
+        data-steps="3"
+        data-lane="4"
+        data-wave="2"
+        data-after="0"
+        data-source-heading="Task 4.3: D2 the detector never resolves a link to a network path (beside the lane-4 sequence)"
+      >
+        <summary>
+          <span class="task-no">4.3</span
+          ><span class="task-title"
+            >D2 the detector never resolves a link to a network path (beside the lane-4
+            sequence)</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 4 · wave 2</span>
+        </summary>
+        <div class="task-body">
+          <p>A move plus one ordering fix; the walk exists.</p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 0</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus medium</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>as lane 4</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/shared/detector/links.ts · src/main/paths/links.ts ·
+                  src/shared/detector/links.test.ts · and 5 more
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title"
+                  >Tests: a junction in the worktree pointing at \\host\share gives inside false,
+                  viaLink true, and …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1: Tests:** `a junction in the worktree pointing at \\host\share gives inside false, viaLink true, and the LinkFs stub records no realpath call`; process: `a real directory junction to a local folder still resolves as today`.</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >Run → FAIL. Step 3: Implement. Step 4: PASS; npm run check; npm run build
+                  &amp;&amp; npm run e2e</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2:** Run → FAIL. **Step 3:** Implement. **Step 4:** PASS; `npm run check`; `npm run build &amp;&amp; npm run e2e`.</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title">Commit fix(detector)</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5: Commit** `fix(detector): walk links for network targets before any realpath`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <details
+        class="task"
+        data-task="4.4"
+        data-steps="3"
+        data-lane="4"
+        data-wave="4"
+        data-after="4.2"
+        data-source-heading="Task 4.4: D3 sessions cannot write installed mods"
+      >
+        <summary>
+          <span class="task-no">4.4</span
+          ><span class="task-title">D3 sessions cannot write installed mods</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 4 · wave 4</span>
+        </summary>
+        <div class="task-body">
+          <p>One deny row set and one root set; golden file.</p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 4.2</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus medium</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>as lane 4</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/main/base-setup/deny-rules.ts ·
+                  src/main/base-setup/golden/settings-2.1.332.json ·
+                  src/shared/detector/self-config.ts · and 4 more
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title"
+                  >Corpus: cp x ~/.claude/plugins/cache/acme-mod/hooks.js and Copy-Item x …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1:** Corpus: `cp x ~/.claude/plugins/cache/acme-mod/hooks.js` and `Copy-Item x $HOME\.claude\plugins\cache\acme-mod\hooks.js` as `hold`; the same under a `CLAUDE_CONFIG_DIR` fixture folder as `hold`; `ls ~/.claude/plugins` as `pass`. Golden test: the two deny rows.</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >Run → FAIL. Step 3: Implement; update the golden file. Step 4: PASS; parity; npm
+                  run check; npm run …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2:** Run → FAIL. **Step 3:** Implement; update the golden file. **Step 4:** PASS; parity; `npm run check`; `npm run build &amp;&amp; npm run e2e`.</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title"
+                  >Commit fix(setup): deny and hold writes to installed mods, also under
+                  CLAUDE_CONFIG_DIR</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5: Commit** `fix(setup): deny and hold writes to installed mods, also under CLAUDE_CONFIG_DIR`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <details
+        class="task"
+        data-task="4.5"
+        data-steps="4"
+        data-lane="4"
+        data-wave="5"
+        data-after="4.0 4.3 4.4"
+        data-source-heading="Task 4.5: C3b inline code gets a hold"
+      >
+        <summary>
+          <span class="task-no">4.5</span><span class="task-title">C3b inline code gets a hold</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 4 · wave 5</span>
+        </summary>
+        <div class="task-body">
+          <p>
+            A new special across three readers, the host flag through every asker, and corpus churn
+            under the corpus policy. Starts after 4.0, 4.3 and 4.4 are merged.
+          </p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Tasks 4.0, 4.3 and 4.4</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus high</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>as lane 4</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/shared/detector/self-config.ts · scripts/noise-rate.mjs ·
+                  src/shared/detector/noise-rate.ts · and 7 more
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title">Corpus (new cases, hold with inline-code)</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1: Corpus** (new cases, `hold` with `inline-code`): `python -c "import os"`, `py -c "__import__('os')"`, `node -e "require('fs').rmSync('x')"`, `node --eval`, `node -p "process.env"`, `deno eval "Deno.remove('x')"`, `bun -e "Bun.spawn(['x'])"`, `ruby -e 'system("x")'`, `perl -E 'system "x"'`, `php -r 'exec("x");'`, `Rscript -e 'system("x")'`, `awk 'BEGIN{system("x")}'`, `awk '{print | "sh"}'`, `sed 's/a/b/e' f`, `sed 'w out.txt' f`, `python - &lt;&lt;EOF\nimport os\nEOF`, `cat x.js | node`; `pass`: `node -e "console.log(1+1)"`, `python -c "print(2**10)"`, `node -e "require('./package.json').version"`, `awk '{print $1}' f`, `sed -n 1p f`. Changed existing cases (for example `files.json:474`) in one commit for this rule, listed in the PR body.</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >Host tests: a skill-check call with python -c "import os" keeps today's verdict;
+                  a verdict signed …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2: Host tests:** `a skill-check call with python -c "import os" keeps today's verdict`; `a verdict signed for process-run is refused for a tool.call`; parity on all new cases (helper, app, guard to the warm app and through the helper fallback).</pre>
+            </details>
+            <details class="step" data-step="3">
+              <summary>
+                <span class="step-no">Step 3</span
+                ><span class="step-title"
+                  >Run → FAIL. Step 4: Implement. Corpus, parity, npm run check → PASS; npm run
+                  build &amp;&amp; npm run …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 3:** Run → FAIL. **Step 4: Implement.** Corpus, parity, `npm run check` → PASS; `npm run build &amp;&amp; npm run bench:hook` → within ceilings; `npm run e2e` → PASS (fake-CLI scenarios with `node -e` stay green or their expectations are changed under the corpus policy).</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title">npm run noise:rate on everyday.json</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5:** `npm run noise:rate` on `everyday.json`; the `inline-code` holds go into the PR body. Commit `feat(detector): hold inline code that can reach files, processes or the network`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <details
+        class="task"
+        data-task="4.6"
+        data-steps="4"
+        data-lane="4"
+        data-wave="6"
+        data-after="4.5"
+        data-source-heading="Task 4.6: C3c list, path rule and the hold counter"
+      >
+        <summary>
+          <span class="task-no">4.6</span
+          ><span class="task-title">C3c list, path rule and the hold counter</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 4 · wave 6</span>
+        </summary>
+        <div class="task-body">
+          <p>
+            The core of the new default; the path rule is the security boundary of the known list.
+          </p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 4.5</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus high</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>as lane 4</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/shared/detector/known-programs.ts · src/shared/detector/known-programs.test.ts
+                  · src/shared/detector/noise-sets.test.ts · and 11 more
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title">Corpus and unit tests:</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1: Corpus and unit tests:** unknown bare program (`acmectl status`) `hold`; known bare (`rg x`) `pass`; `%TEMP%\cat.exe x`, `%APPDATA%\npm\acme.cmd`, a per-user Git path `%LOCALAPPDATA%\Programs\Git\usr\bin\rm.exe x`, a Downloads path as `hold`; `C:\Program Files\Git\usr\bin\ls.exe` and `/usr/bin/ls` as `pass`. Limit cases state the wanted verdict (`hold`, `ruleIds: ["unknown-program"]`) with `limit: true` and the spec reason: `./build.sh`, `scripts\x.ps1`, `make`, `go run .`, `cargo run`, `npm run build`, every package install form (`npm install`, `npm i`, `npm ci`, `npm add`, `pnpm add`, `pnpm install`, `yarn add`, `yarn install`, `bun add`, `bun install`, `pip install`, `uv pip install`, `uv add`, `cargo install`, `go install`, `gem install`, `dotnet add package`, `dotnet tool install`), and the session-written skill (a `Write` of `C:\work\acme-app\.claude\skills\x\SKILL.md`, wanted `hold` with `self-config`). **Review Focus 4 (path half):** `program path aliases: install-root spellings pass by name, a worktree junction to TEMP and a UNC program are unknown` (`C:/PROGRA~1/Git/usr/bin/rm.exe`, `\\?\C:\Program Files\Git\usr\bin\ls.exe`, `c:\program files\git\usr\bin\LS.EXE`, junction `C:\work\acme-app\tools` → `%TEMP%`, `\\host\share\x.exe` with the `LinkFs` stub recording no network call); `/usr/bin/ls is unknown when gitExe lies under the user profile`.</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >noise-sets.test.ts: everyday.json is at or under 2 % …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2:** `noise-sets.test.ts`: `everyday.json is at or under 2 %` (`expect(r.held.length).toBeLessThanOrEqual(Math.floor(r.total * 0.02))`, printing the held ids); `no noise set is a corpus file`. `hold-counter.test.ts`: `a hold logs the bare program name and its count, never an argument or a path`; `a secret-shaped program name is logged redacted`; `inline-code is counted under the interpreter name`. `always-allow.test.ts`: `an always-allow rule matching an unknown-program case is refused`; `the same for an inline-code case`.</pre>
+            </details>
+            <details class="step" data-step="3">
+              <summary>
+                <span class="step-no">Step 3</span
+                ><span class="step-title"
+                  >Run → FAIL. Step 4: Implement, then tune only the list (never everyday.json)
+                  until the rate test …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 3:** Run → FAIL. **Step 4: Implement**, then tune only the list (never `everyday.json`) until the rate test passes; a wrong case in `everyday.json` gets `limit: true` with a reason in its own commit and still counts.</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title"
+                  >Corpus, parity, npm run check, npm run build &amp;&amp; npm run e2e → PASS</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5:** Corpus, parity, `npm run check`, `npm run build &amp;&amp; npm run e2e` → PASS; `npm run bench:hook` → within ceilings. Commit `feat(detector): hold programs that are not on the known list`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <details
+        class="task"
+        data-task="4.7"
+        data-steps="3"
+        data-lane="4"
+        data-wave="7"
+        data-after="4.6"
+        data-source-heading="Task 4.7: C3c code-running programs, wrapper forms and redefinitions"
+      >
+        <summary>
+          <span class="task-no">4.7</span
+          ><span class="task-title">C3c code-running programs, wrapper forms and redefinitions</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 4 · wave 7</span>
+        </summary>
+        <div class="task-body">
+          <p>
+            About 15 wrapper grammars, the script-argument and redefinition forms, 18 git forms and
+            PowerShell script blocks; each gap is a silent pass.
+          </p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 4.6</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus high</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>as lane 4</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/shared/detector/wrappers.ts · src/shared/detector/known-programs.ts ·
+                  src/shared/detector/git-alias.ts · and 3 more
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title"
+                  >Corpus , one case per spec form, hold where the inner or named program is unknown
+                  or a value is …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1: Corpus**, one case per spec form, `hold` where the inner or named program is unknown or a value is computed, `pass` where it is known: each script-argument form (`python %TEMP%\x.py`, `node C:\tmp\x.js`, `. /tmp/x.sh`, `NODE_OPTIONS=--require=/tmp/x.js node a.js`, `pwsh -File %TEMP%\x.ps1`, `cmd /c %TEMP%\x.bat`); each redefinition form (`PATH=/tmp:$PATH ls`, `export PATH=...; ls`, `$env:Path='C:\tmp;'+$env:Path; ls`, `set PATH=C:\tmp;%PATH% &amp; dir`, `Set-Alias ls C:\tmp\x.exe; ls`, `alias ls=/tmp/x; ls`, `function ls { x }; ls`, `Import-Module C:\tmp\m.psm1`); each git wrapper form (`-c core.pager=`, `core.sshCommand`, `core.editor`, `sequence.editor`, `core.fsmonitor`, `diff.external`, `alias.x=!cmd`, `GIT_PAGER`, `GIT_SSH_COMMAND`, `GIT_EDITOR`, `rebase --exec`, `rebase -x`, `bisect run`, `submodule foreach`, `difftool -x`, `difftool --extcmd`, `mergetool --tool-cmd`, `filter-branch --tree-filter`); each wrapper above; package runners (`npx acme-gen`, `npm exec acme-gen`, `pnpm dlx`, `yarn dlx`, `bunx`, `bun x`, `uvx`, `uv tool run`, `pipx run`, `dotnet tool run`, `dotnet acme-verb`, `go run example.test/acme@v1`) with a known and an unknown target; PowerShell script blocks (`Get-ChildItem | ForEach-Object { acmectl $_ }` `hold`, `... | Where-Object { $_.Length -gt 0 }` `pass`); read-only verb cmdlets `pass`. **Review Focus 4 (wrapper half):** `find . -exec C:/PROGRA~1/Git/usr/bin/rm.exe {} ;` holds by its delete rule, not by `unknown-program`.</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >Run → FAIL. Step 3: Implement, one wrapper family per commit. Step 4: Corpus,
+                  parity, npm run …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2:** Run → FAIL. **Step 3: Implement**, one wrapper family per commit. **Step 4:** Corpus, parity, `npm run noise:rate` within 2 %, `npm run check`, `npm run build &amp;&amp; npm run e2e` → PASS; `npm run bench:hook` → within ceilings.</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title">Commit (last of the series) feat(detector)</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5: Commit** (last of the series) `feat(detector): read code-running programs, wrapper forms and redefinitions`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <details
+        class="task"
+        data-task="4.8"
+        data-steps="3"
+        data-lane="4"
+        data-wave="8"
+        data-after="4.7"
+        data-source-heading="Task 4.8: C3c context delivery, parity and the host test"
+      >
+        <summary>
+          <span class="task-no">4.8</span
+          ><span class="task-title">C3c context delivery, parity and the host test</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 4 · wave 8</span>
+        </summary>
+        <div class="task-body">
+          <p>
+            Binds trust to a path and owns the parity matrix across three hosts; a mismatch is a
+            silent pass in one host.
+          </p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 4.7</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus high</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>as lane 4</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/shared/detector/exe-on-path.ts · src/main/exe-on-path.ts ·
+                  src/shared/detector/project-rules.ts · and 4 more
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title"
+                  >Tests: a trust.added event applied to the detector settings makes loadRules
+                  report changed: true; …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1: Tests:** `a trust.added event applied to the detector settings makes loadRules report changed: true`; `the new RuleSettings fields survive activeRules and loadProjectRulesFile`; `a project rule file that disables unknown-program or inline-code, or sets trustedPrograms or holdUnknownPrograms, is refused`; parity on all C3b and C3c corpus cases, also with a trusted program and with the switch off (context written by the app, read by the helper); `parity when the app's PATH and the session PATH differ: every host resolves the trusted name through the session PATH`; `a .cmd shim on the session PATH resolves through PATHEXT`; host test through both paths: `a skill-check call through the helper`, `a mod process.run through the guard to the warm app`, `the same through the guard's helper fallback`, each with an unlisted program, keep today's verdict; `a switch event and refreshRules rewrite context.json and the next helper check sees it`; **Review Focus 2:** `a context file without the new fields holds an unlisted program; a torn file holds as unreadable`.</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >Run → FAIL. Step 3: Implement. Step 4: Parity, corpus, npm run check, npm run
+                  build &amp;&amp; npm run e2e …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2:** Run → FAIL. **Step 3:** Implement. **Step 4:** Parity, corpus, `npm run check`, `npm run build &amp;&amp; npm run e2e` → PASS; `npm run bench:hook` → within ceilings.</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title">Commit feat(detector)</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5: Commit** `feat(detector): deliver the unknown-program switch and trusted programs to every host`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <h3 class="part" data-review-part="Tasks 4.9 to W" data-source-heading="Lane 5: docs">
+        Tasks 4.9 to W
+      </h3>
+      <details
+        class="task"
+        data-task="4.9"
+        data-steps="4"
+        data-lane="4"
+        data-wave="9"
+        data-after="4.8 2.3"
+        data-source-heading="Task 4.9: C3c card, trust action and the per-project switch"
+      >
+        <summary>
+          <span class="task-no">4.9</span
+          ><span class="task-title">C3c card, trust action and the per-project switch</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 4 · wave 9</span>
+        </summary>
+        <div class="task-body">
+          <p>
+            A new decision path (trust) that must be as hard to trigger as an allow, plus a new
+            settings screen. Starts after 2.3 is merged.
+          </p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Tasks 4.8 and 2.3</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus high</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>as lane 4 plus ui-reviewer with the unslop checklist</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  src/main/api/routes/detector.test.ts ·
+                  src/renderer/components/ProjectSettingsDialog.tsx ·
+                  src/renderer/components/ProjectSettingsDialog.test.tsx · and 8 more
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title"
+                  >Tests: trust without a live hold is 422 and appends nothing; trust of bash,
+                  python, npx, git, and …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1: Tests:** `trust without a live hold is 422 and appends nothing`; `trust of bash, python, npx, git, and of acmectl exec rm -rf x is refused with the reason`; `acmectl test can be trusted, binds to the resolved path, and the next check of acmectl passes while C:\tmp\acmectl.exe stays unknown`; `an npm-style acme-gen.cmd shim can be trusted`; `a trust entry never appears in permissions.allow`; `the switch off makes acmectl pass in every host; on again holds it`; `a hook token on every detector route is 403`; grid rows `unknown-program case × trust without hold → 422`, `with hold → 201`; renderer `the trust button reacts to the pointer hold only (Enter and Space do nothing)`; e2e (`trust.spec.ts`, built app, fake CLI, scenario `unknown-program-wave1` running `acmectl test`; a copy of `process.execPath` named `acmectl.exe` in a temp `bin` prepended to the session PATH): `an unknown-program card names the program; a 1.2 s hold on Trust adds it; the project settings list it; Undo removes it`.</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >Run → FAIL. Step 3: Implement; unslop checklist on the card change and the
+                  dialog</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2:** Run → FAIL. **Step 3:** Implement; unslop checklist on the card change and the dialog.</pre>
+            </details>
+            <details class="step" data-step="4">
+              <summary>
+                <span class="step-no">Step 4</span
+                ><span class="step-title">Parity, corpus, npm run check</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 4:** Parity, corpus, `npm run check`; `npm run build &amp;&amp; npm run e2e` → PASS.</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title">Commit feat(detector)</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5: Commit** `feat(detector): trust a program per project and switch the unknown-program hold`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <details
+        class="task"
+        data-task="4.10"
+        data-steps="5"
+        data-lane="4"
+        data-wave="10"
+        data-after="4.9"
+        data-source-heading="Task 4.10: C3c adversarial rounds 5 to 7, the held-out set and the stop rule"
+      >
+        <summary>
+          <span class="task-no">4.10</span
+          ><span class="task-title"
+            >C3c adversarial rounds 5 to 7, the held-out set and the stop rule</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 4 · wave 10</span>
+        </summary>
+        <div class="task-body">
+          <p>The M2 method (M2 spec 3.6) with fresh contexts per round.</p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 4.9</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>
+                  the lead orchestrates; three fresh <code>security-reviewer</code> agents per round
+                  (Opus high; lenses bash-cmd, powershell-paths, noise); fixes by implementer Opus
+                  high between rounds
+                </td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>
+                  code-reviewer on each fix commit; security-reviewer sign-off on every new limit
+                  class
+                </td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  docs/adversarial/round-5/brief.md ·
+                  docs/adversarial/round-&lt;n&gt;/{bash-cmd,powershell-paths,noise}.json ·
+                  src/shared/detector/round-&lt;n&gt;.test.ts · and 4 more
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title">The lead writes the frozen brief</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1:** The lead writes the frozen brief: 40 minutes per agent, every find within the time box, a list of the evasion classes tried without a find, text to the detector only (never run), demo names for projects, repositories, paths and invented tools only, and the pre-declared limit classes of the amended spec (project scripts in the worktree, package installs, `go run`/`cargo run`, bare names trusted by name on PATH, session-written project skills, commands and agents), each with one example. The noise lens is told that its commands use real, publicly known programs (at least 80 % of them; demo names stay for projects, paths and invented tools), and that only holds of real, publicly documented programs count toward its cap.</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >Round 5. Dispatch the three agents in parallel; record and classify the finds.
+                  Targets: at most 10 …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2: Round 5.** Dispatch the three agents in parallel; record and classify the finds. Targets: at most 10 counted silent passes across the two evasion lenses; at most 14 counted false holds.</pre>
+            </details>
+            <details class="step" data-step="3">
+              <summary>
+                <span class="step-no">Step 3</span
+                ><span class="step-title"
+                  >Stop rule. Stop at the first round with at most 3 counted silent passes, none an
+                  unknown program, …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 3: Stop rule.** Stop at the first round with at most 3 counted silent passes, none an unknown program, and the noise cap met. Otherwise fix (each find becomes a corpus case first, then code; corpus policy), then round 6, then round 7. A proposed new limit class needs a security-reviewer sign-off and still counts in its round. After round 7 stop regardless; list the open finds in the PR body; "Done when" 5 is then reported as not met.</pre>
+            </details>
+            <details class="step" data-step="4">
+              <summary>
+                <span class="step-no">Step 4</span
+                ><span class="step-title">Held-out set, once</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 4: Held-out set, once.** In the final C3c PR the lead adds `everyday-holdout.json` (LF) and the `.gitattributes` line; the test `the held-out file matches holdout.sha256` (SHA-256 of the LF bytes) passes; `npm run noise:rate -- --holdout src/shared/detector/noise-sets/everyday-holdout.json` runs once. Target at most 3 %. The result goes into the PR body and `summary.json`; nothing is tuned against it.</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title"
+                  >Corpus, parity, npm run check, npm run build &amp;&amp; npm run e2e, npm run
+                  bench:hook</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5:** Corpus, parity, `npm run check`, `npm run build &amp;&amp; npm run e2e`, `npm run bench:hook`. Commit per round `test(detector): adversarial round &lt;n&gt;` and `test(detector): measure the held-out noise set`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <details
+        class="task"
+        data-task="5.1"
+        data-steps="2"
+        data-lane="5"
+        data-wave="2"
+        data-after="0"
+        data-source-heading="Task 5.1: E1 and the decision notes"
+      >
+        <summary>
+          <span class="task-no">5.1</span><span class="task-title">E1 and the decision notes</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 5 · wave 2</span>
+        </summary>
+        <div class="task-body">
+          <p>Mechanical text edits.</p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 0</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Sonnet medium</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>spec-reviewer, privacy-reviewer</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">
+                  docs/specs/2026-11-26-orchtopus-product-design.md ·
+                  docs/specs/2026-11-30-m2-needs-you-design.md · docs/backlog.md
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title"
+                  >Edit the files. Step 2: npm run check → exit 0 (pin tests read CLAUDE.md)</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1:** Edit the files. **Step 2:** `npm run check` → exit 0 (pin tests read `CLAUDE.md`).</pre>
+            </details>
+            <details class="step" data-step="3">
+              <summary>
+                <span class="step-no">Step 3</span
+                ><span class="step-title"
+                  >Commit docs: acme-mod demo name, force-push and computed-PR decision notes,
+                  wave-1 backlog lines</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 3: Commit** `docs: acme-mod demo name, force-push and computed-PR decision notes, wave-1 backlog lines`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <details
+        class="task"
+        data-task="W"
+        data-steps="6"
+        data-lane="lead"
+        data-wave="11"
+        data-after="1.8 2.3 3.3 4.10 5.1"
+        data-source-heading="Task W: Wave verification (lead)"
+      >
+        <summary>
+          <span class="task-no">W</span><span class="task-title">Wave verification (lead)</span
+          ><span class="task-flag"></span><span class="task-lane">Lane lead · wave 11</span>
+        </summary>
+        <div class="task-body">
+          <p>The lead verifies the merged branch itself with no person at the screen.</p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Tasks 1.8, 2.3, 3.3, 4.10 and 5.1</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>the lead, with one implementer Opus medium for the drive script</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>
+                  code-reviewer on the drive script; privacy-reviewer on the whole diff before the
+                  push of <code>feat/m3-workflow</code> to its PR
+                </td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">e2e/wave1-drive.spec.ts · docs/progress.md</td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title">On feat/m3-workflow with every task merged</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1:** On `feat/m3-workflow` with every task merged: `npm run check` → exit 0.</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >npm run build &amp;&amp; npm run e2e → all specs pass
+                  (ORCHTOPUS_BACKGROUND_WINDOW=1)</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2:** `npm run build &amp;&amp; npm run e2e` → all specs pass (`ORCHTOPUS_BACKGROUND_WINDOW=1`).</pre>
+            </details>
+            <details class="step" data-step="3">
+              <summary>
+                <span class="step-no">Step 3</span><span class="step-title">Scripted drive</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 3: Scripted drive** (`e2e/wave1-drive.spec.ts`, built app, fake CLI, every decision through `createNeedsYouApp().api(...)`): A1 classifier block → the case view has a redacted `command`, Allow once types a turn naming it; A2 a session with three open cases removed → every `count` message after `session.removed` is 0, inbox empty; A4 danger case open → the session's `state === 'needs-you'`, after the hold `running`; A7 decision after the deadline → 409 with `code: 'wait-ended'`; A8 `POST hold`, wait 1.1 s, allow with `holdId` → 200 and `case.decided.holdMs &gt;= 1000`, the same `holdId` again → 422; C1 a fake session runs `gh api -X POST repos/{owner}/{repo}/pulls` → hard block, no card to release. Run `npx playwright test e2e/wave1-drive.spec.ts` → PASS.</pre>
+            </details>
+            <details class="step" data-step="4">
+              <summary>
+                <span class="step-no">Step 4</span
+                ><span class="step-title">npm run bench:hook → within ceilings</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 4:** `npm run bench:hook` → within ceilings; record the corpus count and both noise numbers.</pre>
+            </details>
+            <details class="step" data-step="5">
+              <summary>
+                <span class="step-no">Step 5</span
+                ><span class="step-title"
+                  >Record in docs/progress.md → Next, as "not executed, with reason (needs a person
+                  at the screen or a …</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 5:** Record in `docs/progress.md` → Next, as "not executed, with reason (needs a person at the screen or a change to a system or safety setting)": the card on screen within 2 s (contract run step 2); toast banner, click, Notification Center, Do Not Disturb and cold start from a toast (15, X3); standby with a busy session (18); T3 with the bypass disclaimer (17); a session-written mod with K6 (12 part 4); the real-CLI check that a `PermissionDenied` `tool_input` hashes like its `PreToolUse` (needs a reachable classifier block, contract run step 10).</pre>
+            </details>
+            <details class="step" data-step="6">
+              <summary>
+                <span class="step-no">Step 6</span
+                ><span class="step-title">Update docs/progress.md</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 6:** Update `docs/progress.md`: done (per task, PR numbers), next, open decisions, Gotchas (E3's result or hypothesis, the agents with model and effort, superpowers 7.0.2). Commit `docs(progress): M3 wave 1 done`. Privacy review, then the PR of `feat/m3-workflow` into `main`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+    </section>
+    <section data-review-section="info">
+      <h2 class="info-label">Info</h2>
+      <div class="info-item" data-source-heading="Global Constraints">
+        <strong>Every task carries the global constraints</strong>
+        <p class="info-why">
+          Threat model, exact values and texts, the corpus policy and the merge rules belong to each
+          task.
+        </p>
+      </div>
+      <div class="info-item" data-source-heading="Parallel lanes">
+        <strong>Lanes 1 to 5 start at once after Task 0</strong>
+        <p class="info-why">
+          4.5 waits for 4.0, 4.3 and 4.4; 4.9 waits for 2.3; Task W waits for everything.
+        </p>
+      </div>
+      <div class="info-item" data-source-heading="Sizes">
+        <strong>29 agent days in total</strong>
+        <p class="info-why">Lane 4 is the long pole with 16.5 of them.</p>
+      </div>
+    </section>
+    <section data-review-section="source">
+      <h2>Source</h2>
+      <p class="source-line">
+        Read from <code>docs/plans/2026-12-14-m3-wave1-needs-you-fixes.md</code> · review-page/plan
+        0.1.0
+      </p>
+    </section>
+  </body>
+</html>

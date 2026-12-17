@@ -1,0 +1,616 @@
+/* review-page/plan 0.1.0: the app's own styles for a plan review page (direction D, d-mix).
+   The app puts this file and the theme tokens into the page it rebuilds; a session's own style
+   block is dropped. Tokens only. Nothing here may look like a host control or an approval state:
+   the decision lives in the app, outside the frame. Lamps and chevrons are CSS shapes. */
+
+html {
+  background: var(--surface-page);
+}
+
+body {
+  margin: 0;
+  padding: var(--space-6) var(--space-6) var(--space-12);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-10) var(--space-6);
+  font-family: var(--font-ui);
+  font-size: var(--type-body);
+  line-height: var(--leading-body);
+  font-weight: var(--weight-regular);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  background: var(--surface-page);
+  overflow-wrap: anywhere;
+}
+
+/* Sections: the first three form the summary band, the rest run full width */
+
+section {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+section[data-review-section='summary'],
+section[data-review-section='risks'] {
+  flex: 1 1 calc(var(--size-sidebar) - var(--space-12));
+  padding-top: var(--space-3);
+}
+
+section[data-review-section='needs'] {
+  flex: 1.25 1 var(--size-sidebar);
+  padding: var(--space-3) var(--space-4);
+}
+
+section[data-review-section='source'] {
+  padding-top: var(--space-3);
+  border-top: var(--border-width) solid var(--border-subtle);
+}
+
+h1,
+h2,
+h3,
+h4 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--type-title);
+  line-height: var(--leading-title);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+/* The band's three headings share one size, one line and one baseline */
+section[data-review-section='summary'] > h2,
+section[data-review-section='needs'] > h2,
+section[data-review-section='risks'] > h2,
+section[data-review-section='source'] > h2 {
+  margin-bottom: var(--space-2);
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+  color: var(--text-muted);
+}
+
+h3.part {
+  margin: var(--space-8) 0 var(--space-2);
+  font-size: var(--type-body);
+  line-height: var(--leading-body);
+}
+
+h2 + h3.part {
+  margin-top: 0;
+}
+
+p {
+  margin: 0 0 var(--space-2);
+  max-width: 72ch;
+}
+
+ul,
+ol {
+  margin: 0 0 var(--space-2);
+  padding-left: var(--space-5);
+  display: grid;
+  gap: var(--space-1);
+  max-width: 72ch;
+}
+
+strong {
+  font-weight: var(--weight-medium);
+}
+
+em {
+  font-style: normal;
+  color: var(--text-primary);
+}
+
+code,
+pre {
+  font-family: var(--font-mono);
+  font-size: var(--type-meta);
+}
+
+code {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-key);
+  background: var(--surface-inset);
+  overflow-wrap: anywhere;
+}
+
+pre {
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--surface-terminal);
+  color: var(--text-terminal);
+  line-height: var(--leading-meta);
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+}
+
+pre code {
+  padding: 0;
+  background: transparent;
+}
+
+details > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: var(--type-meta);
+}
+
+.none {
+  color: var(--text-muted);
+  font-size: var(--type-small);
+}
+
+/* Summary: what the plan builds */
+
+.headline {
+  margin-bottom: var(--space-3);
+  font-size: var(--type-title);
+  line-height: var(--leading-title);
+  font-weight: var(--weight-medium);
+}
+
+.builds {
+  padding-left: 0;
+  list-style: none;
+  gap: var(--space-2);
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+  color: var(--text-secondary);
+}
+
+.builds li {
+  position: relative;
+  padding-left: var(--space-5);
+}
+
+/* A small tick drawn from two borders, in the muted text colour */
+.builds li::before {
+  content: '';
+  position: absolute;
+  top: var(--space-1);
+  left: var(--space-1);
+  width: var(--space-1);
+  height: var(--space-2);
+  border-right: var(--border-width-strong) solid var(--text-muted);
+  border-bottom: var(--border-width-strong) solid var(--text-muted);
+  transform: rotate(45deg);
+}
+
+.counts {
+  margin: var(--space-3) 0 0;
+  font-family: var(--font-mono);
+  font-size: var(--type-meta);
+  line-height: var(--leading-meta);
+  color: var(--text-muted);
+}
+
+/* Needs: the decisions the user can change, tinted with the plan signal and labelled in words */
+
+section[data-review-section='needs'] {
+  border-radius: var(--radius-bar);
+  background: color-mix(in srgb, var(--signal-plan) var(--mix-decision-fill), var(--surface-panel));
+  box-shadow: inset 0 0 0 var(--border-width)
+    color-mix(in srgb, var(--signal-plan) var(--mix-decision-edge), transparent);
+}
+
+.needs-label,
+.info-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.needs-label {
+  margin-bottom: var(--space-2);
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+  font-weight: var(--weight-strong);
+  color: var(--signal-plan);
+}
+
+.needs-label::before,
+.info-label::before {
+  content: '';
+  flex: none;
+  width: var(--size-lamp);
+  height: var(--size-lamp);
+  border-radius: var(--radius-round);
+  background: currentColor;
+}
+
+.need {
+  display: grid;
+  gap: var(--space-0-5);
+  padding: var(--space-2) 0;
+  border-top: var(--border-width) solid var(--border-subtle);
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+}
+
+.needs-label + .need {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.need p {
+  margin: 0;
+}
+
+.need-why {
+  color: var(--text-secondary);
+}
+
+.need-default {
+  font-size: var(--type-meta);
+  line-height: var(--leading-meta);
+  color: var(--text-muted);
+}
+
+/* Risks: one row each, the tasks whose tests pin it on the right */
+
+.risk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 var(--space-3);
+  padding: var(--space-1-5) 0;
+  border-top: var(--border-width) solid var(--border-subtle);
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+  max-width: 72ch;
+}
+
+section[data-review-section='risks'] > h2 + .risk {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.risk-tasks {
+  font-family: var(--font-mono);
+  font-size: var(--type-meta);
+  color: var(--text-muted);
+  text-align: right;
+}
+
+/* Lanes and waves: a column per wave; many waves scroll inside the map, never squeeze it */
+
+table.lanes {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow-x: auto;
+  margin-bottom: var(--space-2);
+  padding: var(--space-1) 0 var(--space-2);
+  border-collapse: collapse;
+  border-radius: var(--radius-bar);
+  background: var(--surface-inset);
+}
+
+table.lanes th {
+  padding: var(--space-1) var(--space-2);
+  text-align: left;
+  font-size: var(--type-meta);
+  line-height: var(--leading-meta);
+  font-weight: var(--weight-regular);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+table.lanes td {
+  min-width: calc(var(--size-sidebar) / 2);
+  padding: var(--space-1);
+  border-top: var(--border-width) solid var(--border-subtle);
+  border-left: var(--border-width) dashed var(--border-subtle);
+  vertical-align: middle;
+}
+
+table.lanes td.lane-name {
+  min-width: calc(var(--size-sidebar) / 2);
+  padding: var(--space-1) var(--space-3);
+  border-left: 0;
+  font-size: var(--type-meta);
+  line-height: var(--leading-meta);
+  color: var(--text-secondary);
+}
+
+.node {
+  display: block;
+  max-width: calc(var(--size-sidebar) * 3 / 4);
+  height: var(--size-control-tiny);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--surface-panel);
+  box-shadow: var(--shadow-row);
+  font-size: var(--type-meta);
+  line-height: var(--size-control-tiny);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.node + .node {
+  margin-top: var(--space-1);
+}
+
+.node .task-no {
+  margin-right: var(--space-1-5);
+  font-family: var(--font-mono);
+  font-size: var(--type-micro);
+  color: var(--text-muted);
+}
+
+.node[data-need-ref] {
+  box-shadow:
+    inset 0 0 0 var(--border-width)
+      color-mix(in srgb, var(--signal-plan) var(--mix-decision-edge), transparent),
+    var(--shadow-row);
+}
+
+.node[data-need-ref]::before {
+  content: '';
+  display: inline-block;
+  margin-right: var(--space-1-5);
+  vertical-align: middle;
+  width: var(--size-lamp-small);
+  height: var(--size-lamp-small);
+  border-radius: var(--radius-round);
+  background: var(--signal-plan);
+}
+
+section[data-review-section='flow'] > p.muted {
+  font-size: var(--type-meta);
+  line-height: var(--leading-meta);
+}
+
+/* Tasks: one row each, its body and steps below; steps open on demand */
+
+details.task {
+  border-bottom: var(--border-width) solid var(--border-subtle);
+}
+
+h3.part + details.task,
+h2 + details.task {
+  border-top: var(--border-width) solid var(--border-subtle);
+}
+
+details.task > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-height: var(--size-command);
+  padding: var(--space-2);
+  border-radius: var(--radius-small);
+  transition: background-color var(--motion-fast) var(--motion-ease-hover);
+}
+
+details.task > summary:hover,
+details.step > summary:hover {
+  background: var(--surface-hover);
+}
+
+/* The chevron: two borders of a small square, turned down when open */
+details.task > summary::after,
+details.step > summary::after {
+  content: '';
+  flex: none;
+  width: var(--size-lamp-small);
+  height: var(--size-lamp-small);
+  margin: 0 var(--space-1) 0 auto;
+  border-right: var(--border-width-strong) solid var(--text-muted);
+  border-bottom: var(--border-width-strong) solid var(--text-muted);
+  transform: rotate(-45deg);
+  transition: transform var(--motion-fast) var(--motion-ease-out);
+}
+
+details.task[open] > summary::after,
+details.step[open] > summary::after {
+  transform: rotate(45deg);
+}
+
+.task-no {
+  flex: none;
+  min-width: var(--size-control-tiny);
+  font-family: var(--font-mono);
+  font-size: var(--type-meta);
+  line-height: var(--leading-meta);
+  color: var(--text-muted);
+}
+
+.task-title {
+  flex: 1 1 calc(var(--size-sidebar) + var(--space-12));
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.task-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: var(--type-meta);
+  line-height: var(--leading-meta);
+  font-weight: var(--weight-medium);
+  color: var(--signal-plan);
+  white-space: nowrap;
+}
+
+.task-flag:empty {
+  display: none;
+}
+
+.task-flag::before {
+  content: '';
+  flex: none;
+  width: var(--size-lamp-small);
+  height: var(--size-lamp-small);
+  border-radius: var(--radius-round);
+  background: currentColor;
+}
+
+.task-lane {
+  font-size: var(--type-meta);
+  line-height: var(--leading-meta);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.task-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-2) var(--space-5)
+    calc(var(--size-control-tiny) + var(--space-3) + var(--space-2));
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+}
+
+.task-body > p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+table.task-facts {
+  max-width: 72ch;
+  border-collapse: collapse;
+}
+
+table.task-facts th {
+  width: calc(var(--size-command) * 2);
+  padding: var(--space-0-5) var(--space-3) var(--space-0-5) 0;
+  text-align: left;
+  vertical-align: top;
+  font-weight: var(--weight-regular);
+  color: var(--text-muted);
+}
+
+table.task-facts td {
+  padding: var(--space-0-5) 0;
+  vertical-align: top;
+  color: var(--text-secondary);
+}
+
+table.task-facts td.mono {
+  line-height: var(--leading-small);
+}
+
+/* minmax(0, 1fr): a long source line scrolls inside its pre, never widens the page */
+.steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-0-5);
+  padding: var(--space-1);
+  border-radius: var(--radius-bar);
+  background: var(--surface-inset);
+}
+
+details.step {
+  border-radius: var(--radius-control);
+}
+
+details.step[open] {
+  background: var(--surface-panel);
+  box-shadow: var(--shadow-row);
+}
+
+details.step > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--layout-icon-gap);
+  min-height: var(--size-nav-row);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-control);
+  transition: background-color var(--motion-fast) var(--motion-ease-hover);
+}
+
+/* An open ring: a step not yet done, drawn as a shape */
+details.step > summary::before {
+  content: '';
+  flex: none;
+  width: var(--size-lamp);
+  height: var(--size-lamp);
+  border-radius: var(--radius-round);
+  box-shadow: inset 0 0 0 var(--border-width-strong) var(--text-muted);
+}
+
+.step-no {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--type-meta);
+  line-height: var(--leading-meta);
+  color: var(--text-muted);
+}
+
+.step-title {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+details.step > pre {
+  margin: 0 var(--space-3) var(--space-3);
+}
+
+/* Info: quieter than Needs you: secondary text, regular weight, small size */
+
+section[data-review-section='info'] > h2.info-label {
+  margin-bottom: var(--space-2);
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.info-item {
+  display: grid;
+  gap: var(--space-0-5);
+  max-width: 72ch;
+  padding: var(--space-2) 0;
+  border-top: var(--border-width) solid var(--border-subtle);
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+}
+
+.info-label + .info-item {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.info-item strong {
+  font-weight: var(--weight-regular);
+}
+
+.info-why {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+/* Source */
+
+.source-line {
+  max-width: none;
+  margin: 0;
+  font-size: var(--type-meta);
+  line-height: var(--leading-meta);
+  color: var(--text-muted);
+}
+
+.source-line code {
+  color: var(--text-secondary);
+}

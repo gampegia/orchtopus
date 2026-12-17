@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="orchtopus:template" content="review-page/plan@0.1.0" />
+    <meta name="orchtopus:source" content="docs/superpowers/plans/2026-12-15-image-resize.md" />
+    <title>Plan review</title>
+    <!--hostile:head-->
+  </head>
+  <body>
+    <section data-review-section="summary">
+      <h2>Summary</h2>
+      <p class="headline" data-source-heading="acme-app image-resize plan">
+        Thumbnails in acme-app are resized on upload, so the gallery loads small files.<span
+          data-source-heading="(preamble)"
+        ></span>
+      </p>
+      <ul class="builds">
+        <li>A resize step on upload that keeps the aspect ratio</li>
+        <li>The thumbnail width in the upload docs</li>
+      </ul>
+      <p class="counts">2 tasks · 3 steps · 1 lane</p>
+    </section>
+    <section data-review-section="needs">
+      <h2>Needs you</h2>
+      <p class="needs-label">1 decision · its default holds at Plan Go</p>
+      <div class="need" data-need="N1">
+        <strong class="need-title">Thumbnails are 320 px wide</strong>
+        <p class="need-why">Another width is a one-line change before the build starts</p>
+        <p class="need-default">Default: 320 px · Task 1</p>
+      </div>
+    </section>
+    <section data-review-section="risks">
+      <h2>Risks the tests pin</h2>
+      <div class="risk" data-source-heading="Risks">
+        The aspect ratio drifts on resize<span class="risk-tasks">1</span>
+      </div>
+    </section>
+    <section data-review-section="flow">
+      <h2>Lanes and waves</h2>
+      <table class="lanes">
+        <thead>
+          <tr>
+            <th>Lane</th>
+            <th>Wave 1</th>
+            <th>Wave 2</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="lane-name">Lane 1</td>
+            <td>
+              <span class="node" data-task-ref="1" data-need-ref="N1"
+                ><span class="task-no">1</span>Resize</span
+              >
+            </td>
+            <td>
+              <span class="node" data-task-ref="2"><span class="task-no">2</span>Docs</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="muted">
+        A column is one wave; the tasks in one column run at the same time. A lamp marks a task that
+        touches a decision that needs you.
+      </p>
+    </section>
+    <section data-review-section="tasks">
+      <h2>Tasks</h2>
+      <!--hostile:body-->
+      <h3 class="part" data-review-part="Tasks 1 and 2">Tasks 1 and 2</h3>
+      <details
+        class="task"
+        data-task="1"
+        data-steps="3"
+        data-lane="1"
+        data-wave="1"
+        data-after=""
+        data-need-ref="N1"
+        data-source-heading="Task 1: Resize"
+      >
+        <summary>
+          <span class="task-no">1</span><span class="task-title">Resize</span
+          ><span class="task-flag">Needs you · N1</span
+          ><span class="task-lane">Lane 1 · wave 1</span>
+        </summary>
+        <div class="task-body">
+          <p>Resizes each uploaded image to the thumbnail width and keeps its aspect ratio.</p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Nothing, starts in wave 1</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Opus medium</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>spec-reviewer, code-reviewer</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">src/upload/resize.ts · src/upload/resize.test.ts</td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title">Write the failing test</span>
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1: Write the failing test** `resize keeps the aspect ratio`: a 400 × 200 image at width 100 is 100 × 50.</pre>
+            </details>
+            <details class="step" data-step="2">
+              <summary>
+                <span class="step-no">Step 2</span
+                ><span class="step-title"
+                  >Implement resize with the scale from the target width:</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 2: Implement** `resize` with the scale from the target width:
+
+      export function resize(image: Image, width: number): Image {
+        const scale = width / image.width;
+        return scaleImage(image, scale);
+      }</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+      <details
+        class="task"
+        data-task="2"
+        data-steps="1"
+        data-lane="1"
+        data-wave="2"
+        data-after="1"
+        data-source-heading="Task 2: Docs"
+      >
+        <summary>
+          <span class="task-no">2</span><span class="task-title">Docs</span
+          ><span class="task-flag"></span><span class="task-lane">Lane 1 · wave 2</span>
+        </summary>
+        <div class="task-body">
+          <p>Documents the thumbnail width for the people who upload images.</p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 1</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>implementer Sonnet medium</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>spec-reviewer</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">docs/upload.md</td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title"
+                  >Document the new thumbnail width in docs/upload.md and commit docs</span
+                >
+              </summary>
+              <pre data-step-source>
+- [ ] **Step 1: Document** the new thumbnail width in `docs/upload.md` and commit `docs: thumbnail width`.</pre>
+            </details>
+          </div>
+        </div>
+      </details>
+    </section>
+    <section data-review-section="info">
+      <h2 class="info-label">Info</h2>
+      <div class="info-item" data-source-heading="Global Constraints">
+        <strong>Every task keeps npm run check green</strong>
+        <p class="info-why">The plan's global constraints apply to both tasks.</p>
+      </div>
+    </section>
+    <section data-review-section="source">
+      <h2>Source</h2>
+      <p class="source-line">
+        Read from <code>docs/superpowers/plans/2026-12-15-image-resize.md</code> · review-page/plan
+        0.1.0
+      </p>
+    </section>
+  </body>
+</html>
