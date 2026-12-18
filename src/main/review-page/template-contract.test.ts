@@ -11,12 +11,87 @@ import {
   PREAMBLE,
   type TemplateContract,
 } from './template-contract';
+import {
+  contentValues,
+  outsideContract,
+  PLANTED_VIOLATIONS,
+  STYLES_BANNED,
+} from './testing/contract-scan';
 
 const BLOCKS = resolve(import.meta.dirname, '..', '..', '..', 'building-blocks');
 const SPEC_DIR = join(BLOCKS, 'review-page', 'spec', '0.1.0');
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'spec');
-const HEAD_ELEMENTS = new Set(['html', 'head', 'body', 'meta', 'title']);
-const PLAIN_ATTRIBUTES = new Set(['class', 'lang', 'open', 'name', 'content', 'charset']);
+
+// contract.json of spec 0.1.0 as task D1's brief states it.
+const SPEC_CONTRACT = {
+  version: '0.1.0',
+  doc: 'spec',
+  elements: [
+    'section',
+    'h1',
+    'h2',
+    'h3',
+    'p',
+    'ul',
+    'ol',
+    'li',
+    'details',
+    'summary',
+    'pre',
+    'code',
+    'table',
+    'thead',
+    'tbody',
+    'tr',
+    'th',
+    'td',
+    'span',
+    'div',
+    'strong',
+    'em',
+  ],
+  classes: [
+    'part',
+    'lead',
+    'muted',
+    'mono',
+    'none',
+    'needs-label',
+    'info-label',
+    'need',
+    'need-title',
+    'need-why',
+    'need-default',
+    'done-list',
+    'flow',
+    'flow-step',
+    'flow-note',
+    'approach-list',
+    'approach',
+    'chosen',
+    'rejected',
+    'checks',
+    'info-item',
+    'info-why',
+    'source-line',
+  ],
+  data: {
+    'data-review-section': 'summary|needs|done-when|flow|approach|info|source',
+    'data-count': '0|[1-9][0-9]{0,3}',
+    'data-review-part': '[^\\u0000-\\u001f\\u007f]{1,300}',
+    'data-source-heading': '[^\\u0000-\\u001f\\u007f]{1,300}',
+    'data-need': '[A-Za-z0-9][A-Za-z0-9.-]{0,15}',
+  },
+  sections: [
+    { id: 'summary', heading: 'Summary' },
+    { id: 'needs', heading: 'Calls you can correct' },
+    { id: 'done-when', heading: 'Done when' },
+    { id: 'flow', heading: 'Flow' },
+    { id: 'approach', heading: 'Approach' },
+    { id: 'info', heading: 'Info' },
+    { id: 'source', heading: 'Source' },
+  ],
+};
 
 const temps: TempDir[] = [];
 afterEach(() => {
@@ -42,38 +117,6 @@ function specContract(): TemplateContract {
   return contract;
 }
 
-/**
- * Everything in `html` that is not in the contract; a regex scan, enough for our own files. Tag
- * names are matched in any case (an uppercase tag is reported, never skipped) and attribute values
- * in double, single or no quotes.
- */
-function outsideContract(html: string, contract: TemplateContract): string[] {
-  const found: string[] = [];
-  for (const [, tag, attributes] of html.matchAll(/<([A-Za-z][A-Za-z0-9]*)([^>]*)>/g)) {
-    if (tag !== undefined && !contract.elements.has(tag) && !HEAD_ELEMENTS.has(tag)) {
-      found.push(`element ${tag}`);
-    }
-    const attributePattern = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
-    for (const [, name, double, single, bare] of (attributes ?? '').matchAll(attributePattern)) {
-      if (name === undefined) continue;
-      const value = double ?? single ?? bare ?? '';
-      if (name.startsWith('data-')) {
-        const pattern = contract.data[name];
-        if (pattern === undefined) found.push(`data name ${name}`);
-        else if (!pattern.test(value)) found.push(`${name}="${value}"`);
-      } else if (!PLAIN_ATTRIBUTES.has(name)) {
-        found.push(`attribute ${name}`);
-      }
-      if (name === 'class') {
-        for (const token of value.split(/\s+/).filter(Boolean)) {
-          if (!contract.classes.has(token)) found.push(`class ${token}`);
-        }
-      }
-    }
-  }
-  return found;
-}
-
 describe('loadTemplateContract', () => {
   it('loads spec 0.1.0', () => {
     const c = loadTemplateContract(BLOCKS, 'spec', '0.1.0');
@@ -92,6 +135,13 @@ describe('loadTemplateContract', () => {
     expect(c?.data['data-count']?.test('12')).toBe(true);
     expect(c?.data['data-count']?.test('012')).toBe(false);
     expect(c?.data['data-count']?.test('1\n')).toBe(false);
+  });
+
+  it('spec 0.1.0 contract.json is exactly the allow-list of its brief', () => {
+    // The contract is the allow-list for untrusted pages: an extra element, class or a loosened
+    // pattern must turn this red.
+    const raw: unknown = JSON.parse(readFileSync(join(SPEC_DIR, 'contract.json'), 'utf8'));
+    expect(raw).toStrictEqual(SPEC_CONTRACT);
   });
 
   it('keeps every contract element inside PAGE_ELEMENTS and names the preamble', () => {
@@ -190,12 +240,8 @@ describe('loadTemplateContract', () => {
 describe('spec template 0.1.0', () => {
   it('styles.css is tokens only and draws no control or approval', () => {
     const css = readFileSync(join(SPEC_DIR, 'styles.css'), 'utf8');
-    expect(css).not.toMatch(
-      /url\(|@import|@font-face|expression\(|#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(|position:\s*(fixed|sticky)|--signal-done|\bbutton\b|\.btn\b|\binput\b|image-set\(|\b(?:color|oklch|oklab|lab|lch|hwb)\(/,
-    );
-    const contents = [...css.matchAll(/(?<![\w-])content:\s*([^;}]*)/g)].map(([, value]) =>
-      value?.trim(),
-    );
+    expect(css).not.toMatch(STYLES_BANNED);
+    const contents = contentValues(css);
     expect(contents.length).toBeGreaterThan(0);
     // The empty string in either quote form: prettier writes it as '' (singleQuote in .prettierrc).
     expect(contents.every((value) => value === '""' || value === "''")).toBe(true);
@@ -208,17 +254,7 @@ describe('spec template 0.1.0', () => {
 
   it('the scan reports every planted violation', () => {
     const contract = specContract();
-    const cases: [string, string][] = [
-      ['<script>run()</script>', 'element script'],
-      ['<a href="https://example.com">x</a>', 'element a'],
-      ['<a href="https://example.com">x</a>', 'attribute href'],
-      ['<p style="color: red">x</p>', 'attribute style'],
-      ['<p class="lead evil">x</p>', 'class evil'],
-      ['<p data-foo="1">x</p>', 'data name data-foo'],
-      ['<SCRIPT>run()</SCRIPT>', 'element SCRIPT'],
-      ["<p class='evil'>x</p>", 'class evil'],
-    ];
-    for (const [html, report] of cases) {
+    for (const [html, report] of PLANTED_VIOLATIONS) {
       expect({ html, found: outsideContract(html, contract) }).toEqual({
         html,
         found: expect.arrayContaining([report]) as unknown,
