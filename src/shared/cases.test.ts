@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   CASE_TRANSITIONS,
+  CLASSIFY_HOSTS,
   canTransition,
   caseKeyString,
   type CaseKey,
   type CaseKind,
+  type CaseSignalKind,
   type CaseState,
+  type ClassifyHost,
+  type ClassifyInput,
+  type CloseSignal,
 } from './cases';
 
 const STATES: readonly CaseState[] = ['open', 'decided', 'closed-elsewhere', 'parked'];
@@ -107,5 +112,27 @@ describe('caseKeyString', () => {
     const e = key({ cwd: 'C:\\a', askerNonce: 'b' });
     const f = key({ cwd: 'C:\\a","b', askerNonce: '' });
     expect(caseKeyString(e)).not.toBe(caseKeyString(f));
+  });
+});
+
+describe('wave-1 names', () => {
+  it('session-removed is a CaseSignalKind and a CloseSignal', () => {
+    const kind = 'session-removed' satisfies CaseSignalKind;
+    const signal: CloseSignal = kind;
+    expect(signal).toBe('session-removed');
+  });
+
+  it('a classify input may name its host; absent means tool-call', () => {
+    const hosts: readonly ClassifyHost[] = CLASSIFY_HOSTS;
+    expect(hosts).toEqual(['tool-call', 'skill', 'process-run']);
+    const input: ClassifyInput = {
+      tool: 'Bash',
+      input: { command: 'npm test' },
+      cwd: 'C:\\work\\acme-app',
+      worktree: 'C:\\work\\acme-app',
+      projectId: 'acme-app',
+      host: hosts[2],
+    };
+    expect(input.host).toBe('process-run');
   });
 });

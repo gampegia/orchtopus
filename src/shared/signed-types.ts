@@ -1,7 +1,10 @@
 // Wire types of signed answers, verdicts and hellos (spec 1.3, 2.3, 3.1). Types and constants
 // only, so the web project and the guard bundle can use them; signing and verifying live in
 // decision-signing.ts (node:crypto).
-import type { Verdict } from './cases';
+import type { ClassifyHost, Verdict } from './cases';
+
+/** The verdict hosts, passed on from cases.ts for decision-signing.ts, which imports only pure modules. */
+export { CLASSIFY_HOSTS } from './cases';
 
 /** `closed` and `park` never let a held call pass; askers treat them as "no decision". */
 export type AnswerOutcome = 'allow' | 'deny' | 'closed' | 'park';
@@ -36,6 +39,11 @@ export interface VerdictBody {
   rulesVersion: string;
   verdict: Verdict;
   expiresAt: string;
+  /**
+   * The host the verdict was asked for (M3 wave 1); absent means `tool-call`. A verdict signed
+   * for one host is never accepted for another (`host-mismatch`).
+   */
+  host?: ClassifyHost;
 }
 
 export interface SignedVerdict {
@@ -50,7 +58,8 @@ export interface SignedVerdict {
  *    closed or park answer whose hook output allows);
  * 2. `bad-signature`;
  * 3. `case-mismatch` (answers only, when the asker knows the case id), `nonce-mismatch`,
- *    `session-mismatch`, `input-mismatch`, `cwd-mismatch`;
+ *    `session-mismatch`, `input-mismatch`, `cwd-mismatch`, `host-mismatch` (verdicts only;
+ *    an absent host on either side is `tool-call`);
  * 4. `expired` (also for an invalid `now`), then `malformed` again for an expiry further away
  *    than the signature lifetime plus `MAX_CLOCK_SKEW_S`.
  */
@@ -63,6 +72,7 @@ export const VERIFY_REASONS = [
   'session-mismatch',
   'input-mismatch',
   'cwd-mismatch',
+  'host-mismatch',
 ] as const;
 
 export type VerifyReason = (typeof VERIFY_REASONS)[number];

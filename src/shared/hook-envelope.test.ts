@@ -5,6 +5,7 @@ import { hashToolInput, sha256Hex } from './hash';
 import {
   HOOK_FIELDS,
   MAX_ASSISTANT_MESSAGE_LENGTH,
+  MAX_MEMORY_TOOL_INPUT,
   MEMORY_ONLY_FIELDS,
   memoryOnlyFields,
   parseEnvelope,
@@ -62,7 +63,7 @@ describe('HOOK_FIELDS', () => {
   });
 
   it('last_assistant_message is memory only, never a kept field', () => {
-    expect(MEMORY_ONLY_FIELDS).toEqual(['last_assistant_message']);
+    expect(MEMORY_ONLY_FIELDS).toEqual(['last_assistant_message', 'tool_input']);
     expect(HOOK_FIELDS).not.toContain('last_assistant_message');
     const envelope = parsed({
       ...(envelopeFor(fixture('Stop.final.json'), {}) as object),
@@ -113,6 +114,17 @@ describe('memoryOnlyFields', () => {
     const kept = memoryOnlyFields({ fields: { last_assistant_message: text } });
     expect(kept.last_assistant_message?.isWellFormed()).toBe(true);
     expect(kept.last_assistant_message?.endsWith(`x${TRUNCATED_MARKER}`)).toBe(true);
+  });
+
+  it('tool_input is named and capped but not read yet, and never enters an envelope (M3 wave 1)', () => {
+    expect(MAX_MEMORY_TOOL_INPUT).toBe(16_000);
+    const toolInput = { tool: 'Bash', input: { command: 'rm -rf build' } };
+    expect(memoryOnlyFields({ fields: { tool_input: toolInput } })).toEqual({});
+    const envelope = parsed({
+      ...(envelopeFor(fixture('Stop.final.json'), {}) as object),
+      fields: { stop_hook_active: false, tool_input: toolInput },
+    });
+    expect(envelope.fields).toEqual({ stop_hook_active: false });
   });
 });
 

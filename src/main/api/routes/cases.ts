@@ -15,6 +15,8 @@ import {
   answerQuerySchema,
   classifyRequestSchema,
   decisionBodySchema,
+  holdParamsSchema,
+  holdStartBodySchema,
   openCaseSchema,
   parseBody,
   redeliverBodySchema,
@@ -84,6 +86,19 @@ export function createCaseRoutes(deps: CaseRoutesDeps): RouteTable {
         body: await deps.cases.sendAgain(req.params['id'] ?? '', body.holdMs),
       };
     },
+    // M3 wave 1 (A8): the server-measured hold. Input is checked first (422); the service stubs
+    // answer 404 until lane 2.
+    'POST /v1/cases/:id/hold': (req) =>
+      Promise.resolve().then(() => {
+        parseBody(holdStartBodySchema, req.body);
+        return { status: 200, body: deps.cases.startHold(req.params['id'] ?? '') };
+      }),
+    'DELETE /v1/cases/:id/hold/:holdId': (req) =>
+      Promise.resolve().then(() => {
+        const { holdId } = parseBody(holdParamsSchema, req.params);
+        deps.cases.cancelHold(req.params['id'] ?? '', holdId);
+        return { status: 204 };
+      }),
     'GET /v1/inbox': () => Promise.resolve({ status: 200, body: deps.cases.inbox() }),
     [CLASSIFY_ROUTE]: async (req) => {
       const body = parseBody(classifyRequestSchema, req.body);
@@ -122,6 +137,7 @@ export function createCaseRoutes(deps: CaseRoutesDeps): RouteTable {
             worktree: session.worktreePath,
             projectId: session.projectId,
             sessionId: body.sessionId,
+            ...(body.host === undefined ? {} : { host: body.host }),
           }),
         );
       } catch {
@@ -149,6 +165,8 @@ export function createCaseRoutes(deps: CaseRoutesDeps): RouteTable {
         rulesVersion,
         verdict,
         expiresAt: new Date(deps.clock().getTime() + SIGNATURE_TTL_S * 1000).toISOString(),
+        // The verdict is bound to the host it was asked for, only when the request named one.
+        ...(body.host === undefined ? {} : { host: body.host }),
       });
       return { status: 200, body: signed };
     },

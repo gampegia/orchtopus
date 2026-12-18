@@ -64,6 +64,7 @@ describe('timings', () => {
       RELEASE_CLAIM_GRACE_S: 10,
       RELEASE_CLAIM_GRACE_ON: false,
       HOLD_MS: 1000,
+      HOLD_MAX_AGE_MS: 10_000,
       BASH_DEFAULT_LIMIT_S: 120,
       TERMINAL_ONLY_AFTER_S: 2,
       HEARTBEAT_LOG_EVERY_S: 60,

@@ -933,6 +933,105 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(existsSync(debugLog)).toBe(false);
   });
 
+  it('dropSession settles nothing when the session.removed append throws', async () => {
+    const view = await service().start(input());
+    const probeId = 'remove-probe-0001';
+    let called = false;
+    let settled = false;
+    const failing = new Proxy(store, {
+      get(target, key, receiver) {
+        if (key !== 'append') return Reflect.get(target, key, receiver) as unknown;
+        return (event: Parameters<Store['append']>[0]) => {
+          if (event.type === 'session.removed') throw new Error('append failed');
+          return target.append(event);
+        };
+      },
+    });
+    const s = service({
+      store: failing,
+      beforeRemove: () => {
+        called = true;
+        failing.append({
+          id: probeId,
+          type: 'audit.refused',
+          at: clock(),
+          payload: {
+            route: 'DELETE /v1/sessions/:id',
+            presented: 'ui',
+            sessionId: null,
+            reason: 'probe',
+          },
+        });
+        return {
+          settle: () => {
+            settled = true;
+          },
+        };
+      },
+    });
+    await expect(s.remove(view.id, true)).rejects.toThrow('append failed');
+    expect(called).toBe(true);
+    expect(settled).toBe(false);
+    expect(store.has(probeId)).toBe(false);
+    expect(getSession(store.db, view.id)).toBeDefined();
+  });
+
+  it('beforeRemove runs inside the transaction, settle after it', async () => {
+    const view = await service().start(input());
+    const order: string[] = [];
+    let inTransaction: boolean | null = null;
+    const watched = new Proxy(store, {
+      get(target, key, receiver) {
+        if (key === 'append') {
+          return (event: Parameters<Store['append']>[0]) => {
+            const result = target.append(event);
+            if (event.type === 'session.removed') order.push('append');
+            return result;
+          };
+        }
+        if (key === 'transaction') {
+          return <T>(fn: () => T): T => {
+            const result = target.transaction(fn);
+            order.push('commit');
+            return result;
+          };
+        }
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+    });
+    await service({
+      store: watched,
+      beforeRemove: () => {
+        order.push('before');
+        inTransaction = store.db.inTransaction;
+        return {
+          settle: () => {
+            order.push('settle');
+          },
+        };
+      },
+    }).remove(view.id, true);
+    expect(order).toEqual(['before', 'append', 'commit', 'settle']);
+    expect(inTransaction).toBe(true);
+    expect(getSession(store.db, view.id)).toBeUndefined();
+  });
+
+  it('a settle that throws logs a static text, never the error message', async () => {
+    const view = await service().start(input());
+    const lines: string[] = [];
+    await service({
+      log: (text) => lines.push(text),
+      beforeRemove: () => ({
+        settle: () => {
+          throw new Error('git push --force origin main');
+        },
+      }),
+    }).remove(view.id, true);
+    expect(getSession(store.db, view.id)).toBeUndefined();
+    expect(lines).toContain(`Could not settle the removal of ${view.id}`);
+    expect(lines.join('\n')).not.toContain('git push');
+  });
+
   it('rewriteSessionFiles leaves the hook tokens to the startup (Task 20c)', async () => {
     const view = await service().start(input());
     rmSync(hookTokenFile(paths, view.id));

@@ -12,7 +12,7 @@ import { TRUNCATED_MARKER } from '../../shared/wire-values';
 import { HttpError } from '../api/router';
 import { hookCaller, UI_CALLER } from '../api/testing';
 import { getCase } from '../store/projections';
-import { HOLD_MS, REJOIN_S } from '../timings';
+import { HOLD_DEADLINE_S, HOLD_MS, REJOIN_S } from '../timings';
 import {
   CHECK_FAILED_AUDIT,
   CHECK_FAILED_MESSAGE,
@@ -1866,5 +1866,30 @@ describe('call signals and delivery memory (Task 5c)', () => {
     expect(h.service.get(terminalId)?.deliveryState).toBe('none');
     // Another session's entries stay.
     expect(h.service.get(otherId)?.deliveryState).toBe('not-delivered-terminal');
+  });
+});
+
+describe('wave-1 names (M3 Task 0)', () => {
+  it('callOf returns the full call while the text is in memory and null after pruneAll', async () => {
+    const req = h.permission({ kind: 'question' });
+    const opened = await h.service.open(req, caller);
+    if (opened.status !== 'open') throw new Error('expected an open case');
+    expect(h.service.callOf(opened.caseId)).toEqual({
+      sessionId: SESSION,
+      tool: 'Bash',
+      input: req.input,
+      cwd: WORKTREE,
+    });
+    expect(h.service.callOf('unknown-case')).toBeNull();
+    // Closed and past its asker's deadline: the sweep's pruneAll frees text and input.
+    h.service.signal({ origin: 'hook', sessionId: SESSION, kind: 'next-turn' });
+    expect(h.service.get(opened.caseId)?.state).toBe('closed-elsewhere');
+    h.advance(HOLD_DEADLINE_S + 1);
+    h.service.sweep();
+    expect(h.service.callOf(opened.caseId)).toBeNull();
+  });
+
+  it('reopenAfterRestart returns stalledOpen: []', () => {
+    expect(h.service.reopenAfterRestart()).toEqual({ stalledOpen: [] });
   });
 });

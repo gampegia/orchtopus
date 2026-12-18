@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { InboxView, NoticeView, StreamMessage } from '../shared/api-types';
 import { applyStreamMessage } from '../shared/client-state';
-import { createAppContext, type AppContext } from './app-context';
+import { createAppContext, sessionCasesOf, type AppContext, type CaseSource } from './app-context';
 import { resolveDataPaths, sessionFiles } from './data-folder';
 import { openStore, type Store } from './store/event-log';
 import { makeTempDir, stepClock, type TempDir } from './store/testing';
@@ -188,5 +188,38 @@ describe('app context', () => {
     });
     await ctx.flush();
     expect(existsSync(sessionFiles(paths, 'gone').dir)).toBe(false);
+  });
+});
+
+describe('session cases (M3 wave 1)', () => {
+  const inbox = (): InboxView => ({
+    ready: true,
+    count: { known: true, count: 0 },
+    needsYou: [],
+    fyi: [],
+    recent: [],
+    notices: [],
+  });
+
+  it('a case source without sessionCases counts nothing for a session', () => {
+    expect(sessionCasesOf(null, 's1')).toEqual({ counted: 0, stalled: false });
+    expect(sessionCasesOf({ inbox, count: () => inbox().count }, 's1')).toEqual({
+      counted: 0,
+      stalled: false,
+    });
+  });
+
+  it('a case source with sessionCases answers for the session', () => {
+    const asked: string[] = [];
+    const source: CaseSource = {
+      inbox,
+      count: () => inbox().count,
+      sessionCases: (sessionId) => {
+        asked.push(sessionId);
+        return { counted: 2, stalled: true };
+      },
+    };
+    expect(sessionCasesOf(source, 's1')).toEqual({ counted: 2, stalled: true });
+    expect(asked).toEqual(['s1']);
   });
 });

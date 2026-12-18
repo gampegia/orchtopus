@@ -25,6 +25,7 @@ import { createAuditWriter } from './api/audit';
 import { createHookTokens } from './api/hook-tokens';
 import { createCaseRoutes } from './api/routes/cases';
 import { createCoreRoutes } from './api/routes/core';
+import { createDetectorRoutes } from './api/routes/detector';
 import { createHookRoutes, setEnvelopeListener } from './api/routes/hooks';
 import { createNotificationRoutes } from './api/routes/notifications';
 import { createProjectRoutes } from './api/routes/projects';
@@ -623,6 +624,7 @@ async function runSequence(deps: StartupDeps, progress: StartupProgress): Promis
         audit,
         detector: { classify, rulesVersion: (projectId) => detector.rulesVersion(projectId) },
       }),
+      ...createDetectorRoutes({ store, cases, detector, sessions, clock: dateClock }),
       ...createNotificationRoutes({
         reset: () =>
           deps.registration === undefined

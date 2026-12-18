@@ -138,6 +138,11 @@ beforeEach(async () => {
         entry.settledAt = Date.now();
       });
     },
+    // Late-bound, so a test can spy on the service's hold calls.
+    startHold: (id) => cases.startHold(id),
+    cancelHold: (id, holdId) => {
+      cases.cancelHold(id, holdId);
+    },
   };
   api = await startTestApi({
     audit,
@@ -417,6 +422,39 @@ describe('case routes', () => {
     expect(await redelivered.json()).toMatchObject({ id: ab?.id, deliveryState: 'waiting' });
   });
 
+  it('the hold routes check their input before the service; valid input reaches the 404 stubs (M3 wave 1)', async () => {
+    const start = vi.spyOn(cases, 'startHold');
+    const cancel = vi.spyOn(cases, 'cancelHold');
+    const holdId = 'a'.repeat(32);
+
+    for (const bad of ['a'.repeat(31), 'A'.repeat(32), `${'a'.repeat(32)}0`]) {
+      const res = await api.request(`/v1/cases/case-1/hold/${bad}`, { method: 'DELETE' });
+      expect(res.status).toBe(422);
+      expect(await res.json()).toMatchObject({ field: 'holdId' });
+    }
+    expect(cancel).not.toHaveBeenCalled();
+    const cancelled = await api.request(`/v1/cases/case-1/hold/${holdId}`, { method: 'DELETE' });
+    expect(cancelled.status).toBe(404);
+    expect(cancel).toHaveBeenCalledWith('case-1', holdId);
+
+    const withBody = await api.request('/v1/cases/case-1/hold', {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({ holdMs: HOLD_MS }),
+    });
+    expect(withBody.status).toBe(422);
+    expect(start).not.toHaveBeenCalled();
+    for (const body of ['{}', undefined]) {
+      const res = await api.request('/v1/cases/case-1/hold', {
+        method: 'POST',
+        headers: jsonHeaders,
+        ...(body === undefined ? {} : { body }),
+      });
+      expect(res.status).toBe(404);
+    }
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
   it('GET /v1/inbox returns InboxView', async () => {
     const req = openRequest('permission', { command: 'npm test' });
     await api.hookRequest(SESSION, '/v1/cases', {
@@ -599,5 +637,46 @@ describe('case routes', () => {
     } finally {
       await detectorApi.stop();
     }
+  });
+
+  it('POST /v1/danger/classify signs host only when the request carried one (M3 wave 1)', async () => {
+    const input = { command: 'git push --force origin main' };
+    const ask = async (host?: string): Promise<unknown> => {
+      const res = await api.hookRequest(SESSION, '/v1/danger/classify', {
+        method: 'POST',
+        headers: jsonHeaders,
+        body: JSON.stringify({
+          v: 1,
+          sessionId: SESSION,
+          tool: 'Bash',
+          input,
+          cwd: WORKTREE,
+          askerNonce: nonce(),
+          ...(host === undefined ? {} : { host }),
+        }),
+      });
+      expect(res.status).toBe(200);
+      return res.json();
+    };
+    const expectFor = (signed: unknown) => ({
+      askerNonce: (signed as { body: { askerNonce: string } }).body.askerNonce,
+      sessionId: SESSION,
+      inputHash: hashToolInput('Bash', input),
+      cwd: WORKTREE,
+      now: clock(),
+    });
+    const plain = await ask();
+    expect(Object.keys((plain as { body: object }).body)).not.toContain('host');
+    expect(verifyVerdict(keys.publicKeyPem, plain, expectFor(plain)).ok).toBe(true);
+    const screened = await ask('process-run');
+    expect((screened as { body: { host?: string } }).body.host).toBe('process-run');
+    expect(verifyVerdict(keys.publicKeyPem, screened, expectFor(screened))).toEqual({
+      ok: false,
+      reason: 'host-mismatch',
+    });
+    expect(
+      verifyVerdict(keys.publicKeyPem, screened, { ...expectFor(screened), host: 'process-run' })
+        .ok,
+    ).toBe(true);
   });
 });

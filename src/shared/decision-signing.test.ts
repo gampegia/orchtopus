@@ -299,7 +299,56 @@ describe('verifyAnswer', () => {
       'session-mismatch',
       'input-mismatch',
       'cwd-mismatch',
+      'host-mismatch',
     ]);
+  });
+});
+
+describe('verifyVerdict host (M3 wave 1)', () => {
+  it('a verdict signed for process-run fails verifyVerdict expecting tool-call with host-mismatch', () => {
+    const signed = signVerdict(keys.privateKey, verdictBody({ host: 'process-run' }));
+    const mismatch = { ok: false, reason: 'host-mismatch' };
+    expect(verifyVerdict(keys.publicKeyPem, signed, expectVerdict)).toEqual(mismatch);
+    expect(
+      verifyVerdict(keys.publicKeyPem, signed, { ...expectVerdict, host: 'tool-call' }),
+    ).toEqual(mismatch);
+    expect(verifyVerdict(keys.publicKeyPem, signed, { ...expectVerdict, host: 'skill' })).toEqual(
+      mismatch,
+    );
+    expect(
+      verifyVerdict(keys.publicKeyPem, signed, { ...expectVerdict, host: 'process-run' }),
+    ).toEqual({ ok: true, body: verdictBody({ host: 'process-run' }) });
+  });
+
+  it('a verdict signed for each host verifies when that host is expected', () => {
+    for (const host of ['tool-call', 'skill', 'process-run'] as const) {
+      const signed = signVerdict(keys.privateKey, verdictBody({ host }));
+      expect(verifyVerdict(keys.publicKeyPem, signed, { ...expectVerdict, host })).toEqual({
+        ok: true,
+        body: verdictBody({ host }),
+      });
+    }
+  });
+
+  it('a verdict signed without host verifies as tool-call and fails expecting process-run', () => {
+    const signed = signVerdict(keys.privateKey, verdictBody());
+    expect(verifyVerdict(keys.publicKeyPem, signed, expectVerdict).ok).toBe(true);
+    expect(
+      verifyVerdict(keys.publicKeyPem, signed, { ...expectVerdict, host: 'tool-call' }).ok,
+    ).toBe(true);
+    expect(
+      verifyVerdict(keys.publicKeyPem, signed, { ...expectVerdict, host: 'process-run' }),
+    ).toEqual({ ok: false, reason: 'host-mismatch' });
+  });
+
+  it('a verdict whose host is not a known host is malformed', () => {
+    const body = { ...verdictBody(), host: 'other' };
+    const signed = { body, sig: rawSign(keys.privateKey, VERDICT_CONTEXT, body) };
+    expect(verifyVerdict(keys.publicKeyPem, signed, expectVerdict)).toEqual({
+      ok: false,
+      reason: 'malformed',
+    });
+    expect(() => signVerdict(keys.privateKey, body as unknown as VerdictBody)).toThrow(TypeError);
   });
 });
 

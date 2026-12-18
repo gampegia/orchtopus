@@ -14,16 +14,28 @@ import { SPOOL_CASE_PREFIX, type CheckOrderContext, type OpenEffects } from './c
 import { ptyMessage } from './pty-message';
 import { createReleases } from './releases';
 import { assertTransition } from './transitions';
-import type { AppendEvent, CaseServiceDeps, SignAnswer, StoredFacts } from './types';
+import type {
+  AppendEvent,
+  CaseCall,
+  CaseChangeMeta,
+  CaseServiceDeps,
+  RemovalEffects,
+  SessionCases,
+  SignAnswer,
+  StoredFacts,
+} from './types';
 import { deliveredForLatest, RULE_UNVERIFIED, withClassifyTimeout } from './case-service-helpers';
 import type { BlastResult } from '../danger/blast';
+
+/** The answer of a wave-1 route or function whose lane has not built it yet. */
+const NOT_BUILT = 'Not built yet';
 
 export function createCaseCore(deps: CaseServiceDeps) {
   const { store } = deps;
   const db = store.db;
   const releases = createReleases({ store, clock: deps.clock });
   const memory = createCaseMemories();
-  const listeners = new Set<(c: CaseView) => void>();
+  const listeners = new Set<(c: CaseView, meta: CaseChangeMeta) => void>();
   const answerWait = createAnswerWait();
   /**
    * Decisions of this app run that have not reached the session yet (an asker still to poll,
@@ -76,9 +88,11 @@ export function createCaseCore(deps: CaseServiceDeps) {
     const v = get(caseId);
     if (!v) return undefined;
     publish({ v: 1, kind: 'case', case: v });
+    // M3 wave 1: `live` is set by Task 1.6; until then every change reads as not live.
+    const meta: CaseChangeMeta = { live: false };
     for (const fn of listeners) {
       try {
-        fn(v);
+        fn(v, meta);
       } catch {
         // A failing listener must not stop the others or the asker's answer.
       }
@@ -300,6 +314,42 @@ export function createCaseCore(deps: CaseServiceDeps) {
     return { known: true, count: n };
   }
 
+  // M3 wave 1 stubs (Task 0): the names every lane builds on, with the signatures of
+  // `CaseService` (parameters left out until a lane reads them). Lane 1 replaces
+  // `sessionCases`, `closeForRemoval` and `closeOrphans`; lane 2 the hold functions.
+
+  function sessionCases(): SessionCases {
+    return { counted: 0, stalled: false };
+  }
+
+  function closeForRemoval(): RemovalEffects {
+    return { settle: () => undefined };
+  }
+
+  function closeOrphans(): void {
+    // Stub: nothing to close yet.
+  }
+
+  function startHold(): { holdId: string } {
+    throw new HttpError(404, NOT_BUILT);
+  }
+
+  function cancelHold(): void {
+    throw new HttpError(404, NOT_BUILT);
+  }
+
+  function claimHold(): number {
+    throw new HttpError(404, NOT_BUILT);
+  }
+
+  /** The full call while its input is in memory (spec 3.5); null once freed or never kept. */
+  function callOf(caseId: string): CaseCall | null {
+    const row = getCase(db, caseId);
+    const input = memory.get(caseId)?.input;
+    if (!row || row.toolName === null || input === undefined) return null;
+    return { sessionId: row.sessionId, tool: row.toolName, input, cwd: row.cwd };
+  }
+
   return {
     deps,
     store,
@@ -329,6 +379,13 @@ export function createCaseCore(deps: CaseServiceDeps) {
     ruleRefusal,
     scheduleBlast,
     count,
+    sessionCases,
+    closeForRemoval,
+    closeOrphans,
+    startHold,
+    cancelHold,
+    claimHold,
+    callOf,
   };
 }
 

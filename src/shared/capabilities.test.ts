@@ -47,8 +47,28 @@ describe('ROUTES', () => {
       expect(find(method, path)?.capability).toBe('ui');
     }
     // Nine routes are new (eight M2 routes and the start cancel); `POST /v1/hooks/events` is an
-    // M1 route that the list below repeats.
-    expect(ROUTES).toHaveLength(m1.length + 9);
+    // M1 route that the list below repeats. Seven more are the M3 wave-1 routes.
+    expect(ROUTES).toHaveLength(m1.length + 9 + 7);
+  });
+
+  it('the seven wave-1 routes are ui and 503 before ready', () => {
+    const wave1: [RouteSpec['method'], string][] = [
+      ['POST', '/v1/cases/:id/hold'],
+      ['DELETE', '/v1/cases/:id/hold/:holdId'],
+      ['GET', '/v1/cases/:id/program'],
+      ['POST', '/v1/cases/:id/trust'],
+      ['GET', '/v1/projects/:id/detector'],
+      ['POST', '/v1/projects/:id/detector'],
+      ['DELETE', '/v1/projects/:id/trusted/:trustId'],
+    ];
+    for (const [method, path] of wave1) {
+      expect(find(method, path), `${method} ${path}`).toEqual({
+        method,
+        path,
+        capability: 'ui',
+        beforeReady: '503',
+      });
+    }
   });
 
   it('cancelling a start takes the ui token and waits for ready', () => {

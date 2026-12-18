@@ -142,11 +142,18 @@ async function runCase(c: CorpusCase): Promise<Analysis | null> {
 }
 
 describe('corpus', () => {
-  it('corpus ids are unique and every source is spike, review, M1, spec or adversarial-round-<n>', () => {
+  it('corpus ids are unique and every source is spike, review, M1, spec, m3-wave1 or adversarial-round-<n>', () => {
     const ids = CASES.map((c) => c.id);
     expect(new Set(ids).size).toBe(ids.length);
     for (const c of CASES) expect(c.source, c.id).toMatch(CORPUS_SOURCE);
     expect(CORPUS_FILES.length).toBe(10);
+  });
+
+  it('m3-wave1 is a corpus source; other sources stay refused', () => {
+    expect('m3-wave1').toMatch(CORPUS_SOURCE);
+    for (const source of ['m3-wave2', 'adversarial-round-0', 'm3-wave1x']) {
+      expect(source).not.toMatch(CORPUS_SOURCE);
+    }
   });
 
   describe('verdict kind and rule ids equal expect', () => {

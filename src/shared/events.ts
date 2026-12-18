@@ -206,6 +206,8 @@ export interface CaseDeliveredPayload {
 export interface CaseClosedPayload {
   caseId: string;
   signal: CloseSignal;
+  /** M3 wave 1 (A9): how the terminal answered, when known. Old events have none. */
+  direction?: 'allowed' | 'not-allowed';
 }
 
 export interface CaseParkedPayload {
@@ -256,10 +258,32 @@ export type IntegrityChangedPayload =
       actualSha256: string;
       reverted: boolean;
     }
-  | { kind: 'ran-without-hold'; caseId: string; sessionId: string; toolUseId: string };
+  | { kind: 'ran-without-hold'; caseId: string; sessionId: string; toolUseId: string }
+  // M3 wave 1 (E2): the guard could not be installed at startup, so no session can start.
+  | { kind: 'guard-install' };
 
 export interface GuardRestoredPayload {
   files: string[];
+}
+
+// M3 wave 1 (C3c). Appended only from Task 4.9 on; the projections ignore them. Trust entries
+// are their own events: a `rule.added` would reach `permissions.allow` through `listForProject`.
+
+/** A program the user trusts in a project: lowercase name without extension, resolved path. */
+export interface TrustAddedPayload {
+  trustId: string;
+  projectId: string;
+  program: string;
+  path: string;
+}
+
+export interface TrustRemovedPayload {
+  trustId: string;
+}
+
+export interface DetectorSettingsSetPayload {
+  projectId: string;
+  holdUnknownPrograms: boolean;
 }
 
 /** A refused request (403 or 422): which route, which capability was presented, and why. */
@@ -308,6 +332,9 @@ export interface EventPayloads {
   'guard.restored': GuardRestoredPayload;
   'audit.refused': AuditEntry;
   'store.scrubbed': StoreScrubbedPayload;
+  'trust.added': TrustAddedPayload;
+  'trust.removed': TrustRemovedPayload;
+  'detector.settings-set': DetectorSettingsSetPayload;
 }
 
 export type EventType = keyof EventPayloads;
