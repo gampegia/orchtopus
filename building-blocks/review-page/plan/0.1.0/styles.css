@@ -208,6 +208,12 @@ section[data-review-section='needs'] {
     color-mix(in srgb, var(--signal-plan) var(--mix-decision-edge), transparent);
 }
 
+/* No decision: the card carries no signal colour */
+section[data-review-section='needs']:has(> .none) {
+  background: var(--surface-inset);
+  box-shadow: none;
+}
+
 .needs-label,
 .info-label {
   display: flex;
@@ -286,18 +292,21 @@ section[data-review-section='risks'] > h2 + .risk {
   text-align: right;
 }
 
-/* Lanes and waves: a column per wave; many waves scroll inside the map, never squeeze it */
+/* Lanes and waves: a column per wave. The div around the table scrolls, so many waves scroll
+   inside the map instead of squeezing it, and the table keeps its table semantics. */
 
-table.lanes {
-  display: block;
-  width: max-content;
+section[data-review-section='flow'] > div {
+  width: fit-content;
   max-width: 100%;
   overflow-x: auto;
   margin-bottom: var(--space-2);
   padding: var(--space-1) 0 var(--space-2);
-  border-collapse: collapse;
   border-radius: var(--radius-bar);
   background: var(--surface-inset);
+}
+
+table.lanes {
+  border-collapse: collapse;
 }
 
 table.lanes th {
@@ -330,16 +339,13 @@ table.lanes td.lane-name {
 .node {
   display: block;
   max-width: calc(var(--size-sidebar) * 3 / 4);
-  height: var(--size-control-tiny);
-  padding: 0 var(--space-2);
+  min-height: var(--size-control-tiny);
+  padding: var(--space-1-5) var(--space-2);
   border-radius: var(--radius-control);
   background: var(--surface-panel);
   box-shadow: var(--shadow-row);
   font-size: var(--type-meta);
-  line-height: var(--size-control-tiny);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: var(--leading-meta);
 }
 
 .node + .node {
@@ -434,9 +440,6 @@ details.step[open] > summary::after {
 .task-title {
   flex: 1 1 calc(var(--size-sidebar) + var(--space-12));
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .task-flag {
@@ -450,7 +453,7 @@ details.step[open] > summary::after {
   white-space: nowrap;
 }
 
-.task-flag:empty {
+details.task:not([data-need-ref]) .task-flag {
   display: none;
 }
 
@@ -464,10 +467,10 @@ details.step[open] > summary::after {
 }
 
 .task-lane {
+  min-width: 0;
   font-size: var(--type-meta);
   line-height: var(--leading-meta);
   color: var(--text-muted);
-  white-space: nowrap;
 }
 
 .task-body {
@@ -533,19 +536,9 @@ details.step > summary {
   align-items: center;
   gap: var(--layout-icon-gap);
   min-height: var(--size-nav-row);
-  padding: 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-control);
   transition: background-color var(--motion-fast) var(--motion-ease-hover);
-}
-
-/* An open ring: a step not yet done, drawn as a shape */
-details.step > summary::before {
-  content: '';
-  flex: none;
-  width: var(--size-lamp);
-  height: var(--size-lamp);
-  border-radius: var(--radius-round);
-  box-shadow: inset 0 0 0 var(--border-width-strong) var(--text-muted);
 }
 
 .step-no {
@@ -557,10 +550,8 @@ details.step > summary::before {
 }
 
 .step-title {
+  flex: 1 1 auto;
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 details.step > pre {

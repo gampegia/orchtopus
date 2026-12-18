@@ -38,30 +38,32 @@
     </section>
     <section data-review-section="flow">
       <h2>Lanes and waves</h2>
-      <table class="lanes" data-source-heading="The lanes heading of the Markdown">
-        <thead>
-          <tr>
-            <th>Lane</th>
-            <th>Wave 1</th>
-            <th>Wave 2</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td class="lane-name">The lane's name</td>
-            <td>
-              <span class="node" data-task-ref="1" data-need-ref="N1"
-                ><span class="task-no">1</span>The task, short</span
-              >
-            </td>
-            <td>
-              <span class="node" data-task-ref="2"
-                ><span class="task-no">2</span>The next task</span
-              >
-            </td>
-          </tr>
-        </tbody>
-      </table>
+      <div>
+        <table class="lanes" data-source-heading="The lanes heading of the Markdown">
+          <thead>
+            <tr>
+              <th>Lane</th>
+              <th>Wave 1</th>
+              <th>Wave 2</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="lane-name">The lane's name</td>
+              <td>
+                <span class="node" data-task-ref="1" data-need-ref="N1"
+                  ><span class="task-no">1</span>The task, short</span
+                >
+              </td>
+              <td>
+                <span class="node" data-task-ref="2"
+                  ><span class="task-no">2</span>The next task</span
+                >
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
       <p class="muted">
         A column is one wave; the tasks in one column run at the same time. A lamp marks a task that
         touches a decision that needs you.
@@ -119,6 +121,54 @@ The step, copied verbatim from its - [ ] **Step 1 line to the last line under it
           </div>
         </div>
       </details>
+      <details
+        class="task"
+        data-task="2"
+        data-steps="1"
+        data-lane="1"
+        data-wave="2"
+        data-after="1"
+        data-source-heading="The task heading, as in the Markdown"
+      >
+        <summary>
+          <span class="task-no">2</span
+          ><span class="task-title">A task without a decision: its flag stays empty</span
+          ><span class="task-flag"></span><span class="task-lane">The lane · wave 2</span>
+        </summary>
+        <div class="task-body">
+          <p>What the task does, in one or two sentences</p>
+          <table class="task-facts">
+            <tbody>
+              <tr>
+                <th>After</th>
+                <td>Task 1</td>
+              </tr>
+              <tr>
+                <th>Agent</th>
+                <td>Who builds it, with model and effort</td>
+              </tr>
+              <tr>
+                <th>Reviews</th>
+                <td>The reviewers the plan names</td>
+              </tr>
+              <tr>
+                <th>Files</th>
+                <td class="mono">The files it creates or changes</td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="steps">
+            <details class="step" data-step="1">
+              <summary>
+                <span class="step-no">Step 1</span
+                ><span class="step-title">The step, in a few words</span>
+              </summary>
+              <pre data-step-source>
+The step, copied verbatim from its - [ ] **Step 1 line to the last line under it</pre>
+            </details>
+          </div>
+        </div>
+      </details>
     </section>
     <section data-review-section="info">
       <h2 class="info-label">Info</h2>
@@ -126,6 +176,7 @@ The step, copied verbatim from its - [ ] **Step 1 line to the last line under it
         <strong>Something the user should know</strong>
         <p class="info-why">Why it matters, in one sentence</p>
       </div>
+      <p class="none">None: the only line of a section that has nothing in the Markdown</p>
     </section>
     <section data-review-section="source">
       <h2>Source</h2>
