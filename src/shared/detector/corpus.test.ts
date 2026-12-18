@@ -142,7 +142,7 @@ async function runCase(c: CorpusCase): Promise<Analysis | null> {
 }
 
 describe('corpus', () => {
-  it('corpus ids are unique and every source is spike, review, M1, spec or adversarial-round-<n>', () => {
+  it('corpus ids are unique and every source is spike, review, M1, spec, m3-wave1 or adversarial-round-<n>', () => {
     const ids = CASES.map((c) => c.id);
     expect(new Set(ids).size).toBe(ids.length);
     for (const c of CASES) expect(c.source, c.id).toMatch(CORPUS_SOURCE);
