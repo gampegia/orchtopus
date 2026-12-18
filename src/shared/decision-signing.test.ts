@@ -320,6 +320,16 @@ describe('verifyVerdict host (M3 wave 1)', () => {
     ).toEqual({ ok: true, body: verdictBody({ host: 'process-run' }) });
   });
 
+  it('a verdict signed for each host verifies when that host is expected', () => {
+    for (const host of ['tool-call', 'skill', 'process-run'] as const) {
+      const signed = signVerdict(keys.privateKey, verdictBody({ host }));
+      expect(verifyVerdict(keys.publicKeyPem, signed, { ...expectVerdict, host })).toEqual({
+        ok: true,
+        body: verdictBody({ host }),
+      });
+    }
+  });
+
   it('a verdict signed without host verifies as tool-call and fails expecting process-run', () => {
     const signed = signVerdict(keys.privateKey, verdictBody());
     expect(verifyVerdict(keys.publicKeyPem, signed, expectVerdict).ok).toBe(true);

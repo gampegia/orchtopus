@@ -1266,8 +1266,9 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       });
       try {
         effects.settle();
-      } catch (error) {
-        log(`Could not settle the removal of ${row.id}: ${message(error)}`);
+      } catch {
+        // Static text only: a settle error may carry command text, which never goes to the log.
+        log(`Could not settle the removal of ${row.id}`);
       }
     }
     await rm(sessionFiles(paths, row.id).dir, { recursive: true, force: true }).catch(

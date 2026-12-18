@@ -138,6 +138,11 @@ beforeEach(async () => {
         entry.settledAt = Date.now();
       });
     },
+    // Late-bound, so a test can spy on the service's hold calls.
+    startHold: (id) => cases.startHold(id),
+    cancelHold: (id, holdId) => {
+      cases.cancelHold(id, holdId);
+    },
   };
   api = await startTestApi({
     audit,
@@ -415,6 +420,39 @@ describe('case routes', () => {
     });
     expect(redelivered.status).toBe(200);
     expect(await redelivered.json()).toMatchObject({ id: ab?.id, deliveryState: 'waiting' });
+  });
+
+  it('the hold routes check their input before the service; valid input reaches the 404 stubs (M3 wave 1)', async () => {
+    const start = vi.spyOn(cases, 'startHold');
+    const cancel = vi.spyOn(cases, 'cancelHold');
+    const holdId = 'a'.repeat(32);
+
+    for (const bad of ['a'.repeat(31), 'A'.repeat(32), `${'a'.repeat(32)}0`]) {
+      const res = await api.request(`/v1/cases/case-1/hold/${bad}`, { method: 'DELETE' });
+      expect(res.status).toBe(422);
+      expect(await res.json()).toMatchObject({ field: 'holdId' });
+    }
+    expect(cancel).not.toHaveBeenCalled();
+    const cancelled = await api.request(`/v1/cases/case-1/hold/${holdId}`, { method: 'DELETE' });
+    expect(cancelled.status).toBe(404);
+    expect(cancel).toHaveBeenCalledWith('case-1', holdId);
+
+    const withBody = await api.request('/v1/cases/case-1/hold', {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({ holdMs: HOLD_MS }),
+    });
+    expect(withBody.status).toBe(422);
+    expect(start).not.toHaveBeenCalled();
+    for (const body of ['{}', undefined]) {
+      const res = await api.request('/v1/cases/case-1/hold', {
+        method: 'POST',
+        headers: jsonHeaders,
+        ...(body === undefined ? {} : { body }),
+      });
+      expect(res.status).toBe(404);
+    }
+    expect(start).toHaveBeenCalledTimes(2);
   });
 
   it('GET /v1/inbox returns InboxView', async () => {

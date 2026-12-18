@@ -7,7 +7,7 @@
 // release, not against a hostile process of the same user.
 import { createPublicKey, generateKeyPairSync, sign, verify, type KeyObject } from 'node:crypto';
 import { canonicalJson } from './canonical-json';
-import { MAX_CLOCK_SKEW_S, SIGNATURE_TTL_S } from './signed-types';
+import { CLASSIFY_HOSTS, MAX_CLOCK_SKEW_S, SIGNATURE_TTL_S } from './signed-types';
 import { isIsoTime, isText } from './wire-values';
 import type {
   AnswerBody,
@@ -53,7 +53,7 @@ const VERDICT_KEYS = [
 const VERDICT_KEYS_WITH_HOST = [...VERDICT_KEYS, 'host'];
 /** `ClassifyHost`, read through signed-types: this file imports only the pure modules it needs. */
 type ClassifyHost = NonNullable<VerdictBody['host']>;
-const HOSTS: readonly unknown[] = ['tool-call', 'skill', 'process-run'] satisfies ClassifyHost[];
+const HOSTS: readonly unknown[] = CLASSIFY_HOSTS;
 const OUTCOMES: readonly unknown[] = ['allow', 'deny', 'closed', 'park'];
 
 type Fields = Record<string, unknown>;

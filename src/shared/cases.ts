@@ -91,9 +91,11 @@ export type Verdict =
 /**
  * Who asks for a verdict (M3 wave 1, C3b and C3c): a tool call (the helper's `check` mode, the
  * guard's `tool.call`), the helper's skill check, or the guard's screen of another mod's
- * `process.run`. The new holds apply to `tool-call` only.
+ * `process.run`. The new holds apply to `tool-call` only. The one list of hosts: the type, the
+ * classify schema and the verdict check all read it.
  */
-export type ClassifyHost = 'tool-call' | 'skill' | 'process-run';
+export const CLASSIFY_HOSTS = ['tool-call', 'skill', 'process-run'] as const;
+export type ClassifyHost = (typeof CLASSIFY_HOSTS)[number];
 
 export interface ClassifyInput {
   tool: string;

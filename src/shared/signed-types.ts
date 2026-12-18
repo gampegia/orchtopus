@@ -3,6 +3,9 @@
 // decision-signing.ts (node:crypto).
 import type { ClassifyHost, Verdict } from './cases';
 
+/** The verdict hosts, passed on from cases.ts for decision-signing.ts, which imports only pure modules. */
+export { CLASSIFY_HOSTS } from './cases';
+
 /** `closed` and `park` never let a held call pass; askers treat them as "no decision". */
 export type AnswerOutcome = 'allow' | 'deny' | 'closed' | 'park';
 

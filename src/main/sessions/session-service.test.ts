@@ -1016,6 +1016,22 @@ describe('session service', { timeout: 60_000 }, () => {
     expect(getSession(store.db, view.id)).toBeUndefined();
   });
 
+  it('a settle that throws logs a static text, never the error message', async () => {
+    const view = await service().start(input());
+    const lines: string[] = [];
+    await service({
+      log: (text) => lines.push(text),
+      beforeRemove: () => ({
+        settle: () => {
+          throw new Error('git push --force origin main');
+        },
+      }),
+    }).remove(view.id, true);
+    expect(getSession(store.db, view.id)).toBeUndefined();
+    expect(lines).toContain(`Could not settle the removal of ${view.id}`);
+    expect(lines.join('\n')).not.toContain('git push');
+  });
+
   it('rewriteSessionFiles leaves the hook tokens to the startup (Task 20c)', async () => {
     const view = await service().start(input());
     rmSync(hookTokenFile(paths, view.id));

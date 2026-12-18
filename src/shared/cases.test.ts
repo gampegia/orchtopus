@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CASE_TRANSITIONS,
+  CLASSIFY_HOSTS,
   canTransition,
   caseKeyString,
   type CaseKey,
@@ -122,7 +123,8 @@ describe('wave-1 names', () => {
   });
 
   it('a classify input may name its host; absent means tool-call', () => {
-    const hosts = ['tool-call', 'skill', 'process-run'] satisfies ClassifyHost[];
+    const hosts: readonly ClassifyHost[] = CLASSIFY_HOSTS;
+    expect(hosts).toEqual(['tool-call', 'skill', 'process-run']);
     const input: ClassifyInput = {
       tool: 'Bash',
       input: { command: 'npm test' },

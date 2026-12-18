@@ -15,6 +15,8 @@ import {
   answerQuerySchema,
   classifyRequestSchema,
   decisionBodySchema,
+  holdParamsSchema,
+  holdStartBodySchema,
   openCaseSchema,
   parseBody,
   redeliverBodySchema,
@@ -84,15 +86,17 @@ export function createCaseRoutes(deps: CaseRoutesDeps): RouteTable {
         body: await deps.cases.sendAgain(req.params['id'] ?? '', body.holdMs),
       };
     },
-    // M3 wave 1 (A8): the server-measured hold. The service stubs answer 404 until lane 2.
+    // M3 wave 1 (A8): the server-measured hold. Input is checked first (422); the service stubs
+    // answer 404 until lane 2.
     'POST /v1/cases/:id/hold': (req) =>
-      Promise.resolve().then(() => ({
-        status: 200,
-        body: deps.cases.startHold(req.params['id'] ?? ''),
-      })),
+      Promise.resolve().then(() => {
+        parseBody(holdStartBodySchema, req.body);
+        return { status: 200, body: deps.cases.startHold(req.params['id'] ?? '') };
+      }),
     'DELETE /v1/cases/:id/hold/:holdId': (req) =>
       Promise.resolve().then(() => {
-        deps.cases.cancelHold(req.params['id'] ?? '', req.params['holdId'] ?? '');
+        const { holdId } = parseBody(holdParamsSchema, req.params);
+        deps.cases.cancelHold(req.params['id'] ?? '', holdId);
         return { status: 204 };
       }),
     'GET /v1/inbox': () => Promise.resolve({ status: 200, body: deps.cases.inbox() }),
