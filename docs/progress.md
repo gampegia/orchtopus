@@ -2,7 +2,7 @@
 
 The current plan's task status outranks this file.
 
-Last update: 2026-12-14 (M2 merged into `main` with PR 75; M3 wave 1 spec and plan approved and merged into `feat/m3-workflow`, PRs 76 and 77; next is the wave 1 implementation lead session; lead: Fable 5.2)
+Last update: 2026-12-18 (M3 wave 2 slice A: lane D tasks D1 and D3 merged into `feat/m3-workflow`, PRs 80 and 81; D2 built and reviewed, held for Task 0; Task 0 waits for wave 1; lead: Fable 5.2)
 
 ## Goal
 
@@ -21,6 +21,18 @@ Orchtopus: a Windows desktop app (Electron, TypeScript) that runs and supervises
 ## Milestone history
 
 M0 and M1: see [`progress-archive.md`](progress-archive.md).
+
+### M3 wave 2 slice A implementation (from 2026-12-17, on `feat/m3-workflow`)
+Plan `docs/plans/2026-12-15-m3-wave2a-gate-loop.md`. superpowers 7.0.2 (subagent-driven development, worktrees, two-stage review). The lead's ledger with every ruling is `.superpowers/sdd/m3w2a/progress.md` in the worktree `.claude/worktrees/m3w2a-lead` (git-ignored).
+- Merged: D1 (PR 80), the spec review page template 0.1.0, its contract loader and the README a session follows; D3 (PR 81), the plan template 0.1.0, its fixtures, the README's plan section and one shared contract scan for both templates.
+- Built and reviewed, not pushed: D2, the review worker (parse, allow-list, rebuild, structure check, engine with limits), branch `feat/m3w2a-page-d2` in the worktree `.claude/worktrees/m3w2a-d2`. It was built against local stand-ins of the Task 0 files, which lie untracked in that worktree and are never committed. It merges after Task 0b and wave 1's 4.5. Before its push: delete the stand-ins, rebase on 0b, make the lock file anew with `npm install`, `npm run check`, `npm run build && npm run e2e`, privacy review of the whole diff.
+- In work: D4 (units and coverage) on `feat/m3w2a-page-d4`, stacked on D2 in the same worktree; D5 follows on it. Both are held like D2. D6 starts after 0b.
+- Blocked: Task 0a needs wave 1's tasks 0, 1.1 to 1.4, 1.6, 1.8, 2.2, 2.3 and 3.1 to 3.3 on `feat/m3-workflow`. On 2026-12-18 only wave 1's Task 0 was merged (PR 82); the others were not (checked with the plan's `git grep` lines). Every lane except D waits for Task 0.
+- Rules added after the D2 reviews, beyond the plan's text: a closed step holds exactly one `summary` and one `pre[data-step-source]`, sits inside a task and holds no claim, part or loose text; every fixed section needs an `h2` child; "Done when" counts only the `li` children of the section's `ol.done-list`; the revision never uses the Markdown parser, and the card title comes from a bounded line scan; the rebuild shows hidden characters as markers in all text.
+- For the Task 0 brief: `ReviewJobError` needs the constructor `(code)`, which the plan's text does not give; `Fingerprint.lines` counts a trailing empty line (A4's 15-line cap must know). For D5: one title function for card and view. For D6: a rebuilt page full of control characters grows to about 12 times its size.
+- Measured: the `check` job on 1 MiB of real Markdown takes 1.4 to 1.6 s against the 2 s job limit.
+- Backlog candidates: `showHidden` does not know U+2800, U+17B4 and U+17B5; plain right-to-left letters reorder a command line without a hidden character; markers for no-break spaces and emoji variation selectors may read badly in real pages.
+Agents: implementer Opus (medium for D1 and D3, high for D2 and D4); code-reviewer Opus (medium, high for D2); security-reviewer Opus (high); spec-reviewer, ui-reviewer and privacy-reviewer Sonnet. Lead: Fable 5.2.
 
 ### M3 wave 1 brainstorming, spec and plan (2026-12-14, merged into `feat/m3-workflow`: PRs 76 and 77)
 superpowers 7.0.2 (brainstorming, writing-plans). Scope: the M2 carry-over items, each verified against the code first (two read-only checks; 13 confirmed, 2 partly, 1 outside the threat model), plus the rest of the hard-block set.
@@ -80,7 +92,7 @@ Agents: spec sections 2 to 5 and the T1/T2 spike Opus (high); plan lane details,
    - The lead tests and debugs itself; the user is not needed for test runs. Drive the app through the local API, scripts and a window that does not take focus.
    - Task 4.0 (blind noise sets) starts right after Task 0. Its authors work outside the repository with a written brief only. The lead keeps the held-out file outside every checkout and commits only its SHA-256 at the freeze.
    - Every PR is rebased on the current `feat/m3-workflow` and checked again before merge (plan, Global Constraints).
-2. **Wave 2** (workflow features) is built in two slices (user decision 2026-12-14). Slice A, the gate loop: spec `docs/specs/2026-12-14-m3-wave2a-gate-loop-design.md` approved on 2026-12-15 (PR 78), screens 1A, 2A and 3A; its implementation plan `docs/plans/2026-12-15-m3-wave2a-gate-loop.md` was approved on 2026-12-17 (PR 79). Building has not started; only its tasks D1 and D3 can start before wave 1's first tasks are merged. Slice B (side chat and advisor) needs its own brainstorming; the spike `docs/spikes/2026-12-14-m3-w2b-sidechat.md` is its input. The end-of-turn check (addendum D4) moved to the M4 gates.
+2. **Wave 2** (workflow features) is built in two slices (user decision 2026-12-14). Slice A, the gate loop: spec `docs/specs/2026-12-14-m3-wave2a-gate-loop-design.md` approved on 2026-12-15 (PR 78), screens 1A, 2A and 3A; its implementation plan `docs/plans/2026-12-15-m3-wave2a-gate-loop.md` was approved on 2026-12-17 (PR 79). Building started on 2026-12-17 with lane D (the review page); the status is under "M3 wave 2 slice A implementation" below. Slice B (side chat and advisor) needs its own brainstorming; the spike `docs/spikes/2026-12-14-m3-w2b-sidechat.md` is its input. The end-of-turn check (addendum D4) moved to the M4 gates.
 3. **User checks** (only a person can do them; rows in `docs/spikes/2026-11-30-m2-contract-run.md`): the card on screen within 2 s (step 2); toast banner, click, Notification Center, Do Not Disturb and cold start from a toast (15, X3); standby with a busy session (18); T3 with the bypass disclaimer (17); a session-written mod in `~/.claude/dev-mods/` with K6 (12 part 4). Not executed by agents: they need a person at the screen or a change to a safety or system setting.
 4. **Open after wave 1's scope** (not in the plan): F3 (an open question case keeps the stall tick off; wave 2's stall design); the `checkChain` false positive on 2.1.332; an own blocking Stop hook (PR 70 leftover b; wave 2); the F1 leftovers (Cancel waits up to 15 s, the 404 race); the guard's token going once to a stale port after a crash; the empty protected-branch list without session context; a content hash for installed mods (needs a timing spike).
 5. **Housekeeping:** the private-names list for the pre-push gate is missing on the build machine, so only gitleaks runs there; old worktrees under `.claude/worktrees/` were cleaned up on 2026-12-14 (a live M3 worktree was removed with them once: keep `m3-*` worktrees).
