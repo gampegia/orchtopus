@@ -64,7 +64,7 @@ A task is a `details.task` with a `summary` (`span.task-no`, `span.task-title`, 
 
 The `data-` names of a plan:
 
-- `data-task` on `details.task`: the task's id as its heading writes it, `0`, `1.1` or `W` from `### Task 1.1: …`.
+- `data-task` on `details.task`: the task's id as its heading writes it, `0`, `1.1` or `W` from `### Task 1.1: …`. Only a `##` or `###` heading of the form `Task <id>:` is a task; a `####` heading or a deeper one is not.
 - `data-steps` on `details.task`: the number of its steps; `data-step` on `details.step`: the step's number.
 - `data-lane` and `data-wave` on `details.task`: the lane id and the wave number it runs in.
 - `data-after` on `details.task`: the ids of the tasks it waits for, separated by one space; empty when it waits for none.
