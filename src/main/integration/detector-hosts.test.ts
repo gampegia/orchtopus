@@ -66,6 +66,22 @@ const NODE_MODULES = join(REPO_ROOT, 'node_modules');
 const TREE_SITTER_WASM = join(NODE_MODULES, 'web-tree-sitter', 'web-tree-sitter.wasm');
 const POWERSHELL_WASM = join(NODE_MODULES, 'tree-sitter-powershell', 'tree-sitter-powershell.wasm');
 const HELPER_ENTRY = join(REPO_ROOT, 'src', 'hook-helper', 'index.ts');
+const ALIAS_FIXTURES = join(
+  REPO_ROOT,
+  'src',
+  'shared',
+  'detector',
+  'test-helpers',
+  'provider-aliases',
+);
+/**
+ * Every host in this file reads gh and glab aliases from a folder that does not exist, so no
+ * test reads the aliases of the person running it (spec C1: the hosts read the alias files).
+ */
+const NO_ALIASES = {
+  GH_CONFIG_DIR: join(ALIAS_FIXTURES, 'none'),
+  GLAB_CONFIG_DIR: join(ALIAS_FIXTURES, 'none'),
+};
 const CASES = loadCorpus();
 /**
  * Budget of the every-corpus-case parity test. It runs each case through four hosts, so its time
@@ -108,7 +124,7 @@ function runNode(
         encoding: 'utf8',
         windowsHide: true,
         timeout: timeoutMs,
-        env: { ...process.env, ...env },
+        env: { ...process.env, ...NO_ALIASES, ...env },
       },
       (error, stdout, stderr) => {
         const err = error as
@@ -440,6 +456,7 @@ async function startAppHarness(envOverride: Record<string, string> = {}): Promis
     home: tempHome,
     wasm: { treeSitterWasm: TREE_SITTER_WASM, powershellWasm: POWERSHELL_WASM },
     ruleSettings: (projectId) => projectSettings.get(projectId) ?? DEFAULT_SETTINGS,
+    env: NO_ALIASES,
   });
 
   const rules = createRuleStore({
@@ -679,6 +696,56 @@ describe('detector hosts parity', () => {
         };
         expect(out.hookSpecificOutput?.permissionDecision, tool).toBe('deny');
         expect(out.hookSpecificOutput?.permissionDecisionReason, tool).toBe(PR_BLOCK_REASON);
+      }
+    } finally {
+      dir.remove();
+    }
+  });
+
+  it('helper and app read the same alias fixture to the same verdict', async () => {
+    const dir = makeTempDir();
+    try {
+      const stateRoot = join(dir.dir, 'state');
+      const repo = fixture('repo-feature');
+      setupOfflineSession(stateRoot, 'upload-fix', {
+        worktree: repo.root,
+        projectId: 'acme-app',
+        protectedBranches: ['main'],
+        hooksDir: emptyHooksDir,
+        home: tempHome,
+        dataDir: stateRoot,
+      });
+      const paths = resolveDataPaths({ env: {}, appData: join(dir.dir, 'AppData') });
+      const cases = [
+        ['gh-config-dir', { verdict: 'hard-block', rules: ['pr-block'] }],
+        ['gh-shell', { verdict: 'hard-block', rules: ['pr-block'] }],
+        ['gh-broken', { verdict: 'hold', rules: ['unreadable-command'] }],
+        ['none', { verdict: 'pass' }],
+      ] as const;
+      for (const [folder, want] of cases) {
+        const aliasEnv = { GH_CONFIG_DIR: join(ALIAS_FIXTURES, folder) };
+        const app = createAppDetector({
+          paths,
+          home: tempHome,
+          wasm: { treeSitterWasm: TREE_SITTER_WASM, powershellWasm: POWERSHELL_WASM },
+          env: aliasEnv,
+        });
+        const call = { tool: 'Bash', input: { command: 'gh prc' }, cwd: repo.root };
+        const appVerdict = await app.classify({
+          ...call,
+          worktree: repo.root,
+          projectId: 'acme-app',
+        });
+        const res = await runNode(
+          helperBin,
+          ['classify', '--session', 'upload-fix'],
+          JSON.stringify(call),
+          { ORCHTOPUS_STATE: stateRoot, ORCHTOPUS_SESSION: 'upload-fix', ...aliasEnv },
+        );
+        expect(res.code, folder).toBe(0);
+        const helperVerdict = JSON.parse(res.stdout) as Verdict;
+        expect(verdictShape(appVerdict), folder).toEqual(want);
+        expect(verdictShape(helperVerdict), folder).toEqual(verdictShape(appVerdict));
       }
     } finally {
       dir.remove();

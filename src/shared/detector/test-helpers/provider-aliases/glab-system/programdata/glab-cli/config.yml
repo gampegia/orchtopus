@@ -1,0 +1,2 @@
+# glab config fixture: no hosts, no tokens
+git_protocol: ssh

@@ -15,6 +15,7 @@ const READ_ONLY = [
   ['config', '--get'],
   ['config', '-z', '--get'],
   ['config', '-z', '--get-regexp'],
+  ['config', '-z', '--get-all'],
 ];
 
 describe('createDetectorGit on a temp repository', () => {
@@ -75,6 +76,17 @@ describe('createDetectorGit on a temp repository', () => {
     });
   });
 
+  it('C1: reads every push.pushOption value; none is an empty list', async () => {
+    expect(await detector.pushOptions(repo.root)).toEqual([]);
+    git(repo.root, ['config', '--add', 'push.pushOption', 'ci.skip']);
+    git(repo.root, ['config', '--add', 'push.pushOption', 'merge_request.create']);
+    try {
+      expect(await detector.pushOptions(repo.root)).toEqual(['ci.skip', 'merge_request.create']);
+    } finally {
+      git(repo.root, ['config', '--unset-all', 'push.pushOption']);
+    }
+  });
+
   it('reads a detached HEAD', async () => {
     const head = git(repo.root, ['rev-parse', 'HEAD']);
     git(repo.root, ['switch', '--quiet', '--detach', head]);
@@ -119,6 +131,7 @@ describe('createDetectorGit on a temp repository', () => {
     expect(await failing.upstreamBranch(repo.root, 'main')).toBeNull();
     expect(await failing.pushDefault(repo.root)).toBeNull();
     expect(await failing.aliases(repo.root)).toBeNull();
+    expect(await failing.pushOptions(repo.root)).toBe('unreadable');
   });
 
   it('makes read-only git calls only', () => {

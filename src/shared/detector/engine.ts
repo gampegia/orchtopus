@@ -298,7 +298,9 @@ export function matchCall(call: NormalCall, ctx: EngineContext): Finding[] {
     reportSpecial(out, ctx.rules, 'shadow-copy', 'deletes Windows shadow copies', call);
   }
 
-  const pr = prCommandKind(c);
+  // The call as read, not `normaliseForRules`: the push option in `git -c push.pushOption=...
+  // push` sits in the global options that normalising drops (M3 wave 1, C1).
+  const pr = prCommandKind(call);
   if (pr === 'unreadable') {
     out.push(...unreadableFinding(ctx.rules, 'a computed word could create or merge a PR', call));
   } else if (pr !== null) {

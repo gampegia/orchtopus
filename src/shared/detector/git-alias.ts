@@ -154,9 +154,12 @@ export function gitAliasDefinition(call: NormalCall): InlineAlias | null {
   return { name: (m[1] ?? '').toLowerCase(), value: value.wild ? null : value.word };
 }
 
-/** `gh alias set prc 'pr create'`: the alias exists for the gh calls after it. */
+/**
+ * `gh alias set prc 'pr create'` (and `glab alias set`, M3 wave 1 C1): the alias exists for the
+ * calls of the same program after it.
+ */
 export function ghAliasDefinition(call: NormalCall): (InlineAlias & { shell: boolean }) | null {
-  if (call.program !== 'gh') return null;
+  if (call.program !== 'gh' && call.program !== 'glab') return null;
   const words: { word: string; wild: boolean }[] = [];
   let shell = false;
   for (let i = 0; i < call.args.length; i++) {
@@ -195,6 +198,6 @@ export function resolveGhAlias(
       ...words.map(() => false),
       ...call.globs.slice(index + 1),
     ],
-    wrappers: [...call.wrappers, `gh ${alias.name}`],
+    wrappers: [...call.wrappers, `${call.program} ${alias.name}`],
   };
 }

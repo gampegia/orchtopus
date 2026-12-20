@@ -1,22 +1,27 @@
 // The guard's fast local PR check: finds `gh pr create`, `gh pr merge`, `glab mr create` and
-// `glab mr merge` in a shell command line without the app. The full reader-based check runs in
-// the app's classify and in the helper's PreToolUse `check` (second line).
+// `glab mr merge` in a shell command line without the app, and since M3 wave 1 (spec C1) the
+// provider API calls, `hub`, GitLab push options and `gh`/`glab alias set` that create or merge
+// one. The full reader-based check runs in the app's classify and in the helper's PreToolUse
+// `check` (second line).
 //
 // This is the M1 lexer of src/shared/pr-block.ts, kept here because the guard bundle may hold no
-// Node module and the reader-based check imports the detector. It imports nothing. It reads Bash
+// Node module and the reader-based check imports the detector. It imports only the pure shared
+// module src/shared/pr-api.ts, the word-level check the helper uses too. It reads Bash
 // and PowerShell command lines well enough to find a program call at the start of every simple
 // command (after `&&`, `;`, `|`, `&`, a new line, `(`, `$(`, a backtick), with quotes removed, a
 // path or `.exe` on the program, leading variable assignments, shell keywords and wrappers like
 // `env`, `sudo -u x` or `timeout 30`, inside `bash -c` / `cmd /c` / `pwsh -Command` strings, and
 // as the program of PowerShell's `Start-Process` or .NET's `[Diagnostics.Process]::Start(...)`.
-// It errs toward blocking: a command nested deeper than it reads is blocked.
+// It errs toward blocking: a command nested deeper than it reads is blocked. A word it cannot
+// read (a variable, a file) is not blocked here: the helper's check holds it.
+
+import { PR_PROGRAMS, wordsKind, type PrKind, type WordWild } from '../shared/pr-api';
 
 /**
  * `too-deep`: shells or substitutions nested deeper than the matcher reads, or a launcher of a
  * PR tool in a text too long for the launcher scan.
  */
-export type PrCommandKind =
-  'gh-pr-create' | 'gh-pr-merge' | 'glab-mr-create' | 'glab-mr-merge' | 'too-deep';
+export type PrCommandKind = PrKind | 'too-deep';
 
 export const PR_BLOCK_REASON =
   'Orchtopus does not let sessions create or merge pull requests or merge requests. Commit and push your branch instead; Orchtopus opens the pull request after the user releases the work.';
@@ -54,10 +59,13 @@ function lex(command: string): Lexed {
   const nested: string[] = [];
   let segment: string[] = [];
   let word: string | null = null;
+  /** `{` opened inside the current word (`repos/{owner}/{repo}/pulls`): literal, not a group. */
+  let braces = 0;
 
   const endWord = (): void => {
     if (word !== null) segment.push(word);
     word = null;
+    braces = 0;
   };
   const endSegment = (): void => {
     endWord();
@@ -69,6 +77,12 @@ function lex(command: string): Lexed {
     const ch = command.charAt(i);
     if (BLANKS.has(ch)) {
       endWord();
+    } else if (ch === '{' && word !== null) {
+      word += ch;
+      braces++;
+    } else if (ch === '}' && braces > 0) {
+      word = (word ?? '') + ch;
+      braces--;
     } else if (SEPARATORS.has(ch)) {
       endSegment();
     } else if (ch === "'") {
@@ -137,28 +151,15 @@ const POSIX_COMMAND_FLAG = /^-[a-z]*c[a-z]*$/;
 /** Shell keywords that can stand before a command; skipped like assignments. */
 const KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{']);
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
-/** gh and glab options that take a separate value. */
-const VALUE_FLAGS = new Set(['-r', '--repo', '--hostname']);
-
-const TOOLS: Readonly<
-  Record<string, { group: string; create: PrCommandKind; merge: PrCommandKind }>
-> = {
-  gh: { group: 'pr', create: 'gh-pr-create', merge: 'gh-pr-merge' },
-  glab: { group: 'mr', create: 'glab-mr-create', merge: 'glab-mr-merge' },
-};
-
-/** The first two arguments that are not options. */
-function positionals(args: readonly string[]): string[] {
-  const found: string[] = [];
-  for (let i = 0; i < args.length && found.length < 2; i++) {
-    const arg = args[i] ?? '';
-    if (arg.startsWith('-')) {
-      if (VALUE_FLAGS.has(arg.toLowerCase())) i++;
-      continue;
-    }
-    found.push(arg.toLowerCase());
-  }
-  return found;
+/**
+ * How computed a lexed word looks (quotes are gone): a PowerShell splat may stand for options; a
+ * variable, a substitution or a cmd `%x%` stands for a positional, as PowerShell reads it. Bash
+ * would split an unquoted variable into options too; the helper holds that form.
+ */
+function wordWild(word: string): WordWild {
+  if (/^@[A-Za-z_]/.test(word)) return 'any';
+  if (/\$|%[A-Za-z_][^%\s]*%/.test(word)) return 'pos';
+  return null;
 }
 
 function isCommandFlag(shell: string, arg: string): boolean {
@@ -175,17 +176,23 @@ function detectProgram(words: readonly string[], i: number, depth: number): PrCo
 
   if (SHELLS.has(program)) {
     const flag = args.findIndex((arg) => isCommandFlag(program, arg));
-    return flag === -1 ? null : detect(args.slice(flag + 1).join(' '), depth + 1);
+    if (flag === -1) return null;
+    const rest = args.slice(flag + 1);
+    // `cmd /c gh alias set prc "api -X POST ..."`: the quotes the lexer removed are put back
+    // around a word with blanks, so the inner command keeps its words (M3 wave 1, C1).
+    const text =
+      rest.length === 1
+        ? (rest[0] ?? '')
+        : rest.map((w) => (/\s/.test(w) ? `"${w.replace(/"/g, '\\"')}"` : w)).join(' ');
+    return detect(text, depth + 1);
   }
 
-  const tool = TOOLS[program];
-  if (tool === undefined) return null;
-  const [group, action] = positionals(args);
-  if (group !== tool.group) return null;
-  if (action === 'create' || action === 'new') return tool.create;
-  // `glab mr accept` is an alias of `glab mr merge`.
-  if (action === 'merge' || (program === 'glab' && action === 'accept')) return tool.merge;
-  return null;
+  if (!PR_PROGRAMS.has(program)) return null;
+  const kind = wordsKind(
+    program,
+    args.map((text) => ({ text, wild: wordWild(text) })),
+  );
+  return kind === 'unreadable' ? null : kind;
 }
 
 /** Index of the program word: leading assignments, keywords and empty words are skipped. */
@@ -237,7 +244,7 @@ function detectLauncher(words: readonly string[], depth: number): PrCommandKind 
     .filter((word) => word !== '' && word !== '@');
   for (let j = 0; j < rest.length; j++) {
     const program = programName(rest[j] ?? '');
-    if (TOOLS[program] === undefined && !SHELLS.has(program)) continue;
+    if (!PR_PROGRAMS.has(program) && !SHELLS.has(program)) continue;
     const reordered = [rest[j] ?? '', ...rest.slice(0, j), ...rest.slice(j + 1)];
     const kind = detectProgram(reordered, 0, depth);
     if (kind !== null) return kind;
@@ -253,7 +260,7 @@ function detectSegment(words: readonly string[], depth: number): PrCommandKind |
   // word that names a tool or a shell is checked.
   for (let j = i + 1; j < words.length; j++) {
     const program = programName(words[j] ?? '');
-    if (TOOLS[program] === undefined && !SHELLS.has(program)) continue;
+    if (!PR_PROGRAMS.has(program) && !SHELLS.has(program)) continue;
     const kind = detectProgram(words, j, depth);
     if (kind !== null) return kind;
   }

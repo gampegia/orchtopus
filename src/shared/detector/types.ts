@@ -82,6 +82,8 @@ export interface RuleFile {
   regenerableFolders: string[];
   shellInitAllow: { version: 1; forms: string[] };
   prToolNames: string[];
+  /** GraphQL mutations that create or merge a PR or MR or turn on auto-merge (M3 wave 1, C1). */
+  prApiMutations: { version: 1; names: string[] };
   reasons: { protectedBranch: string; pr: string; perRule: Record<string, string> };
 }
 
@@ -138,6 +140,11 @@ export interface DetectorGit {
   upstreamBranch(cwd: string, branch: string): Promise<string | null>;
   pushDefault(cwd: string): Promise<string | null>;
   aliases(cwd: string): Promise<Record<string, string> | null>;
+  /**
+   * The repository's `push.pushOption` values (one read-only `git config --get-all`, M3 wave 1
+   * C1); `unreadable` when git failed or timed out.
+   */
+  pushOptions(cwd: string): Promise<string[] | 'unreadable'>;
 }
 
 /** The file system calls the detector makes; Node's `fs/promises` by default. */
@@ -155,5 +162,10 @@ export interface DetectorDeps {
   protectedBranches(input: ClassifyInput): Promise<readonly string[]>;
   secretPaths: { home: string; secretDir: string };
   selfConfigRoots: { home: string; dataDir: string; stateDir: string };
+  /**
+   * The stored `gh` or `glab` aliases, read from their files (`readProviderAliases`, M3 wave 1
+   * C1); `unreadable` when a file exists but cannot be read or parsed.
+   */
+  providerAliases(program: 'gh' | 'glab'): Promise<Record<string, string> | 'unreadable'>;
   fs?: DetectorFs;
 }

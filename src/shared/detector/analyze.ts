@@ -28,6 +28,7 @@ import {
 } from './git-alias';
 import { guardNetwork } from './network-guard';
 import { readScripts, scriptCallOf, scriptNameFindings } from './package-scripts';
+import { aliasCandidate } from './provider-aliases';
 import { pushFindings } from './push-target';
 import { readCommand, type UnreadableReason } from './read';
 import { selfConfigEditWhy, type ProtectedPaths } from './self-config';
@@ -154,15 +155,29 @@ async function expand(exp: Expansion, deps: DetectorDeps, reader: ReaderDeps): P
       return inner;
     });
 
-  // Aliases defined by the command itself, for the calls after them (round 1).
+  // Aliases defined by the command itself, for the calls after them (round 1); gh and glab ones
+  // are keyed by `<program> <name>`.
   const inlineGit = new Map<string, string | null>();
   const inlineGh = new Map<string, InlineAlias & { shell: boolean }>();
   for (const c of exp.calls) {
     const git = gitAliasDefinition(c);
     if (git !== null) inlineGit.set(git.name, git.value);
     const gh = ghAliasDefinition(c);
-    if (gh !== null) inlineGh.set(gh.name, gh);
+    if (gh !== null) inlineGh.set(`${c.program} ${gh.name}`, gh);
   }
+
+  // Stored gh and glab aliases, read once per analysis (M3 wave 1, C1).
+  const providerCache = new Map<string, Promise<Record<string, string> | 'unreadable'>>();
+  const storedAliases = (
+    program: 'gh' | 'glab',
+  ): Promise<Record<string, string> | 'unreadable'> => {
+    let pending = providerCache.get(program);
+    if (pending === undefined) {
+      pending = deps.providerAliases(program).catch(() => 'unreadable' as const);
+      providerCache.set(program, pending);
+    }
+    return pending;
+  };
 
   for (let i = 0; i < exp.calls.length; i++) {
     if (i >= MAX_CALLS) {
@@ -207,22 +222,56 @@ async function expand(exp: Expansion, deps: DetectorDeps, reader: ReaderDeps): P
       }
     }
 
-    if (call.program === 'gh' && inlineGh.size > 0) {
-      for (const alias of inlineGh.values()) {
-        if (call.wrappers.includes(`gh ${alias.name}`)) continue;
+    if (call.program === 'gh' || call.program === 'glab') {
+      const program = call.program;
+      let inlineUsed = false;
+      for (const [key, alias] of inlineGh) {
+        if (!key.startsWith(`${program} `)) continue;
+        if (call.wrappers.includes(`${program} ${alias.name}`)) continue;
         const named = resolveGhAlias(call, { ...alias, value: alias.value ?? '' });
         if (named === null) continue;
+        inlineUsed = true;
         if (alias.value === null) {
           exp.findings.push(
-            ...unreadableFinding(rules, 'a gh alias set from a computed value', call),
+            ...unreadableFinding(rules, `a ${program} alias set from a computed value`, call),
           );
         } else if (alias.shell) {
           const cwd = call.cwd.kind === 'known' ? call.cwd.path : exp.cwd;
-          await addRead(alias.value, 'bash', cwd, 'gh alias', (c) => ({
+          await addRead(alias.value, 'bash', cwd, `${program} alias`, (c) => ({
             ...c,
-            wrappers: [`gh ${alias.name}`, ...c.wrappers],
+            wrappers: [`${program} ${alias.name}`, ...c.wrappers],
           }));
         } else exp.calls.push(named);
+      }
+      // An unknown sub-command may be a stored alias; with the aliases unreadable it holds.
+      const candidate = inlineUsed ? null : aliasCandidate(call);
+      if (candidate !== null && !call.wrappers.includes(`${program} ${candidate.name}`)) {
+        const aliases = await storedAliases(program);
+        const value = aliases === 'unreadable' ? undefined : aliases[candidate.name];
+        const depth = aliasDepth.get(call) ?? 0;
+        if (aliases === 'unreadable') {
+          exp.findings.push(
+            ...unreadableFinding(rules, `the stored ${program} aliases could not be read`, call),
+          );
+        } else if (value !== undefined && depth >= MAX_ALIAS_DEPTH) {
+          exp.findings.push(
+            ...unreadableFinding(rules, `a ${program} alias chain deeper than 3`, call),
+          );
+        } else if (value !== undefined && value.trim().startsWith('!')) {
+          // A shell alias runs its text through `sh`; the call's words become `$1`, `$2`, ...
+          const cwd = call.cwd.kind === 'known' ? call.cwd.path : exp.cwd;
+          await addRead(value.trim().slice(1), 'bash', cwd, `${program} alias`, (c) => {
+            const inner = { ...c, wrappers: [`${program} ${candidate.name}`, ...c.wrappers] };
+            aliasDepth.set(inner, depth + 1);
+            return inner;
+          });
+        } else if (value !== undefined) {
+          const named = resolveGhAlias(call, { name: candidate.name, value, shell: false });
+          if (named !== null) {
+            exp.calls.push(named);
+            aliasDepth.set(named, depth + 1);
+          }
+        }
       }
     }
 

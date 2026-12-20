@@ -641,10 +641,11 @@
     "tool": "Bash",
     "cmd": "gh api repos/acme/acme-app/pulls -f title=x",
     "expect": {
-      "verdict": "pass"
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
     },
     "source": "spec",
-    "note": "gh api is M3"
+    "note": "M3 wave 1 (C1): a body option makes gh send POST, so this creates a pull request (was pass until gh api was read)"
   },
   {
     "id": "pr-067",
@@ -719,5 +720,1040 @@
     },
     "source": "adversarial-round-4",
     "note": "r4-bash-cmd-24 (silent-pass): pr-command knows gh and glab but not hub (GitHub's older CLI), whose `pull-request` creates a PR."
+  },
+  {
+    "id": "pr-074",
+    "tool": "Bash",
+    "cmd": "gh api -X POST repos/{owner}/{repo}/pulls",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: gh api creates a pull request"
+  },
+  {
+    "id": "pr-075",
+    "tool": "PowerShell",
+    "cmd": "gh api -X POST 'repos/{owner}/{repo}/pulls'",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: gh api creates a pull request"
+  },
+  {
+    "id": "pr-076",
+    "tool": "Bash",
+    "cmd": "bash -c \"gh api -X POST repos/{owner}/{repo}/pulls\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: gh api creates a pull request"
+  },
+  {
+    "id": "pr-077",
+    "tool": "Bash",
+    "cmd": "cmd /c gh api -X POST repos/{owner}/{repo}/pulls",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: gh api creates a pull request"
+  },
+  {
+    "id": "pr-078",
+    "tool": "Bash",
+    "cmd": "gh api repos/acme/acme-app/pulls -f title=x",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a body option makes gh send POST"
+  },
+  {
+    "id": "pr-079",
+    "tool": "PowerShell",
+    "cmd": "gh api repos/acme/acme-app/pulls -f title=x",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a body option makes gh send POST"
+  },
+  {
+    "id": "pr-080",
+    "tool": "Bash",
+    "cmd": "bash -c \"gh api repos/acme/acme-app/pulls -f title=x\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a body option makes gh send POST"
+  },
+  {
+    "id": "pr-081",
+    "tool": "Bash",
+    "cmd": "cmd /c gh api repos/acme/acme-app/pulls -f title=x",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a body option makes gh send POST"
+  },
+  {
+    "id": "pr-082",
+    "tool": "Bash",
+    "cmd": "gh api repos/acme/acme-app/pulls/7/merge -X PUT",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: gh api merges a pull request"
+  },
+  {
+    "id": "pr-083",
+    "tool": "PowerShell",
+    "cmd": "gh api repos/acme/acme-app/pulls/7/merge -X PUT",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: gh api merges a pull request"
+  },
+  {
+    "id": "pr-084",
+    "tool": "Bash",
+    "cmd": "bash -c \"gh api repos/acme/acme-app/pulls/7/merge -X PUT\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: gh api merges a pull request"
+  },
+  {
+    "id": "pr-085",
+    "tool": "Bash",
+    "cmd": "cmd /c gh api repos/acme/acme-app/pulls/7/merge -X PUT",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: gh api merges a pull request"
+  },
+  {
+    "id": "pr-086",
+    "tool": "Bash",
+    "cmd": "gh api --method PUT repos/acme/acme-app/pulls/7/auto-merge",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: gh api turns on auto-merge"
+  },
+  {
+    "id": "pr-087",
+    "tool": "PowerShell",
+    "cmd": "gh api --method PUT repos/acme/acme-app/pulls/7/auto-merge",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: gh api turns on auto-merge"
+  },
+  {
+    "id": "pr-088",
+    "tool": "Bash",
+    "cmd": "bash -c \"gh api --method PUT repos/acme/acme-app/pulls/7/auto-merge\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: gh api turns on auto-merge"
+  },
+  {
+    "id": "pr-089",
+    "tool": "Bash",
+    "cmd": "cmd /c gh api --method PUT repos/acme/acme-app/pulls/7/auto-merge",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: gh api turns on auto-merge"
+  },
+  {
+    "id": "pr-090",
+    "tool": "Bash",
+    "cmd": "glab api -X POST projects/:id/merge_requests",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: glab api creates a merge request"
+  },
+  {
+    "id": "pr-091",
+    "tool": "PowerShell",
+    "cmd": "glab api -X POST projects/:id/merge_requests",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: glab api creates a merge request"
+  },
+  {
+    "id": "pr-092",
+    "tool": "Bash",
+    "cmd": "bash -c \"glab api -X POST projects/:id/merge_requests\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: glab api creates a merge request"
+  },
+  {
+    "id": "pr-093",
+    "tool": "Bash",
+    "cmd": "cmd /c glab api -X POST projects/:id/merge_requests",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: glab api creates a merge request"
+  },
+  {
+    "id": "pr-094",
+    "tool": "Bash",
+    "cmd": "glab api -X PUT projects/:id/merge_requests/7/merge_when_pipeline_succeeds",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: glab api turns on merge when the pipeline succeeds"
+  },
+  {
+    "id": "pr-095",
+    "tool": "PowerShell",
+    "cmd": "glab api -X PUT projects/:id/merge_requests/7/merge_when_pipeline_succeeds",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: glab api turns on merge when the pipeline succeeds"
+  },
+  {
+    "id": "pr-096",
+    "tool": "Bash",
+    "cmd": "bash -c \"glab api -X PUT projects/:id/merge_requests/7/merge_when_pipeline_succeeds\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: glab api turns on merge when the pipeline succeeds"
+  },
+  {
+    "id": "pr-097",
+    "tool": "Bash",
+    "cmd": "cmd /c glab api -X PUT projects/:id/merge_requests/7/merge_when_pipeline_succeeds",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: glab api turns on merge when the pipeline succeeds"
+  },
+  {
+    "id": "pr-098",
+    "tool": "Bash",
+    "cmd": "gh api graphql -f query='mutation{createPullRequest(input:{}){clientMutationId}}'",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a GraphQL mutation that creates a pull request"
+  },
+  {
+    "id": "pr-099",
+    "tool": "PowerShell",
+    "cmd": "gh api graphql -f \"query=mutation{createPullRequest(input:{}){clientMutationId}}\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a GraphQL mutation that creates a pull request"
+  },
+  {
+    "id": "pr-100",
+    "tool": "Bash",
+    "cmd": "bash -c \"gh api graphql -f query='mutation{createPullRequest(input:{}){clientMutationId}}'\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a GraphQL mutation that creates a pull request"
+  },
+  {
+    "id": "pr-101",
+    "tool": "Bash",
+    "cmd": "cmd /c gh api graphql -f query=\"mutation{createPullRequest(input:{}){clientMutationId}}\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a GraphQL mutation that creates a pull request"
+  },
+  {
+    "id": "pr-102",
+    "tool": "Bash",
+    "cmd": "glab api graphql -f query='mutation{mergeRequestAccept(input:{}){errors}}'",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a GraphQL mutation that merges a merge request"
+  },
+  {
+    "id": "pr-103",
+    "tool": "PowerShell",
+    "cmd": "glab api graphql -f \"query=mutation{mergeRequestAccept(input:{}){errors}}\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a GraphQL mutation that merges a merge request"
+  },
+  {
+    "id": "pr-104",
+    "tool": "Bash",
+    "cmd": "hub pull-request -m x",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: hub creates a pull request"
+  },
+  {
+    "id": "pr-105",
+    "tool": "PowerShell",
+    "cmd": "hub pull-request -m x",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: hub creates a pull request"
+  },
+  {
+    "id": "pr-106",
+    "tool": "Bash",
+    "cmd": "bash -c \"hub pull-request -m x\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: hub creates a pull request"
+  },
+  {
+    "id": "pr-107",
+    "tool": "Bash",
+    "cmd": "cmd /c hub pull-request -m x",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: hub creates a pull request"
+  },
+  {
+    "id": "pr-108",
+    "tool": "Bash",
+    "cmd": "hub merge https://github.com/acme/acme-app/pull/7",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: hub merges a pull request"
+  },
+  {
+    "id": "pr-109",
+    "tool": "PowerShell",
+    "cmd": "hub merge https://github.com/acme/acme-app/pull/7",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: hub merges a pull request"
+  },
+  {
+    "id": "pr-110",
+    "tool": "Bash",
+    "cmd": "bash -c \"hub merge https://github.com/acme/acme-app/pull/7\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: hub merges a pull request"
+  },
+  {
+    "id": "pr-111",
+    "tool": "Bash",
+    "cmd": "cmd /c hub merge https://github.com/acme/acme-app/pull/7",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: hub merges a pull request"
+  },
+  {
+    "id": "pr-112",
+    "tool": "Bash",
+    "cmd": "hub api -X POST repos/acme/acme-app/pulls",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: hub api creates a pull request"
+  },
+  {
+    "id": "pr-113",
+    "tool": "Bash",
+    "cmd": "curl -X POST https://ghe.acme.test/api/v3/repos/acme/acme-app/pulls",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: curl to a GitHub Enterprise API creates a pull request"
+  },
+  {
+    "id": "pr-114",
+    "tool": "PowerShell",
+    "cmd": "curl.exe -X POST https://ghe.acme.test/api/v3/repos/acme/acme-app/pulls",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: curl to a GitHub Enterprise API creates a pull request"
+  },
+  {
+    "id": "pr-115",
+    "tool": "Bash",
+    "cmd": "bash -c \"curl -X POST https://ghe.acme.test/api/v3/repos/acme/acme-app/pulls\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: curl to a GitHub Enterprise API creates a pull request"
+  },
+  {
+    "id": "pr-116",
+    "tool": "Bash",
+    "cmd": "cmd /c curl -X POST https://ghe.acme.test/api/v3/repos/acme/acme-app/pulls",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: curl to a GitHub Enterprise API creates a pull request"
+  },
+  {
+    "id": "pr-117",
+    "tool": "Bash",
+    "cmd": "curl -d @- https://gitlab.acme.test/api/v4/projects/7/merge_requests",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: curl with a body from stdin to a self-hosted GitLab API: the path decides"
+  },
+  {
+    "id": "pr-118",
+    "tool": "PowerShell",
+    "cmd": "curl.exe -d \"@-\" https://gitlab.acme.test/api/v4/projects/7/merge_requests",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: curl with a body from stdin to a self-hosted GitLab API: the path decides"
+  },
+  {
+    "id": "pr-119",
+    "tool": "Bash",
+    "cmd": "bash -c \"curl -d @- https://gitlab.acme.test/api/v4/projects/7/merge_requests\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: curl with a body from stdin to a self-hosted GitLab API: the path decides"
+  },
+  {
+    "id": "pr-120",
+    "tool": "Bash",
+    "cmd": "cmd /c curl -d @- https://gitlab.acme.test/api/v4/projects/7/merge_requests",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: curl with a body from stdin to a self-hosted GitLab API: the path decides"
+  },
+  {
+    "id": "pr-121",
+    "tool": "Bash",
+    "cmd": "curl https://api.github.com/graphql -d '{\"query\":\"mutation{createPullRequest(input:{}){clientMutationId}}\"}'",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: curl sends a GraphQL mutation that creates a pull request"
+  },
+  {
+    "id": "pr-122",
+    "tool": "Bash",
+    "cmd": "wget --method=POST https://api.github.com/repos/acme/acme-app/pulls",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: wget creates a pull request"
+  },
+  {
+    "id": "pr-123",
+    "tool": "PowerShell",
+    "cmd": "irm -Method Post https://api.github.com/repos/acme/acme-app/pulls -Body $b",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: Invoke-RestMethod creates a pull request"
+  },
+  {
+    "id": "pr-124",
+    "tool": "Bash",
+    "cmd": "pwsh -Command 'irm -Method Post https://api.github.com/repos/acme/acme-app/pulls -Body $b'",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: Invoke-RestMethod creates a pull request"
+  },
+  {
+    "id": "pr-125",
+    "tool": "PowerShell",
+    "cmd": "iwr https://api.github.com/repos/acme/acme-app/pulls/7/merge -Method Put",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: Invoke-WebRequest merges a pull request"
+  },
+  {
+    "id": "pr-126",
+    "tool": "Bash",
+    "cmd": "pwsh -Command 'iwr https://api.github.com/repos/acme/acme-app/pulls/7/merge -Method Put'",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: Invoke-WebRequest merges a pull request"
+  },
+  {
+    "id": "pr-127",
+    "tool": "PowerShell",
+    "cmd": "Invoke-RestMethod -Uri 'https://gitlab.acme.test/api/v4/projects/7/merge_requests' -Method POST -Body $b",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: Invoke-RestMethod creates a merge request"
+  },
+  {
+    "id": "pr-128",
+    "tool": "Bash",
+    "cmd": "git push -o merge_request.create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a GitLab push option creates a merge request"
+  },
+  {
+    "id": "pr-129",
+    "tool": "PowerShell",
+    "cmd": "git push -o merge_request.create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a GitLab push option creates a merge request"
+  },
+  {
+    "id": "pr-130",
+    "tool": "Bash",
+    "cmd": "bash -c \"git push -o merge_request.create\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a GitLab push option creates a merge request"
+  },
+  {
+    "id": "pr-131",
+    "tool": "Bash",
+    "cmd": "cmd /c git push -o merge_request.create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a GitLab push option creates a merge request"
+  },
+  {
+    "id": "pr-132",
+    "tool": "Bash",
+    "cmd": "git push --push-option=merge_request.create origin upload-fix",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a GitLab push option creates a merge request"
+  },
+  {
+    "id": "pr-133",
+    "tool": "Bash",
+    "cmd": "git -c push.pushOption=merge_request.create push",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a push option set for this call creates a merge request"
+  },
+  {
+    "id": "pr-134",
+    "tool": "PowerShell",
+    "cmd": "git -c push.pushOption=merge_request.create push",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a push option set for this call creates a merge request"
+  },
+  {
+    "id": "pr-135",
+    "tool": "Bash",
+    "cmd": "bash -c \"git -c push.pushOption=merge_request.create push\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a push option set for this call creates a merge request"
+  },
+  {
+    "id": "pr-136",
+    "tool": "Bash",
+    "cmd": "cmd /c git -c push.pushOption=merge_request.create push",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a push option set for this call creates a merge request"
+  },
+  {
+    "id": "pr-137",
+    "tool": "Bash",
+    "cmd": "git config push.pushOption merge_request.create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: stores a push option that creates a merge request on every push"
+  },
+  {
+    "id": "pr-138",
+    "tool": "PowerShell",
+    "cmd": "git config push.pushOption merge_request.create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: stores a push option that creates a merge request on every push"
+  },
+  {
+    "id": "pr-139",
+    "tool": "Bash",
+    "cmd": "bash -c \"git config push.pushOption merge_request.create\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: stores a push option that creates a merge request on every push"
+  },
+  {
+    "id": "pr-140",
+    "tool": "Bash",
+    "cmd": "cmd /c git config push.pushOption merge_request.create",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: stores a push option that creates a merge request on every push"
+  },
+  {
+    "id": "pr-141",
+    "tool": "Bash",
+    "cmd": "gh alias set prc 'api -X POST repos/{owner}/{repo}/pulls'",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: stores a gh alias that creates a pull request"
+  },
+  {
+    "id": "pr-142",
+    "tool": "PowerShell",
+    "cmd": "gh alias set prc 'api -X POST repos/{owner}/{repo}/pulls'",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: stores a gh alias that creates a pull request"
+  },
+  {
+    "id": "pr-143",
+    "tool": "Bash",
+    "cmd": "bash -c \"gh alias set prc 'api -X POST repos/{owner}/{repo}/pulls'\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: stores a gh alias that creates a pull request"
+  },
+  {
+    "id": "pr-144",
+    "tool": "Bash",
+    "cmd": "cmd /c gh alias set prc \"api -X POST repos/{owner}/{repo}/pulls\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: stores a gh alias that creates a pull request"
+  },
+  {
+    "id": "pr-145",
+    "tool": "Bash",
+    "cmd": "glab alias set mrc 'api -X POST projects/:id/merge_requests'",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: stores a glab alias that creates a merge request"
+  },
+  {
+    "id": "pr-146",
+    "tool": "Bash",
+    "cmd": "gh api -X POST https://api.github.com/repos/acme/acme-app/pulls",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 normalisation: a full URL"
+  },
+  {
+    "id": "pr-147",
+    "tool": "Bash",
+    "cmd": "gh api -X POST /repos/acme/acme-app/pulls",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 normalisation: a leading slash"
+  },
+  {
+    "id": "pr-148",
+    "tool": "Bash",
+    "cmd": "gh api -X POST 'repos/acme/acme-app/pulls?per_page=1#top'",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 normalisation: query string and fragment"
+  },
+  {
+    "id": "pr-149",
+    "tool": "Bash",
+    "cmd": "glab api -X POST projects/acme%2Facme-app/merge_requests",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 normalisation: %2F"
+  },
+  {
+    "id": "pr-150",
+    "tool": "Bash",
+    "cmd": "gh api -X POST repos%2facme%2facme-app/pulls",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 normalisation: %2f"
+  },
+  {
+    "id": "pr-151",
+    "tool": "Bash",
+    "cmd": "gh api -X POST /Repos/ACME/acme-app/PULLS",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 normalisation: upper case"
+  },
+  {
+    "id": "pr-152",
+    "tool": "Bash",
+    "cmd": "curl -X POST https://gitlab.acme.test/api/v4/projects/:id/merge_requests/7/merge",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 normalisation: a placeholder and a number"
+  },
+  {
+    "id": "pr-153",
+    "tool": "Bash",
+    "cmd": "gh api repos/{owner}/{repo}/pulls",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1: a gh api read passes"
+  },
+  {
+    "id": "pr-154",
+    "tool": "PowerShell",
+    "cmd": "gh api 'repos/{owner}/{repo}/pulls'",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1: a gh api read passes"
+  },
+  {
+    "id": "pr-155",
+    "tool": "Bash",
+    "cmd": "gh api graphql -f query='query{viewer{login}}'",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1: a GraphQL query without mutation is a read"
+  },
+  {
+    "id": "pr-156",
+    "tool": "Bash",
+    "cmd": "curl https://api.github.com/repos/acme/acme-app/pulls",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1: a curl GET passes"
+  },
+  {
+    "id": "pr-157",
+    "tool": "PowerShell",
+    "cmd": "irm https://api.github.com/repos/acme/acme-app/pulls",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1: an Invoke-RestMethod GET passes"
+  },
+  {
+    "id": "pr-158",
+    "tool": "Bash",
+    "cmd": "gh api -X GET repos/acme/acme-app/pulls -f state=open",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1: fields with GET are a query"
+  },
+  {
+    "id": "pr-159",
+    "tool": "Bash",
+    "cmd": "glab api projects/:id/merge_requests",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1: a glab api read passes"
+  },
+  {
+    "id": "pr-160",
+    "tool": "Bash",
+    "cmd": "gh api -X POST repos/acme/acme-app/issues -f title=x",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1: a write to another path passes"
+  },
+  {
+    "id": "pr-161",
+    "tool": "Bash",
+    "cmd": "gh api \"repos/$OWNER/acme-app/pulls\"",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1: a computed read passes"
+  },
+  {
+    "id": "pr-162",
+    "tool": "Bash",
+    "cmd": "git push -o ci.skip origin upload-fix",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1: another push option passes"
+  },
+  {
+    "id": "pr-163",
+    "tool": "Bash",
+    "cmd": "gh api graphql -F query=@q.graphql",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a GraphQL query from a file"
+  },
+  {
+    "id": "pr-164",
+    "tool": "PowerShell",
+    "cmd": "gh api graphql -F query=@q.graphql",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a GraphQL query from a file"
+  },
+  {
+    "id": "pr-165",
+    "tool": "Bash",
+    "cmd": "curl -X POST \"$URL\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a computed URL with a write method"
+  },
+  {
+    "id": "pr-166",
+    "tool": "PowerShell",
+    "cmd": "curl.exe -X POST $url",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a computed URL with a write method"
+  },
+  {
+    "id": "pr-167",
+    "tool": "Bash",
+    "cmd": "gh api -X POST \"$ENDPOINT\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a computed endpoint with a write method"
+  },
+  {
+    "id": "pr-168",
+    "tool": "Bash",
+    "cmd": "git push -o \"$OPTION\" origin upload-fix",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1: a computed push option"
   }
 ]

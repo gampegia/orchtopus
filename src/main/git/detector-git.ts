@@ -1,5 +1,5 @@
 // The detector's git facts (Task 8's DetectorGit) on the one git runner. Read-only calls only:
-// `ls-files`, `symbolic-ref`, `config --get` and `config --get-regexp`. Any failure (not a
+// `ls-files`, `symbolic-ref`, `config --get`, `config --get-all` and `config --get-regexp`. Any failure (not a
 // repository, a timeout) is null, which the detector reads as "not known" and holds.
 import type { DetectorGit } from '../../shared/detector/types';
 import type { GitRunner } from './runner';
@@ -66,6 +66,14 @@ export function createDetectorGit(runner: GitRunner): DetectorGit {
         out[key.slice('alias.'.length)] = nl === -1 ? '' : entry.slice(nl + 1);
       }
       return out;
+    },
+
+    async pushOptions(cwd) {
+      // M3 wave 1 (C1): read within the M2 spec 3.7 git budget; any failure is `unreadable`.
+      const res = await run(cwd, ['config', '-z', '--get-all', 'push.pushOption'], 'push-option');
+      if (res.code === 1) return [];
+      if (res.code !== 0) return 'unreadable';
+      return res.stdout.split('\0').filter((v) => v !== '');
     },
   };
 }

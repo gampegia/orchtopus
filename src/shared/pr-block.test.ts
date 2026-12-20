@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { join, resolve } from 'node:path';
 import { createParserHost } from './detector/parser-host';
-import { detectPrCommand, matchesPrTool } from './pr-block';
+import rulesJson from './detector/rules.json';
+import type { NormalCall } from './detector/types';
+import { PR_API_MUTATIONS } from './pr-api';
+import {
+  detectPrCommand,
+  matchesPrTool,
+  normaliseApiPath,
+  prApiKind,
+  PR_API_PATHS,
+} from './pr-block';
 
 const parsers = createParserHost({
   powershellWasm: join(
@@ -191,7 +200,183 @@ describe('detectPrCommand', () => {
     expect(matchesPrTool('mcp__gitlab__create_merge_request_thread')).toBe(false);
   });
 
-  it('gh api passes (M3)', async () => {
-    expect(await detectPrCommand('gh api repos/acme/acme-app/pulls -f title=x')).toBeNull();
+  it('C1: gh api with a body option to pulls creates a pull request', async () => {
+    expect(await detectPrCommand('gh api repos/acme/acme-app/pulls -f title=x')).toEqual({
+      kind: 'gh-pr-create',
+    });
+  });
+
+  it.each([
+    ['gh api -X POST repos/{owner}/{repo}/pulls', 'gh-pr-create'],
+    ['gh api repos/acme/acme-app/pulls/7/merge -X PUT', 'gh-pr-merge'],
+    ['gh api --method=PUT repos/acme/acme-app/pulls/7/auto-merge', 'auto-merge'],
+    ['gh api -XPOST repos/acme/acme-app/pulls', 'gh-pr-create'],
+    ['glab api -X POST projects/:id/merge_requests', 'glab-mr-create'],
+    ['glab api -X PUT projects/:id/merge_requests/7/merge', 'glab-mr-merge'],
+    ['glab api -X PUT projects/7/merge_requests/3/merge_when_pipeline_succeeds', 'auto-merge'],
+    [
+      "gh api graphql -f query='mutation{createPullRequest(input:{}){clientMutationId}}'",
+      'gh-pr-create',
+    ],
+    [
+      "gh api graphql -f query='mutation { mergePullRequest(input:{}) { clientMutationId } }'",
+      'gh-pr-merge',
+    ],
+    [
+      "glab api graphql -f query='mutation{mergeRequestSetAutoMerge(input:{}){errors}}'",
+      'auto-merge',
+    ],
+    ['hub pull-request -m x', 'gh-pr-create'],
+    ['hub merge https://github.com/acme/acme-app/pull/7', 'gh-pr-merge'],
+    ['hub api -X POST repos/acme/acme-app/pulls', 'gh-pr-create'],
+    ['curl -X POST https://ghe.acme.test/api/v3/repos/acme/acme-app/pulls', 'gh-pr-create'],
+    ['curl -sSXPOST https://api.github.com/repos/acme/acme-app/pulls', 'gh-pr-create'],
+    [
+      'curl -H "Accept: x" -d @- https://gitlab.acme.test/api/v4/projects/7/merge_requests',
+      'glab-mr-create',
+    ],
+    [
+      'curl --request PUT --url https://api.github.com/repos/acme/acme-app/pulls/7/merge',
+      'gh-pr-merge',
+    ],
+    [
+      'curl -X POST https://acme.test/gitlab/api/v4/projects/acme%2Facme-app/merge_requests',
+      'glab-mr-create',
+    ],
+    ['wget --method=POST https://api.github.com/repos/acme/acme-app/pulls', 'gh-pr-create'],
+    ['wget --post-data=x https://api.github.com/repos/acme/acme-app/pulls', 'gh-pr-create'],
+    ['git push -o merge_request.create', 'glab-mr-create'],
+    ['git push --push-option=merge_request.create origin upload-fix', 'glab-mr-create'],
+    ['git push -o merge_request.merge_when_pipeline_succeeds', 'auto-merge'],
+    ['git -c push.pushOption=merge_request.create push', 'glab-mr-create'],
+    ['git config push.pushOption merge_request.create', 'glab-mr-create'],
+    ['git config --global --add push.pushoption merge_request.create', 'glab-mr-create'],
+    ["gh alias set prc 'api -X POST repos/{owner}/{repo}/pulls'", 'gh-pr-create'],
+    ["gh alias set --clobber prc 'pr create'", 'gh-pr-create'],
+    ["glab alias set mrc 'mr merge'", 'glab-mr-merge'],
+  ])('C1: blocks %s as %s', async (command, kind) => {
+    expect(await detectPrCommand(command, 'Bash', parsers)).toEqual({ kind });
+  });
+
+  it.each([
+    ['irm -Method Post https://api.github.com/repos/acme/acme-app/pulls -Body $b', 'gh-pr-create'],
+    ['iwr https://api.github.com/repos/acme/acme-app/pulls/7/merge -Method Put', 'gh-pr-merge'],
+    [
+      'Invoke-RestMethod -Uri:https://api.github.com/repos/acme/acme-app/pulls -Meth:POST',
+      'gh-pr-create',
+    ],
+    [
+      'Invoke-WebRequest https://api.github.com/repos/acme/acme-app/pulls -Body @{title="x"}',
+      'gh-pr-create',
+    ],
+  ])('C1: blocks the PowerShell form %s as %s', async (command, kind) => {
+    expect(await detectPrCommand(command, 'PowerShell', parsers)).toEqual({ kind });
+  });
+
+  it.each([
+    'gh api repos/{owner}/{repo}/pulls',
+    "gh api graphql -f query='query{viewer{login}}'",
+    'gh api -X GET repos/acme/acme-app/pulls -f state=open',
+    'gh api -X POST repos/acme/acme-app/issues -f title=x',
+    'gh api "repos/$OWNER/acme-app/pulls"',
+    'curl https://api.github.com/repos/acme/acme-app/pulls',
+    'curl -G -d state=open https://api.github.com/repos/acme/acme-app/pulls',
+    'curl -I https://api.github.com/repos/acme/acme-app/pulls',
+    'curl -X POST -H "Authorization: token $T" https://api.github.com/repos/acme/acme-app/issues',
+    'git push -o ci.skip origin upload-fix',
+    'git config push.default current',
+    "gh alias set --shell prs '!gh pr create'",
+  ])('C1: a read or another call passes: %s', async (command) => {
+    expect(await detectPrCommand(command, 'Bash', parsers)).toBeNull();
+  });
+
+  it.each([
+    'gh api graphql -F query=@q.graphql',
+    'gh api graphql --input q.json',
+    'gh api graphql -f query="$Q"',
+    'curl -X POST "$URL"',
+    'gh api -X POST "$ENDPOINT"',
+    'gh api -X "$METHOD" repos/acme/acme-app/pulls',
+    'curl -K req.cfg -X POST',
+    'wget -i urls.txt --post-data=x',
+    'curl https://api.github.com/graphql -d @query.json',
+    'git push -o "$OPTION" origin upload-fix',
+    'git config push.pushOption "$OPTION"',
+  ])('C1: a computed or file-sourced part of a write call is unreadable: %s', async (command) => {
+    expect(await detectPrCommand(command, 'Bash', parsers)).toEqual({ kind: 'unreadable' });
+  });
+
+  it('C1: prApiKind reads only provider API calls', () => {
+    const call = (program: string, args: string[]): NormalCall => ({
+      shell: 'bash',
+      program,
+      args,
+      wild: args.map(() => null),
+      globs: args.map(() => false),
+      cwd: { kind: 'known', path: 'C:\\work\\acme-app' },
+      text: '',
+      fromPipe: null,
+      stdinText: null,
+      stdinDynamic: false,
+      redirects: [],
+      depth: 0,
+      wrappers: [],
+    });
+    const names = rulesJson.prApiMutations.names;
+    expect(prApiKind(call('gh', ['api', '-X', 'POST', 'repos/a/b/pulls']), names)).toBe(
+      'gh-pr-create',
+    );
+    expect(prApiKind(call('gh', ['pr', 'create']), names)).toBeNull();
+    expect(prApiKind(call('irm', ['-Method', 'Post', 'https://x/repos/a/b/pulls']), names)).toBe(
+      'gh-pr-create',
+    );
+    // A mutation name outside the list given is not a PR mutation.
+    const q = 'query=mutation{createPullRequest(input:{}){clientMutationId}}';
+    expect(prApiKind(call('gh', ['api', 'graphql', '-f', q]), [])).toBeNull();
+  });
+
+  it('C1: the six PR and MR API paths, and the lexer copy of the mutation list equals rules.json', () => {
+    expect(PR_API_PATHS.map((p) => p.pattern)).toEqual([
+      'repos/*/*/pulls',
+      'repos/*/*/pulls/*/merge',
+      'repos/*/*/pulls/*/auto-merge',
+      'projects/*/merge_requests',
+      'projects/*/merge_requests/*/merge',
+      'projects/*/merge_requests/*/merge_when_pipeline_succeeds',
+    ]);
+    expect(rulesJson.prApiMutations).toEqual({
+      version: 1,
+      names: [
+        'createPullRequest',
+        'mergePullRequest',
+        'enablePullRequestAutoMerge',
+        'mergeRequestCreate',
+        'mergeRequestAccept',
+        'mergeRequestSetAutoMerge',
+      ],
+    });
+    expect([...PR_API_MUTATIONS]).toEqual(rulesJson.prApiMutations.names);
+  });
+});
+
+describe('normaliseApiPath', () => {
+  it.each([
+    ['repos/acme/acme-app/pulls', 'repos/acme/acme-app/pulls'],
+    ['https://api.github.com/repos/acme/acme-app/pulls', 'repos/acme/acme-app/pulls'],
+    ['/repos/acme/acme-app/pulls', 'repos/acme/acme-app/pulls'],
+    ['repos/acme/acme-app/pulls?per_page=1#top', 'repos/acme/acme-app/pulls'],
+    ['https://ghe.acme.test/api/v3/repos/acme/acme-app/pulls', 'repos/acme/acme-app/pulls'],
+    ['https://gitlab.acme.test/api/v4/projects/7/merge_requests', 'projects/*/merge_requests'],
+    ['projects/acme%2Facme-app/merge_requests', 'projects/acme/acme-app/merge_requests'],
+    ['repos%2facme%2facme-app/pulls', 'repos/acme/acme-app/pulls'],
+    ['repos/acme/acme-app/pull%73', 'repos/acme/acme-app/pulls'],
+    ['repos/acme%252Facme-app/pulls', 'repos/acme%2facme-app/pulls'],
+    ['repos/{owner}/{repo}/pulls/7/merge', 'repos/*/*/pulls/*/merge'],
+    ['projects/:id/merge_requests/:iid/merge', 'projects/*/merge_requests/*/merge'],
+    ['/Repos/ACME/acme-app/PULLS', 'repos/acme/acme-app/pulls'],
+    ['repos/acme/acme-app/issues/../pulls/', 'repos/acme/acme-app/pulls'],
+    ['graphql', 'graphql'],
+  ])('%s → %s', (raw, path) => {
+    expect(normaliseApiPath(raw)).toBe(path);
   });
 });

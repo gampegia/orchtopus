@@ -7,7 +7,10 @@
 // a detached HEAD, a computed word, an unknown folder, a git failure) is `unreadable-command`.
 // `--tags` alone pushes no branch. A `remote.<name>.push` set with `-c` is the implicit
 // refspec. A `git checkout` or `git switch` earlier in the same command moves HEAD before the
-// push runs: the branch it names counts too (round 1).
+// push runs: the branch it names counts too (round 1). M3 wave 1 (C1): every push also reads the
+// repository's `push.pushOption`; a `merge_request.*` value there is a PR block (`-o` and `-c
+// push.pushOption=` on the command line are read by the PR check itself, src/shared/pr-api.ts).
+import { pushOptionKind } from '../pr-api';
 import { unreadableFinding, specialClauses } from './engine';
 import { gitGlobalCount, sliceArgs } from './triggers';
 import type { DetectorGit, Finding, NormalCall, RuleDef } from './types';
@@ -235,15 +238,53 @@ export interface PushContext {
   rules: readonly RuleDef[];
 }
 
-/** `push-protected-branch` and unresolvable-target findings for every `git push` call. */
+/**
+ * M3 wave 1 (C1): the repository's stored `push.pushOption` applies to every push, so one
+ * `merge_request.*` value there makes a plain push create a merge request. One read per folder.
+ */
+async function storedPushOptionFindings(
+  call: NormalCall,
+  ctx: PushContext,
+  cache: Map<string, Promise<string[] | 'unreadable'>>,
+  clauses: readonly { rule: RuleDef; index: number }[],
+): Promise<Finding[]> {
+  if (call.cwd.kind !== 'known') {
+    return unreadableFinding(ctx.rules, 'the push options are unknown: location unknown', call);
+  }
+  const cwd = call.cwd.path;
+  let pending = cache.get(cwd.toLowerCase());
+  if (pending === undefined) {
+    pending = ctx.git.pushOptions(cwd).catch(() => 'unreadable' as const);
+    cache.set(cwd.toLowerCase(), pending);
+  }
+  const options = await pending;
+  if (options === 'unreadable') {
+    return unreadableFinding(ctx.rules, 'git could not read push.pushOption', call);
+  }
+  const kind = options.map(pushOptionKind).find((k) => k !== null);
+  if (kind === undefined) return [];
+  return clauses.map(({ rule, index }) => ({
+    ruleId: rule.id,
+    clauseIndex: index,
+    why: `the stored push option ${kind} creates or merges a merge request`,
+    call,
+  }));
+}
+
+/**
+ * `push-protected-branch` and unresolvable-target findings for every `git push` call, and the
+ * `pr-command` finding of a stored `merge_request.*` push option.
+ */
 export async function pushFindings(
   calls: readonly NormalCall[],
   ctx: PushContext,
 ): Promise<Finding[]> {
   const clauses = specialClauses(ctx.rules, 'protected-branch');
-  if (clauses.length === 0) return [];
+  const prClauses = specialClauses(ctx.rules, 'pr-command');
+  if (clauses.length === 0 && prClauses.length === 0) return [];
   const protectedNames = new Set(ctx.protectedBranches.map((b) => b.toLowerCase()));
   const out: Finding[] = [];
+  const pushOptions = new Map<string, Promise<string[] | 'unreadable'>>();
   // HEAD per folder, as checkouts earlier in the command leave it.
   const heads = new Map<string, Head[]>();
   for (const call of calls) {
@@ -257,6 +298,10 @@ export async function pushFindings(
     }
     const plan = planOf(call);
     if (plan === null) continue;
+    if (prClauses.length > 0) {
+      out.push(...(await storedPushOptionFindings(call, ctx, pushOptions, prClauses)));
+    }
+    if (clauses.length === 0) continue;
     for (const target of await resolve(call, plan, ctx.git, before)) {
       if (target.kind === 'unknown') {
         out.push(
