@@ -8,7 +8,11 @@
 //   Bash hook        at most bare + 72 ms    (EV-H12)
 //   guard path       at most 400 ms          (plan Task 1, K8): the guard's warm-app request
 //                    (a loopback round trip, timed here against a stub) plus the Bash hook
-// The fixtures are benign commands without git, so the helper decides locally and prints nothing.
+//   explicit push    at most bare + 72 ms + 300 ms (M2 spec 3.7 git budget; M3 wave 1 C1):
+//                    `git push origin upload-fix` in a temp repository, which reads the
+//                    repository's push.pushOption through git
+// The other fixtures are benign commands without git, so the helper decides locally. Every
+// fixture passes, so the helper prints nothing.
 // Needs `npm run build` first (out/main/hook-helper.js and the two wasm files).
 //
 //   node scripts/bench-hook.mjs     (or npm run bench:hook)
@@ -30,9 +34,12 @@ const TIMEOUT_MS = 30_000;
 const POWERSHELL_CEILING_MS = 400;
 const BASH_EXTRA_MS = 72;
 const GUARD_CEILING_MS = 400;
+/** The git budget of M2 spec 3.7 for a hook call that reads git (M3 wave 1, C1). */
+const GIT_BUDGET_MS = 300;
 const FAIL_FACTOR = 2;
 
 const SESSION = 'acme-bench';
+const PUSH_SESSION = 'acme-bench-push';
 const BLOCKED_ENV = new Set([
   'ELECTRON_RUN_AS_NODE',
   'NODE_OPTIONS',
@@ -156,12 +163,15 @@ async function installHook(tmp, state) {
     if (!existsSync(file)) throw new Error(`${file} is missing; run npm run build first`);
   }
   await installHookFiles(paths, { exePath: electron, helperBundle });
-  return { paths, files: sessionFiles(paths, SESSION) };
+  return {
+    paths,
+    files: sessionFiles(paths, SESSION),
+    pushFiles: sessionFiles(paths, PUSH_SESSION),
+  };
 }
 
 /** The session context the helper's detector reads (classify-port.ts), without git. */
-function writeContext(files, tmp) {
-  const worktree = join(tmp, 'worktree');
+function writeContext(files, tmp, { worktree = join(tmp, 'worktree'), gitExe = null } = {}) {
   const home = join(tmp, 'home');
   const hooks = join(tmp, 'no-hooks');
   for (const dir of [worktree, home, hooks]) mkdirSync(dir, { recursive: true });
@@ -173,7 +183,7 @@ function writeContext(files, tmp) {
       worktree,
       projectId: 'acme-app',
       protectedBranches: ['main'],
-      gitExe: null,
+      gitExe,
       hooksDir: hooks,
       home,
       dataDir: join(tmp, 'data'),
@@ -182,6 +192,40 @@ function writeContext(files, tmp) {
     }),
   );
   return worktree;
+}
+
+/** The first git.exe on PATH; the bench needs git for the push fixture. */
+function gitOnPath() {
+  const found = execFileSync('where', ['git'], { encoding: 'utf8', windowsHide: true })
+    .split(/\r?\n/)
+    .find((line) => /git\.exe$/i.test(line.trim()));
+  if (found === undefined) throw new Error('git.exe is not on PATH');
+  return found.trim();
+}
+
+/** A repository on branch upload-fix with an origin remote, for `git push origin upload-fix`. */
+function pushRepo(tmp, gitExe) {
+  const repo = join(tmp, 'push-repo');
+  const remote = join(tmp, 'push-remote.git');
+  const git = (cwd, args) =>
+    execFileSync(gitExe, args, { cwd, stdio: 'ignore', windowsHide: true });
+  mkdirSync(repo, { recursive: true });
+  git(tmp, ['init', '--quiet', '--bare', remote]);
+  git(repo, ['init', '--quiet', '-b', 'main']);
+  git(repo, [
+    '-c',
+    'user.name=Demo',
+    '-c',
+    'user.email=demo@acme.test',
+    'commit',
+    '--quiet',
+    '--allow-empty',
+    '-m',
+    'init',
+  ]);
+  git(repo, ['switch', '--quiet', '-c', 'upload-fix']);
+  git(repo, ['remote', 'add', 'origin', remote]);
+  return repo;
 }
 
 function fixture(tool, command, worktree) {
@@ -238,8 +282,10 @@ async function main() {
   try {
     const state = join(tmp, 'state');
     mkdirSync(state, { recursive: true });
-    const { paths, files } = await installHook(tmp, state);
+    const { paths, files, pushFiles } = await installHook(tmp, state);
     const worktree = writeContext(files, tmp);
+    const gitExe = gitOnPath();
+    const repo = writeContext(pushFiles, tmp, { worktree: pushRepo(tmp, gitExe), gitExe });
     const empty = join(tmp, 'empty.js');
     writeFileSync(empty, '');
 
@@ -268,10 +314,19 @@ async function main() {
           ),
         },
       },
+      {
+        name: 'explicit push',
+        commandLine: launcher,
+        options: {
+          env: childEnv({ ORCHTOPUS_STATE: state, ORCHTOPUS_SESSION: PUSH_SESSION }),
+          input: fixture('Bash', 'git push origin upload-fix', repo),
+        },
+      },
     ]);
     const bare = times['bare Electron'];
     const bash = times['Bash hook'];
     const powershell = times['PowerShell hook'];
+    const push = times['explicit push'];
     const fetches = await timeGuardRequest();
 
     const bareMedian = median(bare);
@@ -286,6 +341,7 @@ async function main() {
       fetches[0] + bash[0],
       GUARD_CEILING_MS,
     );
+    report('explicit push', median(push), push[0], bareMedian + BASH_EXTRA_MS + GIT_BUDGET_MS);
   } finally {
     // A temp folder that cannot be removed (a process still holds it) must not hide the result
     // or the error of the run above: it is only reported.
