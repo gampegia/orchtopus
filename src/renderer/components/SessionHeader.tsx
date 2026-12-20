@@ -8,7 +8,7 @@ import { ConfirmRemoveDialog } from './ConfirmRemoveDialog';
 import { StateWord } from './Lamp';
 
 /** States with a live process that Stop can end. */
-const STOPPABLE: readonly SessionStateWord[] = ['running', 'idle', 'needs-you'];
+const STOPPABLE: readonly SessionStateWord[] = ['running', 'idle', 'needs-you', 'stalled'];
 
 function contextText(pct: number | null): string {
   return pct === null ? 'ctx unknown' : `ctx ${String(Math.round(pct))} %`;

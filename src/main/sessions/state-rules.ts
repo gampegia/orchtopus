@@ -1,7 +1,9 @@
 // The state word of a session (spec section 6), derived from the last `claude agents --json`
 // entry, the hook and status line times and the app's own start actions. Pure: the tracker
 // collects the input, this file decides.
+import type { SessionStateWord } from '../../shared/api-types';
 import type { StateWord } from '../../shared/events';
+import type { SessionCases } from '../cases/types';
 import { ACTIVITY_WINDOW_MS, START_GRACE_MS, STALE_AFTER_STOP_MS } from './timings';
 
 export interface ObservedTriple {
@@ -79,6 +81,22 @@ function doneIdle(input: StateInput, lastHookAt: number | null): StateWord {
   return 'idle';
 }
 
+/**
+ * The word a session shows (M2 spec 4.3, 4.4; M3 A4): any counted open or parked case gives
+ * `needs-you`, else an open stalled case gives `stalled`, else the derived word. Before ready
+ * (`known` false) the cases are not known yet and the derived word shows.
+ */
+export function overlayWord(
+  derived: SessionStateWord,
+  cases: SessionCases,
+  known: boolean,
+): SessionStateWord {
+  if (!known) return derived;
+  if (cases.counted > 0) return 'needs-you';
+  if (cases.stalled) return 'stalled';
+  return derived;
+}
+
 /** Applies the rules of the plan in order; the first match wins. */
 export function deriveState(input: StateInput): DerivedState {
   const keep: DerivedState = { word: input.previous, reason: input.previousReason ?? null };
@@ -88,7 +106,7 @@ export function deriveState(input: StateInput): DerivedState {
   if (observed === 'unknown') return keep;
   if (observed === 'missing') return { word: 'stopped', reason: null };
 
-  const { state, status, waitingFor } = observed;
+  const { state, status } = observed;
   const lastHookAt = input.lastHookAt === undefined ? input.lastActivityAt : input.lastHookAt;
   if (state === 'failed') return { word: 'failed', reason: FAILED_REASON };
   if (state === 'stopped' || (state === 'done' && status === null)) {
@@ -99,7 +117,9 @@ export function deriveState(input: StateInput): DerivedState {
     if (status === 'idle' && input.promptSinceProcessStart === false) {
       return { word: 'idle', reason: null };
     }
-    return { word: 'needs-you', reason: waitingFor };
+    // `blocked` alone is not `needs-you` (M3 A4): the open cases give that word through
+    // `overlayWord`, so the flicker of A10 at a first prompt cannot occur.
+    return keep;
   }
   if (state === 'working' && (status === 'busy' || status === null)) {
     return { word: 'running', reason: null };

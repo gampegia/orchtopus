@@ -1,10 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { InboxView, NoticeView, StreamMessage } from '../shared/api-types';
+import type { CaseView, InboxView, NoticeView, StreamMessage } from '../shared/api-types';
+import type { SessionCases } from './cases/types';
 import { applyStreamMessage } from '../shared/client-state';
 import { createAppContext, sessionCasesOf, type AppContext, type CaseSource } from './app-context';
 import { resolveDataPaths, sessionFiles } from './data-folder';
 import { openStore, type Store } from './store/event-log';
+import { getSessionState } from './store/projections';
 import { makeTempDir, stepClock, type TempDir } from './store/testing';
 
 let temp: TempDir;
@@ -221,5 +223,151 @@ describe('session cases (M3 wave 1)', () => {
     };
     expect(sessionCasesOf(source, 's1')).toEqual({ counted: 2, stalled: true });
     expect(asked).toEqual(['s1']);
+  });
+});
+
+describe('session words follow the open cases (M3 A4)', () => {
+  type Listener = (c: CaseView) => void;
+
+  /** A fake case source: per-session cases, a known flag and the onChange listeners. */
+  function fakeSource(initial: Record<string, SessionCases> = {}) {
+    const bySession = new Map(Object.entries(initial));
+    const listeners = new Set<Listener>();
+    let known = true;
+    const inbox = (): InboxView => ({
+      ready: known,
+      count: { known, count: 0 },
+      needsYou: [],
+      fyi: [],
+      recent: [],
+      notices: [],
+    });
+    const source: CaseSource = {
+      inbox,
+      count: () => inbox().count,
+      sessionCases: (sessionId) => bySession.get(sessionId) ?? { counted: 0, stalled: false },
+      onChange: (fn) => {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+    };
+    return {
+      source,
+      listeners,
+      set: (sessionId: string, cases: SessionCases) => bySession.set(sessionId, cases),
+      setKnown: (value: boolean) => {
+        known = value;
+      },
+      change: (sessionId: string) => {
+        for (const fn of listeners) fn({ id: `c-${sessionId}`, sessionId } as CaseView);
+      },
+    };
+  }
+
+  function addSecondSession(): void {
+    store.append({
+      id: 'e9',
+      type: 'session.created',
+      at: clock(),
+      projectId: 'acme-app',
+      sessionId: 's2',
+      payload: {
+        task: 'report-export',
+        branch: 'orch/report-export',
+        worktreePath: 'C:\\demo\\acme-app\\.claude\\worktrees\\report-export',
+        mode: 'manual',
+        model: null,
+        effort: null,
+      },
+    });
+  }
+
+  function setWord(sessionId: string, word: 'running' | 'idle'): void {
+    store.append({
+      id: `w-${sessionId}-${word}`,
+      type: 'session.state',
+      at: clock(),
+      sessionId,
+      payload: { word },
+    });
+  }
+
+  it('a danger case open while agents says busy/working gives needs-you', () => {
+    addSession();
+    setWord('s1', 'running');
+    const fake = fakeSource({ s1: { counted: 1, stalled: false } });
+    ctx.attachCases(fake.source);
+    expect(ctx.sessionView('s1')?.state).toBe('needs-you');
+    expect(ctx.snapshot().sessions[0]?.state).toBe('needs-you');
+    // The logged word is unchanged: the overlay lives in the view.
+    expect(getSessionState(store.db, 's1')?.word).toBe('running');
+  });
+
+  it('an open stalled case gives stalled; an auto-paused case alone keeps the word', () => {
+    addSession();
+    setWord('s1', 'running');
+    const fake = fakeSource({ s1: { counted: 0, stalled: true } });
+    ctx.attachCases(fake.source);
+    expect(ctx.sessionView('s1')?.state).toBe('stalled');
+    // An auto-paused case is not counted and is not stalled.
+    fake.set('s1', { counted: 0, stalled: false });
+    expect(ctx.sessionView('s1')?.state).toBe('running');
+  });
+
+  it('before ready the derived word shows', () => {
+    addSession();
+    setWord('s1', 'running');
+    const fake = fakeSource({ s1: { counted: 1, stalled: true } });
+    fake.setKnown(false);
+    ctx.attachCases(fake.source);
+    expect(ctx.sessionView('s1')?.state).toBe('running');
+    expect(ctx.snapshot().sessions[0]?.state).toBe('running');
+    fake.setKnown(true);
+    expect(ctx.sessionView('s1')?.state).toBe('needs-you');
+  });
+
+  it('a case change republishes only that session view', () => {
+    addSession();
+    addSecondSession();
+    setWord('s1', 'running');
+    setWord('s2', 'idle');
+    const fake = fakeSource();
+    ctx.attachCases(fake.source);
+    const sent: StreamMessage[] = [];
+    ctx.attachPublisher((message) => sent.push(message));
+
+    fake.set('s2', { counted: 1, stalled: false });
+    fake.change('s2');
+    expect(sent).toEqual([{ v: 1, kind: 'session', session: ctx.sessionView('s2') }]);
+    expect(sent[0]).toMatchObject({ session: { id: 's2', state: 'needs-you' } });
+    // A case of a session that is gone publishes nothing.
+    fake.change('gone');
+    expect(sent).toHaveLength(1);
+  });
+
+  it('at ready the stream gets every session view again, so it equals the snapshot', () => {
+    addSession();
+    setWord('s1', 'running');
+    const fake = fakeSource({ s1: { counted: 1, stalled: false } });
+    fake.setKnown(false);
+    ctx.attachCases(fake.source);
+    let state = ctx.snapshot();
+    expect(state.sessions[0]?.state).toBe('running');
+    ctx.attachPublisher((message) => {
+      state = applyStreamMessage(state, message);
+    });
+    fake.setKnown(true);
+    ctx.setReady(true);
+    expect(state.sessions[0]?.state).toBe('needs-you');
+    expect(state).toEqual(ctx.snapshot());
+  });
+
+  it('a second attach drops the first subscription', () => {
+    const first = fakeSource();
+    const second = fakeSource();
+    ctx.attachCases(first.source);
+    ctx.attachCases(second.source);
+    expect(first.listeners.size).toBe(0);
+    expect(second.listeners.size).toBe(1);
   });
 });

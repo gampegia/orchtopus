@@ -90,3 +90,18 @@ describe('SessionHeader failed start', () => {
     expect(screen.getByText(reason).getAttribute('title')).toBe(reason);
   });
 });
+
+describe('SessionHeader Stop', () => {
+  it('the header shows Stop for stalled', () => {
+    render(<SessionHeader session={session({ state: 'stalled' })} />);
+    expect(screen.getByRole('button', { name: 'Stop' })).not.toBeNull();
+  });
+
+  it('shows no Stop for a stopped or failed session', () => {
+    render(<SessionHeader session={session({ state: 'stopped' })} />);
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+    cleanup();
+    render(<SessionHeader session={session({ state: 'failed' })} />);
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+  });
+});
