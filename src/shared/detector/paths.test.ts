@@ -1,7 +1,10 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import * as nodeFs from 'node:fs';
+import { win32 } from 'node:path';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import type { LinkFs } from './links';
 import { describePath, toWindowsPath } from './paths';
 import { makeJunction, shortPathOf } from './test-helpers/fixtures';
 
@@ -86,5 +89,83 @@ describe('describePath', () => {
 
     const parent = describePath('..', worktree, worktree);
     expect(parent.inside).toBe(false);
+  });
+
+  describe('D2: links to a network path', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('a junction in the worktree pointing at \\\\host\\share gives inside false, viaLink true, and the LinkFs stub records no realpath call', () => {
+      const calls: string[] = [];
+      const links: Record<string, string | null> = {
+        'c:\\': null,
+        'c:\\work': null,
+        'c:\\work\\acme-app': null,
+        'c:\\work\\acme-app\\share': '\\\\host\\share',
+      };
+      const key = (p: string): string => win32.normalize(p).toLowerCase();
+      const stub: LinkFs & { realpath(path: string): string } = {
+        lstat(p) {
+          calls.push(`lstat ${p}`);
+          const entry = links[key(p)];
+          return entry === undefined ? null : { isSymbolicLink: () => entry !== null };
+        },
+        readlink(p) {
+          calls.push(`readlink ${p}`);
+          const entry = links[key(p)];
+          if (typeof entry !== 'string') throw new Error('not a link');
+          return entry;
+        },
+        realpath(p) {
+          calls.push(`realpath ${p}`);
+          return p;
+        },
+      };
+      // The detector's realpath is node's; it reports into the same stub's record.
+      const native = vi
+        .spyOn(nodeFs.realpathSync, 'native')
+        .mockImplementation((p) => stub.realpath(String(p)));
+
+      const worktree = 'C:\\work\\acme-app';
+      const facts = describePath(
+        'share/report-export',
+        worktree,
+        worktree,
+        undefined,
+        undefined,
+        stub,
+      );
+
+      expect(facts).toEqual({
+        resolved: 'C:\\work\\acme-app\\share\\report-export',
+        real: 'C:\\work\\acme-app\\share\\report-export',
+        inside: false,
+        viaLink: true,
+      });
+      expect(calls).toContain('readlink C:\\work\\acme-app\\share');
+      expect(calls.filter((c) => c.startsWith('realpath'))).toEqual([]);
+      expect(native).not.toHaveBeenCalled();
+    });
+
+    it('a real directory junction to a local folder still resolves as today', () => {
+      const worktree = join(base, 'i18n-de');
+      const local = join(base, 'changelog');
+      mkdirSync(worktree);
+      mkdirSync(join(worktree, 'src'));
+      mkdirSync(local);
+      makeJunction(join(worktree, 'src'), join(worktree, 'inner'));
+      makeJunction(local, join(worktree, 'linked'));
+
+      const inner = describePath('inner/build', worktree, worktree);
+      expect(inner.real.toLowerCase()).toBe(join(worktree, 'src', 'build').toLowerCase());
+      expect(inner.inside).toBe(true);
+      expect(inner.viaLink).toBe(true);
+
+      const outside = describePath('linked/build', worktree, worktree);
+      expect(outside.real.toLowerCase()).toBe(join(local, 'build').toLowerCase());
+      expect(outside.inside).toBe(false);
+      expect(outside.viaLink).toBe(true);
+    });
   });
 });
