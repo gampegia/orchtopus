@@ -82,7 +82,7 @@ Quality comes first; the rules below keep sessions lean without lowering it (use
 - Out of scope for now: hardware pad, smartwatch, bridge mod. Keep the API open for them.
 
 ## Privacy
-- Public repo. Only generic demo names in code, tests, fixtures, screenshots and docs: `acme-app`, `acme-web`, `report-export`, `upload-fix`, `image-resize`, `i18n-de`, `docs-site`, `changelog`.
+- Public repo. Only generic demo names in code, tests, fixtures, screenshots and docs: `acme-app`, `acme-web`, `report-export`, `upload-fix`, `image-resize`, `i18n-de`, `docs-site`, `changelog`, `acme-mod`.
 - No real project, company or person names, no secrets, no private paths. [CI] gitleaks for secrets, [text] for names and paths.
 - The `privacy-reviewer` agent checks every diff before a push.
 

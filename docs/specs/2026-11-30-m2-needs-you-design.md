@@ -174,6 +174,8 @@ Builds on section 1. Every hook runs the M1 launcher in exec form: `command` = `
 | `PermissionDenied` | none | `state` | async | — | opens an `auto-block` case [EV-I9] | nothing; no `retry` [EV-I10] |
 | `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Stop`, `SessionEnd`, `Notification`, `MessageDisplay` | none | `state` | async (M1) | — | state events; `MessageDisplay` is the heartbeat [EV-H18]; `PostToolUse` closes cards [EV-H17] | nothing |
 
+Note (decision 4 of 2026-12-14): computed text around a PR command (for example a command substitution or a variable that builds `gh pr create`) is a releasable hold, not a hard block.
+
 - **Lead decision:** PR block and danger check share one `check` process. Reason: one parse per call (PowerShell alone costs 0.3 to 0.4 s, [EV-H13]).
 - PR block cases (review input): everything the section 3 parser reads, plus `cmd //c`, `cmd /s/c`, PowerShell, and `mcp__*` PR tools from a versioned list. Unreadable text is blocked, as in M1.
 - `PreSkillShellCommand` is always written: M2 sessions start only on 2.1.332 or later (Constraints).

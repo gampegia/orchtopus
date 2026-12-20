@@ -410,6 +410,18 @@ Added 2026-12-01. Status: found in the reviews of the M1 fix wave (PRs 30, 31, 3
 - Not listed: the setup-check hint for `disableAllHooks: true`. Lane C built it (the `hooks-disabled` item and the start hint).
 - Two copies of temp-plus-rename are left after `writeFileAtomic` (C3 moved `api.json`, settings and install writes); move them too.
 
+## M3 wave 1 leftovers
+
+Added 2026-12-20. Status: checked and left out of wave 1 with a reason (spec `docs/specs/2026-12-14-m3-wave1-needs-you-fixes-design.md`, "Out of scope" and D3).
+
+- Mod content hash in `mods-allowed.json` (D3): the guard could hash the mod's tree at `plugin.register`, but what it costs at every register and reload is open. Do a mods-runtime spike first.
+- The protected-branch list is empty when the helper has no session context (`src/hook-helper/classify-port.ts`), so a push to the default branch is not recognised there (C2 side note).
+- `checkChain` gives a false positive on one-module chain lines. It is a log-parsing change and needs its own fixture.
+- Session-written skills, commands and agents that run an unlisted program through `skill-check` (C3c): a known limit with a `limit: true` corpus case. Holding writes to `.claude/skills`, `commands` or `agents` would also hold sessions that create project skills, and deliberate self-written skills are outside the threat model.
+- Package installs that run their install scripts (C3c): a known limit with `limit: true` corpus cases.
+- F3 (an open question case keeps the stall tick off) stays: it is spec-conform today and needs wave 2's stall design.
+- F1 leftovers stay: Cancel waits up to 15 s for a running call, and a Cancel before the start request gets 404.
+
 ## Dependency follow-ups
 
 Added 2026-12-07. Status: watch items, no work planned.
