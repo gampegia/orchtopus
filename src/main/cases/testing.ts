@@ -96,8 +96,11 @@ export interface CaseHarness {
   danger(over?: Partial<OpenCaseRequest> & { command?: string }): OpenCaseRequest;
   /** A permission open request (no tool_use_id, as `PermissionRequest` sends it). */
   permission(over?: Partial<OpenCaseRequest> & { command?: string }): OpenCaseRequest;
-  /** A derived case of the session, logged directly (Task 5c opens these). */
-  derived(kind: CaseKind, command?: string, facts?: Partial<StoredFacts>): DerivedCase;
+  /**
+   * A derived case of the session, logged directly (Task 5c opens these). A null command logs
+   * the shape a block without its tool input has: no text, the hash of nothing.
+   */
+  derived(kind: CaseKind, command?: string | null, facts?: Partial<StoredFacts>): DerivedCase;
   verify(signed: SignedAnswer, req: OpenCaseRequest, caseId?: string): VerifyResult<AnswerBody>;
   close(): void;
 }
@@ -278,7 +281,7 @@ export function makeCaseHarness(over: Partial<CaseServiceDeps> = {}): CaseHarnes
     derived: (kind, command = 'rm -rf build', extraFacts = {}) => {
       const caseId = randomUUID();
       const toolUseId = `toolu_${nonce()}`;
-      const inputHash = hashToolInput('Bash', { command });
+      const inputHash = command === null ? sha256Hex('') : hashToolInput('Bash', { command });
       const payload: CaseOpenedPayload = {
         caseId,
         sessionId: SESSION,

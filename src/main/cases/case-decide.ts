@@ -25,6 +25,10 @@ import {
 import type { CaseCore } from './case-core';
 import type { LifecycleQueries } from './case-lifecycle';
 
+/** A1: an auto-block whose command was not kept cannot be allowed; its card offers Dismiss. */
+export const A1_REFUSAL_TEXT =
+  'The command of this block was not kept. Dismiss it, or run it again in the session.';
+
 export function createCaseDecide(
   core: CaseCore,
   // Lane 2 (A7) calls `deadlineOf` and `rejoinOpen` before the compare-and-set; unread so far.
@@ -99,6 +103,10 @@ export function createCaseDecide(
     }
     if (decision.kind === 'allow-always' && before.kind !== 'permission') {
       throw new HttpError(422, 'Only a permission case can be always allowed', 'decision');
+    }
+    // Without its text the turn could not name the command (A1), whatever the facts say.
+    if (before.kind === 'auto-block' && decision.kind === 'allow' && before.text === null) {
+      throw new HttpError(422, A1_REFUSAL_TEXT, 'decision');
     }
     if (before.kind === 'auto-block' && decision.kind === 'allow' && facts.allowRefused != null) {
       throw new HttpError(422, facts.allowRefused, 'decision');

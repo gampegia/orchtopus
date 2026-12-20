@@ -701,6 +701,15 @@ describe('the route grid (spec 1.2, 1.6)', () => {
     const short = await decide(caseId, { decision: { kind: 'allow' }, holdMs: HOLD_MS - 1 });
     expect(short.status).toBe(422);
     expect(h.events()).toHaveLength(events);
+    // An auto-block without its text: allow → 422 and nothing logged, dismiss → 200 (A1).
+    const block = h.derived('auto-block', null).caseId;
+    const blockEvents = h.events().length;
+    const allow = await decide(block, { decision: { kind: 'allow' }, holdMs: null });
+    expect(allow.status, 'auto-block, no text × allow').toBe(422);
+    expect(h.events()).toHaveLength(blockEvents);
+    const dismiss = await decide(block, { decision: { kind: 'dismiss' }, holdMs: null });
+    expect(dismiss.status, 'auto-block, no text × dismiss').toBe(200);
+    expect(h.service.get(block)?.state).toBe('decided');
   });
 });
 

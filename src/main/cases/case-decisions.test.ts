@@ -8,6 +8,7 @@ import type { ObservedTriple } from '../sessions/state-rules';
 import { hookCaller } from '../api/testing';
 import { getRelease } from '../store/projections';
 import { HOLD_DEADLINE_S, HOLD_MS, PTY_TYPING_PAUSE_S, REJOIN_S, RELEASE_TTL_S } from '../timings';
+import { A1_REFUSAL_TEXT } from './case-decide';
 import { permissionAllow, permissionDeny } from './hook-output';
 import { PTY_CONFIRM_S } from './pty-delivery';
 import { DENY_DEFAULT, ptyMessage } from './pty-message';
@@ -878,5 +879,73 @@ describe('fix round 1: delivery edges', () => {
       ).rejects.toMatchObject({ status: 422, message: 'This card does not offer that decision' });
     }
     expect(h.events('case.decided')).toHaveLength(0);
+  });
+});
+
+describe('A1: an auto-block without its command offers only Dismiss', () => {
+  const DISMISS = { decision: { kind: 'dismiss' as const }, holdMs: null };
+
+  /** Allow is refused with the A1 text and logs nothing; Dismiss then decides the case. */
+  async function expectAllowRefusedDismissTaken(caseId: string): Promise<void> {
+    const before = h.events().length;
+    const err: unknown = await h.service
+      .decide(caseId, { decision: { kind: 'allow' }, holdMs: null })
+      .then(
+        () => null,
+        (e: unknown) => e,
+      );
+    expect(err).toMatchObject({ status: 422, field: 'decision' });
+    expect((err as Error).message).toBe(A1_REFUSAL_TEXT);
+    expect(h.events()).toHaveLength(before);
+    expect(countOf('case.decided', caseId)).toBe(0);
+    const view = await h.service.decide(caseId, DISMISS);
+    expect(view.state).toBe('decided');
+    expect(countOf('case.decided', caseId)).toBe(1);
+  }
+
+  it('an auto-block without text answers 422 to allow and 200 to dismiss, also for an old-shape row', async () => {
+    h.observe(SESSION, IDLE);
+    // The shape logged before the fix: no text and no `allowRefused`.
+    const { caseId } = h.derived('auto-block', null);
+    const opened = h.events('case.opened').at(-1)?.payload as CaseOpenedPayload;
+    expect(opened.redactedText).toBeNull();
+    expect(opened.facts).not.toHaveProperty('allowRefused');
+    await expectAllowRefusedDismissTaken(caseId);
+    h.service.sweep();
+    expect(h.writes).toEqual([]);
+  });
+
+  it('the refusal comes before an allowRefused reason', async () => {
+    const { caseId } = h.derived('auto-block', null, { allowRefused: 'A hard block.' });
+    await expect(
+      h.service.decide(caseId, { decision: { kind: 'allow' }, holdMs: null }),
+    ).rejects.toMatchObject({ status: 422, message: A1_REFUSAL_TEXT });
+  });
+
+  it('a case opened from a spooled PermissionDenied (no tool_input) answers 422 to allow and 200 to dismiss', async () => {
+    h.observe(SESSION, IDLE);
+    // A spooled envelope carries no memory-only field, so the block opens without its input.
+    const opened = await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'auto-block',
+      derivedId: 'toolu_spooled_block',
+      toolName: 'Bash',
+      input: null,
+      cwd: WORKTREE,
+      facts: { title: 'Blocked by auto mode', category: 'Irreversible local deletion' },
+      counted: false,
+    });
+    if (opened === null) throw new Error('no case opened');
+    const caseId = opened.id;
+    expect(opened.command).toBeNull();
+    await expectAllowRefusedDismissTaken(caseId);
+    h.service.sweep();
+    expect(h.writes).toEqual([]);
+  });
+
+  it('an auto-block with its command still takes Allow once', async () => {
+    const { caseId } = h.derived('auto-block', 'rm -rf build');
+    const view = await h.service.decide(caseId, { decision: { kind: 'allow' }, holdMs: null });
+    expect(view.state).toBe('decided');
   });
 });

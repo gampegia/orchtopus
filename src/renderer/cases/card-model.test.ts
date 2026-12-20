@@ -75,6 +75,14 @@ describe('cardModel actions and keys', () => {
     expect(model.alwaysAllow).toBeNull();
   });
 
+  it('card model: auto-block without command offers only Dismiss', () => {
+    const model = cardModel(caseFixture('auto-block', { command: null }), FIXTURE_NOW);
+    expect(model.primary).toBeNull();
+    expect(model.deny).toEqual({ kind: 'dismiss', label: 'Dismiss' });
+    expect(model.keys).toEqual({ enter: null, esc: 'dismiss', numbers: false });
+    expect(model.alwaysAllow).toBeNull();
+  });
+
   it('auto-paused: Got it on Enter, nothing on Esc', () => {
     const model = cardModel(caseFixture('auto-paused'), FIXTURE_NOW);
     expect(model.primary).toEqual({ kind: 'got-it', label: 'Got it' });

@@ -77,7 +77,7 @@ describe('ptyMessage (spec 1.5)', () => {
     for (const control of ['\r', '\n', '\u001b']) expect(message).not.toContain(control);
   });
 
-  it('is capped, and a case without a command text says so', () => {
+  it('is capped', () => {
     const long = ptyMessage({
       kind: 'danger',
       decision: { kind: 'allow' },
@@ -86,9 +86,31 @@ describe('ptyMessage (spec 1.5)', () => {
     });
     expect(long?.length).toBeLessThanOrEqual(MESSAGE_MAX);
     expect(long).toMatch(/ \[truncated\]\. Run it again now, unchanged\.$/);
+  });
+
+  it('an auto-block allow with a null command throws; the allow turn names the command', () => {
+    expect(() =>
+      ptyMessage({
+        kind: 'auto-block',
+        decision: { kind: 'allow' },
+        command: null,
+        risk: ['Irreversible local deletion'],
+      }),
+    ).toThrow('auto-block allow without a command');
+    const turn = ptyMessage({
+      kind: 'auto-block',
+      decision: { kind: 'allow' },
+      command: 'rm -rf build',
+      risk: ['Irreversible local deletion'],
+    });
+    expect(turn).toBe(
+      'Auto mode blocked this command: rm -rf build (risk: Irreversible local deletion). ' +
+        'I allow it once. Run it again now, unchanged.',
+    );
+    // No placeholder is ever typed in place of a command.
     expect(
       ptyMessage({ kind: 'danger', decision: { kind: 'allow' }, command: null, risk: [] }),
-    ).toBe('I allowed this command once: (command hidden). Run it again now, unchanged.');
+    ).not.toContain('(command hidden)');
   });
 
   it('has no message for other decisions', () => {
