@@ -4,6 +4,7 @@
 //
 // Only the fields the app needs are kept. Prompt text, tool input and transcript paths never
 // enter an envelope.
+import { canonicalJson } from './canonical-json';
 import { capText, isIsoTime, isSha256Hex, TRUNCATED_MARKER } from './wire-values';
 
 export type EnvelopeMode = 'hook' | 'statusline';
@@ -62,8 +63,8 @@ export interface MemoryOnlyFields {
   /** `Stop.last_assistant_message`, capped at `MAX_ASSISTANT_MESSAGE_LENGTH`. */
   last_assistant_message?: string;
   /**
-   * M3 wave 1 (A1): the tool call of a `PermissionDenied`, within `MAX_MEMORY_TOOL_INPUT`.
-   * Named here; `memoryOnlyFields` does not read it yet (lane 1 does).
+   * M3 wave 1 (A1): the tool call of a `PermissionDenied`, within `MAX_MEMORY_TOOL_INPUT`. The
+   * hooks route keeps it only when it hashes to the envelope's `input_hash` under its `tool_name`.
    */
   tool_input?: { tool: string; input: unknown };
 }
@@ -75,14 +76,33 @@ export const MAX_ASSISTANT_MESSAGE_LENGTH = 16_000;
 export const MAX_MEMORY_TOOL_INPUT = 16_000;
 export { TRUNCATED_MARKER };
 
+/**
+ * `{ tool, input }` when the value has that shape and its canonical JSON is within
+ * MAX_MEMORY_TOOL_INPUT; else null. Whether it belongs to the envelope is the hooks route's check.
+ */
+function toolInputOf(value: unknown): { tool: string; input: unknown } | null {
+  if (!isRecord(value)) return null;
+  const { tool, input } = value;
+  if (typeof tool !== 'string' || input === undefined) return null;
+  try {
+    return canonicalJson({ tool, input }).length <= MAX_MEMORY_TOOL_INPUT ? { tool, input } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The memory-only fields of a raw hook request body (`{ ..., fields: { ... } }`). */
 export function memoryOnlyFields(body: unknown): MemoryOnlyFields {
   const fields = isRecord(body) ? body['fields'] : undefined;
   if (!isRecord(fields)) return {};
+  const memory: MemoryOnlyFields = {};
   const message = fields['last_assistant_message'];
-  return typeof message === 'string'
-    ? { last_assistant_message: capText(message, MAX_ASSISTANT_MESSAGE_LENGTH) }
-    : {};
+  if (typeof message === 'string') {
+    memory.last_assistant_message = capText(message, MAX_ASSISTANT_MESSAGE_LENGTH);
+  }
+  const toolInput = toolInputOf(fields['tool_input']);
+  if (toolInput !== null) memory.tool_input = toolInput;
+  return memory;
 }
 
 /** Fields kept from a status line input, under the names the app uses. */

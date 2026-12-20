@@ -1,7 +1,8 @@
 // The envelope of one hook or status line call (src/shared/hook-envelope.ts). The helper copies
 // the plain fields of HOOK_FIELDS and fills the derived ones itself; prompt text and tool input
-// never enter an envelope, only their SHA-256.
+// never enter an envelope, only their SHA-256. The live body alone adds the memory-only fields.
 import { randomUUID } from 'node:crypto';
+import { canonicalJson } from '../shared/canonical-json';
 import { hashToolInput, sha256Hex } from '../shared/hash';
 import {
   envelopeValue,
@@ -11,6 +12,7 @@ import {
   MAX_ASSISTANT_MESSAGE_LENGTH,
   MAX_CWD_LENGTH,
   MAX_HOOK_LENGTH,
+  MAX_MEMORY_TOOL_INPUT,
   MAX_SESSION_ID_LENGTH,
   type EnvelopeMode,
   type EnvelopeValue,
@@ -21,7 +23,11 @@ import { capText } from '../shared/wire-values';
 import { child } from './input';
 
 /** Hooks whose envelope carries `input_hash`, so the app can match them to a case. */
-const HASHED_HOOKS: ReadonlySet<string> = new Set(['PreToolUse', 'PostToolUse']);
+const HASHED_HOOKS: ReadonlySet<string> = new Set([
+  'PreToolUse',
+  'PostToolUse',
+  'PermissionDenied',
+]);
 
 /** Fields the helper fills itself; a value of the same name in the input is never copied. */
 const OWN_FIELDS: ReadonlySet<string> = new Set([
@@ -109,17 +115,41 @@ export function buildEnvelope(
 }
 
 /**
+ * The tool call of a `PermissionDenied` as the memory-only `tool_input` (M3 wave 1, A1): only
+ * when the envelope carries its `input_hash` and `canonicalJson({ tool, input })` is at most
+ * MAX_MEMORY_TOOL_INPUT UTF-16 code units. A larger call is not sent, so a large `Write` or
+ * `Edit` never pushes the body over the API limit and into the spool.
+ */
+function memoryToolInput(
+  envelope: HookEnvelope,
+  input: Record<string, unknown>,
+): { tool: string; input: unknown } | null {
+  const tool = input['tool_name'];
+  const toolInput = input['tool_input'];
+  if (envelope.hook !== 'PermissionDenied' || typeof envelope.fields['input_hash'] !== 'string') {
+    return null;
+  }
+  if (typeof tool !== 'string' || toolInput === undefined) return null;
+  const value = { tool, input: toolInput };
+  try {
+    return canonicalJson(value).length <= MAX_MEMORY_TOOL_INPUT ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The live request body: the envelope plus the memory-only `last_assistant_message` (Task 2
- * ruling). The spool always gets the envelope alone.
+ * ruling) and `tool_input` (A1). The spool always gets the envelope alone.
  */
 export function liveBody(envelope: HookEnvelope, input: Record<string, unknown>): string {
+  const memory: Record<string, unknown> = {};
   const message = input['last_assistant_message'];
-  if (envelope.hook !== 'Stop' || typeof message !== 'string') return JSON.stringify(envelope);
-  return JSON.stringify({
-    ...envelope,
-    fields: {
-      ...envelope.fields,
-      last_assistant_message: capText(message, MAX_ASSISTANT_MESSAGE_LENGTH),
-    },
-  });
+  if (envelope.hook === 'Stop' && typeof message === 'string') {
+    memory['last_assistant_message'] = capText(message, MAX_ASSISTANT_MESSAGE_LENGTH);
+  }
+  const toolInput = memoryToolInput(envelope, input);
+  if (toolInput !== null) memory['tool_input'] = toolInput;
+  if (Object.keys(memory).length === 0) return JSON.stringify(envelope);
+  return JSON.stringify({ ...envelope, fields: { ...envelope.fields, ...memory } });
 }

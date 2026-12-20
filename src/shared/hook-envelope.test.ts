@@ -116,10 +116,23 @@ describe('memoryOnlyFields', () => {
     expect(kept.last_assistant_message?.endsWith(`x${TRUNCATED_MARKER}`)).toBe(true);
   });
 
-  it('tool_input is named and capped but not read yet, and never enters an envelope (M3 wave 1)', () => {
+  it('tool_input is read as { tool, input } within its cap, and never enters an envelope (M3 wave 1)', () => {
     expect(MAX_MEMORY_TOOL_INPUT).toBe(16_000);
     const toolInput = { tool: 'Bash', input: { command: 'rm -rf build' } };
-    expect(memoryOnlyFields({ fields: { tool_input: toolInput } })).toEqual({});
+    expect(memoryOnlyFields({ fields: { tool_input: toolInput } })).toEqual({
+      tool_input: toolInput,
+    });
+    expect(
+      memoryOnlyFields({ fields: { last_assistant_message: 'Done.', tool_input: toolInput } }),
+    ).toEqual({ last_assistant_message: 'Done.', tool_input: toolInput });
+    // Not the shape: no tool name, no input, or a list.
+    expect(memoryOnlyFields({ fields: { tool_input: { input: { command: 'ls' } } } })).toEqual({});
+    expect(memoryOnlyFields({ fields: { tool_input: { tool: 'Bash' } } })).toEqual({});
+    expect(memoryOnlyFields({ fields: { tool_input: [toolInput] } })).toEqual({});
+    expect(memoryOnlyFields({ fields: { tool_input: 'rm -rf build' } })).toEqual({});
+    // Over the cap (UTF-16 code units of canonicalJson({ tool, input })), or no JSON form.
+    const big = { tool: 'Write', input: { content: 'x'.repeat(MAX_MEMORY_TOOL_INPUT) } };
+    expect(memoryOnlyFields({ fields: { tool_input: big } })).toEqual({});
     const envelope = parsed({
       ...(envelopeFor(fixture('Stop.final.json'), {}) as object),
       fields: { stop_hook_active: false, tool_input: toolInput },

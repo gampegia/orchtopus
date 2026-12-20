@@ -189,6 +189,9 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
           const category = reason ? (CATEGORY_PATTERN.exec(reason)?.[1] ?? null) : null;
           const toolName = str(envelope.fields, 'tool_name') ?? null;
           const derivedId = str(envelope.fields, 'tool_use_id') ?? `denied:${envelope.id}`;
+          // A1: the checked tool call (hooks route); null when the hook gave none or it was
+          // too large, and the card then has no command.
+          const input = memory.tool_input?.input ?? null;
           // Both hooks are async, so their helpers race: the Stop of this turn may arrive first.
           // Its turn-stopped then found no block to join, so the block counts from the start.
           const turnStopped = s.lastStop !== null || s.hadStopFailureInTurn;
@@ -204,7 +207,7 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
               kind: 'auto-block',
               derivedId,
               toolName,
-              input: null,
+              input,
               ...(envelope.cwd ? { cwd: envelope.cwd } : {}),
               facts: { title: 'Blocked by auto mode', category },
               counted: turnStopped,

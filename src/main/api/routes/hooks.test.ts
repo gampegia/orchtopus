@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { sha256Hex } from '../../../shared/hash';
+import { hashToolInput, sha256Hex } from '../../../shared/hash';
 import {
   MAX_ASSISTANT_MESSAGE_LENGTH,
   TRUNCATED_MARKER,
   type HookEnvelope,
+  type MemoryOnlyFields,
 } from '../../../shared/hook-envelope';
 import { openStore, readEvents, type Store } from '../../store/event-log';
 import { getSession, getSessionState } from '../../store/projections';
@@ -215,6 +216,102 @@ describe('POST /v1/hooks/events', () => {
     expect(stored).not.toContain('last_assistant_message');
     expect(stored).not.toContain('AAAAAAAAAA');
     expect(stored).not.toContain(short);
+  });
+
+  describe('tool_input (A1)', () => {
+    const SEEDED = ['acme', 'seed', 'b7d1e0c94f2a'].join('-');
+    const command = `curl -s -H "Authorization: Bearer ${SEEDED}" https://api.acme-collect.invalid/status`;
+    const input = { command, description: 'Check the status' };
+
+    function denied(fields: Record<string, unknown>): Record<string, unknown> {
+      return { ...envelope({ hook: 'PermissionDenied' }), fields };
+    }
+
+    function listen(): (MemoryOnlyFields['tool_input'] | undefined)[] {
+      const seen: (MemoryOnlyFields['tool_input'] | undefined)[] = [];
+      setEnvelopeListener((_e, memory) => {
+        seen.push(memory.tool_input);
+      });
+      return seen;
+    }
+
+    function refusals(): unknown[] {
+      return readEvents(store.db)
+        .filter((e) => e.type === 'audit.refused')
+        .map((e) => e.payload);
+    }
+
+    const MISMATCH = {
+      route: 'POST /v1/hooks/events',
+      presented: 'hook',
+      sessionId: 'upload-fix',
+      reason: 'tool_input hash mismatch',
+    };
+
+    it('a tool_input whose hash matches input_hash reaches the listener', async () => {
+      addSession();
+      const seen = listen();
+      const body = denied({
+        tool_name: 'Bash',
+        input_hash: hashToolInput('Bash', input),
+        tool_input: { tool: 'Bash', input },
+      });
+      expect((await post(body)).status).toBe(202);
+      expect(seen).toEqual([{ tool: 'Bash', input }]);
+      expect(refusals()).toEqual([]);
+    });
+
+    it('a tool_input whose hash differs from input_hash is dropped with an audit event', async () => {
+      addSession();
+      const seen = listen();
+      const body = denied({
+        tool_name: 'Bash',
+        input_hash: hashToolInput('Bash', { command: 'npm test' }),
+        tool_input: { tool: 'Bash', input },
+      });
+      expect((await post(body)).status).toBe(202);
+      expect(seen).toEqual([undefined]);
+      expect(refusals()).toEqual([MISMATCH]);
+    });
+
+    it('a tool_input without an input_hash is dropped with an audit event', async () => {
+      addSession();
+      const seen = listen();
+      const noHash = denied({ tool_name: 'Bash', tool_input: { tool: 'Bash', input } });
+      expect((await post(noHash)).status).toBe(202);
+      expect(seen).toEqual([undefined]);
+      expect(refusals()).toEqual([MISMATCH]);
+    });
+
+    it('a tool_input hashed under another tool name is dropped with an audit event', async () => {
+      addSession();
+      const seen = listen();
+      const body = denied({
+        tool_name: 'Bash',
+        input_hash: hashToolInput('PowerShell', input),
+        tool_input: { tool: 'PowerShell', input },
+      });
+      expect((await post(body)).status).toBe(202);
+      expect(seen).toEqual([undefined]);
+      expect(refusals()).toEqual([MISMATCH]);
+    });
+
+    it('tool_input never reaches the event log', async () => {
+      addSession();
+      const seededCommand = command;
+      await post(
+        denied({
+          tool_name: 'Bash',
+          input_hash: hashToolInput('Bash', input),
+          tool_input: { tool: 'Bash', input },
+        }),
+      );
+      await post(denied({ tool_name: 'Bash', tool_input: { tool: 'Bash', input } }));
+      const eventsJson = JSON.stringify(readEvents(store.db));
+      expect(eventsJson).not.toContain(seededCommand);
+      expect(eventsJson).not.toContain(SEEDED);
+      expect(eventsJson).not.toContain('tool_input"');
+    });
   });
 
   it('needs the token', async () => {
