@@ -6,7 +6,7 @@
 import { homedir } from 'node:os';
 import { resolve, win32 } from 'node:path';
 import { showHidden } from '../../shared/hidden-chars';
-import { describePath, isNetworkPath } from '../../shared/detector/paths';
+import { describePath, isNetworkOrLinked } from '../../shared/detector/paths';
 import type { Analysis, Finding, NormalCall } from '../../shared/detector/types';
 import type { GitRunner } from '../git/runner';
 import {
@@ -130,7 +130,7 @@ async function deleteLines(ctx: BlastCtx, call: NormalCall, cwd: string): Promis
     }
     const facts = describePath(call.args[i] ?? '', cwd, ctx.worktree, ctx.home);
     if (!facts.inside) ctx.outside = true;
-    if (isNetworkPath(facts.resolved)) {
+    if (isNetworkOrLinked(facts.resolved)) {
       const why = 'the path is on a network share';
       out.push(line(id, `Orchtopus could not count the files (${why}).`, why));
       continue;
@@ -348,7 +348,7 @@ async function findingLines(ctx: BlastCtx, finding: Finding): Promise<BlastLine[
   const cwd = call.cwd.path;
   if (id === 'delete-recursive') return deleteLines(ctx, call, cwd);
   if (id === 'database-migrate') {
-    if (isNetworkPath(win32.resolve(cwd))) {
+    if (isNetworkOrLinked(win32.resolve(cwd))) {
       ctx.outside = true;
       return [
         line(
@@ -366,7 +366,7 @@ async function findingLines(ctx: BlastCtx, finding: Finding): Promise<BlastLine[
     return [line(id, `Orchtopus could not tell which repository this changes (${why}).`, why)];
   }
   if (!describePath(cwd, cwd, ctx.worktree, ctx.home).inside) ctx.outside = true;
-  if (isNetworkPath(win32.resolve(g.cwd))) {
+  if (isNetworkOrLinked(win32.resolve(g.cwd))) {
     return [
       line(
         id,

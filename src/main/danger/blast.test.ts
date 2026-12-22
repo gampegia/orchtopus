@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'n
 import { opendir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { analyze } from '../../shared/detector/analyze';
 import { composeParkReason } from '../../shared/detector/reasons';
 import { detectorDeps, shellInput } from '../../shared/detector/test-helpers/detector-deps';
@@ -18,6 +18,24 @@ import { computeBlast, type BlastResult } from './blast';
 import { measureTree, type BlastCtx } from './blast-tools';
 import { BLAST_BUDGETS } from './budgets';
 import { formatBytes } from './format';
+
+/** Folders the link walk reports as a link to a network share (D2), in lower case. */
+const linkedToShare = vi.hoisted(() => new Set<string>());
+
+vi.mock('../../shared/detector/links', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../shared/detector/links')>();
+  const { win32 } = await import('node:path');
+  return {
+    ...real,
+    findNetworkLink: (path: string, fs?: import('../../shared/detector/links').LinkFs) => {
+      const full = win32.resolve(path).toLowerCase();
+      for (const link of linkedToShare) {
+        if (full === link || full.startsWith(`${link}\\`)) return link;
+      }
+      return real.findNetworkLink(path, fs);
+    },
+  };
+});
 
 const WHY_RESTART =
   'The full command is kept only in memory, so details are hidden after a restart.';
@@ -368,6 +386,48 @@ describe('git rules', () => {
     });
     expect(uncFlag.labels).toContain('outside-worktree');
     expect(calls).toBe(0);
+  });
+
+  it('D2: a delete, a git call and a migration behind a worktree link to a share are not looked at', async () => {
+    // A plain local folder that the walk reports as a link to a share: were it looked at, the
+    // card would count its files and git would run in it.
+    const share = join(repo.root, 'share');
+    makeTree(join(share, 'sub'), 3);
+    linkedToShare.add(share.toLowerCase());
+    let calls = 0;
+    const spy: GitRunner = {
+      exe: runner.exe,
+      run: (args, opts) => {
+        if (opts.cwd.toLowerCase().startsWith(share.toLowerCase())) calls++;
+        return runner.run(args, opts);
+      },
+    };
+    const SHARE_WHY = 'the path is on a network share';
+    try {
+      const del = await blastOf('rm -rf share/sub', { git: spy });
+      expect(lineOf(del, 'delete-recursive')).toEqual({
+        ruleId: 'delete-recursive',
+        text: `Orchtopus could not count the files (${SHARE_WHY}).`,
+        atLeast: false,
+        unknown: SHARE_WHY,
+      });
+      expect(del.labels).toContain('outside-worktree');
+
+      const reset = await blastOf('git reset --hard', { cwd: share, git: spy });
+      expect(lineOf(reset, 'git-reset-hard')).toMatchObject({
+        text: `Orchtopus could not inspect the repository (${SHARE_WHY}).`,
+        unknown: SHARE_WHY,
+      });
+
+      const migrate = await blastOf('npx prisma migrate dev', { cwd: share, git: spy });
+      expect(lineOf(migrate, 'database-migrate')).toMatchObject({
+        text: `Orchtopus could not list the migration files (${SHARE_WHY}).`,
+        unknown: SHARE_WHY,
+      });
+      expect(calls).toBe(0);
+    } finally {
+      linkedToShare.clear();
+    }
   });
 
   it('git-reset-hard counts changed files, lines and commits left behind', async () => {

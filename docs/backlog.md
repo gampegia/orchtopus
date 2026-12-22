@@ -421,6 +421,7 @@ Added 2026-12-20. Status: checked and left out of wave 1 with a reason (spec `do
 - Package installs that run their install scripts (C3c): a known limit with `limit: true` corpus cases.
 - F3 (an open question case keeps the stall tick off) stays: it is spec-conform today and needs wave 2's stall design.
 - F1 leftovers stay: Cancel waits up to 15 s for a running call, and a Cancel before the start request gets 404.
+- A drive letter mapped to a share (`net use`, `subst`) counts as local (D2 known limit): the link walk and realpath look at such a path and can stall on an unreachable share. A fix classifies remote drive letters once, without opening them, and passes them through the session context.
 
 ## Dependency follow-ups
 

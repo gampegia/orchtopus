@@ -3,7 +3,7 @@
 import { lstat, opendir, stat } from 'node:fs/promises';
 import { join, win32 } from 'node:path';
 import { showHidden } from '../../shared/hidden-chars';
-import { isNetworkPath } from '../../shared/detector/paths';
+import { isNetworkOrLinked } from '../../shared/detector/paths';
 import { redact } from '../../shared/redact';
 import type { NormalCall } from '../../shared/detector/types';
 import type { GitRunner } from '../git/runner';
@@ -68,7 +68,7 @@ export async function gitCall(
   args: readonly string[],
   what: string,
 ): Promise<GitOut> {
-  if (isNetworkPath(win32.resolve(cwd))) {
+  if (isNetworkOrLinked(win32.resolve(cwd))) {
     return {
       ok: false,
       kind: 'error',
