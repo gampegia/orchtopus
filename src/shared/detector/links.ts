@@ -5,7 +5,10 @@ import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { win32 } from 'node:path';
 
 export interface LinkFs {
-  /** Null when the path does not exist (or cannot be read). */
+  /**
+   * Null when the path does not exist (`ENOENT`, or `ENOTDIR` below a file). Any other failure
+   * throws: a part that cannot be looked at is not shown to be missing.
+   */
   lstat(path: string): { isSymbolicLink(): boolean } | null;
   readlink(path: string): string;
 }
@@ -28,8 +31,10 @@ const realFs: LinkFs = {
   lstat(path) {
     try {
       return lstatSync(path, { throwIfNoEntry: false }) ?? null;
-    } catch {
-      return null;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+      throw error;
     }
   },
   readlink: (path) => readlinkSync(path),
@@ -40,9 +45,13 @@ export function isLocalDrivePath(path: string): boolean {
   return DRIVE_PATH.test(path.replace(NT_PREFIX, ''));
 }
 
-/** True when the path itself is a symbolic link or a junction. */
+/** True when the path itself is a symbolic link or a junction; false when it cannot be read. */
 export function isLinkLike(path: string, fs: LinkFs = realFs): boolean {
-  return fs.lstat(path)?.isSymbolicLink() ?? false;
+  try {
+    return fs.lstat(path)?.isSymbolicLink() ?? false;
+  } catch {
+    return false;
+  }
 }
 
 /** Where a link at `link` leads, or null when that is not a drive path. */
@@ -78,7 +87,13 @@ export function findNetworkLink(path: string, fs: LinkFs = realFs): string | nul
     let next: string | null = null;
     for (const [i, segment] of segments.entries()) {
       prefix = win32.join(prefix, segment);
-      const stat = fs.lstat(prefix);
+      let stat: ReturnType<LinkFs['lstat']>;
+      try {
+        stat = fs.lstat(prefix);
+      } catch {
+        // A part that cannot be looked at cannot be shown to stay on the drive.
+        return prefix;
+      }
       if (stat === null) return null;
       if (!stat.isSymbolicLink()) continue;
       hops += 1;

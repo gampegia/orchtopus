@@ -1,8 +1,6 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import * as nodeFs from 'node:fs';
-import { win32 } from 'node:path';
+import { join, win32 } from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { LinkFs } from './links';
 import { describePath, toWindowsPath } from './paths';
@@ -96,42 +94,50 @@ describe('describePath', () => {
       vi.restoreAllMocks();
     });
 
-    it('a junction in the worktree pointing at \\\\host\\share gives inside false, viaLink true, and the LinkFs stub records no realpath call', () => {
+    const WORKTREE = 'C:\\work\\acme-app';
+    const SHARE_LINK = { 'C:\\work\\acme-app\\share': '\\\\host\\share' };
+
+    /**
+     * A LinkFs stub over plain folders and links that also records realpath: node's realpath
+     * (the one `realPathOf` uses) is spied to report into the same record.
+     */
+    function recordingStub(
+      entries: Record<string, string | null | Error>,
+    ): LinkFs & { calls: string[]; realpaths(): string[] } {
+      const table = new Map<string, string | null | Error>(
+        Object.entries({ 'C:\\': null, 'C:\\work': null, [WORKTREE]: null, ...entries }).map(
+          ([k, v]) => [win32.normalize(k).toLowerCase(), v],
+        ),
+      );
       const calls: string[] = [];
-      const links: Record<string, string | null> = {
-        'c:\\': null,
-        'c:\\work': null,
-        'c:\\work\\acme-app': null,
-        'c:\\work\\acme-app\\share': '\\\\host\\share',
-      };
-      const key = (p: string): string => win32.normalize(p).toLowerCase();
-      const stub: LinkFs & { realpath(path: string): string } = {
+      vi.spyOn(realpathSync, 'native').mockImplementation((p) => {
+        calls.push(`realpath ${String(p)}`);
+        return String(p);
+      });
+      return {
+        calls,
+        realpaths: () => calls.filter((c) => c.startsWith('realpath')),
         lstat(p) {
           calls.push(`lstat ${p}`);
-          const entry = links[key(p)];
+          const entry = table.get(win32.normalize(p).toLowerCase());
+          if (entry instanceof Error) throw entry;
           return entry === undefined ? null : { isSymbolicLink: () => entry !== null };
         },
         readlink(p) {
           calls.push(`readlink ${p}`);
-          const entry = links[key(p)];
+          const entry = table.get(win32.normalize(p).toLowerCase());
           if (typeof entry !== 'string') throw new Error('not a link');
           return entry;
         },
-        realpath(p) {
-          calls.push(`realpath ${p}`);
-          return p;
-        },
       };
-      // The detector's realpath is node's; it reports into the same stub's record.
-      const native = vi
-        .spyOn(nodeFs.realpathSync, 'native')
-        .mockImplementation((p) => stub.realpath(String(p)));
+    }
 
-      const worktree = 'C:\\work\\acme-app';
+    it('a junction in the worktree pointing at \\\\host\\share gives inside false, viaLink true, and the LinkFs stub records no realpath call', () => {
+      const stub = recordingStub(SHARE_LINK);
       const facts = describePath(
         'share/report-export',
-        worktree,
-        worktree,
+        WORKTREE,
+        WORKTREE,
         undefined,
         undefined,
         stub,
@@ -143,8 +149,58 @@ describe('describePath', () => {
         inside: false,
         viaLink: true,
       });
-      expect(calls).toContain('readlink C:\\work\\acme-app\\share');
-      expect(calls.filter((c) => c.startsWith('realpath'))).toEqual([]);
+      expect(stub.calls).toContain('readlink C:\\work\\acme-app\\share');
+      expect(stub.realpaths()).toEqual([]);
+    });
+
+    it('~/x walks the home folder with the same LinkFs', () => {
+      const stub = recordingStub(SHARE_LINK);
+      const facts = describePath('~/share/x', 'C:\\', WORKTREE, WORKTREE, undefined, stub);
+      expect(facts).toMatchObject({ inside: false, viaLink: true });
+      expect(stub.calls).toContain('readlink C:\\work\\acme-app\\share');
+      expect(stub.realpaths()).toEqual([]);
+    });
+
+    it('the cache neither answers for a network link nor learns from it', () => {
+      const stub = recordingStub(SHARE_LINK);
+      const resolved = 'C:\\work\\acme-app\\share\\x';
+      const cache = new Map([[resolved.toLowerCase(), 'C:\\work\\acme-app\\local\\x']]);
+      const facts = describePath('share/x', WORKTREE, WORKTREE, undefined, cache, stub);
+      expect(facts).toEqual({ resolved, real: resolved, inside: false, viaLink: true });
+      expect([...cache.keys()]).toEqual([resolved.toLowerCase()]);
+      expect(stub.realpaths()).toEqual([]);
+    });
+
+    it('an lstat that fails other than "missing" ends the walk as an unreadable link, not as missing', () => {
+      const denied = Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+      const stub = recordingStub({ 'C:\\work\\acme-app\\locked': denied });
+      const facts = describePath('locked/x', WORKTREE, WORKTREE, undefined, undefined, stub);
+      expect(facts).toMatchObject({ inside: false, viaLink: true });
+      expect(stub.realpaths()).toEqual([]);
+    });
+
+    it('a real directory symlink to a network spelling that nothing resolves is never opened', (ctx) => {
+      const worktree = join(base, 'docs-site-symlink');
+      mkdirSync(worktree);
+      const link = join(worktree, 'share');
+      try {
+        // Creating a symlink stores the target text only; nothing resolves or contacts it.
+        symlinkSync('\\\\orchtopus-test.invalid\\share', link, 'dir');
+      } catch (error) {
+        const message = `symlinks cannot be created here (${String((error as NodeJS.ErrnoException).code)}): real-symlink D2 case not run`;
+        console.warn(message);
+        ctx.skip(message);
+        return;
+      }
+      // Should the walk ever miss the link, the spy answers instead of opening the share.
+      const native = vi.spyOn(realpathSync, 'native').mockImplementation((p) => String(p));
+      const facts = describePath('share/report-export', worktree, worktree);
+      expect(facts).toEqual({
+        resolved: join(link, 'report-export'),
+        real: join(link, 'report-export'),
+        inside: false,
+        viaLink: true,
+      });
       expect(native).not.toHaveBeenCalled();
     });
 

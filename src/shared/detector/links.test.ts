@@ -112,6 +112,23 @@ describe('findNetworkLink with a fake file system', () => {
     expect(findNetworkLink('C:\\work\\link', fs)).toBe('C:\\work');
   });
 
+  it('refuses a component whose lstat fails other than "missing" (EPERM, EACCES, EBUSY)', () => {
+    for (const code of ['EPERM', 'EACCES', 'EBUSY']) {
+      const fs: LinkFs = {
+        lstat(p) {
+          if (win32.normalize(p).toLowerCase() === 'c:\\work\\locked') {
+            throw Object.assign(new Error(code), { code });
+          }
+          return { isSymbolicLink: () => false };
+        },
+        readlink: () => {
+          throw new Error('not a link');
+        },
+      };
+      expect(findNetworkLink('C:\\work\\locked\\deep', fs), code).toBe('C:\\work\\locked');
+    }
+  });
+
   it('refuses a chain of more than 40 hops, and a cycle', () => {
     const entries: Record<string, string | null> = { 'C:\\': null };
     for (let i = 0; i < 45; i += 1) entries[`C:\\l${String(i)}`] = `C:\\l${String(i + 1)}`;
@@ -202,6 +219,13 @@ describe.runIf(process.platform === 'win32')('with real junctions on Windows', (
     expect(isLinkLike(join(dir, 'junction'))).toBe(true);
     expect(isLinkLike(join(dir, 'target'))).toBe(false);
     expect(isLinkLike(join(dir, 'missing'))).toBe(false);
+  });
+
+  it('a missing path and a path below a file still count as missing', () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, 'note.txt'), 'x');
+    expect(findNetworkLink(join(dir, 'missing', 'deep'))).toBeNull();
+    expect(findNetworkLink(join(dir, 'note.txt', 'deep'))).toBeNull();
   });
 
   it('accepts a junction to a local folder', () => {
