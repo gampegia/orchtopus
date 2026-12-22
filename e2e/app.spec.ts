@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import type { WebContents, WebPreferences } from 'electron';
 import type { PreloadApi } from '../src/shared/preload-api';
+import { waitForReady } from './helpers/ready';
 import { launchApp } from './launch';
 
 /** `getLastWebPreferences` exists at runtime but is missing from Electron's public types. */
@@ -238,17 +239,16 @@ test('the restart sequence ends with a ready snapshot and the fake CLI found', a
     packagedExecutable !== undefined,
     'A packaged build ignores ORCHTOPUS_CLAUDE_COMMAND, so it never finds the fake CLI.',
   );
-  const state = (): Promise<{ ready: boolean; status: { cli: { found: boolean } } }> =>
-    page.evaluate(async () => {
-      const bridge = (window as unknown as { orchtopus: PreloadApi }).orchtopus;
-      const { baseUrl, token } = await bridge.connection();
-      const res = await fetch(`${baseUrl}/v1/state`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      return (await res.json()) as { ready: boolean; status: { cli: { found: boolean } } };
+  await waitForReady(page);
+  const status = await page.evaluate(async () => {
+    const bridge = (window as unknown as { orchtopus: PreloadApi }).orchtopus;
+    const { baseUrl, token } = await bridge.connection();
+    const res = await fetch(`${baseUrl}/v1/state`, {
+      headers: { Authorization: `Bearer ${token}` },
     });
-  await expect.poll(async () => (await state()).ready, { timeout: 15_000 }).toBe(true);
-  expect((await state()).status.cli).toMatchObject({ found: true, supported: true });
+    return ((await res.json()) as { status: { cli: { found: boolean } } }).status;
+  });
+  expect(status.cli).toMatchObject({ found: true, supported: true });
 });
 
 test('keeps its files in the data folder and writes api.json', () => {

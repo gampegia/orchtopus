@@ -7,6 +7,7 @@ import { expect, test, type ElectronApplication, type Page, type Request } from 
 import type { SessionView } from '../src/shared/api-types';
 import type { PreloadApi } from '../src/shared/preload-api';
 import { createTempRepo, type TempRepo } from '../src/main/test-helpers/temp-repo';
+import { waitForReady } from './helpers/ready';
 import { cleanupFakeClaude, closeApp, launchApp, makeTempDir, removeTempDir } from './launch';
 
 const FAKE_CLAUDE = resolve(__dirname, '..', 'tooling', 'fake-claude', 'cli.mjs');
@@ -154,6 +155,7 @@ test.beforeAll(async () => {
     }),
   );
   await expect(page.getByRole('contentinfo')).toContainText('API connected', { timeout: 15_000 });
+  await waitForReady(page);
   await api('POST', '/v1/projects', {
     path: repo.root,
     checkCommands: { test: null, lint: null, typecheck: null },
