@@ -353,11 +353,13 @@ describe('overlayWord: the word follows the open cases (M3 A4)', () => {
     expect(overlayWord('running', { counted: 1, stalled: true }, true)).toBe('needs-you');
   });
 
-  it('an auto-paused case alone does not change the word', () => {
-    // `sessionCases` counts no auto-paused case: the session reads as none.
-    for (const word of ['running', 'idle', 'stopped', 'failed'] as const) {
+  it('with no counted and no stalled case every derived word shows', () => {
+    // That an auto-paused case counts as none is `sessionCases`' rule (Task 1.3), not this one.
+    for (const word of ['running', 'idle', 'stopped', 'failed', 'needs-you'] as const) {
       expect(overlayWord(word, none, true)).toBe(word);
     }
+    // One counted case is enough; zero is not.
+    expect(overlayWord('idle', { counted: 1, stalled: false }, true)).toBe('needs-you');
   });
 
   it('before ready the derived word shows', () => {

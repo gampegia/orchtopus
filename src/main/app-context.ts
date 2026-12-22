@@ -120,7 +120,10 @@ export function toSessionView(
   modsNotice: SessionView['modsNotice'] = null,
   cases?: { overlay: SessionCases; known: boolean },
 ): SessionView {
-  const derived = state?.word ?? 'idle';
+  // `needs-you` comes from the count only (spec A4): a word stored by the M2 rule, which the
+  // `keep` branches of `deriveState` hand on, reads as idle.
+  const stored = state?.word ?? 'idle';
+  const derived = stored === 'needs-you' ? 'idle' : stored;
   return {
     id: row.id,
     projectId: row.projectId,
@@ -163,8 +166,42 @@ export function createAppContext(deps: {
   const publish = (message: StreamMessage): void => {
     publisher?.(message);
   };
+  // A failing case read must not take the snapshot, startup or the poll loop with it: the view
+  // falls back to the derived word, as before ready. Logged once per run of failures, and
+  // without any case or session text.
+  const failing = { count: false, sessionCases: false };
+  const caseReadFailed = (read: keyof typeof failing): void => {
+    if (failing[read]) return;
+    failing[read] = true;
+    deps.log?.('Could not read the open cases; session words show without them for now.');
+  };
+  const caseReadWorked = (read: keyof typeof failing): void => {
+    failing[read] = false;
+  };
+  /** The needs-you count, or null without a case source or when it cannot be read. */
+  const readCount = (): NeedsYouCount | null => {
+    if (cases === null) return null;
+    try {
+      const count = cases.count();
+      caseReadWorked('count');
+      return count;
+    } catch {
+      caseReadFailed('count');
+      return null;
+    }
+  };
   /** Whether the needs-you count is known (ready); without a case source it is not. */
-  const casesKnown = (): boolean => cases?.count().known ?? false;
+  const casesKnown = (): boolean => readCount()?.known ?? false;
+  const overlayOf = (sessionId: string): { overlay: SessionCases; known: true } | undefined => {
+    try {
+      const overlay = sessionCasesOf(cases, sessionId);
+      caseReadWorked('sessionCases');
+      return { overlay, known: true };
+    } catch {
+      caseReadFailed('sessionCases');
+      return undefined;
+    }
+  };
   const viewOf = (row: SessionRow, known: boolean): SessionView =>
     toSessionView(
       row,
@@ -172,7 +209,7 @@ export function createAppContext(deps: {
       terminals.get(row.id),
       modsNotices.get(row.id),
       // Before ready the overlay is off, so no case query is needed.
-      known ? { overlay: sessionCasesOf(cases, row.id), known } : undefined,
+      known ? overlayOf(row.id) : undefined,
     );
   const sessionView = (sessionId: string): SessionView | undefined => {
     const row = getSession(store.db, sessionId);
@@ -206,9 +243,14 @@ export function createAppContext(deps: {
       publishStatus();
       if (cases === null) return;
       // The count turns known at ready: a stream client must not stay at `known: false`.
-      publish({ v: 1, kind: 'count', count: cases.count() });
-      // The overlay turns on with the count, so every session word may change with it.
-      for (const row of listSessions(store.db)) publishSession(row.id);
+      const count = readCount();
+      if (count !== null) publish({ v: 1, kind: 'count', count });
+      // The overlay turns on with the count, so every session word may change with it. One
+      // count read serves every view.
+      const known = count?.known ?? false;
+      for (const row of listSessions(store.db)) {
+        publish({ v: 1, kind: 'session', session: viewOf(row, known) });
+      }
     },
     setStatus: (change) => {
       status = { ...status, ...change };
