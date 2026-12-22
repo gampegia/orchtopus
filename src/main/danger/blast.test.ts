@@ -457,7 +457,7 @@ describe('git rules', () => {
       outside: false,
     };
     const SHARE_WHY = 'the path is on a network share';
-    const READ_WHY = 'a folder could not be read';
+    const READ_WHY = 'a part of the path could not be read';
     try {
       expect(await gitCall(ctx, share, ['status'], 'status')).toMatchObject({
         ok: false,

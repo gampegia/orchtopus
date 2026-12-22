@@ -684,6 +684,11 @@ describe('createGitRunner with a fake exec', () => {
     const viaLocked = join(root, 'wt-locked');
     mkdirSync(join(share, 'acme-app', '.git'), { recursive: true });
     mkdirSync(join(locked, 'acme-app', '.git'), { recursive: true });
+    // The git dir behind the link names a plain local common dir: only the check on the git dir
+    // itself, before `commondir` is read through the link, can refuse it.
+    const localCommon = join(root, 'local-common');
+    mkdirSync(localCommon);
+    writeFileSync(join(share, 'acme-app', '.git', 'commondir'), `${localCommon}\n`);
     mkdirSync(viaGitFile);
     mkdirSync(join(viaCommon, '.git'), { recursive: true });
     mkdirSync(viaLocked);
@@ -706,7 +711,7 @@ describe('createGitRunner with a fake exec', () => {
       expect(await runner.run(['status'], { cwd: viaLocked, label: 'test' })).toEqual({
         code: -1,
         stdout: '',
-        stderr: 'git refused: a folder on the way to the repository could not be read',
+        stderr: 'git refused: the repository folder, or a folder above it, could not be read',
         timedOut: false,
       });
       expect(exec.calls).toEqual([]);

@@ -85,16 +85,12 @@ function localTarget(link: string, raw: string): string | null {
 }
 
 /**
- * The first link on the way to `path` whose target is not a drive path, or null. Links to drive
- * paths are followed (a relative target is read against the link's folder), so a chain that
- * ends on the drive passes. A missing path has nothing to resolve and passes. A path that is
- * not a drive path itself is returned as it is.
+ * Where and why the walk to `path` leaves the drive or cannot go on, or null when it stays on the
+ * drive: the first link whose target is not a drive path, or the first part that cannot be read or
+ * followed. Links to drive paths are followed (a relative target is read against the link's
+ * folder), so a chain that ends on the drive passes. A missing path has nothing to resolve and
+ * passes. A path that is not a drive path itself is returned as it is.
  */
-export function findNetworkLink(path: string, fs: LinkFs = realFs): string | null {
-  return findLinkProblem(path, fs)?.path ?? null;
-}
-
-/** Where and why the walk of `findNetworkLink` stopped, or null when the path stays on the drive. */
 export function findLinkProblem(path: string, fs: LinkFs = realFs): LinkProblem | null {
   const network = (at: string): LinkProblem => ({ path: at, kind: 'network' });
   const unreadable = (at: string): LinkProblem => ({ path: at, kind: 'unreadable' });

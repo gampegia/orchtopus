@@ -105,7 +105,7 @@ describe('copyIntoWorktree and network links', () => {
       throw new links.NetworkLinkError(path, 'unreadable');
     });
     await expect(copyIntoWorktree(ROOT, 'C:/work/wt', ['.env'])).rejects.toThrow(
-      'A folder on the way to the project folder could not be read, so no files were copied.',
+      'The project folder, or a folder above it, could not be read, so no files were copied.',
     );
   });
 

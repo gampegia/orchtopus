@@ -10,7 +10,6 @@ vi.mock('../paths/links', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../paths/links')>();
   return {
     ...actual,
-    findNetworkLink: vi.fn(actual.findNetworkLink),
     findLinkProblem: vi.fn(actual.findLinkProblem),
     realpathLocal: vi.fn(actual.realpathLocal),
   };
@@ -188,7 +187,7 @@ describe('inspectRepo and network links', () => {
       ok: false,
       reason: 'not-a-repo',
       message:
-        'A folder on the way to this folder could not be read. Pick a folder Orchtopus can read.',
+        'This folder, or a folder above it, could not be read. Pick a folder Orchtopus can read.',
     });
   });
 });

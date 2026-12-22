@@ -45,7 +45,7 @@ export async function inspectRepo(path: string): Promise<RepoInspection> {
       message:
         problem.kind === 'network'
           ? 'This folder is, or lies behind, a link to a network location. Pick a folder on a local drive.'
-          : 'A folder on the way to this folder could not be read. Pick a folder Orchtopus can read.',
+          : 'This folder, or a folder above it, could not be read. Pick a folder Orchtopus can read.',
     };
   }
   if (!isDirectory(path)) {

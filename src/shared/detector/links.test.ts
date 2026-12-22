@@ -4,7 +4,6 @@ import { join, win32 } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   findLinkProblem,
-  findNetworkLink,
   isLinkLike,
   isLocalDrivePath,
   NetworkLinkError,
@@ -25,6 +24,10 @@ vi.mock('node:fs', async (importOriginal) => {
   }) as typeof real.lstatSync;
   return { ...real, default: { ...real, lstatSync }, lstatSync };
 });
+
+/** Only where the walk stopped, for the tests that do not ask why. */
+const findNetworkLink = (path: string, fs?: LinkFs): string | null =>
+  findLinkProblem(path, fs)?.path ?? null;
 
 /** A fake file system: a string is the target of a link, null is a plain folder. */
 function fakeFs(entries: Record<string, string | null>): LinkFs {
@@ -63,7 +66,7 @@ describe('isLocalDrivePath', () => {
   });
 });
 
-describe('findNetworkLink with a fake file system', () => {
+describe('the link walk with a fake file system', () => {
   const base = { 'C:\\': null, 'C:\\work': null };
 
   it('accepts a plain folder', () => {

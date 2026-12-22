@@ -506,7 +506,7 @@ export function createGitRunner(config: GitRunnerConfig): GitRunner {
           stderr:
             state.kind === 'network'
               ? 'git refused: the repository folder is on a network share'
-              : 'git refused: a folder on the way to the repository could not be read',
+              : 'git refused: the repository folder, or a folder above it, could not be read',
           timedOut: false,
         },
       };

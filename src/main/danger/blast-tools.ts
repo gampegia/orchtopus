@@ -63,8 +63,10 @@ export function outOfTime(ctx: BlastCtx): string {
 
 /** The reason for a path on a network share or behind a link to one. */
 export const NETWORK_SHARE_WHY = 'the path is on a network share';
-/** The reason for a path with a part on the way that cannot be read (the `measureTree` text). */
-export const UNREADABLE_FOLDER_WHY = 'a folder could not be read';
+/** The reason for a path with a part, a folder or the file itself, that cannot be read. */
+const UNREADABLE_PATH_WHY = 'a part of the path could not be read';
+/** The reason of `measureTree` for a folder inside the target that cannot be listed. */
+const UNREADABLE_FOLDER_WHY = 'a folder could not be read';
 
 /**
  * Why the blast radius does not look at `path`: it is on a network share or behind a link to
@@ -73,7 +75,7 @@ export const UNREADABLE_FOLDER_WHY = 'a folder could not be read';
 export function offDriveWhy(path: string): string | null {
   const kind = linkProblemOf(win32.resolve(path));
   if (kind === null) return null;
-  return kind === 'network' ? NETWORK_SHARE_WHY : UNREADABLE_FOLDER_WHY;
+  return kind === 'network' ? NETWORK_SHARE_WHY : UNREADABLE_PATH_WHY;
 }
 
 /** One read-only git call with `min(gitCallMs, remaining)` as its timeout. */
