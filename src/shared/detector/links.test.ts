@@ -18,7 +18,7 @@ const deniedLstat = vi.hoisted(() => new Set<string>());
 vi.mock('node:fs', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:fs')>();
   const lstatSync = ((path: string, options?: object) => {
-    if (deniedLstat.has(String(path).toLowerCase())) {
+    if (deniedLstat.has(path.toLowerCase())) {
       throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
     }
     return real.lstatSync(path, options);
