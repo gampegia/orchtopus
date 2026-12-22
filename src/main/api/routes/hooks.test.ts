@@ -121,6 +121,18 @@ describe('POST /v1/hooks/events', () => {
     expect(getSessionState(store.db, 'upload-fix')?.lastStopAt).toBe(item.at);
   });
 
+  it('a PermissionDenied reason with a seeded token in a live body is stored as [redacted] (D1)', async () => {
+    addSession();
+    const token = `npm_${'Ab3'.repeat(12)}`;
+    const reason = `[Credential Leakage] sends ${token} to a host`;
+    expect((await post(envelope({ hook: 'PermissionDenied', fields: { reason } }))).status).toBe(
+      202,
+    );
+    const log = JSON.stringify(readEvents(store.db));
+    expect(log).toContain('"reason":"[Credential Leakage] sends [redacted] to a host"');
+    expect(log).not.toContain('npm_');
+  });
+
   it('calls the envelope listener once per new envelope', async () => {
     const seen: string[] = [];
     setEnvelopeListener((e) => {

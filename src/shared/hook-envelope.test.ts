@@ -9,6 +9,7 @@ import {
   MAX_ASSISTANT_MESSAGE_LENGTH,
   MAX_FIELD_LENGTH,
   MAX_MEMORY_TOOL_INPUT,
+  MAX_REASON_INPUT_LENGTH,
   MEMORY_ONLY_FIELDS,
   memoryOnlyFields,
   memoryToolInputOf,
@@ -249,12 +250,16 @@ describe('reason in parseEnvelope (D1)', () => {
   /** A token in a known shape, built here so no secret scanner reads one; `redact` replaces it whole. */
   const TOKEN = `npm_${'Ab3'.repeat(12)}`;
 
-  /** The stored reason of a body or spool line whose sender did not redact it. */
-  function storedReason(raw: unknown): unknown {
+  /** The envelope of a body or spool line whose sender did not redact the reason. */
+  function storedEnvelope(raw: unknown): HookEnvelope {
     const line = JSON.stringify(
       envelopeFor(fixture('PermissionDenied.classifier.json'), { reason: raw }),
     );
-    return parsed(JSON.parse(line)).fields['reason'];
+    return parsed(JSON.parse(line));
+  }
+
+  function storedReason(raw: unknown): unknown {
+    return storedEnvelope(raw).fields['reason'];
   }
 
   it('a reason with a seeded token is stored as [redacted], from a live body and from a spool line', () => {
@@ -277,6 +282,23 @@ describe('reason in parseEnvelope (D1)', () => {
       expect(reason).toHaveLength(MAX_FIELD_LENGTH);
       expect(reason).not.toContain('npm_');
     }
+  });
+
+  it('a reason over 100,000 characters is stored as a fixed text and the event survives', () => {
+    // Unbounded, `redact` runs out of stack on the first one and the whole event is lost.
+    const text = `${'x'.repeat(230)} ${TOKEN} `;
+    for (const raw of [
+      `KEY="${'v'.repeat(10_000_000)}`,
+      text.padEnd(MAX_REASON_INPUT_LENGTH + 1, 'y'),
+    ]) {
+      const env = storedEnvelope(raw);
+      expect(env.hook).toBe('PermissionDenied');
+      expect(env.fields['reason']).toBe('[redacted] [truncated]');
+    }
+    // At the bound the text is still redacted, then cut.
+    const atBound = storedEnvelope(text.padEnd(MAX_REASON_INPUT_LENGTH, 'y'));
+    expect(String(atBound.fields['reason'])).toHaveLength(MAX_FIELD_LENGTH);
+    expect(String(atBound.fields['reason'])).not.toContain('npm_');
   });
 
   it('the second pass, over a reason the helper already treated, stays within the cap', () => {

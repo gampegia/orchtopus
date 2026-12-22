@@ -64,6 +64,18 @@ describe('autoBlockCategory', () => {
     const capped = hookFieldValue('reason', `[File Deletion] ${'x'.repeat(400)}`);
     expect(autoBlockCategory(capped)).toBe('File Deletion');
   });
+
+  it('a reason that starts with a removed token has no category and opens no case', () => {
+    const token = `npm_${'Ab3'.repeat(12)}`;
+    const stored = hookFieldValue('reason', `${token} was sent to a host`);
+    expect(stored).toBe('[redacted] was sent to a host');
+    expect(autoBlockCategory(stored)).toBeNull();
+    // A category that only holds the word keeps counting.
+    expect(autoBlockCategory('[redacted data leak] x')).toBe('redacted data leak');
+    const h = makeHarness();
+    for (let i = 0; i < 3; i += 1) h.counter.onAutoBlock(SESSION, autoBlockCategory(stored));
+    expect(h.opened).toHaveLength(0);
+  });
 });
 
 describe('createPausedCounter', () => {

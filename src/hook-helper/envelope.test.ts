@@ -11,6 +11,7 @@ import { hashToolInput } from '../shared/hash';
 import {
   MAX_FIELD_LENGTH,
   MAX_MEMORY_TOOL_INPUT,
+  MAX_REASON_INPUT_LENGTH,
   TRUNCATED_MARKER,
   type HookEnvelope,
 } from '../shared/hook-envelope';
@@ -171,6 +172,25 @@ describe('PermissionDenied.reason (D1)', () => {
       expect(reason).toHaveLength(MAX_FIELD_LENGTH);
       expect(reason).not.toContain('npm_');
     }
+  });
+
+  it('a reason over 100,000 characters is stored as a fixed text and the event survives', () => {
+    // Unbounded, `redact` runs out of stack on the first one and the whole event is lost.
+    const text = `${'x'.repeat(230)} ${TOKEN} `;
+    for (const raw of [
+      `KEY="${'v'.repeat(10_000_000)}`,
+      text.padEnd(MAX_REASON_INPUT_LENGTH + 1, 'y'),
+    ]) {
+      const env = envelopeOf(payload('PermissionDenied.classifier', { reason: raw }));
+      expect(env.hook).toBe('PermissionDenied');
+      expect(env.fields['reason']).toBe('[redacted] [truncated]');
+    }
+    // At the bound the text is still redacted, then cut.
+    const atBound = envelopeOf(
+      payload('PermissionDenied.classifier', { reason: text.padEnd(MAX_REASON_INPUT_LENGTH, 'y') }),
+    );
+    expect(String(atBound.fields['reason'])).toHaveLength(MAX_FIELD_LENGTH);
+    expect(String(atBound.fields['reason'])).not.toContain('npm_');
   });
 
   it('a plain category stays as it is and a reason that is no text is not copied', () => {

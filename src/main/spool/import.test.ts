@@ -110,6 +110,21 @@ describe('importSpool', () => {
     });
   });
 
+  it('a PermissionDenied reason with a seeded token in a spool line is stored as [redacted] (D1)', async () => {
+    const token = `npm_${'Ab3'.repeat(12)}`;
+    // As a helper that does not redact would have spooled it.
+    const line = envelope({
+      hook: 'PermissionDenied',
+      fields: { reason: `[Credential Leakage] sends ${token} to a host` },
+    });
+    writeSpool([JSON.stringify(line)]);
+    await expect(importSpool(store, paths)).resolves.toMatchObject({ imported: 1, damaged: 0 });
+    const log = JSON.stringify(received());
+    expect(log).toContain('"reason":"[Credential Leakage] sends [redacted] to a host"');
+    expect(log).toContain('"spooled":true');
+    expect(log).not.toContain('npm_');
+  });
+
   it('imports lines in order and truncates', async () => {
     addSession();
     const items = [
