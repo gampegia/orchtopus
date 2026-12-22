@@ -290,7 +290,7 @@ describe('session words follow the open cases (M3 A4)', () => {
       payload: {
         task: 'report-export',
         branch: 'orch/report-export',
-        worktreePath: 'C:\\demo\\acme-app\\.claude\\worktrees\\report-export',
+        worktreePath: 'C:\\work\\acme-app\\.claude\\worktrees\\report-export',
         mode: 'manual',
         model: null,
         effort: null,
