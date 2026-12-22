@@ -4,6 +4,7 @@
 import type { SessionCases } from './cases/types';
 import type { DataPaths } from './data-folder';
 import { createModsNoticeStore } from './sessions/mods-notice-store';
+import { overlayWord } from './sessions/state-rules';
 import type { Store } from './store/event-log';
 import {
   getSession,
@@ -109,14 +110,20 @@ export function toProjectView(row: ProjectRow): ProjectView {
 
 /**
  * A session row and its state as a view. A session without a state word yet shows idle;
- * the reason falls back to the start failure text.
+ * the reason falls back to the start failure text. With `cases`, the word follows the open
+ * cases of the session (`overlayWord`, M3 A4); the logged word stays as it is.
  */
 export function toSessionView(
   row: SessionRow,
   state: SessionStateRow | undefined,
   terminal: TerminalState = NO_TERMINAL,
   modsNotice: SessionView['modsNotice'] = null,
+  cases?: { overlay: SessionCases; known: boolean },
 ): SessionView {
+  // `needs-you` comes from the count only (spec A4): a word stored by the M2 rule, which the
+  // `keep` branches of `deriveState` hand on, reads as idle.
+  const stored = state?.word ?? 'idle';
+  const derived = stored === 'needs-you' ? 'idle' : stored;
   return {
     id: row.id,
     projectId: row.projectId,
@@ -124,7 +131,7 @@ export function toSessionView(
     branch: row.branch,
     worktreePath: row.worktreePath,
     type: row.type,
-    state: state?.word ?? 'idle',
+    state: cases === undefined ? derived : overlayWord(derived, cases.overlay, cases.known),
     stateReason: state?.reason ?? state?.startFailed ?? null,
     contextPct: state?.contextPct ?? null,
     mode: row.mode === 'auto' ? 'auto' : 'manual',
@@ -153,20 +160,65 @@ export function createAppContext(deps: {
     ...(deps.log ? { log: deps.log } : {}),
   });
   let cases: CaseSource | null = null;
+  let unsubscribeCases: (() => void) | null = null;
   let publisher: ((message: StreamMessage) => void) | null = null;
 
   const publish = (message: StreamMessage): void => {
     publisher?.(message);
   };
+  // A failing case read must not take the snapshot, startup or the poll loop with it: the view
+  // falls back to the derived word, as before ready. Logged once per run of failures, and
+  // without any case or session text.
+  const failing = { count: false, sessionCases: false };
+  const caseReadFailed = (read: keyof typeof failing): void => {
+    if (failing[read]) return;
+    failing[read] = true;
+    deps.log?.('Could not read the open cases; session words show without them for now.');
+  };
+  const caseReadWorked = (read: keyof typeof failing): void => {
+    failing[read] = false;
+  };
+  /** The needs-you count, or null without a case source or when it cannot be read. */
+  const readCount = (): NeedsYouCount | null => {
+    if (cases === null) return null;
+    try {
+      const count = cases.count();
+      caseReadWorked('count');
+      return count;
+    } catch {
+      caseReadFailed('count');
+      return null;
+    }
+  };
+  /** Whether the needs-you count is known (ready); without a case source it is not. */
+  const casesKnown = (): boolean => readCount()?.known ?? false;
+  const overlayOf = (sessionId: string): { overlay: SessionCases; known: true } | undefined => {
+    try {
+      const overlay = sessionCasesOf(cases, sessionId);
+      caseReadWorked('sessionCases');
+      return { overlay, known: true };
+    } catch {
+      caseReadFailed('sessionCases');
+      return undefined;
+    }
+  };
+  const viewOf = (row: SessionRow, known: boolean): SessionView =>
+    toSessionView(
+      row,
+      getSessionState(store.db, row.id),
+      terminals.get(row.id),
+      modsNotices.get(row.id),
+      // Before ready the overlay is off, so no case query is needed.
+      known ? overlayOf(row.id) : undefined,
+    );
   const sessionView = (sessionId: string): SessionView | undefined => {
     const row = getSession(store.db, sessionId);
     if (!row) return undefined;
-    return toSessionView(
-      row,
-      getSessionState(store.db, sessionId),
-      terminals.get(sessionId),
-      modsNotices.get(sessionId),
-    );
+    return viewOf(row, casesKnown());
+  };
+  const publishSession = (sessionId: string): void => {
+    const view = sessionView(sessionId);
+    if (view) publish({ v: 1, kind: 'session', session: view });
   };
   const publishStatus = (): void => {
     publish({ v: 1, kind: 'status', status, ready });
@@ -176,18 +228,12 @@ export function createAppContext(deps: {
     paths,
     store,
     snapshot: () => {
+      const known = casesKnown();
       return {
         ready,
         status: { ...status, cli: { ...status.cli } },
         projects: listProjects(store.db).map(toProjectView),
-        sessions: listSessions(store.db).map((row) =>
-          toSessionView(
-            row,
-            getSessionState(store.db, row.id),
-            terminals.get(row.id),
-            modsNotices.get(row.id),
-          ),
-        ),
+        sessions: listSessions(store.db).map((row) => viewOf(row, known)),
         ...caseSnapshotFields(cases),
       };
     },
@@ -195,8 +241,16 @@ export function createAppContext(deps: {
     setReady: (value) => {
       ready = value;
       publishStatus();
+      if (cases === null) return;
       // The count turns known at ready: a stream client must not stay at `known: false`.
-      if (cases !== null) publish({ v: 1, kind: 'count', count: cases.count() });
+      const count = readCount();
+      if (count !== null) publish({ v: 1, kind: 'count', count });
+      // The overlay turns on with the count, so every session word may change with it. One
+      // count read serves every view.
+      const known = count?.known ?? false;
+      for (const row of listSessions(store.db)) {
+        publish({ v: 1, kind: 'session', session: viewOf(row, known) });
+      }
     },
     setStatus: (change) => {
       status = { ...status, ...change };
@@ -204,16 +258,20 @@ export function createAppContext(deps: {
     },
     setTerminal: (sessionId, terminal) => {
       terminals.set(sessionId, { ...terminal });
-      const view = sessionView(sessionId);
-      if (view) publish({ v: 1, kind: 'session', session: view });
+      publishSession(sessionId);
     },
     setModsNotice: (sessionId, notice) => {
       modsNotices.set(sessionId, notice);
-      const view = sessionView(sessionId);
-      if (view) publish({ v: 1, kind: 'session', session: view });
+      publishSession(sessionId);
     },
     attachCases: (source) => {
+      unsubscribeCases?.();
       cases = source;
+      // A case change can change the word of its session only: republish that one view.
+      unsubscribeCases =
+        source.onChange?.((view) => {
+          publishSession(view.sessionId);
+        }) ?? null;
     },
     flush: () => modsNotices.flush(),
     publish,

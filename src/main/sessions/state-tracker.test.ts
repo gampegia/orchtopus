@@ -179,11 +179,11 @@ describe('state tracker', () => {
     expect(sessionMessages().at(-1)?.state).toBe('running');
 
     const changedAt = Date.now();
-    entries = [entry({ state: 'blocked', status: 'waiting', waitingFor: 'permission' })];
+    entries = [entry({ state: 'failed', status: 'idle' })];
     let seenAt: number | null = null;
     while (Date.now() - changedAt < 2000 && seenAt === null) {
       await vi.advanceTimersByTimeAsync(100);
-      if (sessionMessages().at(-1)?.state === 'needs-you') seenAt = Date.now();
+      if (sessionMessages().at(-1)?.state === 'failed') seenAt = Date.now();
     }
     poller.stop();
     expect(seenAt).not.toBeNull();
@@ -199,14 +199,20 @@ describe('state tracker', () => {
     const observed = readEvents(store.db).filter((e) => e.type === 'session.observed');
     expect(observed).toHaveLength(1);
 
+    // `blocked` keeps the word (M3 A4: the cases give needs-you): nothing new to write.
     clock += 1000;
     tracker.onPoll({
       ok: true,
       entries: [entry({ state: 'blocked', status: 'waiting', waitingFor: 'permission' })],
     });
+    expect(stateEvents()).toHaveLength(1);
+    expect(word()).toBe('running');
+
+    clock += 1000;
+    tracker.onPoll({ ok: true, entries: [entry({ state: 'failed', status: 'idle' })] });
     expect(stateEvents()).toHaveLength(2);
-    expect(word()).toBe('needs-you');
-    expect(getSessionState(store.db, 's1')?.reason).toBe('permission');
+    expect(word()).toBe('failed');
+    expect(getSessionState(store.db, 's1')?.reason).toBe('Claude Code reports the session failed');
   });
 
   it('keeps last state when a poll fails', () => {
@@ -214,13 +220,12 @@ describe('state tracker', () => {
     const second = entry({
       id: 'ef56ab78',
       sessionId: 'c-456',
-      state: 'blocked',
-      status: 'waiting',
-      waitingFor: 'permission',
+      state: 'failed',
+      status: 'idle',
     });
     tracker.onPoll({ ok: true, entries: [entry(), second] });
     expect(word()).toBe('running');
-    expect(word('s2')).toBe('needs-you');
+    expect(word('s2')).toBe('failed');
     expect(tracker.agentsReachable()).toBe(true);
     expect(statusChanges.at(-1)).toEqual({ agentsReachable: true });
     const before = readEvents(store.db).length;
@@ -231,14 +236,14 @@ describe('state tracker', () => {
       tracker.tick();
     }
     expect(word()).toBe('running');
-    expect(word('s2')).toBe('needs-you');
-    expect(getSessionState(store.db, 's2')?.reason).toBe('permission');
+    expect(word('s2')).toBe('failed');
+    expect(getSessionState(store.db, 's2')?.reason).toBe('Claude Code reports the session failed');
     expect(tracker.agentsReachable()).toBe(false);
     expect(statusChanges.at(-1)).toEqual({ agentsReachable: false });
     expect(readEvents(store.db)).toHaveLength(before);
-    expect(
-      sessionMessages().every((s) => s.state === (s.id === 's2' ? 'needs-you' : 'running')),
-    ).toBe(true);
+    expect(sessionMessages().every((s) => s.state === (s.id === 's2' ? 'failed' : 'running'))).toBe(
+      true,
+    );
 
     tracker.onPoll({ ok: true, entries: [entry(), second] });
     expect(tracker.agentsReachable()).toBe(true);
@@ -300,7 +305,8 @@ describe('state tracker', () => {
     expect(getSessionState(store.db, 's1')?.starting).toBe(false);
     clock += 1000;
     tracker.onPoll({ ok: true, entries: [entry({ state: 'blocked', status: 'waiting' })] });
-    expect(word()).toBe('needs-you');
+    // `blocked` keeps the word (M3 A4): the open cases give needs-you in the view.
+    expect(word()).toBe('running');
   });
 
   it('a session started without a prompt waits as idle, not needs you', () => {
@@ -312,7 +318,8 @@ describe('state tracker', () => {
     deliver(envelope('Stop'));
     clock += 1000;
     tracker.onPoll({ ok: true, entries: [entry({ state: 'blocked', status: 'idle' })] });
-    expect(word()).toBe('needs-you');
+    // Not needs-you either after a prompt (M3 A4, A10): `blocked` keeps the word.
+    expect(word()).toBe('idle');
   });
 
   it('a hook makes a done / idle session running at once, tick turns it idle later', () => {

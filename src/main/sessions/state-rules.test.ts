@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deriveState, type StateInput } from './state-rules';
+import { deriveState, overlayWord, type StateInput } from './state-rules';
 import {
   ACTIVITY_WINDOW_MS,
   POLL_INTERVAL_MS,
@@ -55,12 +55,15 @@ describe('deriveState: spec table', () => {
     expect(got.word).toBe('running');
   });
 
-  it('needs you: blocked / waiting', () => {
-    expect(deriveState(input({ observed: obs('blocked', 'waiting') })).word).toBe('needs-you');
+  it('blocked / waiting keeps the previous word (the cases give needs you, M3 A4)', () => {
+    expect(deriveState(input({ observed: obs('blocked', 'waiting') })).word).toBe('idle');
+    expect(
+      deriveState(input({ observed: obs('blocked', 'waiting'), previous: 'running' })).word,
+    ).toBe('running');
   });
 
-  it('needs you: blocked / idle', () => {
-    expect(deriveState(input({ observed: obs('blocked', 'idle') })).word).toBe('needs-you');
+  it('blocked / idle keeps the previous word', () => {
+    expect(deriveState(input({ observed: obs('blocked', 'idle') })).word).toBe('idle');
   });
 
   it('idle: done / idle', () => {
@@ -129,28 +132,46 @@ describe('deriveState: rules in order', () => {
     expect(deriveState(input({ observed: obs('done', null) })).word).toBe('stopped');
   });
 
-  it('blocked/idle is needs you', () => {
-    expect(deriveState(input({ observed: obs('blocked', 'idle') }))).toEqual({
-      word: 'needs-you',
+  it('blocked keeps the previous word and its reason, never needs you by itself', () => {
+    expect(
+      deriveState(
+        input({
+          observed: obs('blocked', 'waiting', 'permission'),
+          previous: 'running',
+          previousReason: null,
+        }),
+      ),
+    ).toEqual({ word: 'running', reason: null });
+    expect(deriveState(input({ observed: obs('blocked', 'idle'), previous: null }))).toEqual({
+      word: null,
       reason: null,
-    });
-  });
-
-  it('blocked/waiting permission prompt is needs you with reason', () => {
-    expect(deriveState(input({ observed: obs('blocked', 'waiting', 'permission') }))).toEqual({
-      word: 'needs-you',
-      reason: 'permission',
     });
   });
 
   it('blocked/idle before the first prompt of a process is idle', () => {
     const got = deriveState(
-      input({ observed: obs('blocked', 'idle'), promptSinceProcessStart: false }),
+      input({
+        observed: obs('blocked', 'idle'),
+        promptSinceProcessStart: false,
+        previous: 'running',
+      }),
     );
-    expect(got.word).toBe('idle');
-    expect(
-      deriveState(input({ observed: obs('blocked', 'idle'), promptSinceProcessStart: true })).word,
-    ).toBe('needs-you');
+    expect(got).toEqual({ word: 'idle', reason: null });
+  });
+
+  it('blocked/idle right after a first UserPromptSubmit never gives needs-you (A10)', () => {
+    // The flicker of F9: the prompt hook turned `promptSinceProcessStart` true before the next
+    // poll still says blocked / idle. The derived word stays what it was, and with no case open
+    // the overlay keeps it.
+    const derived = deriveState(
+      input({
+        observed: obs('blocked', 'idle'),
+        promptSinceProcessStart: true,
+        previous: 'idle',
+      }),
+    );
+    expect(derived.word).toBe('idle');
+    expect(overlayWord('idle', { counted: 0, stalled: false }, true)).toBe('idle');
   });
 
   it('working with no status is running', () => {
@@ -314,5 +335,35 @@ describe('deriveState: rules in order', () => {
       { word: 'needs-you', reason: null },
     );
     expect(deriveState(input({ observed: obs(null, null), previous: 'idle' })).word).toBe('idle');
+  });
+});
+
+describe('overlayWord: the word follows the open cases (M3 A4)', () => {
+  const none = { counted: 0, stalled: false };
+
+  it('a danger case open while agents says busy/working gives needs-you', () => {
+    const derived = deriveState(input({ observed: obs('working', 'busy') })).word;
+    expect(derived).toBe('running');
+    expect(overlayWord('running', { counted: 1, stalled: false }, true)).toBe('needs-you');
+  });
+
+  it('an open stalled case gives stalled', () => {
+    expect(overlayWord('running', { counted: 0, stalled: true }, true)).toBe('stalled');
+    // A counted case wins over a stalled one.
+    expect(overlayWord('running', { counted: 1, stalled: true }, true)).toBe('needs-you');
+  });
+
+  it('with no counted and no stalled case every derived word shows', () => {
+    // That an auto-paused case counts as none is `sessionCases`' rule (Task 1.3), not this one.
+    for (const word of ['running', 'idle', 'stopped', 'failed', 'needs-you'] as const) {
+      expect(overlayWord(word, none, true)).toBe(word);
+    }
+    // One counted case is enough; zero is not.
+    expect(overlayWord('idle', { counted: 1, stalled: false }, true)).toBe('needs-you');
+  });
+
+  it('before ready the derived word shows', () => {
+    expect(overlayWord('running', { counted: 2, stalled: true }, false)).toBe('running');
+    expect(overlayWord('idle', { counted: 0, stalled: true }, false)).toBe('idle');
   });
 });
