@@ -424,6 +424,18 @@ Added 2026-12-20. Status: checked and left out of wave 1 with a reason (spec `do
 - A drive letter mapped to a share (`net use`, `subst`) counts as local (D2 known limit): the link walk and realpath look at such a path and can stall on an unreachable share. A fix classifies remote drive letters once, without opening them, and passes them through the session context.
 - `npm run <x>` in a folder on a share, or behind a link to one, passes without its scripts being read (D2 known limit, M2 behaviour): the network guard fails the `package.json` read as a missing file, and a missing file raises no finding. A fix lets the guard reject with its own code and turns that into `unreadable-command`.
 - A `.git` entry that is itself a link to a share is opened before the check (D2 known limit, unchanged from before): `repoConfigState` in `src/main/git/runner.ts` calls `existsSync` and `statSync` on it, and both follow the link. A fix asks the link walk about a linked `.git` first.
+- Refused spool lines stay raw (D1): `src/main/spool/import.ts` copies a line it cannot import (torn, wrong version, time too far ahead) unchanged into `spool\damaged\`.
+  A line from a helper older than D1 can hold an unredacted `reason` there.
+  A fix redacts the line before it is kept, after the escaped-quote gap below is closed.
+- Other kept hook fields are stored unredacted (D1): `tool_name`, `tool_use_id`, `source`, `notification_type`, `permission_mode`, `blocked`, and `model` of the status line.
+  They are names, ids and enum words, not free text.
+  `tool_name` and `tool_use_id` are compared elsewhere, so redacting them needs a check of those callers first.
+- `redact` (`src/shared/redact.ts`) misses some shapes (D1 security review).
+  JSON with escaped quotes stays: `{\"password\": \"<value>\"}`.
+  These key shapes stay: an `npm_` token with 37 or more characters after the prefix, a `ghp_` token behind a word character (`pre_ghp_<token>`), a `ghp_` token already cut to 16 characters after the prefix, plain `sk-<key>` and `sk_live_<key>`.
+  Of `key=abc;def-rest` the part `;def-rest` stays.
+- Hook rows stored before D1 are not rewritten: a `reason` an earlier build stored stays as it was.
+  Those are bracketed categories only [EV-I9].
 
 ## Dependency follow-ups
 
