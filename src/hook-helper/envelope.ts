@@ -1,12 +1,13 @@
 // The envelope of one hook or status line call (src/shared/hook-envelope.ts). The helper copies
-// the plain fields of HOOK_FIELDS and fills the derived ones itself; prompt text and tool input
-// never enter an envelope, only their SHA-256. The live body alone adds the memory-only fields.
+// the plain fields of HOOK_FIELDS (`reason` redacted and capped) and fills the derived ones
+// itself; prompt text and tool input never enter an envelope, only their SHA-256. The live body
+// alone adds the memory-only fields.
 import { randomUUID } from 'node:crypto';
 import { hashToolInput, sha256Hex } from '../shared/hash';
 import {
-  envelopeValue,
   HOOK_FIELDS,
   HOOK_PATTERN,
+  hookFieldValue,
   isShortString,
   MAX_ASSISTANT_MESSAGE_LENGTH,
   MAX_CWD_LENGTH,
@@ -43,7 +44,7 @@ function shortString(value: unknown, max: number): string | null {
 
 function put(fields: Record<string, EnvelopeValue>, key: string, raw: unknown): void {
   if (raw === undefined) return;
-  const value = envelopeValue(raw);
+  const value = hookFieldValue(key, raw);
   if (value !== undefined) fields[key] = value;
 }
 

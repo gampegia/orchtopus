@@ -5,7 +5,9 @@ import { canonicalJson } from './canonical-json';
 import { hashToolInput, sha256Hex } from './hash';
 import {
   HOOK_FIELDS,
+  hookFieldValue,
   MAX_ASSISTANT_MESSAGE_LENGTH,
+  MAX_FIELD_LENGTH,
   MAX_MEMORY_TOOL_INPUT,
   MEMORY_ONLY_FIELDS,
   memoryOnlyFields,
@@ -240,5 +242,61 @@ describe('parseEnvelope with the K7 fixtures', () => {
     const text = JSON.stringify(envelope);
     expect(text).not.toContain(String(prompt['prompt']).slice(0, 40));
     expect(text).not.toContain(command);
+  });
+});
+
+describe('reason in parseEnvelope (D1)', () => {
+  /** A token in a known shape, built here so no secret scanner reads one; `redact` replaces it whole. */
+  const TOKEN = `npm_${'Ab3'.repeat(12)}`;
+
+  /** The stored reason of a body or spool line whose sender did not redact it. */
+  function storedReason(raw: unknown): unknown {
+    const line = JSON.stringify(
+      envelopeFor(fixture('PermissionDenied.classifier.json'), { reason: raw }),
+    );
+    return parsed(JSON.parse(line)).fields['reason'];
+  }
+
+  it('a reason with a seeded token is stored as [redacted], from a live body and from a spool line', () => {
+    expect(storedReason(`[Credential Leakage] sends ${TOKEN} to a host`)).toBe(
+      '[Credential Leakage] sends [redacted] to a host',
+    );
+  });
+
+  it('a 400-character reason is kept, capped', () => {
+    const reason = String(storedReason('x'.repeat(400)));
+    expect(reason.length).toBe(256);
+    expect(reason.endsWith(TRUNCATED_MARKER)).toBe(true);
+    expect(storedReason('x'.repeat(MAX_FIELD_LENGTH))).toBe('x'.repeat(MAX_FIELD_LENGTH));
+  });
+
+  it('a token that straddles the cap never appears in part: redacted first, then cut', () => {
+    // 230: over the cut before the marker (244) and over 256. 250: over 256 only.
+    for (const start of [230, 250]) {
+      const reason = String(storedReason(`${'x'.repeat(start - 1)} ${TOKEN} ${'y'.repeat(60)}`));
+      expect(reason).toHaveLength(MAX_FIELD_LENGTH);
+      expect(reason).not.toContain('npm_');
+    }
+  });
+
+  it('the second pass, over a reason the helper already treated, stays within the cap', () => {
+    // Cuts right behind `KEY=` and inside `[redacted]`: the second pass redacts there again.
+    const cut = MAX_FIELD_LENGTH - TRUNCATED_MARKER.length;
+    for (const [before, end] of [
+      [cut - 5, ' KEY= [redacted]'],
+      [cut - 9, ` KEY=[red${TRUNCATED_MARKER}`],
+    ] as const) {
+      const once = hookFieldValue('reason', `${'x'.repeat(before)} KEY=vvvvvvvv ${'y'.repeat(60)}`);
+      const twice = String(storedReason(once));
+      expect(twice.length).toBeLessThanOrEqual(MAX_FIELD_LENGTH);
+      expect(twice).toBe(`${'x'.repeat(before)}${end}`);
+    }
+  });
+
+  it('only a text reason is cut: another field over the cap is still dropped', () => {
+    const long = 'x'.repeat(MAX_FIELD_LENGTH + 1);
+    expect(hookFieldValue('tool_name', long)).toBeUndefined();
+    expect(hookFieldValue('reason', [long])).toBeUndefined();
+    expect(hookFieldValue('reason', null)).toBeNull();
   });
 });

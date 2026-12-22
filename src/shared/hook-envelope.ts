@@ -5,6 +5,7 @@
 // Only the fields the app needs are kept. Prompt text, tool input and transcript paths never
 // enter an envelope.
 import { canonicalJson } from './canonical-json';
+import { redact } from './redact';
 import { capText, isIsoTime, isSha256Hex, TRUNCATED_MARKER } from './wire-values';
 
 export type EnvelopeMode = 'hook' | 'statusline';
@@ -26,8 +27,9 @@ export interface HookEnvelope {
 }
 
 /**
- * Fields kept from a hook input. The helper copies plain values as they are and fills the
- * derived ones itself; the raw `tool_input` and `prompt` never enter an envelope.
+ * Fields kept from a hook input. The helper copies plain values as they are (`reason` redacted
+ * and capped, see `hookFieldValue`) and fills the derived ones itself; the raw `tool_input` and
+ * `prompt` never enter an envelope.
  */
 export const HOOK_FIELDS = [
   'source',
@@ -175,11 +177,22 @@ function optionalString(value: unknown, max: number): string | null | undefined 
 }
 
 /** A plain value as kept in `fields`; undefined when the value is not one. */
-export function envelopeValue(value: unknown): EnvelopeValue | undefined {
+function envelopeValue(value: unknown): EnvelopeValue | undefined {
   if (value === null || typeof value === 'boolean') return value;
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
   if (typeof value === 'string') return value.length <= MAX_FIELD_LENGTH ? value : undefined;
   return undefined;
+}
+
+/**
+ * The value kept under `key`; undefined when there is none. A text `reason` is free text of the
+ * CLI, so it is redacted and then cut to MAX_FIELD_LENGTH (M3 wave 1, D1), in this order: a
+ * token across the cut would otherwise stay in part. Used by the hook helper (sender) and
+ * `parseEnvelope` (receiver, live body and spool line alike), so the two agree by construction.
+ */
+export function hookFieldValue(key: string, raw: unknown): EnvelopeValue | undefined {
+  if (key === 'reason' && typeof raw === 'string') return capText(redact(raw), MAX_FIELD_LENGTH);
+  return envelopeValue(raw);
 }
 
 /**
@@ -203,7 +216,7 @@ export function parseEnvelope(value: unknown): HookEnvelope | null {
   for (const [key, raw] of Object.entries(rawFields)) {
     if (!KEPT_FIELDS.has(key)) continue;
     if (DIGEST_FIELDS.has(key) && !isSha256Hex(raw)) continue;
-    const kept = envelopeValue(raw);
+    const kept = hookFieldValue(key, raw);
     if (kept !== undefined) fields[key] = kept;
   }
   return { v: 1, id, at, mode, hook, sessionId, cwd, fields };
