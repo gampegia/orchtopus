@@ -12,6 +12,7 @@ import type { PreloadApi } from '../../src/shared/preload-api';
 import { hookOutFile, ranFile } from '../../tooling/fake-claude/store.mjs';
 import { createDemoRepo, type DemoRepo } from '../fixtures/demo-repo';
 import { cleanupFakeClaude, closeApp, launchApp, makeTempDir, removeTempDir } from '../launch';
+import { waitForReady } from './ready';
 
 /**
  * Ends the hook helpers still waiting on a case of this app (an asker polls until its deadline,
@@ -163,10 +164,7 @@ export async function createNeedsYouApp(options: NeedsYouOptions = {}): Promise<
     await expect(launched.page.getByRole('contentinfo')).toContainText('API connected', {
       timeout: 20_000,
     });
-    // The start finishes in the background: routes answer 503 until the app is ready.
-    await expect
-      .poll(async () => (await api<AppSnapshot>('GET', '/v1/state')).ready, { timeout: 30_000 })
-      .toBe(true);
+    await waitForReady(launched.page);
     if (!projectAdded) {
       await api('POST', '/v1/projects', {
         path: repo.root,
