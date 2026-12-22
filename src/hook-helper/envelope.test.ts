@@ -29,14 +29,19 @@ function bodyFields(body: string): Record<string, unknown> {
   return (JSON.parse(body) as { fields: Record<string, unknown> }).fields;
 }
 
-/** A Write call whose `canonicalJson({ tool, input })` is `length` UTF-16 code units long. */
-function writeCallOfLength(length: number, tail = ''): Record<string, unknown> {
-  const file_path = 'C:\\work\\acme-app\\notes.txt';
-  const base = canonicalJson({ tool: 'Write', input: { content: '', file_path } }).length;
-  const content = 'a'.repeat(length - base - tail.length) + tail;
+/**
+ * A tool whose name ends in a surrogate pair. `tool` is the last key of
+ * `canonicalJson({ tool, input })`, so the pair sits at the end of the whole canonical string,
+ * right before `"}` (spec review N1a).
+ */
+const PAIR_TOOL = 'mcp__acme__note\u{1F600}';
+
+/** A PermissionDenied whose `canonicalJson({ tool, input })` is `length` UTF-16 code units long. */
+function callOfLength(length: number): Record<string, unknown> {
+  const base = canonicalJson({ tool: PAIR_TOOL, input: { data: '' } }).length;
   return payload('PermissionDenied.classifier', {
-    tool_name: 'Write',
-    tool_input: { file_path, content },
+    tool_name: PAIR_TOOL,
+    tool_input: { data: 'a'.repeat(length - base) },
   });
 }
 
@@ -83,15 +88,16 @@ describe('buildEnvelope and liveBody (A1)', () => {
   });
 
   it('tool_input at 16,000 code units is sent, at 16,001 with a surrogate pair at the edge it is not', () => {
-    const exact = writeCallOfLength(MAX_MEMORY_TOOL_INPUT);
-    const exactValue = { tool: 'Write', input: exact['tool_input'] };
+    const exact = callOfLength(MAX_MEMORY_TOOL_INPUT);
+    const exactValue = { tool: PAIR_TOOL, input: exact['tool_input'] };
     expect(canonicalJson(exactValue)).toHaveLength(16_000);
     expect(bodyFields(liveBody(envelopeOf(exact), exact))['tool_input']).toEqual(exactValue);
 
     // 16,001 code units but 16,000 code points: the cap counts code units.
-    const over = writeCallOfLength(MAX_MEMORY_TOOL_INPUT + 1, '\u{1F600}');
-    const overText = canonicalJson({ tool: 'Write', input: over['tool_input'] });
+    const over = callOfLength(MAX_MEMORY_TOOL_INPUT + 1);
+    const overText = canonicalJson({ tool: PAIR_TOOL, input: over['tool_input'] });
     expect(overText).toHaveLength(16_001);
+    expect(overText.endsWith('\u{1F600}"}')).toBe(true);
     expect(Array.from(overText)).toHaveLength(16_000);
     expect(bodyFields(liveBody(envelopeOf(over), over))).not.toHaveProperty('tool_input');
   });

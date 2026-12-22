@@ -44,7 +44,8 @@ export const HOOK_FIELDS = [
   'tool_timeout_ms',
   // M2, derived: the number of `Stop.background_tasks` with status `running`.
   'background_running',
-  // M2, derived: `hashToolInput(tool_name, tool_input)` for PreToolUse and PostToolUse.
+  // M2, derived: `hashToolInput(tool_name, tool_input)` for PreToolUse, PostToolUse and
+  // PermissionDenied (A1).
   'input_hash',
   // M2, derived: SHA-256 of the UserPromptSubmit prompt; the prompt itself is never kept.
   'prompt_sha256',
@@ -77,18 +78,25 @@ export const MAX_MEMORY_TOOL_INPUT = 16_000;
 export { TRUNCATED_MARKER };
 
 /**
- * `{ tool, input }` when the value has that shape and its canonical JSON is within
- * MAX_MEMORY_TOOL_INPUT; else null. Whether it belongs to the envelope is the hooks route's check.
+ * `{ tool, input }` when `tool` is a string, `input` is present and
+ * `canonicalJson({ tool, input })` is at most MAX_MEMORY_TOOL_INPUT UTF-16 code units; else null.
+ * The one shape and cap check of the hook helper (sender) and the hooks route (receiver), so the
+ * two agree by construction. Whether it belongs to the envelope is the hooks route's check.
  */
-function toolInputOf(value: unknown): { tool: string; input: unknown } | null {
-  if (!isRecord(value)) return null;
-  const { tool, input } = value;
+export function memoryToolInputOf(
+  tool: unknown,
+  input: unknown,
+): { tool: string; input: unknown } | null {
   if (typeof tool !== 'string' || input === undefined) return null;
   try {
     return canonicalJson({ tool, input }).length <= MAX_MEMORY_TOOL_INPUT ? { tool, input } : null;
   } catch {
     return null;
   }
+}
+
+function toolInputOf(value: unknown): { tool: string; input: unknown } | null {
+  return isRecord(value) ? memoryToolInputOf(value['tool'], value['input']) : null;
 }
 
 /** The memory-only fields of a raw hook request body (`{ ..., fields: { ... } }`). */

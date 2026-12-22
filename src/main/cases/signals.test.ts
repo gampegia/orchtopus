@@ -220,6 +220,28 @@ describe('createCaseSignals', () => {
     expect(JSON.stringify(h.events())).not.toContain(seeded);
   });
 
+  it('a non-shell tool_input is redacted before the display cut: a token at the cut never reaches case.opened (S1)', async () => {
+    h.setVerdict({ kind: 'pass' });
+    // `{"data":"` is 9 code units; the token starts at 4,064, so the 4,096 display cut
+    // (4,084 plus the marker) would keep exactly its first 20 characters.
+    const token = `npm_${randomUUID().replaceAll('-', '').slice(0, 18)}${'Q7'.repeat(9)}`;
+    const input = { data: `${'a'.repeat(4064 - 9 - 1)} ${token} tail` };
+    const tool = 'mcp__acme__upload';
+    signals.onEnvelope(
+      envelope('PermissionDenied', {
+        tool_name: tool,
+        tool_use_id: 'toolu_pd_cut',
+        input_hash: hashToolInput(tool, input),
+      }),
+      { tool_input: { tool, input } },
+      SESSION,
+    );
+    await classified();
+    const opened = h.events('case.opened')[0]?.payload as CaseOpenedPayload | undefined;
+    expect(opened?.redactedText).toContain('[redacted]');
+    expect(JSON.stringify(h.events())).not.toContain(token.slice(0, 20));
+  });
+
   it('an auto-block the detector holds opens a parked danger case', async () => {
     h.setVerdict({ kind: 'hold', ruleIds: ['git-reset-hard'] });
     const input = { command: 'git reset --hard' };

@@ -296,6 +296,24 @@ describe('POST /v1/hooks/events', () => {
       expect(refusals()).toEqual([MISMATCH]);
     });
 
+    it('a tool_input on a hook other than PermissionDenied is dropped without an audit event', async () => {
+      addSession();
+      const seen = listen();
+      for (const hook of ['PreToolUse', 'PostToolUse', 'Stop']) {
+        const body = {
+          ...envelope({ hook }),
+          fields: {
+            tool_name: 'Bash',
+            input_hash: hashToolInput('Bash', input),
+            tool_input: { tool: 'Bash', input },
+          },
+        };
+        expect((await post(body)).status).toBe(202);
+      }
+      expect(seen).toEqual([undefined, undefined, undefined]);
+      expect(refusals()).toEqual([]);
+    });
+
     it('tool_input never reaches the event log', async () => {
       addSession();
       const seededCommand = command;

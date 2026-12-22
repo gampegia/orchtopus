@@ -2,7 +2,6 @@
 // the plain fields of HOOK_FIELDS and fills the derived ones itself; prompt text and tool input
 // never enter an envelope, only their SHA-256. The live body alone adds the memory-only fields.
 import { randomUUID } from 'node:crypto';
-import { canonicalJson } from '../shared/canonical-json';
 import { hashToolInput, sha256Hex } from '../shared/hash';
 import {
   envelopeValue,
@@ -12,8 +11,8 @@ import {
   MAX_ASSISTANT_MESSAGE_LENGTH,
   MAX_CWD_LENGTH,
   MAX_HOOK_LENGTH,
-  MAX_MEMORY_TOOL_INPUT,
   MAX_SESSION_ID_LENGTH,
+  memoryToolInputOf,
   type EnvelopeMode,
   type EnvelopeValue,
   type HookEnvelope,
@@ -124,18 +123,10 @@ function memoryToolInput(
   envelope: HookEnvelope,
   input: Record<string, unknown>,
 ): { tool: string; input: unknown } | null {
-  const tool = input['tool_name'];
-  const toolInput = input['tool_input'];
   if (envelope.hook !== 'PermissionDenied' || typeof envelope.fields['input_hash'] !== 'string') {
     return null;
   }
-  if (typeof tool !== 'string' || toolInput === undefined) return null;
-  const value = { tool, input: toolInput };
-  try {
-    return canonicalJson(value).length <= MAX_MEMORY_TOOL_INPUT ? value : null;
-  } catch {
-    return null;
-  }
+  return memoryToolInputOf(input['tool_name'], input['tool_input']);
 }
 
 /**

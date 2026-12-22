@@ -93,7 +93,30 @@ const pollOf = (caseId: string, askerNonce: string, waitSeconds = 0, abort?: Abo
     abort ?? new AbortController().signal,
   );
 
+/**
+ * A non-shell call whose card text (its canonical JSON) holds an `npm_` token that straddles the
+ * 4,096 display cut: the cut keeps 4,084 code units plus the marker, so the token's first 20
+ * characters sit right before it (M3 wave 1, security review S1).
+ */
+function tokenAtCut(): { input: { data: string }; token: string } {
+  const token = `npm_${randomUUID().replaceAll('-', '').slice(0, 18)}${'Q7'.repeat(9)}`;
+  // `{"data":"` is 9 code units; the token starts at 4,064 after a space (redact needs \b).
+  const data = `${'a'.repeat(4064 - 9 - 1)} ${token} tail`;
+  return { input: { data }, token };
+}
+
 describe('open', () => {
+  it('a non-shell input is redacted before the display cut: a token at the cut never reaches case.opened (S1)', async () => {
+    const { input, token } = tokenAtCut();
+    expect(token).toMatch(/^npm_[A-Za-z0-9]{36}$/);
+    const req = h.permission({ tool: 'mcp__acme__upload', input });
+    const opened = await h.service.open(req, caller);
+    expect(opened.status).toBe('open');
+    const payload = h.events('case.opened')[0]?.payload as CaseOpenedPayload | undefined;
+    expect(payload?.redactedText).toContain('[redacted]');
+    expect(JSON.stringify(h.events())).not.toContain(token.slice(0, 20));
+  });
+
   it('opens one case per key and a second asker joins it', async () => {
     const guard = h.danger({ via: 'guard' });
     const check = { ...guard, via: 'helper' as const, askerNonce: nonce() };

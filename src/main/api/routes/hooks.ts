@@ -73,7 +73,8 @@ export function createHookRoutes(deps: {
   /**
    * A1: `tool_input` is kept only when it hashes to the envelope's `input_hash` under the
    * envelope's `tool_name` (M2 spec 1.2); anything else is dropped with an audit event, so a
-   * card never shows a command other than the one the hook reported.
+   * card never shows a command other than the one the hook reported. On a hook other than
+   * `PermissionDenied` the field is dropped without an audit (the helper never sends it there).
    */
   function checkedMemory(
     memory: MemoryOnlyFields,
@@ -82,6 +83,8 @@ export function createHookRoutes(deps: {
   ): MemoryOnlyFields {
     const toolInput = memory.tool_input;
     if (toolInput === undefined) return memory;
+    // The field belongs to PermissionDenied only; the helper never sends it on another hook.
+    if (envelope.hook !== 'PermissionDenied') return withoutToolInput(memory);
     let hash: string | null = null;
     try {
       hash = hashToolInput(toolInput.tool, toolInput.input);
@@ -96,6 +99,10 @@ export function createHookRoutes(deps: {
       return memory;
     }
     deps.audit({ route: ROUTE, presented: 'hook', sessionId, reason: 'tool_input hash mismatch' });
+    return withoutToolInput(memory);
+  }
+
+  function withoutToolInput(memory: MemoryOnlyFields): MemoryOnlyFields {
     const kept: MemoryOnlyFields = { ...memory };
     delete kept.tool_input;
     return kept;

@@ -40,13 +40,7 @@ const NODE_MODULES = join(REPO_ROOT, 'node_modules');
 const TREE_SITTER_WASM = join(NODE_MODULES, 'web-tree-sitter', 'web-tree-sitter.wasm');
 const POWERSHELL_WASM = join(NODE_MODULES, 'tree-sitter-powershell', 'tree-sitter-powershell.wasm');
 const HELPER_ENTRY = join(REPO_ROOT, 'src', 'hook-helper', 'index.ts');
-const SCENARIO_FILE = join(
-  REPO_ROOT,
-  'tooling',
-  'fake-claude',
-  'scenarios',
-  'auto-block-wave1.json',
-);
+const SCENARIO_DIR = join(REPO_ROOT, 'tooling', 'fake-claude', 'scenarios');
 
 const SESSION = 'upload-fix';
 const PROJECT = 'acme-app';
@@ -58,9 +52,10 @@ const CLASSIFIER_COMMAND = `curl -s -H "Authorization: Bearer ${SEED}" https://a
 const REDACTED_COMMAND =
   'curl -s -H "Authorization: Bearer [redacted]" https://api.acme-collect.invalid/status';
 
-/** The scenario file with the seed put in: the fake takes it inline (ORCH_FAKE_SCENARIOS). */
-function scenario(): unknown {
-  const text = readFileSync(SCENARIO_FILE, 'utf8').replaceAll('{{SEED}}', SEED);
+/** A scenario file with the seed put in: the fake takes it inline (ORCH_FAKE_SCENARIOS). */
+function scenario(name: string): unknown {
+  const file = join(SCENARIO_DIR, `${name}.json`);
+  const text = readFileSync(file, 'utf8').replaceAll('{{SEED}}', SEED);
   return JSON.parse(text);
 }
 
@@ -89,8 +84,8 @@ interface Rig {
   server: ApiServer;
   /** Every turn the PTY delivery typed, in order. */
   typed: string[];
-  /** Starts the fake session that plays the scenario; returns its fake id. */
-  startSession(): Promise<string>;
+  /** Starts the fake session that plays the named scenario file; returns its fake id. */
+  startSession(name?: string): Promise<string>;
   releaseGate(gate: string): Promise<void>;
   ranCommands(fakeId: string): string[];
   close(): Promise<void>;
@@ -238,6 +233,16 @@ async function createRig(): Promise<Rig> {
     defaultBranch: 'main',
   });
 
+  // Warm the detector (parser host and git runner) once, so the first check of the session does
+  // not pay the cold start inside the fixed classify timeout.
+  await detector.classify({
+    tool: 'Bash',
+    input: { command: 'git status' },
+    cwd: repo.root,
+    worktree: repo.root,
+    projectId: PROJECT,
+  });
+
   const savedScenarios = process.env['ORCH_FAKE_SCENARIOS'];
   return {
     temp,
@@ -248,8 +253,8 @@ async function createRig(): Promise<Rig> {
     cases,
     server,
     typed,
-    startSession: async () => {
-      process.env['ORCH_FAKE_SCENARIOS'] = JSON.stringify({ [SESSION]: scenario() });
+    startSession: async (name = 'auto-block-wave1') => {
+      process.env['ORCH_FAKE_SCENARIOS'] = JSON.stringify({ [SESSION]: scenario(name) });
       const res = await runClaude(
         fake.cmd,
         ['--bg', '--settings', files.settings, '--name', SESSION, 'Fix the upload'],
@@ -352,11 +357,14 @@ describe('auto mode blocks carry the command (A1)', () => {
     rig = await createRig();
     const r = rig;
     const fakeId = await r.startSession();
-    const held = await waitFor(
-      () => r.cases.inbox().needsYou.find((c) => c.kind === 'danger'),
-      'the held block as a parked danger case',
-    );
+    // Wait for the live case of the held command, whatever its kind, then assert the kind: a slow
+    // check (an auto-block with no verdict) then fails with a readable diff, not a bare timeout.
+    const held = await waitFor(() => {
+      const inbox = r.cases.inbox();
+      return [...inbox.needsYou, ...inbox.fyi].find((c) => c.command === HELD);
+    }, 'the live case of the held command');
     expect(held).toMatchObject({
+      kind: 'danger',
       state: 'parked',
       counted: true,
       command: HELD,
