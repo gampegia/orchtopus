@@ -3,24 +3,26 @@
 // at the locations the official docs and the installed `gh` name (docs/evidence EV-I26), with no
 // `gh alias list` spawn, so the helper and the app read the same text. A file that exists but
 // cannot be read or parsed is `unreadable`: the unknown sub-command then holds, never passes.
+import { readFile, stat } from 'node:fs/promises';
 import { posix, win32 } from 'node:path';
+import { isNetworkPath } from './paths';
 import type { NormalCall } from './types';
 
 export type AliasProgram = 'gh' | 'glab';
 
-/** The file calls the alias reader makes; Node's `fs` fits. */
+/** The file calls the alias reader makes; Node's `fs/promises` fits. */
 export interface AliasFs {
-  readFileSync(path: string, encoding: 'utf8'): string;
-  existsSync(path: string): boolean;
-  /** When given, a file over `ALIAS_FILE_CAP` is refused before it is read. */
-  statSync?(path: string): { size: number };
+  readFile(path: string, encoding: 'utf8'): Promise<string>;
+  stat(path: string): Promise<{ size: number }>;
 }
 
-/**
- * The largest alias file read (fix round 1, security N5): the read is synchronous on the app's
- * main thread, so a larger file is `unreadable` (a hold), never read.
- */
+const nodeFs: AliasFs = { readFile: (path, encoding) => readFile(path, encoding), stat };
+
+/** The largest alias file read: a larger one is `unreadable` (fix round 1, security N5). */
 export const ALIAS_FILE_CAP = 1024 * 1024;
+
+/** The time for one alias read, as for one git read (`src/main/git/detector-git.ts`). */
+export const ALIAS_READ_TIMEOUT_MS = 1500;
 
 export type AliasEnv = Readonly<Record<string, string | undefined>>;
 
@@ -148,15 +150,34 @@ export function aliasFileLocations(
  * first that exists of the legacy folder, the XDG config home and the XDG config folders, or
  * else the XDG config home (gitlab.com/gitlab-org/cli `internal/config/config_file.go`).
  */
-function glabAliasFile(env: AliasEnv, fs: AliasFs, platform: NodeJS.Platform): string | null {
+async function glabAliasFile(
+  env: AliasEnv,
+  fs: AliasFs,
+  platform: NodeJS.Platform,
+): Promise<string | null> {
   const path = platform === 'win32' ? win32 : posix;
   const dirs = glabDirs(env, platform);
   if (dirs.override !== null) return path.join(dirs.override, 'aliases.yml');
-  const found = [dirs.legacy, dirs.home, ...dirs.systems].find(
-    (d) => d !== null && fs.existsSync(path.join(d, 'config.yml')),
-  );
-  const dir = found ?? dirs.home;
-  return dir === null ? null : path.join(dir, 'aliases.yml');
+  for (const dir of [dirs.legacy, dirs.home, ...dirs.systems]) {
+    if (dir === null) continue;
+    try {
+      await fs.stat(onThisMachine(path.join(dir, 'config.yml')));
+      return path.join(dir, 'aliases.yml');
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+    }
+  }
+  return dirs.home === null ? null : path.join(dirs.home, 'aliases.yml');
+}
+
+/**
+ * The network guard of the alias read (M2 spec 5.3 "Network paths"; fix round 2, code N3). Not
+ * `guardNetwork`'s file system: that reports a network file as missing, which here would mean
+ * "no aliases", a pass. The error has no code, so the aliases are `unreadable` and the call holds.
+ */
+function onThisMachine(path: string): string {
+  if (isNetworkPath(path)) throw new Error('an alias file on a network path is not read');
+  return path;
 }
 
 function isMissing(error: unknown): boolean {
@@ -164,33 +185,50 @@ function isMissing(error: unknown): boolean {
   return code === 'ENOENT' || code === 'ENOTDIR';
 }
 
-/**
- * The stored aliases of `program`: `{}` when no alias file exists, `unreadable` when one exists
- * but cannot be read or parsed. Alias names are lower case.
- */
-export function readProviderAliases(
+async function readAliases(
   program: AliasProgram,
   env: AliasEnv,
   fs: AliasFs,
-  platform: NodeJS.Platform = process.platform,
-): Record<string, string> | 'unreadable' {
+  platform: NodeJS.Platform,
+): Promise<Record<string, string> | 'unreadable'> {
+  const file =
+    program === 'gh'
+      ? (aliasFileLocations('gh', env, platform)[0] ?? null)
+      : await glabAliasFile(env, fs, platform);
+  if (file === null) return {};
+  let text: string;
   try {
-    const file =
-      program === 'gh'
-        ? (aliasFileLocations('gh', env, platform)[0] ?? null)
-        : glabAliasFile(env, fs, platform);
-    if (file === null) return {};
-    let text: string;
-    try {
-      if (fs.statSync !== undefined && fs.statSync(file).size > ALIAS_FILE_CAP) return 'unreadable';
-      text = fs.readFileSync(file, 'utf8');
-    } catch (error) {
-      return isMissing(error) ? {} : 'unreadable';
-    }
-    if (text.length > ALIAS_FILE_CAP) return 'unreadable';
-    return program === 'gh' ? parseGhAliases(text) : parseYamlMap(text.split(/\r?\n/), 0);
-  } catch {
-    return 'unreadable';
+    if ((await fs.stat(onThisMachine(file))).size > ALIAS_FILE_CAP) return 'unreadable';
+    text = await fs.readFile(file, 'utf8');
+  } catch (error) {
+    return isMissing(error) ? {} : 'unreadable';
+  }
+  if (text.length > ALIAS_FILE_CAP) return 'unreadable';
+  return program === 'gh' ? parseGhAliases(text) : parseYamlMap(text.split(/\r?\n/), 0);
+}
+
+/**
+ * The stored aliases of `program`: `{}` when no alias file exists, `unreadable` when one exists
+ * but cannot be read or parsed, sits on a network path, or takes longer than
+ * `ALIAS_READ_TIMEOUT_MS`. Alias names are lower case.
+ */
+export async function readProviderAliases(
+  program: AliasProgram,
+  env: AliasEnv,
+  fs: AliasFs = nodeFs,
+  platform: NodeJS.Platform = process.platform,
+): Promise<Record<string, string> | 'unreadable'> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<'unreadable'>((done) => {
+    timer = setTimeout(() => {
+      done('unreadable');
+    }, ALIAS_READ_TIMEOUT_MS);
+  });
+  try {
+    const read = readAliases(program, env, fs, platform).catch(() => 'unreadable' as const);
+    return await Promise.race([read, late]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

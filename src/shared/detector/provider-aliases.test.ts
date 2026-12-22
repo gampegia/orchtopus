@@ -1,11 +1,11 @@
 // Stored gh and glab aliases (M3 wave 1, spec C1 as amended): the alias files at the locations
 // docs/evidence EV-I26 records, read without a `gh alias list` spawn. The fixtures under
 // test-helpers/provider-aliases/ hold the config.yml gh 2.102.0 wrote and glab's aliases.yml.
-import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { analyze } from './analyze';
 import {
+  ALIAS_READ_TIMEOUT_MS,
   aliasFileLocations,
   parseGhAliases,
   readProviderAliases,
@@ -18,7 +18,6 @@ import type { Verdict } from '../cases';
 
 const FIXTURES = resolve(import.meta.dirname, 'test-helpers', 'provider-aliases');
 const at = (...parts: string[]): string => join(FIXTURES, ...parts);
-const nodeFs: AliasFs = { readFileSync, existsSync };
 const onWindows = process.platform === 'win32';
 
 const BLOCK: Verdict = {
@@ -34,10 +33,9 @@ function env(values: Record<string, string>): AliasEnv {
   return { USERPROFILE: at('none'), HOME: at('none'), LOCALAPPDATA: at('none'), ...values };
 }
 
-async function verdict(command: string, given: AliasEnv, fs: AliasFs = nodeFs): Promise<Verdict> {
+async function verdict(command: string, given: AliasEnv, fs?: AliasFs): Promise<Verdict> {
   const deps = detectorDeps({
-    providerAliases: (program: AliasProgram) =>
-      Promise.resolve(readProviderAliases(program, given, fs)),
+    providerAliases: (program: AliasProgram) => readProviderAliases(program, given, fs),
   });
   return (await analyze(shellInput(command), deps)).verdict;
 }
@@ -114,7 +112,7 @@ describe('aliasFileLocations', () => {
 describe.runIf(onWindows)('stored aliases block gh prc and glab prc', () => {
   it('gh alias under GH_CONFIG_DIR', async () => {
     const given = env({ GH_CONFIG_DIR: at('gh-config-dir') });
-    expect(readProviderAliases('gh', given, nodeFs)).toEqual({
+    expect(await readProviderAliases('gh', given)).toEqual({
       co: 'pr checkout',
       prc: 'api -X POST repos/{owner}/{repo}/pulls',
     });
@@ -156,7 +154,7 @@ describe.runIf(onWindows)('stored aliases block gh prc and glab prc', () => {
 
   it('glab alias in the XDG config home when no config.yml exists anywhere', async () => {
     const given = env({ LOCALAPPDATA: at('glab-fallback', 'localappdata') });
-    expect(readProviderAliases('glab', given, nodeFs)).toEqual({
+    expect(await readProviderAliases('glab', given)).toEqual({
       ci: 'pipeline ci',
       co: 'mr checkout',
       prc: 'api -X POST projects/:id/merge_requests',
@@ -170,20 +168,19 @@ describe.runIf(onWindows)('stored aliases block gh prc and glab prc', () => {
 
   it('no alias file anywhere: an unknown sub-command runs the normal checks', async () => {
     const given = env({ GH_CONFIG_DIR: at('none'), GLAB_CONFIG_DIR: at('none') });
-    expect(readProviderAliases('gh', given, nodeFs)).toEqual({});
+    expect(await readProviderAliases('gh', given)).toEqual({});
     expect(await verdict('gh prc', given)).toEqual({ kind: 'pass' });
     expect(await verdict('glab prc', given)).toEqual({ kind: 'pass' });
   });
 
   it('an unreadable alias file: gh prc is held as unreadable-command', async () => {
     const broken = env({ GH_CONFIG_DIR: at('gh-broken') });
-    expect(readProviderAliases('gh', broken, nodeFs)).toBe('unreadable');
+    expect(await readProviderAliases('gh', broken)).toBe('unreadable');
     expect(await verdict('gh prc', broken)).toEqual(UNREADABLE);
     const denied: AliasFs = {
-      existsSync: () => true,
-      readFileSync: () => {
-        throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
-      },
+      stat: () => Promise.resolve({ size: 10 }),
+      readFile: () =>
+        Promise.reject(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })),
     };
     const given = env({ GH_CONFIG_DIR: at('gh-config-dir') });
     expect(await verdict('gh prc', given, denied)).toEqual(UNREADABLE);
@@ -194,7 +191,7 @@ describe.runIf(onWindows)('stored aliases block gh prc and glab prc', () => {
 
   it('fix round 1 (spec N4): an unreadable glab alias file: glab prc is held', async () => {
     const broken = env({ GLAB_CONFIG_DIR: at('glab-broken') });
-    expect(readProviderAliases('glab', broken, nodeFs)).toBe('unreadable');
+    expect(await readProviderAliases('glab', broken)).toBe('unreadable');
     expect(await verdict('glab prc', broken)).toEqual(UNREADABLE);
     expect(await verdict('glab mr list', broken)).toEqual({ kind: 'pass' });
   });
@@ -216,21 +213,57 @@ describe('stored aliases: limits (fix round 1)', () => {
     });
   });
 
-  it('security N5: an alias file over 1 MiB is unreadable, so gh prc holds', () => {
-    const huge: AliasFs = {
-      existsSync: () => true,
-      statSync: () => ({ size: 2 * 1024 * 1024 }),
-      readFileSync: () => {
-        throw new Error('a file over the cap is not read');
-      },
-    };
+  it('security N5: an alias file over 1 MiB is unreadable, so gh prc holds', async () => {
+    const readFile = vi.fn(() => Promise.resolve(''));
+    const huge: AliasFs = { stat: () => Promise.resolve({ size: 2 * 1024 * 1024 }), readFile };
     const given = env({ GH_CONFIG_DIR: at('gh-config-dir') });
-    expect(readProviderAliases('gh', given, huge)).toBe('unreadable');
+    expect(await readProviderAliases('gh', given, huge)).toBe('unreadable');
+    expect(readFile).not.toHaveBeenCalled();
     const text: AliasFs = {
-      existsSync: () => true,
-      readFileSync: () => `aliases:\n    prc: ${'x'.repeat(1024 * 1024)}\n`,
+      stat: () => Promise.resolve({ size: 10 }),
+      readFile: () => Promise.resolve(`aliases:\n    prc: ${'x'.repeat(1024 * 1024)}\n`),
     };
-    expect(readProviderAliases('gh', given, text)).toBe('unreadable');
+    expect(await readProviderAliases('gh', given, text)).toBe('unreadable');
+  });
+
+  it('fix round 2 (code N3): an alias file on a network path is not read and holds', async () => {
+    const stat = vi.fn(() => Promise.resolve({ size: 10 }));
+    const readFile = vi.fn(() => Promise.resolve('aliases:\n'));
+    const fs: AliasFs = { stat, readFile };
+    const share = '\\\\files.acme.test\\home';
+    expect(await readProviderAliases('gh', { APPDATA: share }, fs, 'win32')).toBe('unreadable');
+    expect(await readProviderAliases('glab', { GLAB_CONFIG_DIR: share }, fs, 'win32')).toBe(
+      'unreadable',
+    );
+    expect(await readProviderAliases('glab', { USERPROFILE: share }, fs, 'win32')).toBe(
+      'unreadable',
+    );
+    expect(stat).not.toHaveBeenCalled();
+    expect(readFile).not.toHaveBeenCalled();
+    expect(await verdict('gh prc', { GH_CONFIG_DIR: share }, fs)).toEqual(
+      onWindows ? UNREADABLE : { kind: 'pass' },
+    );
+  });
+
+  it('fix round 2 (code N3): an alias read over the time budget holds', async () => {
+    vi.useFakeTimers();
+    try {
+      const never = new Promise<never>(() => undefined);
+      const given = { GH_CONFIG_DIR: at('gh-config-dir') };
+      for (const fs of [
+        { stat: () => never, readFile: () => never },
+        { stat: () => Promise.resolve({ size: 10 }), readFile: () => never },
+      ] satisfies AliasFs[]) {
+        const read = readProviderAliases('gh', given, fs);
+        await vi.advanceTimersByTimeAsync(ALIAS_READ_TIMEOUT_MS);
+        expect(await read).toBe('unreadable');
+      }
+      // The git reads have the same budget (src/main/git/detector-git.ts).
+      expect(ALIAS_READ_TIMEOUT_MS).toBe(1500);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('security N1: a command that changes where the aliases live holds an alias-shaped call', async () => {

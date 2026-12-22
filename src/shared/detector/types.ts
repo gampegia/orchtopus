@@ -164,7 +164,8 @@ export interface DetectorDeps {
   selfConfigRoots: { home: string; dataDir: string; stateDir: string };
   /**
    * The stored `gh` or `glab` aliases, read from their files (`readProviderAliases`, M3 wave 1
-   * C1); `unreadable` when a file exists but cannot be read or parsed.
+   * C1); `unreadable` when a file exists but cannot be read or parsed, is on a network path or
+   * takes too long.
    */
   providerAliases(program: 'gh' | 'glab'): Promise<Record<string, string> | 'unreadable'>;
   fs?: DetectorFs;
