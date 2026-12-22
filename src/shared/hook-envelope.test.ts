@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { canonicalJson } from './canonical-json';
 import { hashToolInput, sha256Hex } from './hash';
 import {
   HOOK_FIELDS,
@@ -8,6 +9,7 @@ import {
   MAX_MEMORY_TOOL_INPUT,
   MEMORY_ONLY_FIELDS,
   memoryOnlyFields,
+  memoryToolInputOf,
   parseEnvelope,
   TRUNCATED_MARKER,
   type HookEnvelope,
@@ -116,15 +118,61 @@ describe('memoryOnlyFields', () => {
     expect(kept.last_assistant_message?.endsWith(`x${TRUNCATED_MARKER}`)).toBe(true);
   });
 
-  it('tool_input is named and capped but not read yet, and never enters an envelope (M3 wave 1)', () => {
+  it('tool_input is read as { tool, input } within its cap, and never enters an envelope (M3 wave 1)', () => {
     expect(MAX_MEMORY_TOOL_INPUT).toBe(16_000);
     const toolInput = { tool: 'Bash', input: { command: 'rm -rf build' } };
-    expect(memoryOnlyFields({ fields: { tool_input: toolInput } })).toEqual({});
+    expect(memoryOnlyFields({ fields: { tool_input: toolInput } })).toEqual({
+      tool_input: toolInput,
+    });
+    expect(
+      memoryOnlyFields({ fields: { last_assistant_message: 'Done.', tool_input: toolInput } }),
+    ).toEqual({ last_assistant_message: 'Done.', tool_input: toolInput });
+    // Not the shape: no tool name, no input, or a list.
+    expect(memoryOnlyFields({ fields: { tool_input: { input: { command: 'ls' } } } })).toEqual({});
+    expect(memoryOnlyFields({ fields: { tool_input: { tool: 'Bash' } } })).toEqual({});
+    expect(memoryOnlyFields({ fields: { tool_input: [toolInput] } })).toEqual({});
+    expect(memoryOnlyFields({ fields: { tool_input: 'rm -rf build' } })).toEqual({});
+    // Over the cap (UTF-16 code units of canonicalJson({ tool, input })), or no JSON form.
+    const big = { tool: 'Write', input: { content: 'x'.repeat(MAX_MEMORY_TOOL_INPUT) } };
+    expect(memoryOnlyFields({ fields: { tool_input: big } })).toEqual({});
+    expect(memoryOnlyFields({ fields: { tool_input: { tool: 'Bash', input: 1n } } })).toEqual({});
     const envelope = parsed({
       ...(envelopeFor(fixture('Stop.final.json'), {}) as object),
       fields: { stop_hook_active: false, tool_input: toolInput },
     });
     expect(envelope.fields).toEqual({ stop_hook_active: false });
+  });
+
+  it('the receiver keeps tool_input at exactly 16,000 code units and drops 16,001 with a surrogate pair at the end', () => {
+    // `tool` is the last key of canonicalJson({ tool, input }): a name ending in a surrogate
+    // pair puts the pair at the end of the whole canonical string, right before `"}`.
+    const tool = 'mcp__acme__note\u{1F600}';
+    const base = canonicalJson({ tool, input: { data: '' } }).length;
+    const ofLength = (length: number) => ({ tool, input: { data: 'a'.repeat(length - base) } });
+
+    const exact = ofLength(MAX_MEMORY_TOOL_INPUT);
+    expect(canonicalJson(exact)).toHaveLength(16_000);
+    // Through the wire, as the route reads it.
+    const exactBody: unknown = JSON.parse(JSON.stringify({ fields: { tool_input: exact } }));
+    expect(memoryOnlyFields(exactBody)).toEqual({ tool_input: exact });
+
+    const over = ofLength(MAX_MEMORY_TOOL_INPUT + 1);
+    const overText = canonicalJson(over);
+    expect(overText).toHaveLength(16_001);
+    expect(overText.endsWith('\u{1F600}"}')).toBe(true);
+    expect(Array.from(overText)).toHaveLength(16_000);
+    const overBody: unknown = JSON.parse(JSON.stringify({ fields: { tool_input: over } }));
+    expect(memoryOnlyFields(overBody)).toEqual({});
+  });
+
+  it('memoryToolInputOf is the one shape and cap check of sender and receiver', () => {
+    expect(memoryToolInputOf('Bash', { command: 'ls' })).toEqual({
+      tool: 'Bash',
+      input: { command: 'ls' },
+    });
+    expect(memoryToolInputOf(5, { command: 'ls' })).toBeNull();
+    expect(memoryToolInputOf('Bash', undefined)).toBeNull();
+    expect(memoryToolInputOf('Bash', { n: Number.NaN })).toBeNull();
   });
 });
 

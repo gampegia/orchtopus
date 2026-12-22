@@ -4,7 +4,7 @@
 // The caller's hook token names its session (spec 1.2): the envelope is stored under that
 // session, and an envelope that matches another session is refused with 403 and an audit event.
 import type { HookReceivedPayload } from '../../../shared/events';
-import { sha256Hex } from '../../../shared/hash';
+import { hashToolInput, sha256Hex } from '../../../shared/hash';
 import {
   isClaudeSessionId,
   isClearEnvelope,
@@ -28,7 +28,7 @@ const ROUTE = 'POST /v1/hooks/events';
 
 /**
  * Sees every new envelope. `memory` holds the memory-only fields read from the raw body (the
- * assistant message); they never reach the log or the spool.
+ * assistant message, a checked `tool_input`); they never reach the log or the spool.
  */
 export type EnvelopeListener = (
   envelope: HookEnvelope,
@@ -70,6 +70,44 @@ export function createHookRoutes(deps: {
       deps.log?.(`${name} failed: ${error instanceof Error ? error.message : 'error'}`);
     }
   }
+  /**
+   * A1: `tool_input` is kept only when it hashes to the envelope's `input_hash` under the
+   * envelope's `tool_name` (M2 spec 1.2); anything else is dropped with an audit event, so a
+   * card never shows a command other than the one the hook reported. On a hook other than
+   * `PermissionDenied` the field is dropped without an audit (the helper never sends it there).
+   */
+  function checkedMemory(
+    memory: MemoryOnlyFields,
+    envelope: HookEnvelope,
+    sessionId: string,
+  ): MemoryOnlyFields {
+    const toolInput = memory.tool_input;
+    if (toolInput === undefined) return memory;
+    // The field belongs to PermissionDenied only; the helper never sends it on another hook.
+    if (envelope.hook !== 'PermissionDenied') return withoutToolInput(memory);
+    let hash: string | null = null;
+    try {
+      hash = hashToolInput(toolInput.tool, toolInput.input);
+    } catch {
+      // A shell call without a command text has no hash: it cannot match.
+    }
+    if (
+      hash !== null &&
+      hash === envelope.fields['input_hash'] &&
+      toolInput.tool === envelope.fields['tool_name']
+    ) {
+      return memory;
+    }
+    deps.audit({ route: ROUTE, presented: 'hook', sessionId, reason: 'tool_input hash mismatch' });
+    return withoutToolInput(memory);
+  }
+
+  function withoutToolInput(memory: MemoryOnlyFields): MemoryOnlyFields {
+    const kept: MemoryOnlyFields = { ...memory };
+    delete kept.tool_input;
+    return kept;
+  }
+
   function feedPaused(envelope: HookEnvelope, sessionId: string): void {
     if (envelope.hook === 'PermissionDenied') {
       // The category of the classifier block; a denial without one counts nothing.
@@ -109,7 +147,7 @@ export function createHookRoutes(deps: {
       }
       // The token's session wins over the match (which is that session or none).
       const own = getSession(deps.store.db, sessionId);
-      const memory = memoryOnlyFields(req.body);
+      const memory = checkedMemory(memoryOnlyFields(req.body), envelope, sessionId);
       // The status line is not a hook event: it never resets stall silence or counts denials.
       const isHook = envelope.mode === 'hook';
       if (isHook && envelope.hook === 'MessageDisplay') {

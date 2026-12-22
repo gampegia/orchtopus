@@ -84,7 +84,10 @@ export function createCaseDerived(core: CaseCore) {
       }
 
       const text = r.toolName !== null && r.input != null ? displayText(r.toolName, r.input) : null;
-      const redactedText = text === null ? null : capParkCommand(redact(text));
+      // Redact the uncut text, then cut: a token across the display cut is never half-kept (S1).
+      const full =
+        text === null || r.toolName === null ? null : displayText(r.toolName, r.input, Infinity);
+      const redactedText = full === null ? null : capParkCommand(redact(full));
       const hiddenCharCount = text === null ? 0 : showHidden(text).count;
       const flags = r.toolName !== null && r.input != null ? shellFlags(r.toolName, r.input) : null;
       const where = { sessionId: r.sessionId, projectId: s.projectId };

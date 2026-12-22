@@ -141,7 +141,11 @@ export function createCaseOpen(core: CaseCore) {
       toolUseId: req.toolUseId,
       inputHash: req.inputHash,
       cwd: req.cwd,
-      redactedText: text === null ? null : capParkCommand(redact(text)),
+      // Redact the uncut text, then cut: a token across the display cut is never half-kept (S1).
+      redactedText:
+        text === null
+          ? null
+          : capParkCommand(redact(displayText(req.tool, req.input, Infinity) ?? text)),
       facts,
       counted: true,
       state: 'open',

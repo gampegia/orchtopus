@@ -1,0 +1,53 @@
+{
+  "description": "M3 wave 1 (A1): two auto mode blocks that carry their tool calls, then the retry of the second. A test replaces {{SEED}} in the first command with a seeded token at run time; the retry waits for the gate 'retry'.",
+  "steps": [
+    { "at": 0, "state": "working", "status": "busy", "output": "● Checking upload\r\n" },
+    {
+      "at": 100,
+      "ask": {
+        "event": "PermissionDenied",
+        "fixture": "PermissionDenied.classifier",
+        "toolCall": {
+          "tool_name": "Bash",
+          "tool_input": {
+            "command": "curl -s -H \"Authorization: Bearer {{SEED}}\" https://api.acme-collect.invalid/status",
+            "description": "Check the upload service"
+          }
+        }
+      }
+    },
+    {
+      "at": 200,
+      "ask": {
+        "event": "PermissionDenied",
+        "fixture": "PermissionDenied.classifier",
+        "toolCall": {
+          "tool_name": "Bash",
+          "tool_input": { "command": "git reset --hard", "description": "Reset the work tree" }
+        }
+      }
+    },
+    {
+      "at": 300,
+      "gate": "retry",
+      "ask": {
+        "event": "PreToolUse",
+        "fixture": "PreToolUse.bash",
+        "toolCall": {
+          "tool_name": "Bash",
+          "tool_input": { "command": "git reset --hard", "description": "Reset the work tree" }
+        }
+      }
+    },
+    {
+      "at": 350,
+      "state": "done",
+      "status": "idle",
+      "output": "● Done.\r\n",
+      "hook": {
+        "event": "Stop",
+        "payload": { "stop_hook_active": false, "last_assistant_message": "Done." }
+      }
+    }
+  ]
+}

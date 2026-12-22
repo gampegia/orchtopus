@@ -38,15 +38,20 @@ export function shellCommand(tool: string, input: unknown): string | null {
   return SHELL_TOOLS.includes(tool) ? stringField(input, 'command') : null;
 }
 
-/** What the card shows as the call: the command, the edit target, or the input as JSON. */
-export function displayText(tool: string, input: unknown): string | null {
+/**
+ * What the card shows as the call: the command, the edit target, or the input as JSON, cut at
+ * `max`. A stored row passes `Infinity` and cuts after `redact`, so a token across the cut is
+ * never stored half-redacted.
+ */
+export function displayText(tool: string, input: unknown, max = 4096): string | null {
   if (SHELL_TOOLS.includes(tool)) return stringField(input, 'command');
   if (EDIT_TOOLS.includes(tool)) {
     return stringField(input, 'file_path') ?? stringField(input, 'notebook_path');
   }
   if (tool === 'AskUserQuestion') return null;
   try {
-    return capText(canonicalJson(input), 4096);
+    const json = canonicalJson(input);
+    return max === Infinity ? json : capText(json, max);
   } catch {
     return null;
   }

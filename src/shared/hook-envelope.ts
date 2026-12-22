@@ -4,6 +4,7 @@
 //
 // Only the fields the app needs are kept. Prompt text, tool input and transcript paths never
 // enter an envelope.
+import { canonicalJson } from './canonical-json';
 import { capText, isIsoTime, isSha256Hex, TRUNCATED_MARKER } from './wire-values';
 
 export type EnvelopeMode = 'hook' | 'statusline';
@@ -43,7 +44,8 @@ export const HOOK_FIELDS = [
   'tool_timeout_ms',
   // M2, derived: the number of `Stop.background_tasks` with status `running`.
   'background_running',
-  // M2, derived: `hashToolInput(tool_name, tool_input)` for PreToolUse and PostToolUse.
+  // M2, derived: `hashToolInput(tool_name, tool_input)` for PreToolUse, PostToolUse and
+  // PermissionDenied (A1).
   'input_hash',
   // M2, derived: SHA-256 of the UserPromptSubmit prompt; the prompt itself is never kept.
   'prompt_sha256',
@@ -62,8 +64,8 @@ export interface MemoryOnlyFields {
   /** `Stop.last_assistant_message`, capped at `MAX_ASSISTANT_MESSAGE_LENGTH`. */
   last_assistant_message?: string;
   /**
-   * M3 wave 1 (A1): the tool call of a `PermissionDenied`, within `MAX_MEMORY_TOOL_INPUT`.
-   * Named here; `memoryOnlyFields` does not read it yet (lane 1 does).
+   * M3 wave 1 (A1): the tool call of a `PermissionDenied`, within `MAX_MEMORY_TOOL_INPUT`. The
+   * hooks route keeps it only when it hashes to the envelope's `input_hash` under its `tool_name`.
    */
   tool_input?: { tool: string; input: unknown };
 }
@@ -75,14 +77,40 @@ export const MAX_ASSISTANT_MESSAGE_LENGTH = 16_000;
 export const MAX_MEMORY_TOOL_INPUT = 16_000;
 export { TRUNCATED_MARKER };
 
+/**
+ * `{ tool, input }` when `tool` is a string, `input` is present and
+ * `canonicalJson({ tool, input })` is at most MAX_MEMORY_TOOL_INPUT UTF-16 code units; else null.
+ * The one shape and cap check of the hook helper (sender) and the hooks route (receiver), so the
+ * two agree by construction. Whether it belongs to the envelope is the hooks route's check.
+ */
+export function memoryToolInputOf(
+  tool: unknown,
+  input: unknown,
+): { tool: string; input: unknown } | null {
+  if (typeof tool !== 'string' || input === undefined) return null;
+  try {
+    return canonicalJson({ tool, input }).length <= MAX_MEMORY_TOOL_INPUT ? { tool, input } : null;
+  } catch {
+    return null;
+  }
+}
+
+function toolInputOf(value: unknown): { tool: string; input: unknown } | null {
+  return isRecord(value) ? memoryToolInputOf(value['tool'], value['input']) : null;
+}
+
 /** The memory-only fields of a raw hook request body (`{ ..., fields: { ... } }`). */
 export function memoryOnlyFields(body: unknown): MemoryOnlyFields {
   const fields = isRecord(body) ? body['fields'] : undefined;
   if (!isRecord(fields)) return {};
+  const memory: MemoryOnlyFields = {};
   const message = fields['last_assistant_message'];
-  return typeof message === 'string'
-    ? { last_assistant_message: capText(message, MAX_ASSISTANT_MESSAGE_LENGTH) }
-    : {};
+  if (typeof message === 'string') {
+    memory.last_assistant_message = capText(message, MAX_ASSISTANT_MESSAGE_LENGTH);
+  }
+  const toolInput = toolInputOf(fields['tool_input']);
+  if (toolInput !== null) memory.tool_input = toolInput;
+  return memory;
 }
 
 /** Fields kept from a status line input, under the names the app uses. */
