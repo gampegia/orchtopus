@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import type { PreloadApi } from '../src/shared/preload-api';
 import { createTempRepo, type TempRepo } from '../src/main/test-helpers/temp-repo';
+import { waitForReady } from './helpers/ready';
 import { cleanupFakeClaude, closeApp, launchApp, makeTempDir, removeTempDir } from './launch';
 
 type Mode = 'light' | 'dark';
@@ -75,6 +76,7 @@ test.beforeAll(async () => {
   });
   await page.reload();
   await page.waitForLoadState('load');
+  await waitForReady(page);
 });
 
 test.afterAll(async () => {
