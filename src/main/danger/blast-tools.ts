@@ -3,7 +3,7 @@
 import { lstat, opendir, stat } from 'node:fs/promises';
 import { join, win32 } from 'node:path';
 import { showHidden } from '../../shared/hidden-chars';
-import { isNetworkOrLinked } from '../../shared/detector/paths';
+import { linkProblemOf } from '../../shared/detector/paths';
 import { redact } from '../../shared/redact';
 import type { NormalCall } from '../../shared/detector/types';
 import type { GitRunner } from '../git/runner';
@@ -61,6 +61,21 @@ export function outOfTime(ctx: BlastCtx): string {
   return `the ${String(ctx.budgets.summaryMs / 1000)} s budget for the summary ran out`;
 }
 
+/** The reason for a path on a network share or behind a link to one. */
+export const NETWORK_SHARE_WHY = 'the path is on a network share';
+/** The reason for a path with a part on the way that cannot be read (the `measureTree` text). */
+export const UNREADABLE_FOLDER_WHY = 'a folder could not be read';
+
+/**
+ * Why the blast radius does not look at `path`: it is on a network share or behind a link to
+ * one, or a part on the way cannot be read. Null when it may look.
+ */
+export function offDriveWhy(path: string): string | null {
+  const kind = linkProblemOf(win32.resolve(path));
+  if (kind === null) return null;
+  return kind === 'network' ? NETWORK_SHARE_WHY : UNREADABLE_FOLDER_WHY;
+}
+
 /** One read-only git call with `min(gitCallMs, remaining)` as its timeout. */
 export async function gitCall(
   ctx: BlastCtx,
@@ -68,15 +83,9 @@ export async function gitCall(
   args: readonly string[],
   what: string,
 ): Promise<GitOut> {
-  if (isNetworkOrLinked(win32.resolve(cwd))) {
-    return {
-      ok: false,
-      kind: 'error',
-      code: null,
-      stderr: '',
-      why: 'the path is on a network share',
-      notRepo: false,
-    };
+  const off = offDriveWhy(cwd);
+  if (off !== null) {
+    return { ok: false, kind: 'error', code: null, stderr: '', why: off, notRepo: false };
   }
   const remaining = ctx.deadline - ctx.now();
   if (remaining <= 0) {
@@ -215,7 +224,7 @@ export async function measureTree(
     try {
       handle = await fs.opendir(dir);
     } catch {
-      return stop('a folder could not be read');
+      return stop(UNREADABLE_FOLDER_WHY);
     }
     try {
       for await (const entry of handle) {
@@ -244,7 +253,7 @@ export async function measureTree(
         }
       }
     } catch {
-      return stop('a folder could not be read');
+      return stop(UNREADABLE_FOLDER_WHY);
     }
   }
   if (sizeIncomplete) return stop('some sizes could not be read');

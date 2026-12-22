@@ -27,20 +27,20 @@ vi.mock('node:fs', async (importOriginal) => {
   return { ...real, default: { ...real, realpathSync, lstatSync }, realpathSync, lstatSync };
 });
 
-/** Folders the link walk reports as a link to a network share (D2), in lower case. */
-const linkedToShare = vi.hoisted(() => new Set<string>());
+/** Folders (lower case) the link walk reports as a link to a share or as unreadable (D2). */
+const linkedToShare = vi.hoisted(() => new Map<string, 'network' | 'unreadable'>());
 
 vi.mock('./links', async (importOriginal) => {
   const real = await importOriginal<typeof import('./links')>();
   const { win32 } = await import('node:path');
   return {
     ...real,
-    findNetworkLink: (path: string, fs?: import('./links').LinkFs) => {
+    findLinkProblem: (path: string, fs?: import('./links').LinkFs) => {
       const full = win32.resolve(path).toLowerCase();
-      for (const link of linkedToShare) {
-        if (full === link || full.startsWith(`${link}\\`)) return link;
+      for (const [link, kind] of linkedToShare) {
+        if (full === link || full.startsWith(`${link}\\`)) return { path: link, kind };
       }
-      return real.findNetworkLink(path, fs);
+      return real.findLinkProblem(path, fs);
     },
   };
 });
@@ -112,7 +112,7 @@ describe('network paths are never touched', () => {
 
   it('D2: a cd through a worktree link to a share reads no package.json and runs no git there', async () => {
     const share = `${TEST_WORKTREE}\\share`;
-    linkedToShare.add(share.toLowerCase());
+    linkedToShare.set(share.toLowerCase(), 'network');
     try {
       for (const command of ['cd share && npm run build', 'cd share && git push']) {
         const fs = memoryFs({ [`${share}\\package.json`]: '{"scripts":{"build":"tsc"}}' });

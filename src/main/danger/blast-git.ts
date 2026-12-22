@@ -3,12 +3,13 @@
 // config and stash show/list. Never fetch, never ls-remote, never anything that writes.
 import { stat } from 'node:fs/promises';
 import { resolve, win32 } from 'node:path';
-import { describePath, isNetworkOrLinked } from '../../shared/detector/paths';
+import { describePath } from '../../shared/detector/paths';
 import { gitGlobalCount } from '../../shared/detector/triggers';
 import type { NormalCall } from '../../shared/detector/types';
 import {
   gitCall,
   line,
+  offDriveWhy,
   shownPath,
   shownWords,
   type BlastCtx,
@@ -247,9 +248,9 @@ export async function discardLine(ctx: BlastCtx, g: GitWords): Promise<BlastLine
       }
       const facts = describePath(path, g.cwd, ctx.worktree, ctx.home);
       if (!facts.inside) ctx.outside = true;
-      if (isNetworkOrLinked(facts.resolved)) {
-        const why = 'the path is on a network share';
-        return line(id, `Orchtopus could not look at that worktree (${why}).`, why);
+      const off = offDriveWhy(facts.resolved);
+      if (off !== null) {
+        return line(id, `Orchtopus could not look at that worktree (${off}).`, off);
       }
       const out = await gitCall(
         ctx,
@@ -507,9 +508,9 @@ const MIGRATION_PATHSPECS = [
 
 export async function migrateLine(ctx: BlastCtx, cwd: string): Promise<BlastLine> {
   const id = 'database-migrate';
-  if (isNetworkOrLinked(win32.resolve(cwd))) {
-    const why = 'the path is on a network share';
-    return line(id, `Orchtopus could not list the migration files (${why}).`, why);
+  const off = offDriveWhy(cwd);
+  if (off !== null) {
+    return line(id, `Orchtopus could not list the migration files (${off}).`, off);
   }
   const head = await gitCall(
     ctx,

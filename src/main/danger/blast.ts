@@ -4,9 +4,9 @@
 // summary; each git call gets `min(gitCallMs, remaining)`; tree walks stop at `walkMs` or
 // `walkEntries`. A value that was not computed is never shown as 0: the line says why.
 import { homedir } from 'node:os';
-import { resolve, win32 } from 'node:path';
+import { resolve } from 'node:path';
 import { showHidden } from '../../shared/hidden-chars';
-import { describePath, isNetworkOrLinked } from '../../shared/detector/paths';
+import { describePath } from '../../shared/detector/paths';
 import type { Analysis, Finding, NormalCall } from '../../shared/detector/types';
 import type { GitRunner } from '../git/runner';
 import {
@@ -24,6 +24,7 @@ import {
   isOpen,
   line,
   measureTree,
+  offDriveWhy,
   outOfTime,
   shownCall,
   shownPath,
@@ -51,7 +52,6 @@ export const WHY_RESTART =
   'The full command is kept only in memory, so details are hidden after a restart.';
 const WHERE_UNKNOWN = 'Orchtopus could not tell which folder the command runs in';
 const WHERE_UNKNOWN_WHY = 'it is not known which folder the command runs in';
-const NETWORK_SHARE_WHY = 'the path is on a network share';
 
 /** PowerShell Remove-Item parameters that pick files by pattern. */
 const PS_PICKERS = ['filter', 'include', 'exclude'];
@@ -130,9 +130,9 @@ async function deleteLines(ctx: BlastCtx, call: NormalCall, cwd: string): Promis
     }
     const facts = describePath(call.args[i] ?? '', cwd, ctx.worktree, ctx.home);
     if (!facts.inside) ctx.outside = true;
-    if (isNetworkOrLinked(facts.resolved)) {
-      const why = 'the path is on a network share';
-      out.push(line(id, `Orchtopus could not count the files (${why}).`, why));
+    const off = offDriveWhy(facts.resolved);
+    if (off !== null) {
+      out.push(line(id, `Orchtopus could not count the files (${off}).`, off));
       continue;
     }
     out.push(await deleteTargetLine(ctx, facts.resolved));
@@ -348,15 +348,10 @@ async function findingLines(ctx: BlastCtx, finding: Finding): Promise<BlastLine[
   const cwd = call.cwd.path;
   if (id === 'delete-recursive') return deleteLines(ctx, call, cwd);
   if (id === 'database-migrate') {
-    if (isNetworkOrLinked(win32.resolve(cwd))) {
+    const off = offDriveWhy(cwd);
+    if (off !== null) {
       ctx.outside = true;
-      return [
-        line(
-          id,
-          `Orchtopus could not list the migration files (${NETWORK_SHARE_WHY}).`,
-          NETWORK_SHARE_WHY,
-        ),
-      ];
+      return [line(id, `Orchtopus could not list the migration files (${off}).`, off)];
     }
     return [await migrateLine(ctx, cwd)];
   }
@@ -366,14 +361,9 @@ async function findingLines(ctx: BlastCtx, finding: Finding): Promise<BlastLine[
     return [line(id, `Orchtopus could not tell which repository this changes (${why}).`, why)];
   }
   if (!describePath(cwd, cwd, ctx.worktree, ctx.home).inside) ctx.outside = true;
-  if (isNetworkOrLinked(win32.resolve(g.cwd))) {
-    return [
-      line(
-        id,
-        `Orchtopus could not inspect the repository (${NETWORK_SHARE_WHY}).`,
-        NETWORK_SHARE_WHY,
-      ),
-    ];
+  const off = offDriveWhy(g.cwd);
+  if (off !== null) {
+    return [line(id, `Orchtopus could not inspect the repository (${off}).`, off)];
   }
   switch (id) {
     case 'git-clean':

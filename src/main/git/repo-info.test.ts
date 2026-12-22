@@ -11,6 +11,7 @@ vi.mock('../paths/links', async (importOriginal) => {
   return {
     ...actual,
     findNetworkLink: vi.fn(actual.findNetworkLink),
+    findLinkProblem: vi.fn(actual.findLinkProblem),
     realpathLocal: vi.fn(actual.realpathLocal),
   };
 });
@@ -166,7 +167,7 @@ describe('samePath', () => {
 describe('inspectRepo and network links', () => {
   it('refuses a project path that leads over a link to a network location', async () => {
     const r = await repo();
-    vi.mocked(links.findNetworkLink).mockReturnValueOnce('C:/work/link');
+    vi.mocked(links.findLinkProblem).mockReturnValueOnce({ path: 'C:/work/link', kind: 'network' });
     // The folder is a fine repository: only the link walk can make this a refusal.
     expect(await inspectRepo(r.root)).toEqual({
       ok: false,
@@ -175,5 +176,19 @@ describe('inspectRepo and network links', () => {
         'This folder is, or lies behind, a link to a network location. Pick a folder on a local drive.',
     });
     expect(await inspectRepo(r.root)).toMatchObject({ ok: true });
+  });
+
+  it('names a folder on the way that cannot be read as unreadable, not as a network link', async () => {
+    const r = await repo();
+    vi.mocked(links.findLinkProblem).mockReturnValueOnce({
+      path: 'C:/work/locked',
+      kind: 'unreadable',
+    });
+    expect(await inspectRepo(r.root)).toEqual({
+      ok: false,
+      reason: 'not-a-repo',
+      message:
+        'A folder on the way to this folder could not be read. Pick a folder Orchtopus can read.',
+    });
   });
 });

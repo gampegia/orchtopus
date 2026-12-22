@@ -168,6 +168,10 @@ describe('describePath', () => {
       const facts = describePath('share/x', WORKTREE, WORKTREE, undefined, cache, stub);
       expect(facts).toEqual({ resolved, real: resolved, inside: false, viaLink: true });
       expect([...cache.keys()]).toEqual([resolved.toLowerCase()]);
+      expect(cache.get(resolved.toLowerCase())).toBe('C:\\work\\acme-app\\local\\x');
+      const empty = new Map<string, string>();
+      describePath('share/x', WORKTREE, WORKTREE, undefined, empty, stub);
+      expect(empty.size).toBe(0);
       expect(stub.realpaths()).toEqual([]);
     });
 
@@ -192,16 +196,21 @@ describe('describePath', () => {
         ctx.skip(message);
         return;
       }
-      // Should the walk ever miss the link, the spy answers instead of opening the share.
-      const native = vi.spyOn(realpathSync, 'native').mockImplementation((p) => String(p));
-      const facts = describePath('share/report-export', worktree, worktree);
-      expect(facts).toEqual({
-        resolved: join(link, 'report-export'),
-        real: join(link, 'report-export'),
-        inside: false,
-        viaLink: true,
-      });
-      expect(native).not.toHaveBeenCalled();
+      try {
+        // Should the walk ever miss the link, the spy answers instead of opening the share.
+        const native = vi.spyOn(realpathSync, 'native').mockImplementation((p) => String(p));
+        const facts = describePath('share/report-export', worktree, worktree);
+        expect(facts).toEqual({
+          resolved: join(link, 'report-export'),
+          real: join(link, 'report-export'),
+          inside: false,
+          viaLink: true,
+        });
+        expect(native).not.toHaveBeenCalled();
+      } finally {
+        // Removed at once (unlink does not follow it), so a killed worker leaves no link behind.
+        rmSync(link, { force: true });
+      }
     });
 
     it('a real directory junction to a local folder still resolves as today', () => {

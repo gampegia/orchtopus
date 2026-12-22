@@ -13,10 +13,30 @@ export interface LinkFs {
   readlink(path: string): string;
 }
 
-/** A path that leads to a network location or a device over a link. */
+/**
+ * Why the walk stopped: `network` when a link (or the path itself) leads off the drive,
+ * `unreadable` when a part could not be looked at or a link not followed (an access-denied part,
+ * an unreadable link, a chain too long or a cycle). Both hold; only the reason differs.
+ */
+export type LinkProblemKind = 'network' | 'unreadable';
+
+export interface LinkProblem {
+  /** The part where the walk stopped. */
+  path: string;
+  kind: LinkProblemKind;
+}
+
+/** A path that leads to a network location or a device over a link, or that cannot be read. */
 export class NetworkLinkError extends Error {
-  constructor(readonly link: string) {
-    super('The path leads to a network location over a link.');
+  constructor(
+    readonly link: string,
+    readonly kind: LinkProblemKind = 'network',
+  ) {
+    super(
+      kind === 'network'
+        ? 'The path leads to a network location over a link.'
+        : 'A part of the path could not be read.',
+    );
     this.name = 'NetworkLinkError';
   }
 }
@@ -71,11 +91,18 @@ function localTarget(link: string, raw: string): string | null {
  * not a drive path itself is returned as it is.
  */
 export function findNetworkLink(path: string, fs: LinkFs = realFs): string | null {
+  return findLinkProblem(path, fs)?.path ?? null;
+}
+
+/** Where and why the walk of `findNetworkLink` stopped, or null when the path stays on the drive. */
+export function findLinkProblem(path: string, fs: LinkFs = realFs): LinkProblem | null {
+  const network = (at: string): LinkProblem => ({ path: at, kind: 'network' });
+  const unreadable = (at: string): LinkProblem => ({ path: at, kind: 'unreadable' });
   // Without its prefix, `\\?\UNC\host\share` would read as a relative path and resolve under the
   // working folder. So a prefixed input that is not a drive path is returned as it is.
-  if (NT_PREFIX.test(path) && !isLocalDrivePath(path)) return path;
+  if (NT_PREFIX.test(path) && !isLocalDrivePath(path)) return network(path);
   let current = win32.resolve(path.replace(NT_PREFIX, ''));
-  if (!isLocalDrivePath(current)) return current;
+  if (!isLocalDrivePath(current)) return network(current);
   let hops = 0;
   for (;;) {
     const { root } = win32.parse(current);
@@ -92,20 +119,20 @@ export function findNetworkLink(path: string, fs: LinkFs = realFs): string | nul
         stat = fs.lstat(prefix);
       } catch {
         // A part that cannot be looked at cannot be shown to stay on the drive.
-        return prefix;
+        return unreadable(prefix);
       }
       if (stat === null) return null;
       if (!stat.isSymbolicLink()) continue;
       hops += 1;
-      if (hops > MAX_HOPS) return prefix;
+      if (hops > MAX_HOPS) return unreadable(prefix);
       let target: string | null;
       try {
         target = localTarget(prefix, fs.readlink(prefix));
       } catch {
         // A link that cannot be read cannot be shown to stay on the drive.
-        return prefix;
+        return unreadable(prefix);
       }
-      if (target === null) return prefix;
+      if (target === null) return network(prefix);
       next = win32.join(target, ...segments.slice(i + 1));
       break;
     }
@@ -120,10 +147,13 @@ export interface RealpathDeps {
   realpath?: (path: string) => string;
 }
 
-/** `realpath` for a local path: throws NetworkLinkError, without calling realpath, for a network link. */
+/**
+ * `realpath` for a local path: throws NetworkLinkError, without calling realpath, for a network
+ * link or a part that cannot be read (its `kind` says which).
+ */
 export function realpathLocal(path: string, deps: RealpathDeps = {}): string {
-  const link = findNetworkLink(path, deps.fs);
-  if (link !== null) throw new NetworkLinkError(link);
+  const problem = findLinkProblem(path, deps.fs);
+  if (problem !== null) throw new NetworkLinkError(problem.path, problem.kind);
   const real = (deps.realpath ?? realpathSync.native)(path);
   if (!isLocalDrivePath(real)) throw new NetworkLinkError(real);
   return real;

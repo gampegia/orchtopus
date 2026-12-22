@@ -15,24 +15,25 @@ import { createGitRunner, ensureEmptyDir, type GitRunner } from '../git/runner';
 import { ownGlobalConfig, realGitExec } from '../git/test-helpers/git-exec';
 import { createTempRepo, git, removeDir, type TempRepo } from '../test-helpers/temp-repo';
 import { computeBlast, type BlastResult } from './blast';
-import { measureTree, type BlastCtx } from './blast-tools';
+import { gitCall, measureTree, type BlastCtx } from './blast-tools';
+import { migrateLine } from './blast-git';
 import { BLAST_BUDGETS } from './budgets';
 import { formatBytes } from './format';
 
-/** Folders the link walk reports as a link to a network share (D2), in lower case. */
-const linkedToShare = vi.hoisted(() => new Set<string>());
+/** Folders (lower case) the link walk reports as a link to a share or as unreadable (D2). */
+const linkedToShare = vi.hoisted(() => new Map<string, 'network' | 'unreadable'>());
 
 vi.mock('../../shared/detector/links', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../shared/detector/links')>();
   const { win32 } = await import('node:path');
   return {
     ...real,
-    findNetworkLink: (path: string, fs?: import('../../shared/detector/links').LinkFs) => {
+    findLinkProblem: (path: string, fs?: import('../../shared/detector/links').LinkFs) => {
       const full = win32.resolve(path).toLowerCase();
-      for (const link of linkedToShare) {
-        if (full === link || full.startsWith(`${link}\\`)) return link;
+      for (const [link, kind] of linkedToShare) {
+        if (full === link || full.startsWith(`${link}\\`)) return { path: link, kind };
       }
-      return real.findNetworkLink(path, fs);
+      return real.findLinkProblem(path, fs);
     },
   };
 });
@@ -393,7 +394,7 @@ describe('git rules', () => {
     // card would count its files and git would run in it.
     const share = join(repo.root, 'share');
     makeTree(join(share, 'sub'), 3);
-    linkedToShare.add(share.toLowerCase());
+    linkedToShare.set(share.toLowerCase(), 'network');
     let calls = 0;
     const spy: GitRunner = {
       exe: runner.exe,
@@ -423,6 +424,76 @@ describe('git rules', () => {
       expect(lineOf(migrate, 'database-migrate')).toMatchObject({
         text: `Orchtopus could not list the migration files (${SHARE_WHY}).`,
         unknown: SHARE_WHY,
+      });
+      expect(calls).toBe(0);
+    } finally {
+      linkedToShare.clear();
+    }
+  });
+
+  it('D2: gitCall, migrateLine and a worktree discard refuse a folder behind a link on their own; an unreadable part reads as unreadable', async () => {
+    const share = join(repo.root, 'share-direct');
+    const locked = join(repo.root, 'locked');
+    makeTree(join(share, 'sub'), 2);
+    makeTree(join(locked, 'sub'), 2);
+    linkedToShare.set(share.toLowerCase(), 'network');
+    linkedToShare.set(locked.toLowerCase(), 'unreadable');
+    let calls = 0;
+    const spy: GitRunner = {
+      exe: runner.exe,
+      run: (args, opts) => {
+        const cwd = opts.cwd.toLowerCase();
+        if (cwd.startsWith(share.toLowerCase()) || cwd.startsWith(locked.toLowerCase())) calls++;
+        return runner.run(args, opts);
+      },
+    };
+    const ctx: BlastCtx = {
+      git: spy,
+      now: () => Date.now(),
+      deadline: Date.now() + 5000,
+      budgets: BLAST_BUDGETS,
+      worktree: repo.root,
+      home: tmpdir(),
+      outside: false,
+    };
+    const SHARE_WHY = 'the path is on a network share';
+    const READ_WHY = 'a folder could not be read';
+    try {
+      expect(await gitCall(ctx, share, ['status'], 'status')).toMatchObject({
+        ok: false,
+        why: SHARE_WHY,
+      });
+      expect(await gitCall(ctx, locked, ['status'], 'status')).toMatchObject({
+        ok: false,
+        why: READ_WHY,
+      });
+      expect(await migrateLine(ctx, share)).toEqual({
+        ruleId: 'database-migrate',
+        text: `Orchtopus could not list the migration files (${SHARE_WHY}).`,
+        atLeast: false,
+        unknown: SHARE_WHY,
+      });
+      expect(await migrateLine(ctx, locked)).toMatchObject({ unknown: READ_WHY });
+
+      const discard = await blastOf('git worktree remove --force share-direct/sub', { git: spy });
+      expect(lineOf(discard, 'git-discard-changes')).toMatchObject({
+        text: `Orchtopus could not look at that worktree (${SHARE_WHY}).`,
+        unknown: SHARE_WHY,
+      });
+      const migrate = await blastOf('npx prisma migrate dev', { cwd: share, git: spy });
+      expect(migrate.labels).toContain('outside-worktree');
+
+      const del = await blastOf('rm -rf locked/sub', { git: spy });
+      expect(lineOf(del, 'delete-recursive')).toEqual({
+        ruleId: 'delete-recursive',
+        text: `Orchtopus could not count the files (${READ_WHY}).`,
+        atLeast: false,
+        unknown: READ_WHY,
+      });
+      const reset = await blastOf('git reset --hard', { cwd: locked, git: spy });
+      expect(lineOf(reset, 'git-reset-hard')).toMatchObject({
+        text: `Orchtopus could not inspect the repository (${READ_WHY}).`,
+        unknown: READ_WHY,
       });
       expect(calls).toBe(0);
     } finally {

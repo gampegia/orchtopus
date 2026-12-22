@@ -100,6 +100,15 @@ describe('copyIntoWorktree and network links', () => {
     );
   });
 
+  it('a project folder with a part that cannot be read fails with its own text', async () => {
+    walk.mockImplementationOnce((path) => {
+      throw new links.NetworkLinkError(path, 'unreadable');
+    });
+    await expect(copyIntoWorktree(ROOT, 'C:/work/wt', ['.env'])).rejects.toThrow(
+      'A folder on the way to the project folder could not be read, so no files were copied.',
+    );
+  });
+
   it('an entry behind a network link is refused, a missing one is missing', async () => {
     walk.mockImplementation((path) => {
       if (path.endsWith('linked')) throw new links.NetworkLinkError(path);
