@@ -1,6 +1,7 @@
 // Decisions, Send again, PTY delivery confirmation and the asker's long poll (spec 1.5, 4.2).
 import type { AnswerPollResponse, CaseView } from '../../shared/api-types';
 import type { Decision, Verdict } from '../../shared/cases';
+import { hasCommandText } from '../../shared/command-text';
 import { HttpError } from '../api/router';
 import { getCase, getSession, type CaseRow } from '../store/projections';
 import { HOLD_MS, POLL_S } from '../timings';
@@ -104,8 +105,14 @@ export function createCaseDecide(
     if (decision.kind === 'allow-always' && before.kind !== 'permission') {
       throw new HttpError(422, 'Only a permission case can be always allowed', 'decision');
     }
-    // Without its text the turn could not name the command (A1), whatever the facts say.
-    if (before.kind === 'auto-block' && decision.kind === 'allow' && before.text === null) {
+    // Without its text the turn could not name the command (A1), whatever the facts say. A
+    // decided case keeps its earlier answer (the same allow is a no-op, another one is 409).
+    if (
+      before.kind === 'auto-block' &&
+      decision.kind === 'allow' &&
+      before.state !== 'decided' &&
+      !hasCommandText(before.text)
+    ) {
       throw new HttpError(422, A1_REFUSAL_TEXT, 'decision');
     }
     if (before.kind === 'auto-block' && decision.kind === 'allow' && facts.allowRefused != null) {
@@ -257,6 +264,10 @@ export function createCaseDecide(
       const decision = memory.get(caseId)?.decision ?? decisionOfRow(row, db);
       if (row.kind === 'danger' && decision?.kind === 'allow') {
         return decide(caseId, { decision, holdMs });
+      }
+      // An allow logged without its text (before A1) has no turn to type again.
+      if (row.kind === 'auto-block' && decision?.kind === 'allow' && !hasCommandText(row.text)) {
+        throw new HttpError(422, A1_REFUSAL_TEXT, 'decision');
       }
       if (decision !== null) {
         enqueueTurn(caseId, decision);

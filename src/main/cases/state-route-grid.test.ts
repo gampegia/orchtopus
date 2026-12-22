@@ -701,11 +701,24 @@ describe('the route grid (spec 1.2, 1.6)', () => {
     const short = await decide(caseId, { decision: { kind: 'allow' }, holdMs: HOLD_MS - 1 });
     expect(short.status).toBe(422);
     expect(h.events()).toHaveLength(events);
-    // An auto-block without its text: allow → 422 and nothing logged, dismiss → 200 (A1).
+  });
+
+  it('an auto-block without its text: allow 422 with the A1 text and nothing logged, dismiss 200', async () => {
+    await startGrid();
+    const decide = (caseId: string, body: unknown) =>
+      api.request(`/v1/cases/${caseId}/decision`, {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify(body),
+      });
     const block = h.derived('auto-block', null).caseId;
     const blockEvents = h.events().length;
     const allow = await decide(block, { decision: { kind: 'allow' }, holdMs: null });
     expect(allow.status, 'auto-block, no text × allow').toBe(422);
+    expect(await allow.json()).toEqual({
+      error: 'The command of this block was not kept. Dismiss it, or run it again in the session.',
+      field: 'decision',
+    });
     expect(h.events()).toHaveLength(blockEvents);
     const dismiss = await decide(block, { decision: { kind: 'dismiss' }, holdMs: null });
     expect(dismiss.status, 'auto-block, no text × dismiss').toBe(200);

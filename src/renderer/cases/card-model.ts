@@ -2,6 +2,7 @@
 // renders it and a test reads it. One function per card state keeps each kind's rules in one place.
 import type { CaseView } from '../../shared/api-types';
 import type { CaseKind } from '../../shared/cases';
+import { hasCommandText } from '../../shared/command-text';
 import type { StateSignal } from '../../shared/state-words';
 import { RELEASE_TTL_S } from '../../main/timings';
 
@@ -216,7 +217,7 @@ function openState(view: CaseView, now: number): StateModel {
     }
     case 'auto-block': {
       // A1: a block whose command was not kept cannot be allowed (the server refuses it too).
-      const allowable = view.command !== null;
+      const allowable = hasCommandText(view.command);
       return {
         primary: allowable ? { kind: 'allow', label: 'Allow once' } : null,
         deny: { kind: 'dismiss', label: 'Dismiss' },
@@ -286,6 +287,16 @@ function finalState(view: CaseView): StateModel {
         resultText: 'Not delivered: the terminal answered first',
       };
     case 'not-delivered-restart':
+      // A1: an auto-block allow without its command has no turn to send again.
+      if (view.kind === 'auto-block' && !hasCommandText(view.command)) {
+        return {
+          ...FINAL,
+          primary: null,
+          keys: NO_KEYS,
+          waitText: null,
+          resultText: 'Not delivered',
+        };
+      }
       return {
         ...FINAL,
         primary: { kind: 'send-again', label: 'Send again', hold: danger },

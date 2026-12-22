@@ -107,10 +107,16 @@ describe('ptyMessage (spec 1.5)', () => {
       'Auto mode blocked this command: rm -rf build (risk: Irreversible local deletion). ' +
         'I allow it once. Run it again now, unchanged.',
     );
-    // No placeholder is ever typed in place of a command.
+    // Blank text is no text (A1).
+    for (const blank of ['', ' \t\r\n ']) {
+      expect(() =>
+        ptyMessage({ kind: 'auto-block', decision: { kind: 'allow' }, command: blank, risk: [] }),
+      ).toThrow('auto-block allow without a command');
+    }
+    // A danger release is bound to its input hash: its turn names no placeholder (lead ruling).
     expect(
       ptyMessage({ kind: 'danger', decision: { kind: 'allow' }, command: null, risk: [] }),
-    ).not.toContain('(command hidden)');
+    ).toBe('I allowed this command once. Run it again now, unchanged.');
   });
 
   it('has no message for other decisions', () => {

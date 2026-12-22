@@ -527,6 +527,17 @@ test.describe('auto-block without its command', () => {
   test('auto-block card without command shows Dismiss and no Allow once', async () => {
     await env.startSession('seeded-block', { mode: 'auto' });
     const session = await env.sessionByTask('seeded-block');
+    // The first run's turn has ended: a Stop arriving after the relaunch would close the
+    // seeded block as `turn-stopped`.
+    await expect
+      .poll(
+        () =>
+          env
+            .events(['hook.received'])
+            .some((e) => e.sessionId === session.id && e.payload['hookEventName'] === 'Stop'),
+        { timeout: 20_000 },
+      )
+      .toBe(true);
     await env.close();
     // A block logged in the old shape (A1): no text, no `allowRefused`, as a spooled
     // PermissionDenied or a log written before the fix leaves it.
@@ -586,6 +597,11 @@ test.describe('auto-block without its command', () => {
     await expect(card().getByRole('button', { name: 'Dismiss' })).toBeVisible();
     await expect(card().getByRole('button', { name: /Allow once/ })).toHaveCount(0);
     await expect(card().getByRole('region', { name: 'Command' })).toHaveCount(0);
+    // Every decision the page sends: Enter must send none, Dismiss exactly one.
+    const posts: string[] = [];
+    page().on('request', (request) => {
+      if (request.url().endsWith('/decision')) posts.push(request.postData() ?? '');
+    });
     // Enter has nothing to allow: the case stays open.
     await card().focus();
     await page().keyboard.press('Enter');
@@ -600,6 +616,10 @@ test.describe('auto-block without its command', () => {
       })
       .toBe('decided');
     expect(env.events(['case.decided']).map((e) => e.payload['decision'])).toEqual([
+      { kind: 'dismiss' },
+    ]);
+    // A request Enter sent would have gone out before the Dismiss click.
+    expect(posts.map((body) => (JSON.parse(body) as { decision: unknown }).decision)).toEqual([
       { kind: 'dismiss' },
     ]);
   });
