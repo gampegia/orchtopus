@@ -428,7 +428,10 @@ Added 2026-12-07. Status: watch items, no work planned.
 
 - **cross-spawn 7.1.2** (PR 35, 2026-12-01). It had three releases within 9 hours on 2026-11-28 and 2026-11-29. Recheck around 2026-12-08 for a follow-up release or a yank.
 - **tar override** `"tar": "^8.1.3"` in `package.json` (PR 52 on `main`, PR 54 on the feature branch, 2026-12-05). Open nits: pin the version exactly, or scope the override to `app-builder-lib` and `node-gyp`. node-gyp's streamed `tar.extract` breaks on tar 8; unreachable today, because `npmRebuild` is false and install scripts are blocked.
-- **Packaging-chain overrides** `plist ^5.0.1`, `minimatch@>=7.0.0 <11.0.10 → ^11.0.10`, `semver@>=7.0.0 <7.8.6 → ^7.8.6` in `package.json` (2026-12-22, for GHSA-rwwr-mcmf-whxp and the minimatch and semver advisories under `electron-builder` 26.18.0).
+- **Packaging-chain overrides** `plist ^5.0.1`, `minimatch@>=7.0.0 <12.0.0-0 → 11.0.10`, `semver@>=7.0.0 <7.8.6 → ^7.8.6` in `package.json` (2026-12-22, for GHSA-rwwr-mcmf-whxp and the minimatch and semver advisories under `electron-builder` 26.18.0).
   plist 5 is ESM-only and loads through Node's `require(esm)` (Node 24 here); its macOS-only callers (`@electron/osx-sign`, `@electron/universal`, the mac targets of `app-builder-lib`) are not exercised by the Windows smoke.
-  Drop each override once `electron-builder` ships ranges that allow the fixed versions; npm's own fix is the breaking jump to `electron-builder@25.1.0`.
+  Drop each override once the packages that ask for it ship ranges that allow the fixed versions.
+  npm's own fix is a breaking downgrade from `electron-builder` 26.18.0 to 25.1.0.
+  The plist override will outlast the other two, because the `electron-builder` 27 alpha and the current `@electron/universal` and `@electron/osx-sign` still ask for plist 3.
+  minimatch is pinned to 11.0.10, the lowest fixed version, because eight releases followed within five days (2026-12-17 to 2026-12-21); recheck the pin when the override is dropped.
 - **glob 7.2.3.** Only a moderate advisory. A clean glob needs a breaking jump to 14.x. No action unless the advisory turns high.
