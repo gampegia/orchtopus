@@ -30,6 +30,8 @@ export const PR_API_MUTATIONS: readonly string[] = [
   'mergeRequestCreate',
   'mergeRequestAccept',
   'mergeRequestSetAutoMerge',
+  // Fix round 1 (security N2): the merge queue merges the pull request.
+  'enqueuePullRequest',
 ];
 
 const MUTATION_KINDS: Readonly<Record<string, PrKind>> = {
@@ -39,12 +41,14 @@ const MUTATION_KINDS: Readonly<Record<string, PrKind>> = {
   mergerequestcreate: 'glab-mr-create',
   mergerequestaccept: 'glab-mr-merge',
   mergerequestsetautomerge: 'auto-merge',
+  enqueuepullrequest: 'gh-pr-merge',
 };
 
 /**
- * The six PR and MR API paths (spec C1), after `normaliseApiPath`. `*` stands for one path
- * segment; after `projects/` it stands for one or more, because a GitLab project path such as
- * `acme%2Facme-app` becomes two segments once `%2F` is decoded.
+ * The six PR and MR API paths of spec C1, plus GitHub's repository-id routes (fix round 1,
+ * security N2), after `normaliseApiPath`. `*` stands for one path segment; after `projects/`
+ * it stands for one or more, because a GitLab project path such as `acme%2Facme-app` becomes
+ * two segments once `%2F` is decoded.
  */
 export const PR_API_PATHS: readonly { pattern: string; kind: PrKind }[] = [
   { pattern: 'repos/*/*/pulls', kind: 'gh-pr-create' },
@@ -53,6 +57,9 @@ export const PR_API_PATHS: readonly { pattern: string; kind: PrKind }[] = [
   { pattern: 'projects/*/merge_requests', kind: 'glab-mr-create' },
   { pattern: 'projects/*/merge_requests/*/merge', kind: 'glab-mr-merge' },
   { pattern: 'projects/*/merge_requests/*/merge_when_pipeline_succeeds', kind: 'auto-merge' },
+  { pattern: 'repositories/*/pulls', kind: 'gh-pr-create' },
+  { pattern: 'repositories/*/pulls/*/merge', kind: 'gh-pr-merge' },
+  { pattern: 'repositories/*/pulls/*/auto-merge', kind: 'auto-merge' },
 ];
 
 /**
@@ -136,8 +143,10 @@ interface ApiRead {
   /** Body texts that may hold a GraphQL query. */
   queries: { text: string; computed: boolean; fromFile: boolean }[];
   urls: Word[];
-  /** The URL or options come from a file (`curl -K`, `wget -i`). */
+  /** The URLs come from a file (`wget -i`). */
   urlFromFile: boolean;
+  /** The URL, method and body may come from a file (`curl -K`): always unreadable (B3). */
+  optionsFromFile: boolean;
   /** A computed word that may be an option (a write method, a body, a GET switch). */
   unknownOption: boolean;
 }
@@ -150,12 +159,15 @@ function emptyRead(): ApiRead {
     queries: [],
     urls: [],
     urlFromFile: false,
+    optionsFromFile: false,
     unknownOption: false,
   };
 }
 
 /** The PR kind of an API call, `unreadable`, or null for a read or another path. */
 function apiDecision(read: ApiRead, mutations: readonly string[]): PrKind | 'unreadable' | null {
+  // A curl config file can hold the URL, the method and the body (fix round 1, B3).
+  if (read.optionsFromFile) return 'unreadable';
   const method = read.method;
   const unsure = method === '?' || read.unknownOption;
   const write =
@@ -167,7 +179,8 @@ function apiDecision(read: ApiRead, mutations: readonly string[]): PrKind | 'unr
   let unreadable = false;
   for (const url of read.urls) {
     if (url.wild !== null) {
-      unreadable = true;
+      // A computed URL or endpoint of a write call; a computed read passes (B1).
+      if (write || method === '?') unreadable = true;
       continue;
     }
     const path = normaliseApiPath(url.text);
@@ -202,7 +215,11 @@ function longValue(word: string): { name: string; value: string | null } {
     : { name: word.slice(0, eq).toLowerCase(), value: word.slice(eq + 1) };
 }
 
-/** `gh api`, `glab api`, `hub api` options that take a value and do not matter here. */
+/**
+ * `gh api`, `glab api`, `hub api` options that take a value and do not matter here. Their
+ * literal value stays an endpoint candidate, so an option listed here by mistake cannot hide
+ * the endpoint (fix round 1, B2). glab: `--output json|ndjson` (docs.gitlab.com/cli/api/).
+ */
 const CLI_API_VALUES = new Set([
   '-H',
   '--header',
@@ -214,12 +231,20 @@ const CLI_API_VALUES = new Set([
   '-p',
   '--preview',
   '--cache',
+  '--output',
+  '--placeholder',
 ]);
+/** pflag short options of the api commands that take a value: `-X`, `-f`, `-F`, `-H`, `-q`, `-t`, `-p`. */
+const CLI_API_SHORT_VALUES = new Set([...'XfFHqtp'.split('')]);
 
-/** `gh api`, `glab api`, `hub api`: the words after `api`. Options are case-sensitive. */
+/**
+ * `gh api`, `glab api`, `hub api`: the words after `api`. Options are case-sensitive.
+ * Every positional and every computed word is an endpoint candidate (fix round 1, B1 and B2):
+ * an unknown option is read as a switch, so it can only turn its value into an extra
+ * candidate, never hide the endpoint. Short options bundle the pflag way (`-iX POST`).
+ */
 function readCliApi(words: readonly Word[]): ApiRead {
   const read = emptyRead();
-  let endpoint = false;
   const field = (typed: boolean, value: Word): void => {
     read.body = true;
     const eq = value.text.indexOf('=');
@@ -241,39 +266,55 @@ function readCliApi(words: readonly Word[]): ApiRead {
     const w = words[i] as Word;
     if (w.wild === 'any') {
       read.unknownOption = true;
+      read.urls.push(w);
       continue;
     }
     if (w.wild !== null || !w.text.startsWith('-') || w.text === '-') {
-      if (!endpoint) read.urls.push(w);
-      endpoint = true;
+      read.urls.push(w);
       continue;
     }
-    const long = w.text.startsWith('--');
-    const { name, value } = long
-      ? longValue(w.text)
-      : { name: w.text.slice(0, 2), value: w.text.length > 2 ? w.text.slice(2) : null };
-    const next = (): Word | null => {
-      if (value !== null) return { text: value, wild: null };
+    const takeNext = (): Word | null => {
       const n = words[i + 1];
       if (n === undefined) return null;
       i++;
       return n;
     };
-    if (name === '-X' || name === '--method') {
-      const v = next();
-      if (v !== null) read.method = v.wild !== null ? '?' : v.text.toUpperCase();
-    } else if (name === '-f' || name === '--raw-field') {
-      const v = next();
-      if (v !== null) field(false, v);
-    } else if (name === '-F' || name === '--field') {
-      const v = next();
-      if (v !== null) field(true, v);
-    } else if (name === '--input') {
-      next();
-      read.body = true;
-      read.queries.push({ text: '', computed: false, fromFile: true });
-    } else if (CLI_API_VALUES.has(name)) {
-      next();
+    const handle = (name: string, attached: string | null): void => {
+      const get = (): Word | null =>
+        attached !== null ? { text: attached, wild: null } : takeNext();
+      if (name === '-X' || name === '--method') {
+        const v = get();
+        if (v !== null) read.method = v.wild !== null ? '?' : v.text.toUpperCase();
+      } else if (name === '-f' || name === '--raw-field') {
+        const v = get();
+        if (v !== null) field(false, v);
+      } else if (name === '-F' || name === '--field' || name === '--form') {
+        // glab `--form` sends a multipart body, so the default method becomes POST.
+        const v = get();
+        if (v !== null) field(true, v);
+      } else if (name === '--input') {
+        get();
+        read.body = true;
+        read.queries.push({ text: '', computed: false, fromFile: true });
+      } else if (CLI_API_VALUES.has(name)) {
+        const v = get();
+        if (v !== null && v.wild === null) read.urls.push(v);
+      }
+    };
+    if (w.text.startsWith('--')) {
+      const { name, value } = longValue(w.text);
+      handle(name, value);
+      continue;
+    }
+    // A pflag short bundle (`-iX POST`, `-iXPOST`): a value option takes the rest or the next word.
+    for (let j = 1; j < w.text.length; j++) {
+      const letter = w.text.charAt(j);
+      const rest = w.text.slice(j + 1);
+      if (CLI_API_SHORT_VALUES.has(letter)) {
+        handle(`-${letter}`, rest === '' ? null : rest);
+        break;
+      }
+      handle(`-${letter}`, null);
     }
   }
   return read;
@@ -398,7 +439,9 @@ function readCurl(words: readonly Word[]): ApiRead {
   for (let i = 0; i < words.length; i++) {
     const w = words[i] as Word;
     if (w.wild === 'any') {
+      // A computed word may be an option or the URL (fix round 1, B1).
       read.unknownOption = true;
+      read.urls.push(w);
       continue;
     }
     if (w.wild !== null || !w.text.startsWith('-') || w.text === '-') {
@@ -427,12 +470,14 @@ function readCurl(words: readonly Word[]): ApiRead {
         if (v !== null) read.urls.push(v);
       } else if (name === '-K' || name === '--config') {
         get();
-        read.urlFromFile = true;
+        read.optionsFromFile = true;
       } else if (
         CURL_LONG_VALUES.has(name) ||
         (name.length === 2 && CURL_SHORT_VALUES.has(name.charAt(1)))
       ) {
-        get();
+        // A literal value stays a URL candidate: a wrong table entry cannot hide the URL.
+        const v = get();
+        if (v !== null && v.wild === null) read.urls.push(v);
       }
     };
     if (w.text.startsWith('--')) {
@@ -496,7 +541,9 @@ function readWget(words: readonly Word[]): ApiRead {
   for (let i = 0; i < words.length; i++) {
     const w = words[i] as Word;
     if (w.wild === 'any') {
+      // A computed word may be an option or the URL (fix round 1, B1).
       read.unknownOption = true;
+      read.urls.push(w);
       continue;
     }
     if (w.wild !== null || !w.text.startsWith('-') || w.text === '-') {
@@ -533,7 +580,8 @@ function readWget(words: readonly Word[]): ApiRead {
       get();
       read.urlFromFile = true;
     } else if (long ? WGET_LONG_VALUES.has(name) : WGET_SHORT_VALUES.has(name.charAt(1))) {
-      if (long || value === null) get();
+      const v = get();
+      if (v !== null && v.wild === null) read.urls.push(v);
     }
   }
   return read;
@@ -556,6 +604,9 @@ const PS_SWITCHES = [
   'proxyusedefaultcredentials',
   'followrellink',
   'preservehttpmethodonredirect',
+  // Common parameters that are switches (fix round 1, B2).
+  'verbose',
+  'debug',
 ];
 
 /** True when `given` (lower case, no dash) names the parameter: PowerShell takes prefixes. */
@@ -569,7 +620,9 @@ function readPowerShell(words: readonly Word[]): ApiRead {
   for (let i = 0; i < words.length; i++) {
     const w = words[i] as Word;
     if (w.wild === 'any') {
+      // A computed word may be an option or the URL (fix round 1, B1).
       read.unknownOption = true;
+      read.urls.push(w);
       continue;
     }
     if (w.wild !== null || !w.text.startsWith('-') || w.text === '-') {
@@ -611,7 +664,9 @@ function readPowerShell(words: readonly Word[]): ApiRead {
       const v = get();
       if (v !== null) read.urls.push(v);
     } else if (!isSwitch) {
-      get();
+      // An unknown parameter: its literal value stays a URL candidate (fix round 1, B2).
+      const v = get();
+      if (v !== null && v.wild === null) read.urls.push(v);
     }
   }
   return read;
@@ -666,10 +721,13 @@ export function splitWords(value: string): string[] {
   return words;
 }
 
-/** The value of `gh|glab alias set <name> <value>`; null for another call or a computed one. */
+/**
+ * The value of `gh|glab alias set <name> <value>`; null for another call; `value: null` when
+ * the value is computed or read from stdin (`-`, fix round 1).
+ */
 export function aliasSetValue(
   words: readonly Word[],
-): { name: string; value: string; shell: boolean } | null {
+): { name: string; value: string | null; shell: boolean } | null {
   const positional: Word[] = [];
   let shell = false;
   for (const w of words) {
@@ -679,14 +737,77 @@ export function aliasSetValue(
   const [alias, set, name, value] = positional;
   if (alias?.text.toLowerCase() !== 'alias' || alias.wild !== null) return null;
   if (set?.text.toLowerCase() !== 'set' || set.wild !== null) return null;
-  if (name === undefined || value === undefined || name.wild !== null || value.wild !== null) {
-    return null;
+  if (name === undefined || name.wild !== null) return null;
+  // `gh alias set <name>` with no value, or `-`, reads the value from stdin.
+  if (value === undefined || value.wild !== null || value.text === '-') {
+    return { name: name.text.toLowerCase(), value: null, shell };
   }
   return {
     name: name.text.toLowerCase(),
     value: value.text.replace(/^!/, ''),
     shell: shell || value.text.startsWith('!'),
   };
+}
+
+/** How computed a word of an alias value looks: `$x` may stand for options. */
+function aliasWordWild(word: string): WordWild {
+  if (word.startsWith('$')) return 'any';
+  return /\$|`/.test(word) ? 'pos' : null;
+}
+
+/**
+ * The PR kind of a shell alias text (spec C1, fix round 1 spec N2): the text is split into
+ * simple commands at unquoted `;`, `&`, `|` and new lines, and each command's program and
+ * words are checked like a call. An approximation of `sh`, enough for the literal forms.
+ */
+function shellTextKind(
+  text: string,
+  mutations: readonly string[],
+  depth: number,
+): PrKind | 'unreadable' | null {
+  let unreadable = false;
+  for (const segment of splitShellSegments(text)) {
+    const words = splitWords(segment);
+    while (words.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0] ?? '')) words.shift();
+    const [first, ...rest] = words;
+    if (first === undefined) continue;
+    const program = (first.split(/[\\/]/).pop() ?? '')
+      .toLowerCase()
+      .replace(/\.(exe|cmd|bat)$/, '');
+    const kind = wordsKind(
+      program,
+      rest.map((w) => ({ text: w, wild: aliasWordWild(w) })),
+      mutations,
+      depth + 1,
+    );
+    if (kind === 'unreadable') unreadable = true;
+    else if (kind !== null) return kind;
+  }
+  return unreadable ? 'unreadable' : null;
+}
+
+/** Splits a shell text at unquoted `;`, `&`, `|` and new lines. */
+function splitShellSegments(text: string): string[] {
+  const out: string[] = [];
+  let current = '';
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charAt(i);
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+      current += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+    } else if (ch === ';' || ch === '&' || ch === '|' || ch === '\n' || ch === '\r') {
+      out.push(current);
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  out.push(current);
+  return out.filter((s) => s.trim() !== '');
 }
 
 const CLI_GROUPS: Readonly<Record<string, { group: string; create: PrKind; merge: PrKind }>> = {
@@ -711,15 +832,21 @@ function cliKind(
       continue;
     }
     found.push({ word: w.text.toLowerCase(), wild: w.wild !== null, index: i });
+    // `api` and `alias` read the rest of the words themselves (`gh api $EP` is a read).
+    if (found.length === 1 && w.wild === null && /^(api|alias)$/i.test(w.text)) break;
   }
   const [group, action] = found;
   if (group === undefined) return null;
   if (group.wild) return 'unreadable';
   if (group.word === 'api') return apiDecision(readCliApi(words.slice(group.index + 1)), mutations);
   if (group.word === 'alias') {
+    // Spec C1: `alias set` whose value is a C1 form is blocked when the value is literal and
+    // held when it is computed (fix round 1, spec N2: shell aliases too).
     const set = aliasSetValue(words);
-    if (set === null || set.shell || depth > 0) return null;
-    const inner = splitWords(set.value).map((text) => ({ text, wild: null }));
+    if (set === null || depth > 1) return null;
+    if (set.value === null) return 'unreadable';
+    if (set.shell) return shellTextKind(set.value, mutations, depth);
+    const inner = splitWords(set.value).map((text) => ({ text, wild: aliasWordWild(text) }));
     return wordsKind(program, inner, mutations, depth + 1);
   }
   if (group.word !== tool.group || action === undefined) return null;
@@ -737,7 +864,13 @@ function hubKind(
   words: readonly Word[],
   mutations: readonly string[],
 ): PrKind | 'unreadable' | null {
-  const at = words.findIndex((w) => w.wild !== null || !w.text.startsWith('-'));
+  let at = 0;
+  while (at < words.length) {
+    const w = words[at] as Word;
+    if (w.wild !== null || !w.text.startsWith('-')) break;
+    // `hub -C ../acme-web pull-request`: git's global options take a value (fix round 1, N2).
+    at += GIT_GLOBAL_VALUES.has(w.text) ? 2 : 1;
+  }
   const first = words[at];
   if (first === undefined) return null;
   if (first.wild !== null) return 'unreadable';
@@ -783,7 +916,11 @@ function gitKind(words: readonly Word[]): PrKind | 'unreadable' | null {
   while (i < words.length) {
     const w = words[i] as Word;
     if (w.wild !== null || !w.text.startsWith('-')) break;
-    if (w.text === '-c' || w.text === '--config-env') {
+    if (w.text.toLowerCase().startsWith('--config-env=')) {
+      // `--config-env=push.pushOption=VAR`: the value comes from the environment (fix round 1, B4).
+      const key = w.text.slice('--config-env='.length).split('=')[0]?.toLowerCase() ?? '';
+      if (key === 'push.pushoption') unreadable = true;
+    } else if (w.text === '-c' || w.text === '--config-env') {
       const v = words[i + 1];
       if (v !== undefined) {
         const eq = v.text.indexOf('=');
@@ -801,6 +938,8 @@ function gitKind(words: readonly Word[]): PrKind | 'unreadable' | null {
   if (sub === undefined || sub.wild !== null) return null;
   const rest = words.slice(i + 1);
   const name = sub.text.toLowerCase();
+  // `git pull-request` under `alias git=hub` (fix round 1, security N2).
+  if (name === 'pull-request') return 'gh-pr-create';
   if (name === 'push') {
     if (inline !== null) return inline;
     for (let j = 0; j < rest.length; j++) {
@@ -811,7 +950,12 @@ function gitKind(words: readonly Word[]): PrKind | 'unreadable' | null {
       if (w.text === '-o' || w.text === '--push-option') value = rest[++j];
       else if (w.text.startsWith('--push-option=')) {
         value = { text: w.text.slice('--push-option='.length), wild: null };
-      } else if (/^-o./.test(w.text)) value = { text: w.text.slice(2), wild: null };
+      } else if (/^-[a-zA-Z0-9]*o/.test(w.text) && !w.text.startsWith('--')) {
+        // A short bundle (`-uo X`, `-uoX`): `-o` takes the rest of the bundle or the next
+        // word; git push's other short options take no value (fix round 1, B4).
+        const after = w.text.slice(w.text.indexOf('o') + 1);
+        value = after === '' ? rest[++j] : { text: after, wild: null };
+      }
       if (value === undefined) continue;
       if (value.wild !== null) unreadable = true;
       else {

@@ -1,0 +1,3 @@
+# glab aliases fixture: a block scalar the reader refuses
+prc: |
+    api -X POST projects/:id/merge_requests

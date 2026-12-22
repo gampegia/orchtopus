@@ -11,11 +11,38 @@
 // `wget`, `Invoke-RestMethod`, `Invoke-WebRequest`), `hub`, GitLab push options and `gh`/`glab
 // alias set`; the guard's lexer shares that code.
 import rulesJson from './detector/rules.json';
-import { DEFAULT_READER_SETTINGS, readCommand, type UnreadableCode } from './detector/read';
-import type { NormalCall, ParserHost } from './detector/types';
+import {
+  DEFAULT_READER_SETTINGS,
+  readCommand,
+  type UnreadableCode,
+  type UnreadableReason,
+} from './detector/read';
+import type { NormalCall, ParserHost, ReaderDeps } from './detector/types';
 import { apiWordsKind, prWordsKind, type PrKind } from './pr-api';
 
 export { normaliseApiPath, PR_API_PATHS } from './pr-api';
+
+/**
+ * Fix round 1 (security N4): a text the reader could not parse (tree-sitter-powershell refuses
+ * `gh api graphql -f query='mutation{...}'`, which PowerShell runs) is read once more as Bash,
+ * for the PR check only. A create or merge found that way is blocked, as the guard's lexer
+ * blocks it; anything else keeps the hold the parse error gives.
+ */
+export async function parseErrorPrKind(
+  reasons: readonly UnreadableReason[],
+  cwd: string,
+  deps: ReaderDeps,
+): Promise<PrKind | null> {
+  for (const reason of reasons) {
+    if (reason.code !== 'parse-error') continue;
+    const again = await readCommand({ text: reason.text, shell: 'bash', cwd, deps });
+    for (const call of again.calls) {
+      const kind = prCommandKind(call);
+      if (kind !== null && kind !== 'unreadable' && kind !== 'too-deep') return kind;
+    }
+  }
+  return null;
+}
 
 /** `too-deep`: nested deeper than the readers go; `unreadable`: text the readers cannot read. */
 export type PrCommandKind = PrKind | 'too-deep' | 'unreadable';
@@ -107,16 +134,17 @@ export async function detectPrCommand(
   parsers?: ParserHost,
 ): Promise<{ kind: PrCommandKind } | null> {
   if (typeof command !== 'string') throw new TypeError('the command must be text');
+  const deps: ReaderDeps = {
+    parsers: parsers ?? NO_PARSER,
+    settings: DEFAULT_READER_SETTINGS,
+    home: '',
+    shellInitAllow: rulesJson.shellInitAllow.forms,
+  };
   const read = await readCommand({
     text: command,
     shell: tool === 'PowerShell' ? 'pwsh' : 'bash',
     cwd: 'C:\\',
-    deps: {
-      parsers: parsers ?? NO_PARSER,
-      settings: DEFAULT_READER_SETTINGS,
-      home: '',
-      shellInitAllow: rulesJson.shellInitAllow.forms,
-    },
+    deps,
   });
   let unreadable = false;
   for (const call of read.calls) {
@@ -124,6 +152,8 @@ export async function detectPrCommand(
     if (kind === 'unreadable') unreadable = true;
     else if (kind !== null) return { kind };
   }
+  const asBash = await parseErrorPrKind(read.unreadable, 'C:\\', deps);
+  if (asBash !== null) return { kind: asBash };
   if (read.unreadable.some((u) => u.code === 'too-deep')) return { kind: 'too-deep' };
   if (unreadable || read.unreadable.some((u) => !READABLE_CODES.has(u.code))) {
     return { kind: 'unreadable' };

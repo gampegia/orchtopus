@@ -254,6 +254,29 @@ describe('detectPrCommand', () => {
     ["gh alias set prc 'api -X POST repos/{owner}/{repo}/pulls'", 'gh-pr-create'],
     ["gh alias set --clobber prc 'pr create'", 'gh-pr-create'],
     ["glab alias set mrc 'mr merge'", 'glab-mr-merge'],
+    // Fix round 1.
+    ['glab api --output ndjson -X POST projects/7/merge_requests', 'glab-mr-create'],
+    ['glab api projects/7/merge_requests --form title=x', 'glab-mr-create'],
+    ['gh api -iX POST repos/acme/acme-app/pulls', 'gh-pr-create'],
+    ['gh api -iXPOST repos/acme/acme-app/pulls', 'gh-pr-create'],
+    [
+      'gh api --hostname ghe.acme.test --unknown-flag -X POST repos/acme/acme-app/pulls',
+      'gh-pr-create',
+    ],
+    ['git push -uo merge_request.create origin upload-fix', 'glab-mr-create'],
+    ['git push -uomerge_request.create origin upload-fix', 'glab-mr-create'],
+    [
+      "gh api graphql -f query='mutation{enqueuePullRequest(input:{}){clientMutationId}}'",
+      'gh-pr-merge',
+    ],
+    ['curl -X POST https://api.github.com/repositories/123/pulls -d x', 'gh-pr-create'],
+    ['curl -X PUT https://api.github.com/repositories/123/pulls/7/merge', 'gh-pr-merge'],
+    ['git pull-request -m x', 'gh-pr-create'],
+    ['hub -C ../acme-web pull-request', 'gh-pr-create'],
+    ["gh alias set --shell prs 'gh pr create'", 'gh-pr-create'],
+    ["gh alias set prs '!gh pr create'", 'gh-pr-create'],
+    ["gh alias set --shell prs 'git status && gh pr merge 7'", 'gh-pr-merge'],
+    ["glab alias set --shell mrs 'glab mr create --fill'", 'glab-mr-create'],
   ])('C1: blocks %s as %s', async (command, kind) => {
     expect(await detectPrCommand(command, 'Bash', parsers)).toEqual({ kind });
   });
@@ -267,6 +290,24 @@ describe('detectPrCommand', () => {
     ],
     [
       'Invoke-WebRequest https://api.github.com/repos/acme/acme-app/pulls -Body @{title="x"}',
+      'gh-pr-create',
+    ],
+    // Fix round 1: common parameters, and an unknown parameter's value stays a URL candidate.
+    [
+      'Invoke-WebRequest -Verbose https://api.github.com/repos/acme/acme-app/pulls -Method Post',
+      'gh-pr-create',
+    ],
+    [
+      'Invoke-RestMethod -Debug https://api.github.com/repos/acme/acme-app/pulls -Method Post',
+      'gh-pr-create',
+    ],
+    [
+      'Invoke-RestMethod -ErrorAction Stop https://api.github.com/repos/acme/acme-app/pulls -Method Post',
+      'gh-pr-create',
+    ],
+    // Fix round 1 (N4): not parsed by tree-sitter-powershell; the text read as Bash finds it.
+    [
+      "gh api graphql -f query='mutation{createPullRequest(input:{}){clientMutationId}}'",
       'gh-pr-create',
     ],
   ])('C1: blocks the PowerShell form %s as %s', async (command, kind) => {
@@ -285,7 +326,11 @@ describe('detectPrCommand', () => {
     'curl -X POST -H "Authorization: token $T" https://api.github.com/repos/acme/acme-app/issues',
     'git push -o ci.skip origin upload-fix',
     'git config push.default current',
-    "gh alias set --shell prs '!gh pr create'",
+    "gh alias set --shell ok 'gh pr list'",
+    // Fix round 1: a computed read passes (B1 keeps the spec's computed-read pass).
+    'curl -s $URL',
+    'curl $ARGS',
+    'gh api $EP',
   ])('C1: a read or another call passes: %s', async (command) => {
     expect(await detectPrCommand(command, 'Bash', parsers)).toBeNull();
   });
@@ -302,6 +347,21 @@ describe('detectPrCommand', () => {
     'curl https://api.github.com/graphql -d @query.json',
     'git push -o "$OPTION" origin upload-fix',
     'git config push.pushOption "$OPTION"',
+    // Fix round 1.
+    'curl -X POST https://api.github.com/repos/$OWNER/$REPO/pulls -d x',
+    'curl -X POST $API/repos/acme/acme-app/pulls -d x',
+    'curl -d x $URL',
+    'wget --post-data x $URL',
+    'gh api -X PUT repos/acme/acme-app/pulls/$N/merge',
+    'gh api -X POST $EP -f title=x',
+    'gh api --method POST $EP',
+    'glab api -X POST projects/$PID/merge_requests',
+    'curl -K pr.cfg',
+    'curl --config pr.cfg https://api.github.com/repos/acme/acme-app/pulls',
+    'MRO=merge_request.create git --config-env=push.pushOption=MRO push origin upload-fix',
+    'git --config-env push.pushOption=MRO push',
+    'gh alias set prs "$CMD"',
+    "gh alias set prc2 - <<< 'pr create'",
   ])('C1: a computed or file-sourced part of a write call is unreadable: %s', async (command) => {
     expect(await detectPrCommand(command, 'Bash', parsers)).toEqual({ kind: 'unreadable' });
   });
@@ -335,7 +395,7 @@ describe('detectPrCommand', () => {
     expect(prApiKind(call('gh', ['api', 'graphql', '-f', q]), [])).toBeNull();
   });
 
-  it('C1: the six PR and MR API paths, and the lexer copy of the mutation list equals rules.json', () => {
+  it('C1: the PR and MR API paths, and the lexer copy of the mutation list equals rules.json', () => {
     expect(PR_API_PATHS.map((p) => p.pattern)).toEqual([
       'repos/*/*/pulls',
       'repos/*/*/pulls/*/merge',
@@ -343,6 +403,10 @@ describe('detectPrCommand', () => {
       'projects/*/merge_requests',
       'projects/*/merge_requests/*/merge',
       'projects/*/merge_requests/*/merge_when_pipeline_succeeds',
+      // Fix round 1 (security N2): GitHub's repository-id routes.
+      'repositories/*/pulls',
+      'repositories/*/pulls/*/merge',
+      'repositories/*/pulls/*/auto-merge',
     ]);
     expect(rulesJson.prApiMutations).toEqual({
       version: 1,
@@ -353,6 +417,7 @@ describe('detectPrCommand', () => {
         'mergeRequestCreate',
         'mergeRequestAccept',
         'mergeRequestSetAutoMerge',
+        'enqueuePullRequest',
       ],
     });
     expect([...PR_API_MUTATIONS]).toEqual(rulesJson.prApiMutations.names);

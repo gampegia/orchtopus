@@ -3,7 +3,7 @@
 // projectRules come from <state>\sessions\<id>\context.json. Every failure (loader, detector,
 // malformed context or a non-verdict) becomes a hold with `unreadable-command`, so a broken
 // detector never lets a call pass unseen.
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { sessionFiles, type StatePaths } from '../main/data-folder';
 import { createDetectorGit } from '../main/git/detector-git';
@@ -262,7 +262,9 @@ export function loadClassify(
       secretPaths: { home, secretDir },
       // The session's own environment finds the alias files (EV-I26); no `gh alias list` spawn.
       providerAliases: (program) =>
-        Promise.resolve(readProviderAliases(program, runtime.env, { readFileSync, existsSync })),
+        Promise.resolve(
+          readProviderAliases(program, runtime.env, { readFileSync, existsSync, statSync }),
+        ),
     });
     return detector(input);
   };

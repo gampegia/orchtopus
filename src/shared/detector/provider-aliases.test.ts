@@ -191,6 +191,61 @@ describe.runIf(onWindows)('stored aliases block gh prc and glab prc', () => {
     expect(await verdict('gh pr list', given, denied)).toEqual({ kind: 'pass' });
     expect(await verdict('gh pr create', given, denied)).toEqual(BLOCK);
   });
+
+  it('fix round 1 (spec N4): an unreadable glab alias file: glab prc is held', async () => {
+    const broken = env({ GLAB_CONFIG_DIR: at('glab-broken') });
+    expect(readProviderAliases('glab', broken, nodeFs)).toBe('unreadable');
+    expect(await verdict('glab prc', broken)).toEqual(UNREADABLE);
+    expect(await verdict('glab mr list', broken)).toEqual({ kind: 'pass' });
+  });
+});
+
+describe('stored aliases: limits (fix round 1)', () => {
+  const stored = async (command: string, aliases: Record<string, string>): Promise<Verdict> => {
+    const deps = detectorDeps({ providerAliases: () => Promise.resolve(aliases) });
+    return (await analyze(shellInput(command), deps)).verdict;
+  };
+
+  it('spec N4: an alias chain deeper than three holds; three steps are still read', async () => {
+    expect(await stored('gh a1', { a1: 'a2', a2: 'a3', a3: 'a4', a4: 'pr list' })).toEqual(
+      UNREADABLE,
+    );
+    expect(await stored('gh a1', { a1: 'a2', a2: 'a3', a3: 'pr create' })).toEqual(BLOCK);
+    expect(await stored('gh a1', { a1: 'a2', a2: 'a3', a3: 'pr list' })).toEqual({
+      kind: 'pass',
+    });
+  });
+
+  it('security N5: an alias file over 1 MiB is unreadable, so gh prc holds', () => {
+    const huge: AliasFs = {
+      existsSync: () => true,
+      statSync: () => ({ size: 2 * 1024 * 1024 }),
+      readFileSync: () => {
+        throw new Error('a file over the cap is not read');
+      },
+    };
+    const given = env({ GH_CONFIG_DIR: at('gh-config-dir') });
+    expect(readProviderAliases('gh', given, huge)).toBe('unreadable');
+    const text: AliasFs = {
+      existsSync: () => true,
+      readFileSync: () => `aliases:\n    prc: ${'x'.repeat(1024 * 1024)}\n`,
+    };
+    expect(readProviderAliases('gh', given, text)).toBe('unreadable');
+  });
+
+  it('security N1: a command that changes where the aliases live holds an alias-shaped call', async () => {
+    for (const command of [
+      'GH_CONFIG_DIR=./cfg gh prc2',
+      'export XDG_CONFIG_HOME=/tmp/x; gh prc2',
+      'GLAB_CONFIG_DIR=./cfg glab mrc2',
+      'gh alias import a.yml && gh prc2',
+      "gh alias set prc2 - <<< 'pr create' && gh prc2",
+    ]) {
+      expect(await stored(command, {}), command).toEqual(UNREADABLE);
+    }
+    // A built-in sub-command never needs the stored aliases.
+    expect(await stored('GH_CONFIG_DIR=./cfg gh pr list', {})).toEqual({ kind: 'pass' });
+  });
 });
 
 describe('parseGhAliases', () => {

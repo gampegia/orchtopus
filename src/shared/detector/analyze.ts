@@ -5,7 +5,7 @@
 // text form; `Finding.call` stays in memory.
 import type { Classify, ClassifyInput } from '../cases';
 import { sha256Hex } from '../hash';
-import { matchesPrTool } from '../pr-block';
+import { matchesPrTool, parseErrorPrKind } from '../pr-block';
 import { redact } from '../redact';
 import { applyExemption } from './exempt';
 import {
@@ -114,6 +114,22 @@ interface Expansion {
   findings: Finding[];
 }
 
+/**
+ * The environment names that move the gh and glab alias files (EV-I26), set in the command
+ * itself: `NAME=`, `export NAME=`, `set NAME=`, `$env:NAME =` (fix round 1, security N1).
+ */
+const ALIAS_LOCATION_ENV =
+  /\b(GH_CONFIG_DIR|GLAB_CONFIG_DIR|XDG_CONFIG_HOME|XDG_CONFIG_DIRS|APPDATA|LOCALAPPDATA|PROGRAMDATA|USERPROFILE|HOME)\s*=/i;
+
+/** `gh|glab alias import`, or `alias set` with its value from stdin (no value, or `-`). */
+function changesStoredAliases(call: NormalCall): boolean {
+  if (call.program !== 'gh' && call.program !== 'glab') return false;
+  const words = call.args.filter((a, i) => call.wild[i] != null || !a.startsWith('-'));
+  if (words[0]?.toLowerCase() !== 'alias') return false;
+  const sub = words[1]?.toLowerCase();
+  return sub === 'import' || (sub === 'set' && (words.length < 4 || call.args.includes('-')));
+}
+
 /** Reads package scripts and git aliases the calls run; appends what they run to `calls`. */
 async function expand(exp: Expansion, deps: DetectorDeps, reader: ReaderDeps): Promise<void> {
   const rules = deps.rules.rules;
@@ -165,6 +181,11 @@ async function expand(exp: Expansion, deps: DetectorDeps, reader: ReaderDeps): P
     const gh = ghAliasDefinition(c);
     if (gh !== null) inlineGh.set(`${c.program} ${gh.name}`, gh);
   }
+
+  // The stored aliases the files show are not the ones a later call uses when the command moves
+  // or rewrites them first (fix round 1, security N1).
+  const aliasStoreMoved =
+    ALIAS_LOCATION_ENV.test(exp.text) || exp.calls.some((c) => changesStoredAliases(c));
 
   // Stored gh and glab aliases, read once per analysis (M3 wave 1, C1).
   const providerCache = new Map<string, Promise<Record<string, string> | 'unreadable'>>();
@@ -245,7 +266,19 @@ async function expand(exp: Expansion, deps: DetectorDeps, reader: ReaderDeps): P
       }
       // An unknown sub-command may be a stored alias; with the aliases unreadable it holds.
       const candidate = inlineUsed ? null : aliasCandidate(call);
-      if (candidate !== null && !call.wrappers.includes(`${program} ${candidate.name}`)) {
+      if (
+        candidate !== null &&
+        aliasStoreMoved &&
+        !call.wrappers.includes(`${program} ${candidate.name}`)
+      ) {
+        exp.findings.push(
+          ...unreadableFinding(
+            rules,
+            `the command changes the stored ${program} aliases before it uses one`,
+            call,
+          ),
+        );
+      } else if (candidate !== null && !call.wrappers.includes(`${program} ${candidate.name}`)) {
         const aliases = await storedAliases(program);
         const value = aliases === 'unreadable' ? undefined : aliases[candidate.name];
         const depth = aliasDepth.get(call) ?? 0;
@@ -365,6 +398,18 @@ async function analyzeShell(
     ...exp.findings,
     ...readerFindings(exp.reasons, exp.calls, matched, rules),
   ];
+  // Fix round 1 (security N4): a PR command in a text the reader could not parse.
+  const asBash = await parseErrorPrKind(read.unreadable, input.cwd, reader);
+  if (asBash !== null) {
+    for (const { rule, index } of specialClauses(rules, 'pr-command')) {
+      findings.push({
+        ruleId: rule.id,
+        clauseIndex: index,
+        why: `a text the reader could not parse holds ${asBash}`,
+        call: null,
+      });
+    }
+  }
 
   if (deps.rules.settings.exemptRegenerable) {
     findings = await applyExemption(findings, {

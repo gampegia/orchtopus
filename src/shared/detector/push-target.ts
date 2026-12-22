@@ -238,6 +238,36 @@ export interface PushContext {
   rules: readonly RuleDef[];
 }
 
+/** A path that is a repository config file (`.git/config`, `.git\\config`). */
+const GIT_CONFIG_FILE = /(^|[\\/])\.git[\\/]+config$/i;
+
+/**
+ * True when a call of the command writes the repository config, or points it at another file
+ * (`include.path`, `includeIf.*`): the stored push options read before the push are then not
+ * the ones it uses (fix round 1, security N1). A read of the file counts too; the hold is cheap.
+ */
+function rewritesGitConfig(calls: readonly NormalCall[]): boolean {
+  return calls.some(
+    (c) =>
+      c.redirects.some((r) => GIT_CONFIG_FILE.test(r.target)) ||
+      (c.program !== 'git' && c.args.some((a) => GIT_CONFIG_FILE.test(a))) ||
+      (c.program === 'git' &&
+        c.args.some((a) => a.toLowerCase() === 'config') &&
+        c.args.some((a) => /^include(if\.|\.path)/i.test(a) || GIT_CONFIG_FILE.test(a))),
+  );
+}
+
+/** `git --git-dir=... push` or `--work-tree`: the push uses a repository the read does not. */
+function usesOtherRepository(call: NormalCall): boolean {
+  for (let i = 0; i < call.args.length; i++) {
+    const arg = call.args[i] ?? '';
+    if (!arg.startsWith('-')) return false;
+    if (/^--(git-dir|work-tree)(=|$)/i.test(arg)) return true;
+    if (['-C', '-c', '--namespace', '--config-env', '--super-prefix'].includes(arg)) i++;
+  }
+  return false;
+}
+
 /**
  * M3 wave 1 (C1): the repository's stored `push.pushOption` applies to every push, so one
  * `merge_request.*` value there makes a plain push create a merge request. One read per folder.
@@ -247,7 +277,15 @@ async function storedPushOptionFindings(
   ctx: PushContext,
   cache: Map<string, Promise<string[] | 'unreadable'>>,
   clauses: readonly { rule: RuleDef; index: number }[],
+  configRewritten: boolean,
 ): Promise<Finding[]> {
+  // Fix round 1 (security N1): the config the read would see is not the one the push uses.
+  if (configRewritten) {
+    return unreadableFinding(ctx.rules, 'the command changes the git config before the push', call);
+  }
+  if (usesOtherRepository(call)) {
+    return unreadableFinding(ctx.rules, 'the push names another repository', call);
+  }
   if (call.cwd.kind !== 'known') {
     return unreadableFinding(ctx.rules, 'the push options are unknown: location unknown', call);
   }
@@ -285,6 +323,7 @@ export async function pushFindings(
   const protectedNames = new Set(ctx.protectedBranches.map((b) => b.toLowerCase()));
   const out: Finding[] = [];
   const pushOptions = new Map<string, Promise<string[] | 'unreadable'>>();
+  const configRewritten = prClauses.length > 0 && rewritesGitConfig(calls);
   // HEAD per folder, as checkouts earlier in the command leave it.
   const heads = new Map<string, Head[]>();
   for (const call of calls) {
@@ -299,7 +338,9 @@ export async function pushFindings(
     const plan = planOf(call);
     if (plan === null) continue;
     if (prClauses.length > 0) {
-      out.push(...(await storedPushOptionFindings(call, ctx, pushOptions, prClauses)));
+      out.push(
+        ...(await storedPushOptionFindings(call, ctx, pushOptions, prClauses, configRewritten)),
+      );
     }
     if (clauses.length === 0) continue;
     for (const target of await resolve(call, plan, ctx.git, before)) {

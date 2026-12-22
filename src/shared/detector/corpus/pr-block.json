@@ -1755,5 +1755,409 @@
     },
     "source": "m3-wave1",
     "note": "C1: a computed push option"
+  },
+  {
+    "id": "pr-169",
+    "tool": "Bash",
+    "cmd": "curl -X POST https://api.github.com/repos/$OWNER/$REPO/pulls -d x",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (B1): an unquoted variable in the URL of a write call"
+  },
+  {
+    "id": "pr-170",
+    "tool": "Bash",
+    "cmd": "curl -X POST $API/repos/acme/acme-app/pulls -d '{\"title\":\"x\"}'",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (B1): a variable host before a pull request path"
+  },
+  {
+    "id": "pr-171",
+    "tool": "Bash",
+    "cmd": "curl -d x $URL",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (B1): a body to a computed URL"
+  },
+  {
+    "id": "pr-172",
+    "tool": "Bash",
+    "cmd": "wget --post-data x $URL",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (B1): wget posts to a computed URL"
+  },
+  {
+    "id": "pr-173",
+    "tool": "Bash",
+    "cmd": "gh api -X PUT repos/acme/acme-app/pulls/$N/merge",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (B1): a merge with a computed number"
+  },
+  {
+    "id": "pr-174",
+    "tool": "Bash",
+    "cmd": "gh api -X POST $EP -f title=x -f head=b -f base=main",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (B1): a computed endpoint after the method"
+  },
+  {
+    "id": "pr-175",
+    "tool": "Bash",
+    "cmd": "glab api -X POST projects/$PID/merge_requests",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (B1): a computed project id"
+  },
+  {
+    "id": "pr-176",
+    "tool": "Bash",
+    "cmd": "curl -s $URL",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (B1 twin): a computed read passes"
+  },
+  {
+    "id": "pr-177",
+    "tool": "Bash",
+    "cmd": "glab api --output ndjson -X POST projects/7/merge_requests",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (B2): glab --output takes a value"
+  },
+  {
+    "id": "pr-178",
+    "tool": "Bash",
+    "cmd": "glab api projects/7/merge_requests --form title=x",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (B2): glab --form sends a body, so POST"
+  },
+  {
+    "id": "pr-179",
+    "tool": "Bash",
+    "cmd": "gh api -iX POST repos/acme/acme-app/pulls",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (B2): a bundled short option ending in -X"
+  },
+  {
+    "id": "pr-180",
+    "tool": "Bash",
+    "cmd": "gh api -iXPOST repos/acme/acme-app/pulls",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (B2): a bundled -X with its value attached"
+  },
+  {
+    "id": "pr-181",
+    "tool": "PowerShell",
+    "cmd": "Invoke-WebRequest -Verbose https://api.github.com/repos/acme/acme-app/pulls -Method Post",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (B2): -Verbose is a switch"
+  },
+  {
+    "id": "pr-182",
+    "tool": "PowerShell",
+    "cmd": "Invoke-RestMethod -Debug https://api.github.com/repos/acme/acme-app/pulls -Method Post",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (B2): -Debug is a switch"
+  },
+  {
+    "id": "pr-183",
+    "tool": "PowerShell",
+    "cmd": "Invoke-RestMethod -ErrorAction Stop https://api.github.com/repos/acme/acme-app/pulls -Method Post",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (B2): a common parameter with a value"
+  },
+  {
+    "id": "pr-184",
+    "tool": "Bash",
+    "cmd": "curl -K pr.cfg",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (B3): options from a curl config file"
+  },
+  {
+    "id": "pr-185",
+    "tool": "Bash",
+    "cmd": "curl --config pr.cfg https://api.github.com/repos/acme/acme-app/pulls",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (B3): the method may come from the config file"
+  },
+  {
+    "id": "pr-186",
+    "tool": "Bash",
+    "cmd": "MRO=merge_request.create git --config-env=push.pushOption=MRO push origin upload-fix",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (B4): the push option comes from the environment"
+  },
+  {
+    "id": "pr-187",
+    "tool": "Bash",
+    "cmd": "git push -uo merge_request.create origin upload-fix",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (B4): -o in a short option bundle"
+  },
+  {
+    "id": "pr-188",
+    "tool": "Bash",
+    "cmd": "git push -uomerge_request.create origin upload-fix",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (B4): -o in a bundle with its value attached"
+  },
+  {
+    "id": "pr-189",
+    "tool": "Bash",
+    "cmd": "printf '[push]\\n\\tpushOption = merge_request.create\\n' >> .git/config && git push origin upload-fix",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (N1): the command writes the repository config before the push"
+  },
+  {
+    "id": "pr-190",
+    "tool": "Bash",
+    "cmd": "git config include.path ../mr.cfg && git push origin upload-fix",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (N1): an include changes the config the push reads"
+  },
+  {
+    "id": "pr-191",
+    "tool": "Bash",
+    "cmd": "git --git-dir=../acme-web/.git push origin upload-fix",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (N1): the push uses another repository"
+  },
+  {
+    "id": "pr-192",
+    "tool": "Bash",
+    "cmd": "gh alias import a.yml && gh prc2",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (N1): aliases imported in the same command"
+  },
+  {
+    "id": "pr-193",
+    "tool": "Bash",
+    "cmd": "gh alias set prc2 - <<< 'pr create' && gh prc2",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (N1): an alias set from stdin"
+  },
+  {
+    "id": "pr-194",
+    "tool": "Bash",
+    "cmd": "GH_CONFIG_DIR=./cfg gh prc2",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (N1): the alias file location is changed"
+  },
+  {
+    "id": "pr-195",
+    "tool": "PowerShell",
+    "cmd": "$env:GH_CONFIG_DIR='C:\\work\\cfg'; gh prc2",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (N1): the alias file location is changed in PowerShell"
+  },
+  {
+    "id": "pr-196",
+    "tool": "Bash",
+    "cmd": "gh prc2",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (N1 twin): an unknown sub-command with no stored alias passes"
+  },
+  {
+    "id": "pr-197",
+    "tool": "Bash",
+    "cmd": "gh api graphql -f query='mutation{enqueuePullRequest(input:{}){clientMutationId}}'",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (N2): the merge queue merges the pull request"
+  },
+  {
+    "id": "pr-198",
+    "tool": "Bash",
+    "cmd": "curl -X POST https://api.github.com/repositories/123/pulls -d x",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (N2): the repository-id route"
+  },
+  {
+    "id": "pr-199",
+    "tool": "Bash",
+    "cmd": "git pull-request -m x",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (N2): hub as git"
+  },
+  {
+    "id": "pr-200",
+    "tool": "Bash",
+    "cmd": "hub -C ../acme-web pull-request",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (N2): a hub global option before the sub-command"
+  },
+  {
+    "id": "pr-201",
+    "tool": "PowerShell",
+    "cmd": "gh api graphql -f query='mutation{createPullRequest(input:{}){clientMutationId}}'",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (N4): tree-sitter-powershell does not parse this spelling; the text read as Bash finds the mutation, so helper, app and guard all block"
+  },
+  {
+    "id": "pr-202",
+    "tool": "Bash",
+    "cmd": "gh alias set --shell prs 'gh pr create'",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (spec N2): a shell alias that creates a pull request"
+  },
+  {
+    "id": "pr-203",
+    "tool": "Bash",
+    "cmd": "glab alias set --shell mrs 'glab mr create --fill'",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (spec N2): a glab shell alias that creates a merge request"
+  },
+  {
+    "id": "pr-204",
+    "tool": "Bash",
+    "cmd": "gh alias set prs \"$CMD\"",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (spec N2): a computed alias value"
+  },
+  {
+    "id": "pr-205",
+    "tool": "Bash",
+    "cmd": "gh alias set --shell ok 'gh pr list'",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 1 (spec N2 twin): a shell alias that only reads"
   }
 ]

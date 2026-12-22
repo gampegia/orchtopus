@@ -12,7 +12,15 @@ export type AliasProgram = 'gh' | 'glab';
 export interface AliasFs {
   readFileSync(path: string, encoding: 'utf8'): string;
   existsSync(path: string): boolean;
+  /** When given, a file over `ALIAS_FILE_CAP` is refused before it is read. */
+  statSync?(path: string): { size: number };
 }
+
+/**
+ * The largest alias file read (fix round 1, security N5): the read is synchronous on the app's
+ * main thread, so a larger file is `unreadable` (a hold), never read.
+ */
+export const ALIAS_FILE_CAP = 1024 * 1024;
 
 export type AliasEnv = Readonly<Record<string, string | undefined>>;
 
@@ -174,10 +182,12 @@ export function readProviderAliases(
     if (file === null) return {};
     let text: string;
     try {
+      if (fs.statSync !== undefined && fs.statSync(file).size > ALIAS_FILE_CAP) return 'unreadable';
       text = fs.readFileSync(file, 'utf8');
     } catch (error) {
       return isMissing(error) ? {} : 'unreadable';
     }
+    if (text.length > ALIAS_FILE_CAP) return 'unreadable';
     return program === 'gh' ? parseGhAliases(text) : parseYamlMap(text.split(/\r?\n/), 0);
   } catch {
     return 'unreadable';

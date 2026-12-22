@@ -2,7 +2,7 @@
 // and one git runner (`createDetectorGit`), caches loaded project danger rules, classifies
 // tool calls for both `POST /v1/danger/classify` and `CaseService`, computes async blast
 // radius, and verifies "always allow" permission rules.
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -278,7 +278,11 @@ export function createAppDetector(options: AppDetectorOptions): AppDetector {
       // Read fresh on each call, from the files EV-I26 names; no `gh alias list` spawn.
       providerAliases: (program) =>
         Promise.resolve(
-          readProviderAliases(program, options.env ?? process.env, { readFileSync, existsSync }),
+          readProviderAliases(program, options.env ?? process.env, {
+            readFileSync,
+            existsSync,
+            statSync,
+          }),
         ),
     };
   }

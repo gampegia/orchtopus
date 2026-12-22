@@ -1349,7 +1349,8 @@
       "enablePullRequestAutoMerge",
       "mergeRequestCreate",
       "mergeRequestAccept",
-      "mergeRequestSetAutoMerge"
+      "mergeRequestSetAutoMerge",
+      "enqueuePullRequest"
     ]
   },
   "reasons": {
