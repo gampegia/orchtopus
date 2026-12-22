@@ -12,7 +12,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { lstat, mkdir, readdir, rm } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve, win32 } from 'node:path';
-import { isNetworkPath } from '../../shared/detector/paths';
+import { isNetworkPath, linkProblemOf } from '../../shared/detector/paths';
 import { findExeOnPath } from '../exe-on-path';
 import { GITHOOK_EVENTS } from '../process/spawn';
 import {
@@ -295,7 +295,11 @@ function withDiffFlags(args: readonly string[], subIndex: number): string[] {
 }
 
 type RepoConfigState =
-  { kind: 'none' } | { kind: 'bare' } | { kind: 'network' } | { kind: 'files'; files: string[] };
+  | { kind: 'none' }
+  | { kind: 'bare' }
+  | { kind: 'network' }
+  | { kind: 'unreadable' }
+  | { kind: 'files'; files: string[] };
 
 /**
  * The repository's config files a session can write: the common dir's `config` and `gitDir`'s
@@ -316,8 +320,10 @@ function repoConfigState(cwd: string): RepoConfigState {
       } catch {
         return { kind: 'none' };
       }
-      // Checked before any read inside it: a git dir or common dir on a share is never touched.
-      if (isNetworkPath(win32.resolve(gitDir))) return { kind: 'network' };
+      // Checked before any read inside it: a git dir or common dir on a share, or reached over a
+      // link to one (D2), is never touched.
+      const gitDirProblem = linkProblemOf(win32.resolve(gitDir));
+      if (gitDirProblem !== null) return { kind: gitDirProblem };
       let common = gitDir;
       try {
         const rel = readFileSync(join(gitDir, 'commondir'), 'utf8').trim();
@@ -325,7 +331,8 @@ function repoConfigState(cwd: string): RepoConfigState {
       } catch {
         // No commondir file: the git dir is the common dir.
       }
-      if (isNetworkPath(win32.resolve(common))) return { kind: 'network' };
+      const commonProblem = linkProblemOf(win32.resolve(common));
+      if (commonProblem !== null) return { kind: commonProblem };
       return {
         kind: 'files',
         files: [join(common, 'config'), join(gitDir, 'config.worktree')],
@@ -490,13 +497,16 @@ export function createGitRunner(config: GitRunnerConfig): GitRunner {
     | { ok: false; result: GitRunResult }
   > {
     const state = repoConfigState(dir);
-    if (state.kind === 'network') {
+    if (state.kind === 'network' || state.kind === 'unreadable') {
       return {
         ok: false,
         result: {
           code: -1,
           stdout: '',
-          stderr: 'git refused: the repository folder is on a network share',
+          stderr:
+            state.kind === 'network'
+              ? 'git refused: the repository folder is on a network share'
+              : 'git refused: a folder on the way to the repository could not be read',
           timedOut: false,
         },
       };
