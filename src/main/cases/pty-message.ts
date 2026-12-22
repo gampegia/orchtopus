@@ -3,6 +3,7 @@
 // and the risk (spec 4.1). Always one line: a line break would submit early, and a control
 // character could press a key in the terminal, so both are made visible first.
 import type { Decision } from '../../shared/cases';
+import { hasCommandText } from '../../shared/command-text';
 import { showHidden } from '../../shared/hidden-chars';
 import { capText } from '../../shared/wire-values';
 
@@ -13,7 +14,6 @@ export const MESSAGE_MAX = 2000;
 const COMMAND_MAX = 1500;
 const RISK_MAX = 300;
 const NOTE_MAX = 1500;
-const NO_COMMAND = '(command hidden)';
 
 export interface PtyMessageInput {
   kind: 'danger' | 'auto-block';
@@ -49,14 +49,19 @@ export function ptyMessage(m: PtyMessageInput): string | null {
     return `${DENY_DEFAULT} My note: "${capText(note, NOTE_MAX)}"`;
   }
   if (m.decision.kind !== 'allow') return null;
-  // The command is cut, not the sentence around it: the turn always says what to do.
+  // A1: the decision refuses this allow first; a turn without the command never goes out.
+  if (m.kind === 'auto-block' && !hasCommandText(m.command)) {
+    throw new Error('auto-block allow without a command');
+  }
+  // The command is cut, not the sentence around it: the turn always says what to do. A danger
+  // release is bound to its input hash, so a danger turn without text still names no other call.
   const shown = m.command === null ? '' : capText(oneLine(m.command), COMMAND_MAX);
-  const command = shown === '' ? NO_COMMAND : shown;
+  const commandPart = shown === '' ? '' : `: ${shown}`;
   const risk = capText(riskWords(m.risk, m.kind === 'danger'), RISK_MAX);
   const text =
     m.kind === 'danger'
-      ? `I allowed this command once: ${command}${risk}. Run it again now, unchanged.`
-      : `Auto mode blocked this command: ${command}${risk}. I allow it once. ` +
+      ? `I allowed this command once${commandPart}${risk}. Run it again now, unchanged.`
+      : `Auto mode blocked this command${commandPart}${risk}. I allow it once. ` +
         'Run it again now, unchanged.';
   return capText(text, MESSAGE_MAX);
 }

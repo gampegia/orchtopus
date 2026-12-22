@@ -1,4 +1,5 @@
 // Task 5b: decisions, PTY delivery, send again and the restart rules of the case service.
+import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CaseKind } from '../../shared/cases';
 import { verifyAnswer } from '../../shared/decision-signing';
@@ -8,10 +9,18 @@ import type { ObservedTriple } from '../sessions/state-rules';
 import { hookCaller } from '../api/testing';
 import { getRelease } from '../store/projections';
 import { HOLD_DEADLINE_S, HOLD_MS, PTY_TYPING_PAUSE_S, REJOIN_S, RELEASE_TTL_S } from '../timings';
+import { A1_REFUSAL_TEXT } from './case-decide';
 import { permissionAllow, permissionDeny } from './hook-output';
 import { PTY_CONFIRM_S } from './pty-delivery';
 import { DENY_DEFAULT, ptyMessage } from './pty-message';
-import { makeCaseHarness, OTHER_SESSION, SESSION, WORKTREE, type CaseHarness } from './testing';
+import {
+  makeCaseHarness,
+  OTHER_SESSION,
+  PROJECT,
+  SESSION,
+  WORKTREE,
+  type CaseHarness,
+} from './testing';
 
 let h: CaseHarness;
 
@@ -878,5 +887,137 @@ describe('fix round 1: delivery edges', () => {
       ).rejects.toMatchObject({ status: 422, message: 'This card does not offer that decision' });
     }
     expect(h.events('case.decided')).toHaveLength(0);
+  });
+});
+
+describe('A1: an auto-block without its command offers only Dismiss', () => {
+  const DISMISS = { decision: { kind: 'dismiss' as const }, holdMs: null };
+
+  /** Allow is refused with the A1 text and logs nothing; Dismiss then decides the case. */
+  async function expectAllowRefusedDismissTaken(caseId: string): Promise<void> {
+    const before = h.events().length;
+    const err: unknown = await h.service
+      .decide(caseId, { decision: { kind: 'allow' }, holdMs: null })
+      .then(
+        () => null,
+        (e: unknown) => e,
+      );
+    expect(err).toMatchObject({ status: 422, field: 'decision' });
+    expect((err as Error).message).toBe(A1_REFUSAL_TEXT);
+    expect(h.events()).toHaveLength(before);
+    expect(countOf('case.decided', caseId)).toBe(0);
+    const view = await h.service.decide(caseId, DISMISS);
+    expect(view.state).toBe('decided');
+    expect(countOf('case.decided', caseId)).toBe(1);
+  }
+
+  it('an auto-block without text answers 422 to allow and 200 to dismiss, also for an old-shape row', async () => {
+    h.observe(SESSION, IDLE);
+    // The shape logged before the fix: no text and no `allowRefused`.
+    const { caseId } = h.derived('auto-block', null);
+    const opened = h.events('case.opened').at(-1)?.payload as CaseOpenedPayload;
+    expect(opened.redactedText).toBeNull();
+    expect(opened.facts).not.toHaveProperty('allowRefused');
+    await expectAllowRefusedDismissTaken(caseId);
+    h.service.sweep();
+    expect(h.writes).toEqual([]);
+  });
+
+  it('the refusal comes before an allowRefused reason', async () => {
+    const { caseId } = h.derived('auto-block', null, { allowRefused: 'A hard block.' });
+    await expect(
+      h.service.decide(caseId, { decision: { kind: 'allow' }, holdMs: null }),
+    ).rejects.toMatchObject({ status: 422, message: A1_REFUSAL_TEXT });
+  });
+
+  it('a case opened from a spooled PermissionDenied (no tool_input) answers 422 to allow and 200 to dismiss', async () => {
+    h.observe(SESSION, IDLE);
+    // A spooled envelope carries no memory-only field, so the block opens without its input.
+    const opened = await h.service.openDerived({
+      sessionId: SESSION,
+      kind: 'auto-block',
+      derivedId: 'toolu_spooled_block',
+      toolName: 'Bash',
+      input: null,
+      cwd: WORKTREE,
+      facts: { title: 'Blocked by auto mode', category: 'Irreversible local deletion' },
+      counted: false,
+    });
+    if (opened === null) throw new Error('no case opened');
+    const caseId = opened.id;
+    expect(opened.command).toBeNull();
+    await expectAllowRefusedDismissTaken(caseId);
+    h.service.sweep();
+    expect(h.writes).toEqual([]);
+  });
+
+  it('text that is empty or only whitespace counts as no text', async () => {
+    for (const blank of ['', '  \t \r\n ']) {
+      const { caseId } = h.derived('auto-block', blank);
+      await expectAllowRefusedDismissTaken(caseId);
+    }
+  });
+
+  it('text of only a hidden space (U+00A0) is text: the view names its marker, allow is taken and the turn names it', async () => {
+    h.observe(SESSION, IDLE);
+    const { caseId } = h.derived('auto-block', '\u00a0');
+    expect(h.service.get(caseId)?.command).toBe('⟨U+00A0⟩');
+    const view = await h.service.decide(caseId, { decision: { kind: 'allow' }, holdMs: null });
+    expect(view.state).toBe('decided');
+    h.service.sweep();
+    expect(h.writes).toHaveLength(1);
+    expect(h.writes[0]?.[1]).toContain('Auto mode blocked this command: ⟨U+00A0⟩ (risk: ');
+  });
+
+  /** An auto-block without text that an older version decided `allow` (logged directly). */
+  function legacyAllowedBlock(): string {
+    const { caseId } = h.derived('auto-block', null);
+    h.store.append({
+      id: randomUUID(),
+      type: 'case.decided',
+      at: h.now().toISOString(),
+      sessionId: SESSION,
+      projectId: PROJECT,
+      payload: { caseId, decision: { kind: 'allow' }, holdMs: null },
+    });
+    return caseId;
+  }
+
+  it('Send again on an allowed auto-block logged without text answers 422 with the A1 text and types nothing', async () => {
+    const caseId = legacyAllowedBlock();
+    h.restart();
+    h.observe(SESSION, IDLE);
+    expect(h.service.get(caseId)?.deliveryState).toBe('not-delivered-restart');
+    const before = h.events().length;
+    await expect(h.service.sendAgain(caseId, null)).rejects.toMatchObject({
+      status: 422,
+      field: 'decision',
+      message:
+        'The command of this block was not kept. Dismiss it, or run it again in the session.',
+    });
+    h.service.sweep();
+    expect(h.writes).toEqual([]);
+    expect(h.events()).toHaveLength(before);
+  });
+
+  it('an allow on a decided auto-block without text keeps its earlier answer: no-op after allow, 409 after Dismiss', async () => {
+    const allowed = legacyAllowedBlock();
+    const before = h.events().length;
+    const view = await h.service.decide(allowed, { decision: { kind: 'allow' }, holdMs: null });
+    expect(view.state).toBe('decided');
+    expect(h.events()).toHaveLength(before);
+    const dismissed = h.derived('auto-block', null).caseId;
+    await h.service.decide(dismissed, DISMISS);
+    await expect(
+      h.service.decide(dismissed, { decision: { kind: 'allow' }, holdMs: null }),
+    ).rejects.toMatchObject({ status: 409 });
+    h.service.sweep();
+    expect(h.writes).toEqual([]);
+  });
+
+  it('an auto-block with its command still takes Allow once', async () => {
+    const { caseId } = h.derived('auto-block', 'rm -rf build');
+    const view = await h.service.decide(caseId, { decision: { kind: 'allow' }, holdMs: null });
+    expect(view.state).toBe('decided');
   });
 });

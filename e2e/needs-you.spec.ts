@@ -2,7 +2,13 @@
 // guard, the fake CLI playing the scenarios of Task 20d. Each describe owns one app, so a flow
 // never inherits the open cases of another. The toast click has no e2e: production code gets no
 // test-only entry point (Task 15 unit tests and the Task 23 contract run cover it).
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { caseKeyString } from '../src/shared/cases';
+import type { CaseOpenedPayload } from '../src/shared/events';
+import { sha256Hex } from '../src/shared/hash';
+import { openStore } from '../src/main/store/event-log';
 import { caseCard, holdButton, selectSession } from './helpers/cards';
 import { createNeedsYouApp, type NeedsYouApp } from './helpers/needs-you-app';
 
@@ -502,6 +508,120 @@ test.describe('inbox order', () => {
     await expect(inbox).toContainText('Needs you · 4');
     await expect(inbox).toContainText('For your information');
     await expect(page().getByRole('listbox', { name: 'Cases' }).getByRole('option')).toHaveCount(8);
+  });
+});
+
+test.describe('auto-block without its command', () => {
+  test.describe.configure({ mode: 'serial' });
+  const scenarios = { 'seeded-block': 'basic' };
+
+  test.beforeAll(async () => {
+    env = await createNeedsYouApp();
+    await env.launch(scenarios);
+  });
+
+  test.afterAll(async () => {
+    await disposeEnv();
+  });
+
+  test('auto-block card without command shows Dismiss and no Allow once', async () => {
+    await env.startSession('seeded-block', { mode: 'auto' });
+    const session = await env.sessionByTask('seeded-block');
+    // The first run's turn has ended: a Stop arriving after the relaunch would close the
+    // seeded block as `turn-stopped`.
+    await expect
+      .poll(
+        () =>
+          env
+            .events(['hook.received'])
+            .some((e) => e.sessionId === session.id && e.payload['hookEventName'] === 'Stop'),
+        { timeout: 20_000 },
+      )
+      .toBe(true);
+    await env.close();
+    // A block logged in the old shape (A1): no text, no `allowRefused`, as a spooled
+    // PermissionDenied or a log written before the fix leaves it.
+    const caseId = randomUUID();
+    const toolUseId = 'toolu_seeded_block';
+    const payload: CaseOpenedPayload = {
+      caseId,
+      sessionId: session.id,
+      projectId: session.projectId,
+      kind: 'auto-block',
+      key: caseKeyString({
+        sessionId: session.id,
+        kind: 'auto-block',
+        toolUseId,
+        inputHash: sha256Hex(''),
+        cwd: session.worktreePath,
+      }),
+      toolName: 'Bash',
+      toolUseId,
+      inputHash: sha256Hex(''),
+      cwd: session.worktreePath,
+      redactedText: null,
+      facts: {
+        title: 'Blocked by auto mode',
+        description: null,
+        ruleIds: [],
+        category: 'Irreversible local deletion',
+        outsideWorktree: false,
+        hiddenCharCount: 0,
+        questions: null,
+        suggestedRule: null,
+        shellFlags: null,
+        waitUntil: null,
+      },
+      counted: true,
+      state: 'open',
+      origin: 'derived',
+    };
+    const store = openStore(join(env.stateDir, 'state.db'));
+    try {
+      store.append({
+        id: randomUUID(),
+        type: 'case.opened',
+        at: new Date().toISOString(),
+        sessionId: session.id,
+        projectId: session.projectId,
+        payload,
+      });
+    } finally {
+      store.close();
+    }
+
+    await env.launch(scenarios);
+    await openSession('seeded-block');
+    await expect(card()).toBeVisible({ timeout: 20_000 });
+    await expect(card()).toContainText('Blocked by auto mode');
+    await expect(card().getByRole('button', { name: 'Dismiss' })).toBeVisible();
+    await expect(card().getByRole('button', { name: /Allow once/ })).toHaveCount(0);
+    await expect(card().getByRole('region', { name: 'Command' })).toHaveCount(0);
+    // Every decision the page sends: Enter must send none, Dismiss exactly one.
+    const posts: string[] = [];
+    page().on('request', (request) => {
+      if (request.url().endsWith('/decision')) posts.push(request.postData() ?? '');
+    });
+    // Enter has nothing to allow: the case stays open.
+    await card().focus();
+    await page().keyboard.press('Enter');
+    expect((await env.cases('seeded-block')).map((c) => [c.id, c.state])).toEqual([
+      [caseId, 'open'],
+    ]);
+    expect(env.events(['case.decided'])).toHaveLength(0);
+    await card().getByRole('button', { name: 'Dismiss' }).click();
+    await expect
+      .poll(async () => (await env.cases('seeded-block')).find((c) => c.id === caseId)?.state, {
+        timeout: 15_000,
+      })
+      .toBe('decided');
+    expect(env.events(['case.decided']).map((e) => e.payload['decision'])).toEqual([
+      { kind: 'dismiss' },
+    ]);
+    // A request Enter sent would have gone out before the Dismiss click.
+    expect(posts.map((body) => (JSON.parse(body) as { decision: unknown }).decision)).toEqual([
+      { kind: 'dismiss' },
+    ]);
   });
 });
 

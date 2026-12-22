@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InboxView, OpenCaseRequest } from '../../../shared/api-types';
+import type { Verdict } from '../../../shared/cases';
 import { verifyAnswer, verifyVerdict } from '../../../shared/decision-signing';
 import { hashToolInput } from '../../../shared/hash';
 import { createCaseService, HOLD_MESSAGE } from '../../cases/case-service';
@@ -32,6 +33,8 @@ let polls: {
   signal: AbortSignal;
   settledAt: number | null;
 }[];
+/** The one command `classify` passes. */
+const SAFE_COMMAND = 'npm run build';
 /** When set, `classify` rejects with this error. */
 let classifyFails: Error | null;
 let observedState: { state: string; status: string; waitingFor: string | null } | 'unknown';
@@ -113,10 +116,13 @@ beforeEach(async () => {
   });
   const rules = createRuleStore({ store, clock, checkRule: () => Promise.resolve(null) });
   classifyFails = null;
-  const classify = () =>
-    classifyFails === null
-      ? Promise.resolve({ kind: 'hold' as const, ruleIds: ['git-force-push'] })
-      : Promise.reject(classifyFails);
+  // Every command holds, but the build an auto-block test allows (it needs its command, A1).
+  const classify = (call: { input: unknown }): Promise<Verdict> =>
+    classifyFails !== null
+      ? Promise.reject(classifyFails)
+      : (call.input as { command?: unknown } | null)?.command === SAFE_COMMAND
+        ? Promise.resolve({ kind: 'pass' })
+        : Promise.resolve({ kind: 'hold', ruleIds: ['git-force-push'] });
   cases = createCaseService({
     store,
     keys,
@@ -404,8 +410,9 @@ describe('case routes', () => {
       sessionId: SESSION,
       kind: 'auto-block',
       derivedId: 'toolu_redeliver',
-      toolName: null,
-      input: null,
+      // With its command: an auto-block without one cannot be allowed (A1).
+      toolName: 'Bash',
+      input: { command: SAFE_COMMAND },
       facts: { title: 'Blocked by auto mode', category: 'Build' },
       counted: true,
     });

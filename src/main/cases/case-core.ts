@@ -209,7 +209,10 @@ export function createCaseCore(deps: CaseServiceDeps) {
     return false;
   }
 
-  /** Queues the PTY turn of a decision; call after the commit. */
+  /**
+   * Queues the PTY turn of a decision; call after the commit. Throws for an auto-block allow
+   * without command text (A1): every caller refuses that first (`decide`, `sendAgain`).
+   */
   function enqueueTurn(caseId: string, decision: Decision): void {
     const row = getCase(db, caseId);
     if (!row || (row.kind !== 'danger' && row.kind !== 'auto-block')) return;

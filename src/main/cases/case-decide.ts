@@ -1,6 +1,7 @@
 // Decisions, Send again, PTY delivery confirmation and the asker's long poll (spec 1.5, 4.2).
 import type { AnswerPollResponse, CaseView } from '../../shared/api-types';
 import type { Decision, Verdict } from '../../shared/cases';
+import { hasCommandText } from '../../shared/command-text';
 import { HttpError } from '../api/router';
 import { getCase, getSession, type CaseRow } from '../store/projections';
 import { HOLD_MS, POLL_S } from '../timings';
@@ -24,6 +25,10 @@ import {
 } from './case-service-helpers';
 import type { CaseCore } from './case-core';
 import type { LifecycleQueries } from './case-lifecycle';
+
+/** A1: an auto-block whose command was not kept cannot be allowed; its card offers Dismiss. */
+export const A1_REFUSAL_TEXT =
+  'The command of this block was not kept. Dismiss it, or run it again in the session.';
 
 export function createCaseDecide(
   core: CaseCore,
@@ -99,6 +104,16 @@ export function createCaseDecide(
     }
     if (decision.kind === 'allow-always' && before.kind !== 'permission') {
       throw new HttpError(422, 'Only a permission case can be always allowed', 'decision');
+    }
+    // Without its text the turn could not name the command (A1), whatever the facts say. A
+    // decided case keeps its earlier answer (the same allow is a no-op, another one is 409).
+    if (
+      before.kind === 'auto-block' &&
+      decision.kind === 'allow' &&
+      before.state !== 'decided' &&
+      !hasCommandText(before.text)
+    ) {
+      throw new HttpError(422, A1_REFUSAL_TEXT, 'decision');
     }
     if (before.kind === 'auto-block' && decision.kind === 'allow' && facts.allowRefused != null) {
       throw new HttpError(422, facts.allowRefused, 'decision');
@@ -249,6 +264,10 @@ export function createCaseDecide(
       const decision = memory.get(caseId)?.decision ?? decisionOfRow(row, db);
       if (row.kind === 'danger' && decision?.kind === 'allow') {
         return decide(caseId, { decision, holdMs });
+      }
+      // An allow logged without its text (before A1) has no turn to type again.
+      if (row.kind === 'auto-block' && decision?.kind === 'allow' && !hasCommandText(row.text)) {
+        throw new HttpError(422, A1_REFUSAL_TEXT, 'decision');
       }
       if (decision !== null) {
         enqueueTurn(caseId, decision);

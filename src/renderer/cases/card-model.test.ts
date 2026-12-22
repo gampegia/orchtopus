@@ -75,6 +75,42 @@ describe('cardModel actions and keys', () => {
     expect(model.alwaysAllow).toBeNull();
   });
 
+  it('card model: auto-block without command offers only Dismiss', () => {
+    const model = cardModel(caseFixture('auto-block', { command: null }), FIXTURE_NOW);
+    expect(model.primary).toBeNull();
+    expect(model.deny).toEqual({ kind: 'dismiss', label: 'Dismiss' });
+    expect(model.keys).toEqual({ enter: null, esc: 'dismiss', numbers: false });
+    expect(model.alwaysAllow).toBeNull();
+  });
+
+  it('card model: an auto-block with blank command text offers only Dismiss', () => {
+    const model = cardModel(caseFixture('auto-block', { command: ' \t ' }), FIXTURE_NOW);
+    expect(model.primary).toBeNull();
+    expect(model.keys.enter).toBeNull();
+  });
+
+  it('card model: an auto-block of only a hidden space (U+00A0) offers Allow once, raw or as its marker', () => {
+    // The server sends the marker and decides on the raw text: both must count as text.
+    for (const command of ['\u00a0', '⟨U+00A0⟩']) {
+      const model = cardModel(caseFixture('auto-block', { command }), FIXTURE_NOW);
+      expect(model.primary).toEqual({ kind: 'allow', label: 'Allow once' });
+    }
+  });
+
+  it('card model: an allowed auto-block without command that a restart left undelivered offers no Send again', () => {
+    const model = cardModel(
+      caseFixture('auto-block', {
+        command: null,
+        state: 'decided',
+        deliveryState: 'not-delivered-restart',
+      }),
+      FIXTURE_NOW,
+    );
+    expect(model.primary).toBeNull();
+    expect(model.keys).toEqual({ enter: null, esc: null, numbers: false });
+    expect(model.resultText).toBe('Not delivered');
+  });
+
   it('auto-paused: Got it on Enter, nothing on Esc', () => {
     const model = cardModel(caseFixture('auto-paused'), FIXTURE_NOW);
     expect(model.primary).toEqual({ kind: 'got-it', label: 'Got it' });

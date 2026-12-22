@@ -77,7 +77,7 @@ describe('ptyMessage (spec 1.5)', () => {
     for (const control of ['\r', '\n', '\u001b']) expect(message).not.toContain(control);
   });
 
-  it('is capped, and a case without a command text says so', () => {
+  it('is capped', () => {
     const long = ptyMessage({
       kind: 'danger',
       decision: { kind: 'allow' },
@@ -86,9 +86,37 @@ describe('ptyMessage (spec 1.5)', () => {
     });
     expect(long?.length).toBeLessThanOrEqual(MESSAGE_MAX);
     expect(long).toMatch(/ \[truncated\]\. Run it again now, unchanged\.$/);
+  });
+
+  it('an auto-block allow with a null command throws; the allow turn names the command', () => {
+    expect(() =>
+      ptyMessage({
+        kind: 'auto-block',
+        decision: { kind: 'allow' },
+        command: null,
+        risk: ['Irreversible local deletion'],
+      }),
+    ).toThrow('auto-block allow without a command');
+    const turn = ptyMessage({
+      kind: 'auto-block',
+      decision: { kind: 'allow' },
+      command: 'rm -rf build',
+      risk: ['Irreversible local deletion'],
+    });
+    expect(turn).toBe(
+      'Auto mode blocked this command: rm -rf build (risk: Irreversible local deletion). ' +
+        'I allow it once. Run it again now, unchanged.',
+    );
+    // Blank text is no text (A1).
+    for (const blank of ['', ' \t\r\n ']) {
+      expect(() =>
+        ptyMessage({ kind: 'auto-block', decision: { kind: 'allow' }, command: blank, risk: [] }),
+      ).toThrow('auto-block allow without a command');
+    }
+    // A danger release is bound to its input hash: its turn names no placeholder (lead ruling).
     expect(
       ptyMessage({ kind: 'danger', decision: { kind: 'allow' }, command: null, risk: [] }),
-    ).toBe('I allowed this command once: (command hidden). Run it again now, unchanged.');
+    ).toBe('I allowed this command once. Run it again now, unchanged.');
   });
 
   it('has no message for other decisions', () => {
