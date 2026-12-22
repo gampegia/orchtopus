@@ -625,6 +625,118 @@ test.describe('auto-block without its command', () => {
   });
 });
 
+test.describe('permission past its deadline', () => {
+  test.describe.configure({ mode: 'serial' });
+  const scenarios = { 'late-perm': 'basic' };
+
+  test.beforeAll(async () => {
+    env = await createNeedsYouApp();
+    await env.launch(scenarios);
+  });
+
+  test.afterAll(async () => {
+    await disposeEnv();
+  });
+
+  test('permission case past its deadline: a click via the API, the card shows the line', async () => {
+    await env.startSession('late-perm');
+    const session = await env.sessionByTask('late-perm');
+    // The first run's turn has ended: a late Stop would close the seeded case.
+    await expect
+      .poll(
+        () =>
+          env
+            .events(['hook.received'])
+            .some((e) => e.sessionId === session.id && e.payload['hookEventName'] === 'Stop'),
+        { timeout: 20_000 },
+      )
+      .toBe(true);
+    await env.close();
+    // A permission whose asker stopped waiting a second ago (a real wait is 570 s).
+    const caseId = randomUUID();
+    const deadline = Date.now() - 1_000;
+    const inputHash = sha256Hex('npm test');
+    const payload: CaseOpenedPayload = {
+      caseId,
+      sessionId: session.id,
+      projectId: session.projectId,
+      kind: 'permission',
+      key: caseKeyString({
+        sessionId: session.id,
+        kind: 'permission',
+        toolUseId: null,
+        inputHash,
+        cwd: session.worktreePath,
+        askerNonce: 'late-perm-asker',
+      }),
+      toolName: 'Bash',
+      toolUseId: null,
+      inputHash,
+      cwd: session.worktreePath,
+      redactedText: 'npm test',
+      facts: {
+        title: 'Run a command',
+        description: null,
+        ruleIds: [],
+        category: null,
+        outsideWorktree: false,
+        hiddenCharCount: 0,
+        questions: null,
+        suggestedRule: null,
+        shellFlags: null,
+        waitUntil: new Date(deadline).toISOString(),
+      },
+      counted: true,
+      state: 'open',
+      origin: 'hook',
+    };
+    const store = openStore(join(env.stateDir, 'state.db'));
+    try {
+      store.append({
+        id: randomUUID(),
+        type: 'case.opened',
+        at: new Date(deadline - 60_000).toISOString(),
+        sessionId: session.id,
+        projectId: session.projectId,
+        payload,
+      });
+    } finally {
+      store.close();
+    }
+
+    await env.launch(scenarios);
+    // The page's clock runs behind the app's, so the card still offers its buttons: the click of
+    // a user whose card has not ticked past the deadline yet.
+    await page().clock.setFixedTime(deadline - 60_000);
+    // The card reads the clock every 30 s: a reload makes it start on the page's clock, well inside
+    // the rejoin window (40 s), after which the app closes the case.
+    await page().reload();
+    await expect(page().getByRole('contentinfo')).toContainText('API connected', {
+      timeout: 20_000,
+    });
+    await openSession('late-perm');
+    await expect(card()).toBeVisible({ timeout: 20_000 });
+    const refused = page().waitForResponse((res) => res.url().endsWith('/decision'));
+    await card()
+      .getByRole('button', { name: /^Allow once/ })
+      .click();
+    const response = await refused;
+    expect(response.status()).toBe(409);
+    expect(await response.json()).toEqual({
+      error: 'The wait ended before your answer arrived. Answer in the terminal.',
+      code: 'wait-ended',
+    });
+
+    await expect(card().getByRole('alert')).toHaveText(
+      'The wait ended before your answer arrived. Answer in the terminal.',
+    );
+    await expect(card().getByRole('button')).toHaveCount(1);
+    await expect(card().getByRole('button', { name: /^Open terminal/ })).toBeVisible();
+    expect(env.events(['case.decided'])).toHaveLength(0);
+    expect((await env.cases('late-perm')).map((c) => [c.id, c.state])).toEqual([[caseId, 'open']]);
+  });
+});
+
 test.describe('quit sheet', () => {
   test.describe.configure({ mode: 'serial' });
 

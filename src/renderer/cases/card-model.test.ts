@@ -162,6 +162,17 @@ describe('cardModel wait text', () => {
     expect(moved.deny).toBeNull();
   });
 
+  it('a wait the server called ended leaves Open terminal only, on permission and question', () => {
+    for (const kind of ['permission', 'question'] as const) {
+      const model = cardModel(caseFixture(kind), FIXTURE_NOW, true);
+      expect(model.primary).toEqual({ kind: 'open-terminal', label: 'Open terminal' });
+      expect(model.deny).toBeNull();
+      expect(model.alwaysAllow).toBeNull();
+      expect(model.keys).toEqual({ enter: 'open-terminal', esc: null, numbers: false });
+      expect(model.waitText).toBe('Answer in the terminal');
+    }
+  });
+
   it('danger: paused until you decide, parked, expired', () => {
     expect(cardModel(caseFixture('danger'), FIXTURE_NOW).waitText).toBe('Paused until you decide');
     expect(cardModel(caseFixture('danger', { state: 'parked' }), FIXTURE_NOW).waitText).toBe(

@@ -1686,6 +1686,8 @@ describe('allow-always (Task 5c Step 3)', () => {
         origin: 'hook',
       } satisfies CaseOpenedPayload,
     });
+    // No asker waits for a logged case; inside the rejoin window it still takes a decision (A7).
+    h.restart();
     expect(
       await refusal(() =>
         h.service.decide(caseId, {

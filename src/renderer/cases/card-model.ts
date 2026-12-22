@@ -170,7 +170,7 @@ function holdWaitText(view: CaseView): string {
 }
 
 /** A card that still waits for the user (`open`, or `parked` for a danger case). */
-function openState(view: CaseView, now: number): StateModel {
+function openState(view: CaseView, now: number, waitEnded: boolean): StateModel {
   switch (view.kind) {
     case 'danger':
       return {
@@ -186,8 +186,9 @@ function openState(view: CaseView, now: number): StateModel {
     case 'permission':
     case 'question': {
       const waitUntil = view.waitUntil === null ? Number.NaN : Date.parse(view.waitUntil);
-      // No deadline, or one that has passed: Claude Code's own prompt is the only place left.
-      const expired = Number.isNaN(waitUntil) || waitUntil <= now;
+      // No deadline, one that has passed, or a wait the server called ended (A7): Claude Code's
+      // own prompt is the only place left.
+      const expired = waitEnded || Number.isNaN(waitUntil) || waitUntil <= now;
       const textQuestion = view.kind === 'question' && view.questions === null;
       if (view.terminalOnly || view.answerInTerminal || expired || textQuestion) {
         return TERMINAL_ONLY;
@@ -347,11 +348,12 @@ function finalState(view: CaseView): StateModel {
   };
 }
 
-export function cardModel(view: CaseView, now: number): CardModel {
+/** `waitEnded`: the server refused a decision because the asker stopped waiting (A7). */
+export function cardModel(view: CaseView, now: number, waitEnded = false): CardModel {
   const isFinal = view.state === 'decided' || view.state === 'closed-elsewhere';
   return {
     ...kindLook(view.kind),
-    ...(isFinal ? finalState(view) : openState(view, now)),
+    ...(isFinal ? finalState(view) : openState(view, now, waitEnded)),
     chips: chipsOf(view),
     blast: blastOf(view),
     details: detailsOf(view),

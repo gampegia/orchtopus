@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { WAIT_ENDED_TEXT } from '../../shared/api-types';
 import { ApiRequestError } from '../api/client';
 import { createFakeApi } from '../test-helpers/fake-api';
 import { createCaseActions } from './case-actions';
@@ -69,6 +70,18 @@ describe('createCaseActions', () => {
     await expect(actions.decide('c1', { kind: 'allow' })).resolves.toEqual({
       ok: false,
       message: 'Already answered in the terminal',
+      waitEnded: false,
+    });
+  });
+
+  it('a 409 wait-ended gives the server text and waitEnded', async () => {
+    const { api, actions } = setup();
+    const body = { error: WAIT_ENDED_TEXT, code: 'wait-ended' };
+    api.reply('/v1/cases/c1/decision', new ApiRequestError(409, WAIT_ENDED_TEXT, undefined, body));
+    await expect(actions.decide('c1', { kind: 'allow' })).resolves.toEqual({
+      ok: false,
+      message: 'The wait ended before your answer arrived. Answer in the terminal.',
+      waitEnded: true,
     });
   });
 
@@ -78,6 +91,7 @@ describe('createCaseActions', () => {
     await expect(actions.decide('c1', { kind: 'allow' }, 200)).resolves.toEqual({
       ok: false,
       message: 'The hold was too short.',
+      waitEnded: false,
     });
   });
 
@@ -96,7 +110,11 @@ describe('createCaseActions', () => {
     const { api, actions } = setup();
     const first = actions.decide('c1', { kind: 'allow' });
     const second = actions.decide('c1', { kind: 'deny', note: null, stop: false });
-    await expect(second).resolves.toEqual({ ok: false, message: 'Still sending the last answer' });
+    await expect(second).resolves.toEqual({
+      ok: false,
+      message: 'Still sending the last answer',
+      waitEnded: false,
+    });
     expect(api.calls).toHaveLength(1);
     api.reply('/v1/cases/c1/decision', {});
     await expect(first).resolves.toEqual({ ok: true });
@@ -108,6 +126,7 @@ describe('createCaseActions', () => {
     await expect(actions.stopSession('s1')).resolves.toEqual({
       ok: false,
       message: 'This session is still starting.',
+      waitEnded: false,
     });
   });
 
@@ -117,6 +136,7 @@ describe('createCaseActions', () => {
     await expect(actions.sendAgain('c1')).resolves.toEqual({
       ok: false,
       message: 'Already answered in the terminal',
+      waitEnded: false,
     });
   });
 

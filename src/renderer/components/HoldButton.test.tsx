@@ -137,7 +137,9 @@ describe('HoldButton', () => {
 
   it('snaps back when the action fails, so the user can hold again', async () => {
     vi.useRealTimers();
-    const onComplete = vi.fn(() => Promise.resolve({ ok: false as const, message: 'no' }));
+    const onComplete = vi.fn(() =>
+      Promise.resolve({ ok: false as const, message: 'no', waitEnded: false }),
+    );
     render(
       <HoldButton label="Hold to allow once" holdMs={20} doneText={null} onComplete={onComplete} />,
     );

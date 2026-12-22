@@ -21,6 +21,7 @@ import {
   makeCaseHarness,
   nonce,
   OTHER_SESSION,
+  PROJECT,
   SESSION,
   WORKTREE,
   type CaseHarness,
@@ -509,6 +510,15 @@ function send(
   }
 }
 
+/** Posts a decision body as the UI does. */
+function decideByApi(caseId: string, body: unknown): Promise<Response> {
+  return api.request(`/v1/cases/${caseId}/decision`, {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(body),
+  });
+}
+
 const audits = (): AuditEntry[] => h.events('audit.refused').map((e) => e.payload as AuditEntry);
 
 describe('the route grid (spec 1.2, 1.6)', () => {
@@ -723,6 +733,67 @@ describe('the route grid (spec 1.2, 1.6)', () => {
     const dismiss = await decide(block, { decision: { kind: 'dismiss' }, holdMs: null });
     expect(dismiss.status, 'auto-block, no text × dismiss').toBe(200);
     expect(h.service.get(block)?.state).toBe('decided');
+  });
+
+  it('a permission past its deadline: allow, deny and allow-always 409 wait-ended, nothing logged', async () => {
+    await startGrid();
+    const bodies = [
+      { decision: { kind: 'allow' }, holdMs: null },
+      DENY,
+      { decision: { kind: 'allow-always', rule: 'Bash(npm test)' }, holdMs: null },
+    ];
+    for (const body of bodies) {
+      const caseId = await openCase(h.permission({ command: 'npm test' }));
+      h.advance(HOLD_DEADLINE_S);
+      const events = h.events().length;
+      const res = await decideByApi(caseId, body);
+      const row = `permission, past deadline × ${body.decision.kind}`;
+      expect(res.status, row).toBe(409);
+      expect(await res.json(), row).toEqual({
+        error: 'The wait ended before your answer arrived. Answer in the terminal.',
+        code: 'wait-ended',
+      });
+      expect(h.events(), row).toHaveLength(events);
+      expect(h.service.get(caseId)?.state, row).toBe('open');
+    }
+  });
+
+  it('an auto-block without its text past a deadline × allow: the A1 refusal, not wait-ended', async () => {
+    await startGrid();
+    const waitUntil = h.now().toISOString();
+    const block = h.derived('auto-block', null, { waitUntil }).caseId;
+    h.advance(1);
+    const events = h.events().length;
+    const res = await decideByApi(block, { decision: { kind: 'allow' }, holdMs: null });
+    expect(res.status).toBe(422);
+    expect(await res.json()).toEqual({
+      error: 'The command of this block was not kept. Dismiss it, or run it again in the session.',
+      field: 'decision',
+    });
+    expect(h.events()).toHaveLength(events);
+  });
+
+  it('a permission closed by session-removed × allow and deny: 409 without wait-ended, nothing logged', async () => {
+    await startGrid();
+    for (const body of [{ decision: { kind: 'allow' }, holdMs: null }, DENY]) {
+      const caseId = await openCase(h.permission());
+      h.store.append({
+        id: randomUUID(),
+        type: 'case.closed',
+        at: h.now().toISOString(),
+        sessionId: SESSION,
+        projectId: PROJECT,
+        payload: { caseId, signal: 'session-removed' },
+      });
+      expect(h.service.get(caseId)?.state).toBe('closed-elsewhere');
+      // Past the deadline as well: a closed case keeps its own refusal.
+      h.advance(HOLD_DEADLINE_S);
+      const events = h.events().length;
+      const res = await decideByApi(caseId, body);
+      expect(res.status, body.decision.kind).toBe(409);
+      expect(await res.json()).toEqual({ error: 'Already answered in the terminal' });
+      expect(h.events()).toHaveLength(events);
+    }
   });
 });
 
