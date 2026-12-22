@@ -89,6 +89,14 @@ describe('cardModel actions and keys', () => {
     expect(model.keys.enter).toBeNull();
   });
 
+  it('card model: an auto-block of only a hidden space (U+00A0) offers Allow once, raw or as its marker', () => {
+    // The server sends the marker and decides on the raw text: both must count as text.
+    for (const command of ['\u00a0', '⟨U+00A0⟩']) {
+      const model = cardModel(caseFixture('auto-block', { command }), FIXTURE_NOW);
+      expect(model.primary).toEqual({ kind: 'allow', label: 'Allow once' });
+    }
+  });
+
   it('card model: an allowed auto-block without command that a restart left undelivered offers no Send again', () => {
     const model = cardModel(
       caseFixture('auto-block', {

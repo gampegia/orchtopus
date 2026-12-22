@@ -958,6 +958,17 @@ describe('A1: an auto-block without its command offers only Dismiss', () => {
     }
   });
 
+  it('text of only a hidden space (U+00A0) is text: the view names its marker, allow is taken and the turn names it', async () => {
+    h.observe(SESSION, IDLE);
+    const { caseId } = h.derived('auto-block', '\u00a0');
+    expect(h.service.get(caseId)?.command).toBe('⟨U+00A0⟩');
+    const view = await h.service.decide(caseId, { decision: { kind: 'allow' }, holdMs: null });
+    expect(view.state).toBe('decided');
+    h.service.sweep();
+    expect(h.writes).toHaveLength(1);
+    expect(h.writes[0]?.[1]).toContain('Auto mode blocked this command: ⟨U+00A0⟩ (risk: ');
+  });
+
   /** An auto-block without text that an older version decided `allow` (logged directly). */
   function legacyAllowedBlock(): string {
     const { caseId } = h.derived('auto-block', null);
