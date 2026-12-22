@@ -241,19 +241,60 @@ export interface PushContext {
 /** A path that is a repository config file (`.git/config`, `.git\\config`). */
 const GIT_CONFIG_FILE = /(^|[\\/])\.git[\\/]+config$/i;
 
+/** True for an argument that names a repository config file, also as `--file=...` or `of=...`. */
+function namesGitConfig(arg: string): boolean {
+  return GIT_CONFIG_FILE.test(arg.replace(/^(-*[a-z][\w-]*=|-f)/i, ''));
+}
+
+/** Programs that only read the files they name; any other program may write them. */
+const FILE_READERS = new Set(
+  (
+    'cat bat less more head tail grep egrep fgrep rg wc ls stat file diff cmp nl cut ' +
+    'sha256sum md5sum test [ echo printf dir type findstr get-content gc select-string sls ' +
+    'get-item gi get-childitem gci test-path resolve-path write-output write-host'
+  ).split(' '),
+);
+/** `git config` options and sub-commands that only read. */
+const GIT_CONFIG_READ = /^(--get(-all|-regexp|-urlmatch)?|--list|-l)$/i;
+
+/** `git config` that sets `include.path` or `includeIf.*`, or writes a repository config file. */
+function gitWritesConfig(call: NormalCall): boolean {
+  const at = call.args.findIndex((a) => a.toLowerCase() === 'config');
+  if (at === -1) return false;
+  const words = call.args.slice(at + 1);
+  if (/^(get|list)$/i.test(words[0] ?? '') || words.some((a) => GIT_CONFIG_READ.test(a))) {
+    return false;
+  }
+  return words.some((a) => /^include(if\.|\.path)/i.test(a) || namesGitConfig(a));
+}
+
+/** True when the call writes the repository config, or points it at another file. */
+function writesGitConfig(call: NormalCall): boolean {
+  if (call.redirects.some((r) => r.op.includes('>') && GIT_CONFIG_FILE.test(r.target))) {
+    return true;
+  }
+  if (call.program === 'git') return gitWritesConfig(call);
+  if (FILE_READERS.has(call.program)) return false;
+  const named = call.args.some(namesGitConfig);
+  // `sed` writes only with `-i`.
+  if (call.program === 'sed')
+    return named && call.args.some((a) => /^(-[a-z]*i|--in-place)/i.test(a));
+  return named;
+}
+
 /**
- * True when a call of the command writes the repository config, or points it at another file
- * (`include.path`, `includeIf.*`): the stored push options read before the push are then not
- * the ones it uses (fix round 1, security N1). A read of the file counts too; the hold is cheap.
+ * True when a call before the push writes the repository config: the stored push options the
+ * check reads are then not the ones the push uses (security N1). A read, or a write after the
+ * push, does not count (fix round 2, code N2); a write in a loop or another flow whose order the
+ * reader does not tell counts.
  */
-function rewritesGitConfig(calls: readonly NormalCall[]): boolean {
+function configWrittenBefore(calls: readonly NormalCall[], push: number): boolean {
+  const pushSeq = calls[push]?.seq ?? null;
   return calls.some(
-    (c) =>
-      c.redirects.some((r) => GIT_CONFIG_FILE.test(r.target)) ||
-      (c.program !== 'git' && c.args.some((a) => GIT_CONFIG_FILE.test(a))) ||
-      (c.program === 'git' &&
-        c.args.some((a) => a.toLowerCase() === 'config') &&
-        c.args.some((a) => /^include(if\.|\.path)/i.test(a) || GIT_CONFIG_FILE.test(a))),
+    (c, i) =>
+      i !== push &&
+      writesGitConfig(c) &&
+      (i < push || pushSeq === null || (c.seq ?? null) === null),
   );
 }
 
@@ -323,10 +364,9 @@ export async function pushFindings(
   const protectedNames = new Set(ctx.protectedBranches.map((b) => b.toLowerCase()));
   const out: Finding[] = [];
   const pushOptions = new Map<string, Promise<string[] | 'unreadable'>>();
-  const configRewritten = prClauses.length > 0 && rewritesGitConfig(calls);
   // HEAD per folder, as checkouts earlier in the command leave it.
   const heads = new Map<string, Head[]>();
-  for (const call of calls) {
+  for (const [i, call] of calls.entries()) {
     if (call.program !== 'git') continue;
     const key = call.cwd.kind === 'known' ? call.cwd.path.toLowerCase() : '?';
     const before = heads.get(key) ?? [{ kind: 'disk' }];
@@ -339,7 +379,13 @@ export async function pushFindings(
     if (plan === null) continue;
     if (prClauses.length > 0) {
       out.push(
-        ...(await storedPushOptionFindings(call, ctx, pushOptions, prClauses, configRewritten)),
+        ...(await storedPushOptionFindings(
+          call,
+          ctx,
+          pushOptions,
+          prClauses,
+          configWrittenBefore(calls, i),
+        )),
       );
     }
     if (clauses.length === 0) continue;

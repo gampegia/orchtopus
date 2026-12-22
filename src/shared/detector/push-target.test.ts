@@ -278,6 +278,32 @@ describe('push-protected-branch', () => {
     expect(await run('git push -o "$OPTION" origin upload-fix')).toEqual(UNREADABLE);
   });
 
+  it('C1 fix 2 (N2): only a config write before the push holds it', async () => {
+    const deps = detectorDeps({ git: gitStub() });
+    const run = async (command: string): Promise<Verdict> =>
+      (await analyze(shellInput(command, { worktree: feature.root }), deps)).verdict;
+    for (const command of [
+      'git config --file .git/config a.b c && git push origin upload-fix',
+      'git config --file=.git/config a.b c && git push origin upload-fix',
+      'git config include.path ../mr.cfg && git push origin upload-fix',
+      'sed -i s/a/b/ .git/config && git push origin upload-fix',
+      'dd if=mr.cfg of=.git/config && git push origin upload-fix',
+      'echo x >> .git/config & git push origin upload-fix',
+      'node edit.mjs .git/config; git push origin upload-fix',
+    ]) {
+      expect(await run(command), command).toEqual(UNREADABLE);
+    }
+    for (const command of [
+      'git config -f .git/config --list && git push origin upload-fix',
+      'git config --get include.path; git push origin upload-fix',
+      'sed -n 1p .git/config && git push origin upload-fix',
+      'wc -l < .git/config && git push origin upload-fix',
+      'git push origin upload-fix && git config include.path ../mr.cfg',
+    ]) {
+      expect(await run(command), command).toEqual({ kind: 'pass' });
+    }
+  });
+
   it('round 1: heads/main and an inline remote.<name>.push are read', async () => {
     const deps = detectorDeps({ git: gitStub() });
     const run = async (command: string): Promise<Verdict> =>
