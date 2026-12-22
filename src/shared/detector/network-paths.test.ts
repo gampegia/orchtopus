@@ -27,8 +27,26 @@ vi.mock('node:fs', async (importOriginal) => {
   return { ...real, default: { ...real, realpathSync, lstatSync }, realpathSync, lstatSync };
 });
 
+/** Folders the link walk reports as a link to a network share (D2), in lower case. */
+const linkedToShare = vi.hoisted(() => new Set<string>());
+
+vi.mock('./links', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./links')>();
+  const { win32 } = await import('node:path');
+  return {
+    ...real,
+    findNetworkLink: (path: string, fs?: import('./links').LinkFs) => {
+      const full = win32.resolve(path).toLowerCase();
+      for (const link of linkedToShare) {
+        if (full === link || full.startsWith(`${link}\\`)) return link;
+      }
+      return real.findNetworkLink(path, fs);
+    },
+  };
+});
+
 const { analyze } = await import('./analyze');
-const { detectorDeps, gitStub, memoryFs, shellInput } =
+const { TEST_WORKTREE, detectorDeps, gitStub, memoryFs, shellInput } =
   await import('./test-helpers/detector-deps');
 
 /** A network path after Windows normalising; `\\?\C:\` and `\\.\C:\` are local. */
@@ -90,6 +108,29 @@ describe('network paths are never touched', () => {
     );
     expect(verdict).toEqual({ kind: 'hold', ruleIds: ['delete-recursive'] });
     expect(network).toEqual([]);
+  });
+
+  it('D2: a cd through a worktree link to a share reads no package.json and runs no git there', async () => {
+    const share = `${TEST_WORKTREE}\\share`;
+    linkedToShare.add(share.toLowerCase());
+    try {
+      for (const command of ['cd share && npm run build', 'cd share && git push']) {
+        const fs = memoryFs({ [`${share}\\package.json`]: '{"scripts":{"build":"tsc"}}' });
+        const git = gitStub();
+        await analyze(shellInput(command), detectorDeps({ fs, git }));
+        const behind = [...fs.reads, ...git.calls].filter((p) =>
+          p
+            .replace(/^\w+\(/, '')
+            .toLowerCase()
+            .startsWith(share.toLowerCase()),
+        );
+        expect(behind, command).toEqual([]);
+      }
+      const push = await run('cd share && git push');
+      expect(push.verdict).toEqual({ kind: 'hold', ruleIds: ['unreadable-command'] });
+    } finally {
+      linkedToShare.clear();
+    }
   });
 
   it('a cd into a share reads no package.json and runs no git there', async () => {

@@ -42,6 +42,15 @@ export function isNetworkPath(path: string): boolean {
   return w.startsWith('\\\\');
 }
 
+/**
+ * A network path, or a path whose way leads off the drive over a link (D2): a worktree link to a
+ * share is as remote as the share itself. Only `lstat` and `readlink` run, never a realpath. A
+ * relative path is read against the process folder, so callers pass a resolved path.
+ */
+export function isNetworkOrLinked(path: string, fs?: LinkFs): boolean {
+  return isNetworkPath(path) || findNetworkLink(path, fs) !== null;
+}
+
 /** Real paths already resolved in one analysis, by resolved path in lower case. */
 export type RealPathCache = Map<string, string>;
 

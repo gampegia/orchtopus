@@ -1,9 +1,10 @@
 // Re-review N1 (spec 5.3 "Network paths"): a call whose folder is a network share must not make
 // the detector read files there or run git there. The guard wraps the injected git and file
 // system once per analysis: git in a network folder answers null (git failed, so the target is
-// unknown and holds), a file read on a network path fails as a missing file would.
+// unknown and holds), a file read on a network path fails as a missing file would. A folder
+// reached over a link to a share counts as a network path too (D2).
 import { readFile } from 'node:fs/promises';
-import { isNetworkPath } from './paths';
+import { isNetworkOrLinked } from './paths';
 import type { DetectorDeps, DetectorFs, DetectorGit } from './types';
 
 const nodeFs: DetectorFs = {
@@ -18,7 +19,7 @@ function networkError(path: string): Error {
 
 function guardGit(git: DetectorGit): DetectorGit {
   const local = <T>(cwd: string, run: () => Promise<T>): Promise<T | null> =>
-    isNetworkPath(cwd) ? Promise.resolve(null) : run();
+    isNetworkOrLinked(cwd) ? Promise.resolve(null) : run();
   return {
     hasTrackedBelow: (cwd, path) => local(cwd, () => git.hasTrackedBelow(cwd, path)),
     currentBranch: (cwd) => local(cwd, () => git.currentBranch(cwd)),
@@ -31,10 +32,11 @@ function guardGit(git: DetectorGit): DetectorGit {
 function guardFs(fs: DetectorFs): DetectorFs {
   return {
     readFile: (path, encoding) =>
-      isNetworkPath(path) ? Promise.reject(networkError(path)) : fs.readFile(path, encoding),
-    lstat: (path) => (isNetworkPath(path) ? Promise.reject(networkError(path)) : fs.lstat(path)),
+      isNetworkOrLinked(path) ? Promise.reject(networkError(path)) : fs.readFile(path, encoding),
+    lstat: (path) =>
+      isNetworkOrLinked(path) ? Promise.reject(networkError(path)) : fs.lstat(path),
     realpath: (path) =>
-      isNetworkPath(path) ? Promise.reject(networkError(path)) : fs.realpath(path),
+      isNetworkOrLinked(path) ? Promise.reject(networkError(path)) : fs.realpath(path),
   };
 }
 
