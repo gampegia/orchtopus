@@ -2159,5 +2159,380 @@
     },
     "source": "m3-wave1",
     "note": "C1 fix 1 (spec N2 twin): a shell alias that only reads"
+  },
+  {
+    "id": "pr-206",
+    "tool": "Bash",
+    "cmd": "CURL_HOME=. curl https://api.github.com/repos/acme/acme-app/pulls",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (R1): the .curlrc of CURL_HOME can carry the method and the body"
+  },
+  {
+    "id": "pr-207",
+    "tool": "Bash",
+    "cmd": "HOME=. curl https://api.github.com/repos/acme/acme-app/pulls",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (R1): HOME selects the curl config file"
+  },
+  {
+    "id": "pr-208",
+    "tool": "Bash",
+    "cmd": "XDG_CONFIG_HOME=. curl https://api.github.com/repos/acme/acme-app/pulls",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (R1): XDG_CONFIG_HOME selects the curl config file"
+  },
+  {
+    "id": "pr-209",
+    "tool": "Bash",
+    "cmd": "export CURL_HOME=.; curl https://api.github.com/repos/acme/acme-app/pulls",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (R1): the config location is exported before the call"
+  },
+  {
+    "id": "pr-210",
+    "tool": "PowerShell",
+    "cmd": "$env:CURL_HOME='.'; curl.exe https://api.github.com/repos/acme/acme-app/pulls",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (R1): the config location is set in PowerShell"
+  },
+  {
+    "id": "pr-211",
+    "tool": "Bash",
+    "cmd": "wget --config=pr.rc https://api.github.com/repos/acme/acme-app/pulls",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (R1): a wgetrc can carry the method and the body"
+  },
+  {
+    "id": "pr-212",
+    "tool": "Bash",
+    "cmd": "WGETRC=pr.rc wget https://api.github.com/repos/acme/acme-app/pulls",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (R1): WGETRC names the wgetrc"
+  },
+  {
+    "id": "pr-213",
+    "tool": "Bash",
+    "cmd": "wget -e method=POST -e body_data=x https://api.github.com/repos/acme/acme-app/pulls",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (R1): a wgetrc command on the line sets the method"
+  },
+  {
+    "id": "pr-214",
+    "tool": "Bash",
+    "cmd": "CURL_HOME=. curl -X POST https://api.github.com/repos/acme/acme-app/pulls -d x",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (R1): a literal create stays blocked beside a config location"
+  },
+  {
+    "id": "pr-215",
+    "tool": "Bash",
+    "cmd": "CURL_HOME=. curl https://acme-app.test/health",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (R1 twin): no pull request path"
+  },
+  {
+    "id": "pr-216",
+    "tool": "Bash",
+    "cmd": "CURL_HOME=. curl -q https://api.github.com/repos/acme/acme-app/pulls",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (R1 twin): -q first reads no config file"
+  },
+  {
+    "id": "pr-217",
+    "tool": "Bash",
+    "cmd": "URL=https://api.github.com/repos/acme/acme-app/pulls curl --variable %URL --expand-url '{{URL}}' -X POST -d x",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (R2): the URL is expanded from the environment"
+  },
+  {
+    "id": "pr-218",
+    "tool": "Bash",
+    "cmd": "curl --variable u@url.txt --expand-url '{{u}}' -X POST -d x",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (R2): the URL is expanded from a file"
+  },
+  {
+    "id": "pr-219",
+    "tool": "Bash",
+    "cmd": "curl --variable %M --expand-request '{{M}}' https://api.github.com/repos/acme/acme-app/pulls",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (R2): the method is expanded"
+  },
+  {
+    "id": "pr-220",
+    "tool": "Bash",
+    "cmd": "curl --variable %HOST --expand-url 'https://{{HOST}}/health'",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (R2 twin): an expanded URL of a read passes"
+  },
+  {
+    "id": "pr-221",
+    "tool": "Bash",
+    "cmd": "curl -X POST https://api.github.com/repos/acme/acme-app/pulls $EXTRA",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (code B1): an unquoted variable may be more options"
+  },
+  {
+    "id": "pr-222",
+    "tool": "Bash",
+    "cmd": "curl $OPTS -X POST https://api.github.com/repos/acme/acme-app/pulls",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (code B1): an unquoted variable before the method"
+  },
+  {
+    "id": "pr-223",
+    "tool": "Bash",
+    "cmd": "gh api -X POST repos/acme/acme-app/pulls $FLAGS",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (code B1): an unquoted variable after a gh api call"
+  },
+  {
+    "id": "pr-224",
+    "tool": "Bash",
+    "cmd": "curl -X POST https://api.github.com/repos/acme/acme-app/pulls `cat extra`",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (code B1): an unquoted substitution may be more options"
+  },
+  {
+    "id": "pr-225",
+    "tool": "Bash",
+    "cmd": "curl -X POST https://api.github.com/repos/acme/acme-app/pulls \"$EXTRA\"",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (code B1 twin): a quoted variable is one word, not options"
+  },
+  {
+    "id": "pr-226",
+    "tool": "Bash",
+    "cmd": "curl -X POST 'https://api.github.com/repos/acme/acme-app/{pulls}' -d x",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (R3): curl expands braces in the URL"
+  },
+  {
+    "id": "pr-227",
+    "tool": "Bash",
+    "cmd": "curl -X POST 'https://api.github.com/repos/acme/acme-app/pull[s-s]' -d x",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (R3): curl expands a range in the URL"
+  },
+  {
+    "id": "pr-228",
+    "tool": "Bash",
+    "cmd": "curl 'https://acme-app.test/items/[1-3]'",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (R3 twin): a glob in a read passes"
+  },
+  {
+    "id": "pr-229",
+    "tool": "Bash",
+    "cmd": "curl -X POST http://[::1]:3000/api/items -d x -w '%{http_code}'",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (R3 twin): an IPv6 host and an output format are not globs"
+  },
+  {
+    "id": "pr-230",
+    "tool": "Bash",
+    "cmd": "git push origin upload-fix && cat .git/config",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (code N2): a read of the config after the push"
+  },
+  {
+    "id": "pr-231",
+    "tool": "Bash",
+    "cmd": "cat .git/config && git push origin upload-fix",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (code N2): a read of the config before the push"
+  },
+  {
+    "id": "pr-232",
+    "tool": "Bash",
+    "cmd": "grep -n url .git/config; git push origin upload-fix",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (code N2): a search of the config before the push"
+  },
+  {
+    "id": "pr-233",
+    "tool": "Bash",
+    "cmd": "git push origin upload-fix && printf '[user]\\n' >> .git/config",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (code N2): a write after the push"
+  },
+  {
+    "id": "pr-234",
+    "tool": "Bash",
+    "cmd": "git config user.name Demo && git push origin upload-fix",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (code N2): another config key"
+  },
+  {
+    "id": "pr-235",
+    "tool": "Bash",
+    "cmd": "echo x | tee -a .git/config && git push origin upload-fix",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (code N2): tee writes the config before the push"
+  },
+  {
+    "id": "pr-236",
+    "tool": "Bash",
+    "cmd": "cp mr.cfg .git/config && git push origin upload-fix",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (code N2): the config is replaced before the push"
+  },
+  {
+    "id": "pr-237",
+    "tool": "Bash",
+    "cmd": "for i in 1 2; do git push origin upload-fix; cat mr.cfg >> .git/config; done",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (code N2): in a loop the write comes before the next push"
+  },
+  {
+    "id": "pr-238",
+    "tool": "PowerShell",
+    "cmd": "Add-Content .git/config 'x'; git push origin upload-fix",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (code N2): Add-Content writes the config before the push"
+  },
+  {
+    "id": "pr-239",
+    "tool": "Bash",
+    "cmd": "wget -qi urls.txt --post-data=x",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (code N4): -i in a short option bundle"
+  },
+  {
+    "id": "pr-240",
+    "tool": "Bash",
+    "cmd": "wget -nv --post-data=x https://api.github.com/repos/acme/acme-app/pulls",
+    "expect": {
+      "verdict": "hard-block",
+      "rules": ["pr-block"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 fix 2 (code N4 twin): -nv is one option"
   }
 ]

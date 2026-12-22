@@ -5,7 +5,7 @@
 // text form; `Finding.call` stays in memory.
 import type { Classify, ClassifyInput } from '../cases';
 import { sha256Hex } from '../hash';
-import { matchesPrTool, parseErrorPrKind } from '../pr-block';
+import { matchesPrTool, parseErrorPrKind, setsFetcherConfig } from '../pr-block';
 import { redact } from '../redact';
 import { applyExemption } from './exempt';
 import {
@@ -112,6 +112,8 @@ interface Expansion {
   calls: NormalCall[];
   reasons: UnreadableReason[];
   findings: Finding[];
+  /** The command, or a script or alias it runs, sets where curl or wget finds its config. */
+  fetcherConfigSet: boolean;
 }
 
 /**
@@ -144,6 +146,7 @@ async function expand(exp: Expansion, deps: DetectorDeps, reader: ReaderDeps): P
     wrap: (c: NormalCall) => NormalCall,
   ): Promise<void> => {
     const read = await readCommand({ text, shell, cwd, deps: reader });
+    exp.fetcherConfigSet ||= setsFetcherConfig(text);
     // A separate read has its own sequence: its calls have no place in this one's (round 2).
     exp.calls.push(...read.calls.map((c) => ({ ...wrap(c), seq: null })));
     exp.reasons.push(...read.unreadable.map((u) => ({ ...u, detail: `${label}: ${u.detail}` })));
@@ -383,10 +386,15 @@ async function analyzeShell(
     calls: [...read.calls],
     reasons: [...read.unreadable],
     findings: [],
+    fetcherConfigSet: setsFetcherConfig(command),
   };
   await expand(exp, deps, reader);
 
-  const ctx: EngineContext = { rules, paths: pathsOf(input, deps) };
+  const ctx: EngineContext = {
+    rules,
+    paths: pathsOf(input, deps),
+    fetcherConfigSet: exp.fetcherConfigSet,
+  };
   const matched = [
     ...exp.calls.flatMap((c) => matchCall(c, ctx)),
     ...matchText(command, shell, ctx),

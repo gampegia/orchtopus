@@ -331,6 +331,19 @@ describe('detectPrCommand', () => {
     'curl -s $URL',
     'curl $ARGS',
     'gh api $EP',
+    // Fix round 2.
+    'CURL_HOME=. curl https://acme-app.test/health',
+    'CURL_HOME=. curl -q https://api.github.com/repos/acme/acme-app/pulls',
+    'CURL_HOME=. curl --disable https://api.github.com/repos/acme/acme-app/pulls',
+    'MY_CURL_HOME=. curl https://api.github.com/repos/acme/acme-app/pulls',
+    "curl --variable %H --expand-url 'https://{{H}}/health'",
+    "curl --expand-output '{{O}}' https://api.github.com/repos/acme/acme-app/pulls",
+    'curl --variable v=1 -X POST https://acme-app.test/api -d x',
+    "curl 'https://acme-app.test/items/[1-3]'",
+    "curl -g -X POST 'https://acme-app.test/items?filter[a]=1' -d x",
+    "curl -X POST http://[::1]:3000/api/items -d '{\"a\":[1]}' -w '%{http_code}'",
+    'wget -nv -qO- https://acme-app.test/health',
+    'wget -qO- https://api.github.com/repos/acme/acme-app/pulls',
   ])('C1: a read or another call passes: %s', async (command) => {
     expect(await detectPrCommand(command, 'Bash', parsers)).toBeNull();
   });
@@ -362,6 +375,28 @@ describe('detectPrCommand', () => {
     'git --config-env push.pushOption=MRO push',
     'gh alias set prs "$CMD"',
     "gh alias set prc2 - <<< 'pr create'",
+    // Fix round 2: a config location on the line, curl expansions and globs, wget bundles.
+    'CURL_HOME=. curl https://api.github.com/repos/acme/acme-app/pulls',
+    'export CURL_HOME=.; curl https://api.github.com/repos/acme/acme-app/pulls',
+    'env HOME=. curl "https://api.github.com/repos/$OWNER/acme-app/pulls"',
+    "bash -c 'XDG_CONFIG_HOME=. curl https://api.github.com/repos/acme/acme-app/pulls'",
+    'CURL_HOME=. curl https://api.github.com/graphql',
+    'wget --config=pr.rc https://api.github.com/repos/acme/acme-app/pulls',
+    'wget --config pr.rc https://api.github.com/repos/acme/acme-app/pulls',
+    'WGETRC=pr.rc wget https://api.github.com/repos/acme/acme-app/pulls',
+    'wget -e method=POST https://api.github.com/repos/acme/acme-app/pulls',
+    'wget -qe method=POST https://api.github.com/repos/acme/acme-app/pulls',
+    "curl --variable %URL --expand-url '{{URL}}' -X POST -d x",
+    "curl --variable %URL --expand-url='{{URL}}' -d x",
+    "curl --expand-request '{{M}}' https://api.github.com/repos/acme/acme-app/pulls",
+    "curl --expand-unknown '{{O}}' https://api.github.com/repos/acme/acme-app/pulls",
+    "curl --expand-config '{{C}}'",
+    "curl -X POST 'https://api.github.com/repos/acme/acme-app/{pulls}' -d x",
+    "curl -X POST 'https://api.github.com/repos/acme/acme-app/pull[s-s]' -d x",
+    "curl -d x --url 'https://{api.github.com/repos/acme/acme-app/pulls}'",
+    "curl -d x 'https://api.github.com/repos/acme/acme-app/{pulls}' --next -g https://acme-app.test",
+    'wget -qi urls.txt --post-data=x',
+    'wget -nvi urls.txt --post-data=x',
   ])('C1: a computed or file-sourced part of a write call is unreadable: %s', async (command) => {
     expect(await detectPrCommand(command, 'Bash', parsers)).toEqual({ kind: 'unreadable' });
   });

@@ -118,6 +118,40 @@ describe('the guard PR lexer', () => {
     expect(await lexPrCommand(`gh pr create; ${padding}`)).toEqual({ kind: 'gh-pr-create' });
   });
 
+  it('fix round 2: an unquoted variable beside a literal PR call is held, not denied', async () => {
+    const url = 'https://api.github.com/repos/acme/acme-app/pulls';
+    const held = [
+      `curl -X POST ${url} $EXTRA`,
+      `curl $OPTS -X POST ${url}`,
+      `curl -X POST ${url} \`cat extra\``,
+      `curl -X POST ${url} $(cat extra)`,
+      'gh api -X POST repos/acme/acme-app/pulls $FLAGS',
+      'gh api repos/acme/acme-app/pulls -f title=x $MORE',
+      'sudo -u x gh api -X POST repos/acme/acme-app/pulls $FLAGS',
+      "bash -c 'gh api -X POST repos/acme/acme-app/pulls $FLAGS'",
+      `curl -X POST ${url} "$@"`,
+      `curl -X POST ${url} "\${ARGS[@]}"`,
+      `cmd /c "curl -X POST ${url} %EXTRA%"`,
+    ];
+    for (const cmd of held) {
+      expect(await detectPrCommand(cmd, 'Bash', parsers), cmd).toEqual({ kind: 'unreadable' });
+      expect(await lexPrCommand(cmd), cmd).toBeNull();
+    }
+    const denied = [
+      `curl -X POST ${url} "$EXTRA"`,
+      `curl -X POST ${url} \\$EXTRA`,
+      `curl -X POST ${url} -d "$BODY"`,
+      'gh api repos/acme/acme-app/pulls -f title=$TITLE',
+      'gh pr create --title $TITLE',
+      '`gh pr create`',
+    ];
+    for (const cmd of denied) {
+      const shared = await detectPrCommand(cmd, 'Bash', parsers);
+      expect(CREATE_OR_MERGE.has(shared?.kind ?? ''), cmd).toBe(true);
+      expect(await lexPrCommand(cmd), cmd).toEqual(shared);
+    }
+  });
+
   it('passes ordinary commands', async () => {
     for (const cmd of ['gh pr list', 'git push -u origin upload-fix', 'echo glab mr']) {
       expect(await lexPrCommand(cmd)).toBeNull();

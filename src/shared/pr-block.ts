@@ -18,9 +18,9 @@ import {
   type UnreadableReason,
 } from './detector/read';
 import type { NormalCall, ParserHost, ReaderDeps } from './detector/types';
-import { apiWordsKind, prWordsKind, type PrKind } from './pr-api';
+import { apiWordsKind, prWordsKind, setsFetcherConfig, type PrKind } from './pr-api';
 
-export { normaliseApiPath, PR_API_PATHS } from './pr-api';
+export { normaliseApiPath, PR_API_PATHS, setsFetcherConfig } from './pr-api';
 
 /**
  * Fix round 1 (security N4): a text the reader could not parse (tree-sitter-powershell refuses
@@ -55,13 +55,17 @@ const MUTATIONS: readonly string[] = rulesJson.prApiMutations.names;
 
 /**
  * The PR kind of one call: a create, merge or auto-merge, `unreadable` when a computed word, a
- * file or stdin stands where the decision needs text, null otherwise.
+ * file or stdin stands where the decision needs text, null otherwise. `configSet`: the command
+ * sets where curl or wget finds its config file, which the call itself does not show.
  */
 export function prCommandKind(
   call: NormalCall,
   mutations: readonly string[] = MUTATIONS,
+  configSet = false,
 ): PrCommandKind | null {
-  return asWritten(call, (program) => prWordsKind(program, call.args, call.wild, mutations));
+  return asWritten(call, (program) =>
+    prWordsKind(program, call.args, call.wild, mutations, configSet),
+  );
 }
 
 /** The program word a call's text starts with: no folder, quotes or extension, lower case. */
@@ -147,8 +151,9 @@ export async function detectPrCommand(
     deps,
   });
   let unreadable = false;
+  const configSet = setsFetcherConfig(command);
   for (const call of read.calls) {
-    const kind = prCommandKind(call);
+    const kind = prCommandKind(call, MUTATIONS, configSet);
     if (kind === 'unreadable') unreadable = true;
     else if (kind !== null) return { kind };
   }

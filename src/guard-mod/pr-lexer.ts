@@ -13,7 +13,8 @@
 // `env`, `sudo -u x` or `timeout 30`, inside `bash -c` / `cmd /c` / `pwsh -Command` strings, and
 // as the program of PowerShell's `Start-Process` or .NET's `[Diagnostics.Process]::Start(...)`.
 // It errs toward blocking: a command nested deeper than it reads is blocked. A word it cannot
-// read (a variable, a file) is not blocked here: the helper's check holds it.
+// read (a variable, a file) is not blocked here: the helper's check holds it, also when an
+// unquoted variable stands beside a literal create or merge.
 
 import { PR_PROGRAMS, wordsKind, type PrKind, type WordWild } from '../shared/pr-api';
 
@@ -28,6 +29,11 @@ export const PR_BLOCK_REASON =
 
 interface Lexed {
   segments: string[][];
+  /**
+   * For each word of each segment: a variable or a substitution stands in it outside quotes, so
+   * Bash may split it into more words, options included (fix round 2, code B1).
+   */
+  bare: boolean[][];
   /** Command substitutions found inside double quotes; checked as commands of their own. */
   nested: string[];
 }
@@ -54,23 +60,45 @@ function closingParen(text: string, start: number): number {
   return text.length;
 }
 
-function lex(command: string): Lexed {
+/** A backtick with a later partner; before a line end it is PowerShell's line continuation. */
+function opensSubstitution(command: string, at: number): boolean {
+  return !/[\r\n]/.test(command.charAt(at + 1)) && command.includes('`', at + 1);
+}
+
+/** `"$@"` and `"${args[@]}"` stay several words inside double quotes. */
+const QUOTED_LIST = /\$@|\$\{@|\[@\]/;
+
+/** `cmd`: text for `cmd /c`, where an unquoted `%x%` is replaced before the words are split. */
+function lex(command: string, cmd = false): Lexed {
   const segments: string[][] = [];
+  const bare: boolean[][] = [];
   const nested: string[] = [];
   let segment: string[] = [];
+  let marks: boolean[] = [];
   let word: string | null = null;
+  let mark = false;
+  /** Inside an unquoted Bash backtick substitution. */
+  let substitution = false;
   /** `{` opened inside the current word (`repos/{owner}/{repo}/pulls`): literal, not a group. */
   let braces = 0;
 
   const endWord = (): void => {
-    if (word !== null) segment.push(word);
+    if (word !== null) {
+      segment.push(word);
+      marks.push(mark);
+    }
     word = null;
+    mark = false;
     braces = 0;
   };
   const endSegment = (): void => {
     endWord();
-    if (segment.length > 0) segments.push(segment);
+    if (segment.length > 0) {
+      segments.push(segment);
+      bare.push(marks);
+    }
     segment = [];
+    marks = [];
   };
 
   for (let i = 0; i < command.length; i++) {
@@ -84,6 +112,13 @@ function lex(command: string): Lexed {
       word = (word ?? '') + ch;
       braces--;
     } else if (SEPARATORS.has(ch)) {
+      if (ch === '`' && substitution) substitution = false;
+      else if (ch === '`' && opensSubstitution(command, i)) {
+        // The word the substitution stands in; its text is checked as a command of its own.
+        word = (word ?? '') + ch;
+        mark = true;
+        substitution = true;
+      }
       endSegment();
     } else if (ch === "'") {
       const end = command.indexOf("'", i + 1);
@@ -113,14 +148,16 @@ function lex(command: string): Lexed {
           text += c;
         }
       }
+      if (QUOTED_LIST.test(text)) mark = true;
       word = (word ?? '') + text;
       i = j;
     } else {
+      if ((ch === '$' && command.charAt(i - 1) !== '\\') || (cmd && ch === '%')) mark = true;
       word = (word ?? '') + ch;
     }
   }
   endSegment();
-  return { segments, nested };
+  return { segments, bare, nested };
 }
 
 /** The program name as a shell finds it: no folder, no extension, lower case. */
@@ -152,12 +189,14 @@ const POSIX_COMMAND_FLAG = /^-[a-z]*c[a-z]*$/;
 const KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{']);
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 /**
- * How computed a lexed word looks (quotes are gone): a PowerShell splat may stand for options; a
- * variable, a substitution or a cmd `%x%` stands for a positional, as PowerShell reads it. Bash
- * would split an unquoted variable into options too; the helper holds that form.
+ * How computed a lexed word looks (quotes are gone): a PowerShell splat, and a word with a
+ * variable or a substitution outside quotes (`bare`), may stand for options, as the helper's Bash
+ * reader reads it, so a PR call beside one is held by the helper and the app and not denied here
+ * (fix round 2, code B1). A quoted variable stands for a positional, and so does `%x%` outside
+ * `cmd /c` text.
  */
-function wordWild(word: string): WordWild {
-  if (/^@[A-Za-z_]/.test(word)) return 'any';
+function wordWild(word: string, bare: boolean): WordWild {
+  if (bare || /^@[A-Za-z_]/.test(word)) return 'any';
   if (/\$|%[A-Za-z_][^%\s]*%/.test(word)) return 'pos';
   return null;
 }
@@ -169,8 +208,13 @@ function isCommandFlag(shell: string, arg: string): boolean {
   );
 }
 
-/** Checks the program at `words[i]` with its arguments. */
-function detectProgram(words: readonly string[], i: number, depth: number): PrCommandKind | null {
+/** Checks the program at `words[i]` with its arguments; `bare` is parallel to `words`. */
+function detectProgram(
+  words: readonly string[],
+  bare: readonly boolean[],
+  i: number,
+  depth: number,
+): PrCommandKind | null {
   const program = programName(words[i] ?? '');
   const args = words.slice(i + 1);
 
@@ -184,13 +228,13 @@ function detectProgram(words: readonly string[], i: number, depth: number): PrCo
       rest.length === 1
         ? (rest[0] ?? '')
         : rest.map((w) => (/\s/.test(w) ? `"${w.replace(/"/g, '\\"')}"` : w)).join(' ');
-    return detect(text, depth + 1);
+    return detect(text, depth + 1, program === 'cmd');
   }
 
   if (!PR_PROGRAMS.has(program)) return null;
   const kind = wordsKind(
     program,
-    args.map((text) => ({ text, wild: wordWild(text) })),
+    args.map((text, k) => ({ text, wild: wordWild(text, bare[i + 1 + k] ?? false) })),
   );
   return kind === 'unreadable' ? null : kind;
 }
@@ -246,33 +290,40 @@ function detectLauncher(words: readonly string[], depth: number): PrCommandKind 
     const program = programName(rest[j] ?? '');
     if (!PR_PROGRAMS.has(program) && !SHELLS.has(program)) continue;
     const reordered = [rest[j] ?? '', ...rest.slice(0, j), ...rest.slice(j + 1)];
-    const kind = detectProgram(reordered, 0, depth);
+    // PowerShell text, where an unquoted variable is one argument.
+    const kind = detectProgram(reordered, [], 0, depth);
     if (kind !== null) return kind;
   }
   return null;
 }
 
-function detectSegment(words: readonly string[], depth: number): PrCommandKind | null {
+function detectSegment(
+  words: readonly string[],
+  bare: readonly boolean[],
+  depth: number,
+): PrCommandKind | null {
   const i = commandStart(words);
   if (i >= words.length) return null;
-  if (!WRAPPERS.has(programName(words[i] ?? ''))) return detectProgram(words, i, depth);
+  if (!WRAPPERS.has(programName(words[i] ?? ''))) {
+    return detectProgram(words, bare, i, depth);
+  }
   // Wrapper options may take values (`nice -n 10`, `sudo -u x`, `timeout 30`), so every later
   // word that names a tool or a shell is checked.
   for (let j = i + 1; j < words.length; j++) {
     const program = programName(words[j] ?? '');
     if (!PR_PROGRAMS.has(program) && !SHELLS.has(program)) continue;
-    const kind = detectProgram(words, j, depth);
+    const kind = detectProgram(words, bare, j, depth);
     if (kind !== null) return kind;
   }
   return null;
 }
 
-function detect(command: string, depth: number): PrCommandKind | null {
+function detect(command: string, depth: number, cmd = false): PrCommandKind | null {
   // Errs toward blocking: a command nested this deep is not read, so it cannot be ruled out.
   if (depth > MAX_DEPTH) return 'too-deep';
-  const { segments, nested } = lex(command);
-  for (const words of segments) {
-    const kind = detectSegment(words, depth);
+  const { segments, bare, nested } = lex(command, cmd);
+  for (const [n, words] of segments.entries()) {
+    const kind = detectSegment(words, bare[n] ?? [], depth);
     if (kind !== null) return kind;
   }
   for (const inner of nested) {

@@ -149,6 +149,8 @@ interface ApiRead {
   optionsFromFile: boolean;
   /** A computed word that may be an option (a write method, a body, a GET switch). */
   unknownOption: boolean;
+  /** A config file the line selects can add the method and the body (fix round 2, R1). */
+  configFile: boolean;
 }
 
 function emptyRead(): ApiRead {
@@ -161,6 +163,7 @@ function emptyRead(): ApiRead {
     urlFromFile: false,
     optionsFromFile: false,
     unknownOption: false,
+    configFile: false,
   };
 }
 
@@ -174,13 +177,14 @@ function apiDecision(read: ApiRead, mutations: readonly string[]): PrKind | 'unr
     method !== null && method !== '?'
       ? method !== 'GET' && method !== 'HEAD'
       : read.body && !read.readOnly;
-  if (!write && !unsure) return null;
+  if (!write && !unsure && !read.configFile) return null;
   if (read.urlFromFile) return 'unreadable';
   let unreadable = false;
   for (const url of read.urls) {
     if (url.wild !== null) {
       // A computed URL or endpoint of a write call; a computed read passes (B1).
       if (write || method === '?') unreadable = true;
+      else if (read.configFile && pathKind(normaliseApiPath(url.text)) !== null) unreadable = true;
       continue;
     }
     const path = normaliseApiPath(url.text);
@@ -196,7 +200,7 @@ function apiDecision(read: ApiRead, mutations: readonly string[]): PrKind | 'unr
       if (kind !== null) {
         if (!write || unsure) unreadable = true;
         else return kind;
-      } else if (unsure) unreadable = true;
+      } else if (unsure || read.configFile) unreadable = true;
       continue;
     }
     const kind = pathKind(path);
@@ -433,9 +437,32 @@ function curlBody(name: string, value: Word, read: ApiRead): void {
   });
 }
 
+/** An IPv6 host: its brackets are not a curl glob. */
+const IPV6_HOST = /^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^/@]*@)?\[[0-9a-f:.%]+\]/i;
+
+/**
+ * True when curl would expand `{a,b}` or `[1-3]` in the URL into a path the text does not show
+ * (fix round 2, R3). A URL that names a PR path as written keeps its kind.
+ */
+function hidesPathInGlob(url: Word): boolean {
+  return (
+    url.wild === null &&
+    /[{[]/.test(url.text.replace(IPV6_HOST, '')) &&
+    pathKind(normaliseApiPath(url.text)) === null
+  );
+}
+
 /** `curl`: method, body, URLs (positionals, `--url`, `--request-target`). */
 function readCurl(words: readonly Word[]): ApiRead {
   const read = emptyRead();
+  /** The words given as URLs, not the option values that are only URL candidates. */
+  const given = new Set<Word>();
+  const addUrl = (url: Word): void => {
+    read.urls.push(url);
+    given.add(url);
+  };
+  // `-g` counts for its own transfer only, so with `--next` it does not clear the others.
+  const glob = { off: false, next: false };
   for (let i = 0; i < words.length; i++) {
     const w = words[i] as Word;
     if (w.wild === 'any') {
@@ -445,7 +472,7 @@ function readCurl(words: readonly Word[]): ApiRead {
       continue;
     }
     if (w.wild !== null || !w.text.startsWith('-') || w.text === '-') {
-      read.urls.push(w);
+      addUrl(w);
       continue;
     }
     const takeNext = (): Word | null => {
@@ -454,9 +481,15 @@ function readCurl(words: readonly Word[]): ApiRead {
       i++;
       return n;
     };
-    const handle = (name: string, attached: string | null): void => {
-      const get = (): Word | null =>
-        attached !== null ? { text: attached, wild: null } : takeNext();
+    const handle = (option: string, attached: string | null): void => {
+      // `--expand-<option>`: curl fills `{{NAME}}` from its variables, which come from the
+      // environment or a file, so the value is computed (fix round 2, R2).
+      const expanded = option.startsWith('--expand-');
+      const name = expanded ? `--${option.slice('--expand-'.length)}` : option;
+      const get = (): Word | null => {
+        const v = attached !== null ? { text: attached, wild: null } : takeNext();
+        return v !== null && expanded && v.wild === null ? { text: v.text, wild: 'pos' } : v;
+      };
       if (CURL_METHOD.has(name)) {
         const v = get();
         if (v !== null) read.method = v.wild !== null ? '?' : v.text.toUpperCase();
@@ -465,9 +498,12 @@ function readCurl(words: readonly Word[]): ApiRead {
         if (v !== null) curlBody(name, v, read);
       } else if (name === '-G' || name === '--get') read.readOnly = true;
       else if (name === '-I' || name === '--head') read.method ??= 'HEAD';
+      else if (name === '-g' || name === '--globoff') glob.off = true;
+      else if (name === '--no-globoff') glob.off = false;
+      else if (name === '-:' || name === '--next') glob.next = true;
       else if (name === '--url' || name === '--request-target') {
         const v = get();
-        if (v !== null) read.urls.push(v);
+        if (v !== null) addUrl(v);
       } else if (name === '-K' || name === '--config') {
         get();
         read.optionsFromFile = true;
@@ -478,6 +514,9 @@ function readCurl(words: readonly Word[]): ApiRead {
         // A literal value stays a URL candidate: a wrong table entry cannot hide the URL.
         const v = get();
         if (v !== null && v.wild === null) read.urls.push(v);
+      } else if (expanded) {
+        get();
+        read.unknownOption = true;
       }
     };
     if (w.text.startsWith('--')) {
@@ -496,9 +535,15 @@ function readCurl(words: readonly Word[]): ApiRead {
       handle(flag, null);
     }
   }
+  if (!glob.off || glob.next) {
+    read.urls = read.urls.map((u) =>
+      given.has(u) && hidesPathInGlob(u) ? { text: u.text, wild: 'pos' } : u,
+    );
+  }
   return read;
 }
 
+/** `-e` and `-i` included: `readWget` gives them their own meaning. */
 const WGET_SHORT_VALUES = new Set([...'OoaPUtTwQleBDARi'.split('')]);
 const WGET_LONG_VALUES = new Set([
   '--output-document',
@@ -516,7 +561,6 @@ const WGET_LONG_VALUES = new Set([
   '--wait',
   '--quota',
   '--level',
-  '--execute',
   '--base',
   '--referer',
   '--load-cookies',
@@ -532,7 +576,6 @@ const WGET_LONG_VALUES = new Set([
   '--bind-address',
   '--proxy-user',
   '--proxy-password',
-  '--config',
 ]);
 
 /** `wget`: `--method`, `--post-data`, `--body-data` and their file forms, URLs. */
@@ -550,38 +593,63 @@ function readWget(words: readonly Word[]): ApiRead {
       read.urls.push(w);
       continue;
     }
-    const long = w.text.startsWith('--');
-    const { name, value } = long
-      ? longValue(w.text)
-      : { name: w.text.slice(0, 2), value: w.text.length > 2 ? w.text.slice(2) : null };
-    const get = (): Word | null => {
-      if (value !== null) return { text: value, wild: null };
-      const n = words[i + 1];
-      if (n === undefined) return null;
-      i++;
-      return n;
-    };
-    if (name === '--method') {
-      const v = get();
-      if (v !== null) read.method = v.wild !== null ? '?' : v.text.toUpperCase();
-    } else if (name === '--post-data' || name === '--body-data') {
-      const v = get();
-      if (v !== null) {
+    const handle = (name: string, attached: string | null): void => {
+      const get = (): Word | null => {
+        if (attached !== null) return { text: attached, wild: null };
+        const n = words[i + 1];
+        if (n === undefined) return null;
+        i++;
+        return n;
+      };
+      if (name === '--method') {
+        const v = get();
+        if (v !== null) read.method = v.wild !== null ? '?' : v.text.toUpperCase();
+      } else if (name === '--post-data' || name === '--body-data') {
+        const v = get();
+        if (v !== null) {
+          read.body = true;
+          if (name === '--post-data') read.method ??= 'POST';
+          read.queries.push({ text: v.text, computed: v.wild !== null, fromFile: false });
+        }
+      } else if (name === '--post-file' || name === '--body-file') {
+        get();
         read.body = true;
-        if (name === '--post-data') read.method ??= 'POST';
-        read.queries.push({ text: v.text, computed: v.wild !== null, fromFile: false });
+        if (name === '--post-file') read.method ??= 'POST';
+        read.queries.push({ text: '', computed: false, fromFile: true });
+      } else if (name === '-i' || name === '--input-file') {
+        get();
+        read.urlFromFile = true;
+      } else if (name === '--config' || name === '-e' || name === '--execute') {
+        // A wgetrc, or one of its commands, can set the method and the body (fix round 2, R1).
+        get();
+        read.configFile = true;
+      } else if (
+        WGET_LONG_VALUES.has(name) ||
+        (name.length === 2 && WGET_SHORT_VALUES.has(name.charAt(1)))
+      ) {
+        const v = get();
+        if (v !== null && v.wild === null) read.urls.push(v);
       }
-    } else if (name === '--post-file' || name === '--body-file') {
-      get();
-      read.body = true;
-      if (name === '--post-file') read.method ??= 'POST';
-      read.queries.push({ text: '', computed: false, fromFile: true });
-    } else if (name === '-i' || name === '--input-file') {
-      get();
-      read.urlFromFile = true;
-    } else if (long ? WGET_LONG_VALUES.has(name) : WGET_SHORT_VALUES.has(name.charAt(1))) {
-      const v = get();
-      if (v !== null && v.wild === null) read.urls.push(v);
+    };
+    if (w.text.startsWith('--')) {
+      const { name, value } = longValue(w.text);
+      handle(name, value);
+      continue;
+    }
+    // A short group (`-qi urls.txt`, fix round 2, code N4); `-nv`, `-nc` and the like are one
+    // option of two letters.
+    for (let j = 1; j < w.text.length; j++) {
+      const letter = w.text.charAt(j);
+      if (letter === 'n') {
+        j++;
+        continue;
+      }
+      const rest = w.text.slice(j + 1);
+      if (WGET_SHORT_VALUES.has(letter)) {
+        handle(`-${letter}`, rest === '' ? null : rest);
+        break;
+      }
+      handle(`-${letter}`, null);
     }
   }
   return read;
@@ -680,6 +748,29 @@ const FETCHERS: Readonly<Record<string, (words: readonly Word[]) => ApiRead>> = 
   'invoke-webrequest': readPowerShell,
   iwr: readPowerShell,
 };
+
+/**
+ * The environment names that select the config file of `curl` (`.curlrc`) or `wget` (wgetrc),
+ * set in the command itself: `NAME=`, `export NAME=`, `$env:NAME =` (fix round 2, R1).
+ */
+const FETCHER_CONFIG_ENV =
+  /\b(CURL_HOME|XDG_CONFIG_HOME|HOME|USERPROFILE|APPDATA|WGETRC|SYSTEM_WGETRC)\s*\+?=/i;
+
+/** True when `text` sets where `curl` or `wget` finds its config file. */
+export function setsFetcherConfig(text: string): boolean {
+  return FETCHER_CONFIG_ENV.test(text);
+}
+
+/** `curl -q` or `--disable` as the first word: curl reads no config file. */
+function readsNoConfig(program: string, words: readonly Word[]): boolean {
+  const first = words[0];
+  return (
+    program === 'curl' &&
+    first !== undefined &&
+    first.wild === null &&
+    (first.text === '-q' || first.text === '--disable')
+  );
+}
 
 /** The programs `wordsKind` reads. */
 export const PR_PROGRAMS: ReadonlySet<string> = new Set([
@@ -990,19 +1081,26 @@ function gitKind(words: readonly Word[]): PrKind | 'unreadable' | null {
 /**
  * The PR kind of one program call's words; `unreadable` when a computed word or a file or
  * stdin stands where the decision needs text; null otherwise. `program` is lower case without
- * folder or extension; `args` and `wild` are parallel.
+ * folder or extension; `args` and `wild` are parallel. `configSet`: the command sets where curl
+ * or wget finds its config file (`setsFetcherConfig`); it only turns a pass into `unreadable`.
  */
 export function wordsKind(
   program: string,
   words: readonly Word[],
   mutations: readonly string[] = PR_API_MUTATIONS,
   depth = 0,
+  configSet = false,
 ): PrKind | 'unreadable' | null {
   if (program === 'gh' || program === 'glab') return cliKind(program, words, mutations, depth);
   if (program === 'hub') return hubKind(words, mutations);
   if (program === 'git') return gitKind(words);
   const fetcher = FETCHERS[program];
-  return fetcher === undefined ? null : apiDecision(fetcher(words), mutations);
+  if (fetcher === undefined) return null;
+  const read = fetcher(words);
+  if (configSet && (program === 'curl' || program === 'wget') && !readsNoConfig(program, words)) {
+    read.configFile = true;
+  }
+  return apiDecision(read, mutations);
 }
 
 /**
@@ -1038,10 +1136,13 @@ export function prWordsKind(
   args: readonly string[],
   wild: readonly WordWild[],
   mutations: readonly string[] = PR_API_MUTATIONS,
+  configSet = false,
 ): PrKind | 'unreadable' | null {
   return wordsKind(
     program,
     args.map((text, i) => ({ text, wild: wild[i] ?? null })),
     mutations,
+    0,
+    configSet,
   );
 }
