@@ -29,6 +29,8 @@ vi.mock('node:fs', async (importOriginal) => {
 
 /** Folders (lower case) the link walk reports as a link to a share or as unreadable (D2). */
 const linkedToShare = vi.hoisted(() => new Map<string, 'network' | 'unreadable'>());
+/** Every path the link walk was asked about, resolved and in lower case. */
+const walked = vi.hoisted(() => [] as string[]);
 
 vi.mock('./links', async (importOriginal) => {
   const real = await importOriginal<typeof import('./links')>();
@@ -37,6 +39,7 @@ vi.mock('./links', async (importOriginal) => {
     ...real,
     findLinkProblem: (path: string, fs?: import('./links').LinkFs) => {
       const full = win32.resolve(path).toLowerCase();
+      walked.push(full);
       for (const [link, kind] of linkedToShare) {
         if (full === link || full.startsWith(`${link}\\`)) return { path: link, kind };
       }
@@ -48,6 +51,7 @@ vi.mock('./links', async (importOriginal) => {
 const { analyze } = await import('./analyze');
 const { TEST_WORKTREE, detectorDeps, gitStub, memoryFs, shellInput } =
   await import('./test-helpers/detector-deps');
+const { guardNetwork } = await import('./network-guard');
 
 /** A network path after Windows normalising; `\\?\C:\` and `\\.\C:\` are local. */
 const isNetwork = (p: string): boolean => {
@@ -128,6 +132,30 @@ describe('network paths are never touched', () => {
       }
       const push = await run('cd share && git push');
       expect(push.verdict).toEqual({ kind: 'hold', ruleIds: ['unreadable-command'] });
+    } finally {
+      linkedToShare.clear();
+    }
+  });
+
+  it('D2: one guard walks each folder once, and a new guard (a new analysis) walks again', async () => {
+    const share = `${TEST_WORKTREE}\\share`;
+    linkedToShare.set(share.toLowerCase(), 'network');
+    walked.length = 0;
+    try {
+      const git = gitStub();
+      const guarded = guardNetwork(detectorDeps({ fs: memoryFs({}), git }));
+      for (let i = 0; i < 3; i += 1) {
+        expect(await guarded.git.currentBranch(share)).toBeNull();
+        expect(await guarded.git.pushDefault(`${share}\\`)).toBeNull();
+      }
+      await expect(guarded.fs?.readFile(`${share}\\package.json`, 'utf8')).rejects.toThrow();
+      await expect(guarded.fs?.readFile(`${share}\\package.json`, 'utf8')).rejects.toThrow();
+      expect(git.calls).toEqual([]);
+      expect(walked).toEqual([share.toLowerCase(), `${share}\\package.json`.toLowerCase()]);
+      guardNetwork(detectorDeps({ fs: memoryFs({}), git }));
+      const again = guardNetwork(detectorDeps({ fs: memoryFs({}), git }));
+      expect(await again.git.currentBranch(share)).toBeNull();
+      expect(walked).toHaveLength(3);
     } finally {
       linkedToShare.clear();
     }
