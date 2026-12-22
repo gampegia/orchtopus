@@ -27,9 +27,31 @@ vi.mock('node:fs', async (importOriginal) => {
   return { ...real, default: { ...real, realpathSync, lstatSync }, realpathSync, lstatSync };
 });
 
+/** Folders (lower case) the link walk reports as a link to a share or as unreadable (D2). */
+const linkedToShare = vi.hoisted(() => new Map<string, 'network' | 'unreadable'>());
+/** Every path the link walk was asked about, resolved and in lower case. */
+const walked = vi.hoisted(() => [] as string[]);
+
+vi.mock('./links', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./links')>();
+  const { win32 } = await import('node:path');
+  return {
+    ...real,
+    findLinkProblem: (path: string, fs?: import('./links').LinkFs) => {
+      const full = win32.resolve(path).toLowerCase();
+      walked.push(full);
+      for (const [link, kind] of linkedToShare) {
+        if (full === link || full.startsWith(`${link}\\`)) return { path: link, kind };
+      }
+      return real.findLinkProblem(path, fs);
+    },
+  };
+});
+
 const { analyze } = await import('./analyze');
-const { detectorDeps, gitStub, memoryFs, shellInput } =
+const { TEST_WORKTREE, detectorDeps, gitStub, memoryFs, shellInput } =
   await import('./test-helpers/detector-deps');
+const { guardNetwork } = await import('./network-guard');
 
 /** A network path after Windows normalising; `\\?\C:\` and `\\.\C:\` are local. */
 const isNetwork = (p: string): boolean => {
@@ -90,6 +112,53 @@ describe('network paths are never touched', () => {
     );
     expect(verdict).toEqual({ kind: 'hold', ruleIds: ['delete-recursive'] });
     expect(network).toEqual([]);
+  });
+
+  it('D2: a cd through a worktree link to a share reads no package.json and runs no git there', async () => {
+    const share = `${TEST_WORKTREE}\\share`;
+    linkedToShare.set(share.toLowerCase(), 'network');
+    try {
+      for (const command of ['cd share && npm run build', 'cd share && git push']) {
+        const fs = memoryFs({ [`${share}\\package.json`]: '{"scripts":{"build":"tsc"}}' });
+        const git = gitStub();
+        await analyze(shellInput(command), detectorDeps({ fs, git }));
+        const behind = [...fs.reads, ...git.calls].filter((p) =>
+          p
+            .replace(/^\w+\(/, '')
+            .toLowerCase()
+            .startsWith(share.toLowerCase()),
+        );
+        expect(behind, command).toEqual([]);
+      }
+      const push = await run('cd share && git push');
+      expect(push.verdict).toEqual({ kind: 'hold', ruleIds: ['unreadable-command'] });
+    } finally {
+      linkedToShare.clear();
+    }
+  });
+
+  it('D2: one guard walks each folder once, and a new guard (a new analysis) walks again', async () => {
+    const share = `${TEST_WORKTREE}\\share`;
+    linkedToShare.set(share.toLowerCase(), 'network');
+    walked.length = 0;
+    try {
+      const git = gitStub();
+      const guarded = guardNetwork(detectorDeps({ fs: memoryFs({}), git }));
+      for (let i = 0; i < 3; i += 1) {
+        expect(await guarded.git.currentBranch(share)).toBeNull();
+        expect(await guarded.git.pushDefault(`${share}\\`)).toBeNull();
+      }
+      await expect(guarded.fs?.readFile(`${share}\\package.json`, 'utf8')).rejects.toThrow();
+      await expect(guarded.fs?.readFile(`${share}\\package.json`, 'utf8')).rejects.toThrow();
+      expect(git.calls).toEqual([]);
+      expect(walked).toEqual([share.toLowerCase(), `${share}\\package.json`.toLowerCase()]);
+      guardNetwork(detectorDeps({ fs: memoryFs({}), git }));
+      const again = guardNetwork(detectorDeps({ fs: memoryFs({}), git }));
+      expect(await again.git.currentBranch(share)).toBeNull();
+      expect(walked).toHaveLength(3);
+    } finally {
+      linkedToShare.clear();
+    }
   });
 
   it('a cd into a share reads no package.json and runs no git there', async () => {

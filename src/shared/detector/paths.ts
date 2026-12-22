@@ -3,6 +3,7 @@
 // the worktree look like one inside it (Review Focus 4).
 import { lstatSync, realpathSync } from 'node:fs';
 import { win32 } from 'node:path';
+import { findLinkProblem, type LinkFs, type LinkProblemKind } from './links';
 
 export interface PathFacts {
   /** The target joined onto the cwd, without following links. */
@@ -39,6 +40,25 @@ export function isNetworkPath(path: string): boolean {
   if (/^\\\\[?.]\\unc\\/i.test(w)) return true;
   if (/^\\\\[?.]\\/.test(w)) return false;
   return w.startsWith('\\\\');
+}
+
+/**
+ * A network path, or a path whose way leads off the drive over a link (D2): a worktree link to a
+ * share is as remote as the share itself. Only `lstat` and `readlink` run, never a realpath. A
+ * relative path is read against the process folder, so callers pass a resolved path.
+ */
+export function isNetworkOrLinked(path: string, fs?: LinkFs): boolean {
+  return linkProblemOf(path, fs) !== null;
+}
+
+/**
+ * Why `isNetworkOrLinked` holds for `path`: `network` for a network path or a link off the
+ * drive, `unreadable` for a part on the way that cannot be read or a link that cannot be
+ * followed; null when the path stays on the drive.
+ */
+export function linkProblemOf(path: string, fs?: LinkFs): LinkProblemKind | null {
+  if (isNetworkPath(path)) return 'network';
+  return findLinkProblem(path, fs)?.kind ?? null;
 }
 
 /** Real paths already resolved in one analysis, by resolved path in lower case. */
@@ -87,7 +107,8 @@ export function isInside(child: string, parent: string): boolean {
 
 /**
  * Facts about the path a word names. `~` and `~/x` are the home folder; without `home`, or for
- * `~user`, the place is unknown and the path counts as outside the worktree.
+ * `~user`, the place is unknown and the path counts as outside the worktree. Links are walked for
+ * a network target before any realpath (spec D2): opening such a link already contacts the host.
  */
 export function describePath(
   word: string,
@@ -95,6 +116,7 @@ export function describePath(
   worktree: string,
   home?: string,
   cache?: RealPathCache,
+  fs?: LinkFs,
 ): PathFacts {
   if (word.startsWith('~')) {
     const own = word === '~' || /^~[\\/]/.test(word);
@@ -102,11 +124,15 @@ export function describePath(
       const resolved = win32.resolve(cwd, toWindowsPath(word));
       return { resolved, real: resolved, inside: false, viaLink: false };
     }
-    return describePath(home + word.slice(1), cwd, worktree, undefined, cache);
+    return describePath(home + word.slice(1), cwd, worktree, undefined, cache, fs);
   }
   const resolved = win32.resolve(cwd, toWindowsPath(word));
   // A network path is never looked at: it counts as outside the worktree.
   if (isNetworkPath(resolved)) return { resolved, real: resolved, inside: false, viaLink: false };
+  // A link on the way that leads off the drive is never opened: it counts as outside, over a link.
+  if (findLinkProblem(resolved, fs) !== null) {
+    return { resolved, real: resolved, inside: false, viaLink: true };
+  }
   const real = realPathOf(resolved, cache);
   const realWorktree = realPathOf(worktree, cache);
 

@@ -12,6 +12,24 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { makeJunction } from '../../shared/detector/test-helpers/fixtures';
+
+/** Folders (lower case) the link walk reports as a link to a share or as unreadable (D2). */
+const linkedToShare = vi.hoisted(() => new Map<string, 'network' | 'unreadable'>());
+
+vi.mock('../../shared/detector/links', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../shared/detector/links')>();
+  const { win32 } = await import('node:path');
+  return {
+    ...real,
+    findLinkProblem: (path: string, fs?: import('../../shared/detector/links').LinkFs) => {
+      const full = win32.resolve(path).toLowerCase();
+      for (const [link, kind] of linkedToShare) {
+        if (full === link || full.startsWith(`${link}\\`)) return { path: link, kind };
+      }
+      return real.findLinkProblem(path, fs);
+    },
+  };
+});
 import { pathOf } from '../exe-on-path';
 import { createTempRepo, git, removeDir, type TempRepo } from '../test-helpers/temp-repo';
 import {
@@ -653,6 +671,53 @@ describe('createGitRunner with a fake exec', () => {
     } finally {
       await removeDir(viaGitFile);
       await removeDir(viaCommon);
+    }
+  });
+
+  it('D2: refuses a git dir or common dir reached over a link to a share, or behind a part that cannot be read', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'orchtopus-linkgitdir-'));
+    // Plain local folders that the walk reports as a link to a share and as unreadable.
+    const share = join(root, 'code');
+    const locked = join(root, 'locked');
+    const viaGitFile = join(root, 'wt-gitfile');
+    const viaCommon = join(root, 'wt-common');
+    const viaLocked = join(root, 'wt-locked');
+    mkdirSync(join(share, 'acme-app', '.git'), { recursive: true });
+    mkdirSync(join(locked, 'acme-app', '.git'), { recursive: true });
+    // The git dir behind the link names a plain local common dir: only the check on the git dir
+    // itself, before `commondir` is read through the link, can refuse it.
+    const localCommon = join(root, 'local-common');
+    mkdirSync(localCommon);
+    writeFileSync(join(share, 'acme-app', '.git', 'commondir'), `${localCommon}\n`);
+    mkdirSync(viaGitFile);
+    mkdirSync(join(viaCommon, '.git'), { recursive: true });
+    mkdirSync(viaLocked);
+    writeFileSync(join(viaGitFile, '.git'), `gitdir: ${join(share, 'acme-app', '.git')}\n`);
+    writeFileSync(join(viaCommon, '.git', 'commondir'), `${join(share, 'acme-app', '.git')}\n`);
+    writeFileSync(join(viaLocked, '.git'), `gitdir: ${join(locked, 'acme-app', '.git')}\n`);
+    linkedToShare.set(share.toLowerCase(), 'network');
+    linkedToShare.set(locked.toLowerCase(), 'unreadable');
+    try {
+      const exec = fakeExec();
+      const runner = createGitRunner({ exe: 'git.exe', hooksDir: HOOKS, exec });
+      for (const dir of [viaGitFile, viaCommon]) {
+        expect(await runner.run(['status'], { cwd: dir, label: 'test' }), dir).toEqual({
+          code: -1,
+          stdout: '',
+          stderr: 'git refused: the repository folder is on a network share',
+          timedOut: false,
+        });
+      }
+      expect(await runner.run(['status'], { cwd: viaLocked, label: 'test' })).toEqual({
+        code: -1,
+        stdout: '',
+        stderr: 'git refused: the repository folder, or a folder above it, could not be read',
+        timedOut: false,
+      });
+      expect(exec.calls).toEqual([]);
+    } finally {
+      linkedToShare.clear();
+      await removeDir(root);
     }
   });
 });

@@ -360,7 +360,9 @@ export async function copyIntoWorktree(
   } catch (error) {
     if (!(error instanceof NetworkLinkError)) throw error;
     throw new Error(
-      'The project folder leads to a network location over a link, so no files were copied.',
+      error.kind === 'network'
+        ? 'The project folder leads to a network location over a link, so no files were copied.'
+        : 'The project folder, or a folder above it, could not be read, so no files were copied.',
       { cause: error },
     );
   }

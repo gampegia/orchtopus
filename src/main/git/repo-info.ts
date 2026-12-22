@@ -3,7 +3,7 @@
 // stripped) and which provider hosts `origin`.
 import { existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { findNetworkLink, realpathLocal } from '../paths/links';
+import { findLinkProblem, realpathLocal } from '../paths/links';
 import { GitMissingError, gitOut, runGit } from './git';
 import { refNameProblem } from './ref-names';
 import { stripCredentials } from './remote-url';
@@ -37,12 +37,15 @@ const FALLBACK_DEFAULT_BRANCH = 'main';
 export async function inspectRepo(path: string): Promise<RepoInspection> {
   // First of all: the folder check and git would open the link target, which contacts the host
   // of a network share.
-  if (findNetworkLink(path) !== null) {
+  const problem = findLinkProblem(path);
+  if (problem !== null) {
     return {
       ok: false,
       reason: 'not-a-repo',
       message:
-        'This folder is, or lies behind, a link to a network location. Pick a folder on a local drive.',
+        problem.kind === 'network'
+          ? 'This folder is, or lies behind, a link to a network location. Pick a folder on a local drive.'
+          : 'This folder, or a folder above it, could not be read. Pick a folder Orchtopus can read.',
     };
   }
   if (!isDirectory(path)) {

@@ -421,6 +421,9 @@ Added 2026-12-20. Status: checked and left out of wave 1 with a reason (spec `do
 - Package installs that run their install scripts (C3c): a known limit with `limit: true` corpus cases.
 - F3 (an open question case keeps the stall tick off) stays: it is spec-conform today and needs wave 2's stall design.
 - F1 leftovers stay: Cancel waits up to 15 s for a running call, and a Cancel before the start request gets 404.
+- A drive letter mapped to a share (`net use`, `subst`) counts as local (D2 known limit): the link walk and realpath look at such a path and can stall on an unreachable share. A fix classifies remote drive letters once, without opening them, and passes them through the session context.
+- `npm run <x>` in a folder on a share, or behind a link to one, passes without its scripts being read (D2 known limit, M2 behaviour): the network guard fails the `package.json` read as a missing file, and a missing file raises no finding. A fix lets the guard reject with its own code and turns that into `unreadable-command`.
+- A `.git` entry that is itself a link to a share is opened before the check (D2 known limit, unchanged from before): `repoConfigState` in `src/main/git/runner.ts` calls `existsSync` and `statSync` on it, and both follow the link. A fix asks the link walk about a linked `.git` first.
 
 ## Dependency follow-ups
 

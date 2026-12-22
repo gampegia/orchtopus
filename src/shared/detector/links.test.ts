@@ -3,13 +3,31 @@ import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  findNetworkLink,
+  findLinkProblem,
   isLinkLike,
   isLocalDrivePath,
   NetworkLinkError,
   realpathLocal,
   type LinkFs,
 } from './links';
+
+/** Paths (lower case) whose real `lstatSync` fails with EPERM, as an access-denied part would. */
+const deniedLstat = vi.hoisted(() => new Set<string>());
+
+vi.mock('node:fs', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs')>();
+  const lstatSync = ((path: string, options?: object) => {
+    if (deniedLstat.has(path.toLowerCase())) {
+      throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+    }
+    return real.lstatSync(path, options);
+  }) as typeof real.lstatSync;
+  return { ...real, default: { ...real, lstatSync }, lstatSync };
+});
+
+/** Only where the walk stopped, for the tests that do not ask why. */
+const findNetworkLink = (path: string, fs?: LinkFs): string | null =>
+  findLinkProblem(path, fs)?.path ?? null;
 
 /** A fake file system: a string is the target of a link, null is a plain folder. */
 function fakeFs(entries: Record<string, string | null>): LinkFs {
@@ -48,7 +66,7 @@ describe('isLocalDrivePath', () => {
   });
 });
 
-describe('findNetworkLink with a fake file system', () => {
+describe('the link walk with a fake file system', () => {
   const base = { 'C:\\': null, 'C:\\work': null };
 
   it('accepts a plain folder', () => {
@@ -112,6 +130,23 @@ describe('findNetworkLink with a fake file system', () => {
     expect(findNetworkLink('C:\\work\\link', fs)).toBe('C:\\work');
   });
 
+  it('refuses a component whose lstat fails other than "missing" (EPERM, EACCES, EBUSY)', () => {
+    for (const code of ['EPERM', 'EACCES', 'EBUSY']) {
+      const fs: LinkFs = {
+        lstat(p) {
+          if (win32.normalize(p).toLowerCase() === 'c:\\work\\locked') {
+            throw Object.assign(new Error(code), { code });
+          }
+          return { isSymbolicLink: () => false };
+        },
+        readlink: () => {
+          throw new Error('not a link');
+        },
+      };
+      expect(findNetworkLink('C:\\work\\locked\\deep', fs), code).toBe('C:\\work\\locked');
+    }
+  });
+
   it('refuses a chain of more than 40 hops, and a cycle', () => {
     const entries: Record<string, string | null> = { 'C:\\': null };
     for (let i = 0; i < 45; i += 1) entries[`C:\\l${String(i)}`] = `C:\\l${String(i + 1)}`;
@@ -147,6 +182,73 @@ describe('findNetworkLink with a fake file system', () => {
     expect(isLinkLike('C:\\work\\link', fs)).toBe(true);
     expect(isLinkLike('C:\\work\\dir', fs)).toBe(false);
     expect(isLinkLike('C:\\work\\missing', fs)).toBe(false);
+  });
+});
+
+describe('findLinkProblem', () => {
+  const base = { 'C:\\': null, 'C:\\work': null };
+
+  it('a link to a share is network; a part that cannot be read or followed is unreadable', () => {
+    const share = fakeFs({ ...base, 'C:\\work\\link': '\\\\host\\share' });
+    expect(findLinkProblem('C:\\work\\link\\x', share)).toEqual({
+      path: 'C:\\work\\link',
+      kind: 'network',
+    });
+    expect(findLinkProblem('\\\\host\\share\\x', fakeFs({}))).toEqual({
+      path: '\\\\host\\share\\x',
+      kind: 'network',
+    });
+    const denied: LinkFs = {
+      lstat: (p) => {
+        if (p.toLowerCase() === 'c:\\work')
+          throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+        return { isSymbolicLink: () => false };
+      },
+      readlink: () => {
+        throw new Error('not a link');
+      },
+    };
+    expect(findLinkProblem('C:\\work\\x', denied)).toEqual({
+      path: 'C:\\work',
+      kind: 'unreadable',
+    });
+    const unreadableLink: LinkFs = {
+      lstat: () => ({ isSymbolicLink: () => true }),
+      readlink: () => {
+        throw new Error('EPERM');
+      },
+    };
+    expect(findLinkProblem('C:\\work\\x', unreadableLink)?.kind).toBe('unreadable');
+    const cycle = fakeFs({ 'C:\\a': 'C:\\b', 'C:\\b': 'C:\\a' });
+    expect(findLinkProblem('C:\\a', cycle)?.kind).toBe('unreadable');
+    expect(findLinkProblem('C:\\work', fakeFs(base))).toBeNull();
+  });
+
+  it('realpathLocal names an unreadable part as unreadable, not as a network link', () => {
+    const denied: LinkFs = {
+      lstat: (p) => {
+        if (p.toLowerCase() === 'c:\\work')
+          throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+        return { isSymbolicLink: () => false };
+      },
+      readlink: () => {
+        throw new Error('not a link');
+      },
+    };
+    const realpath = vi.fn((p: string) => p);
+    try {
+      realpathLocal('C:\\work\\x', { fs: denied, realpath });
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toBeInstanceOf(NetworkLinkError);
+      expect((error as NetworkLinkError).kind).toBe('unreadable');
+      expect((error as NetworkLinkError).message).toBe('A part of the path could not be read.');
+    }
+    expect(realpath).not.toHaveBeenCalled();
+    const share = fakeFs({ ...base, 'C:\\work\\link': '\\\\host\\share' });
+    expect(() => realpathLocal('C:\\work\\link', { fs: share, realpath })).toThrow(
+      'The path leads to a network location over a link.',
+    );
   });
 });
 
@@ -202,6 +304,26 @@ describe.runIf(process.platform === 'win32')('with real junctions on Windows', (
     expect(isLinkLike(join(dir, 'junction'))).toBe(true);
     expect(isLinkLike(join(dir, 'target'))).toBe(false);
     expect(isLinkLike(join(dir, 'missing'))).toBe(false);
+  });
+
+  it('a missing path and a path below a file still count as missing', () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, 'note.txt'), 'x');
+    expect(findNetworkLink(join(dir, 'missing', 'deep'))).toBeNull();
+    expect(findNetworkLink(join(dir, 'note.txt', 'deep'))).toBeNull();
+  });
+
+  it('a real lstat that fails with EPERM ends the walk on that part as unreadable', () => {
+    const dir = tempDir();
+    const locked = join(dir, 'locked');
+    mkdirSync(locked);
+    deniedLstat.add(locked.toLowerCase());
+    try {
+      expect(findNetworkLink(join(locked, 'x'))).toBe(locked);
+      expect(findLinkProblem(join(locked, 'x'))).toEqual({ path: locked, kind: 'unreadable' });
+    } finally {
+      deniedLstat.clear();
+    }
   });
 
   it('accepts a junction to a local folder', () => {
