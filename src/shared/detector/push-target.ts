@@ -286,15 +286,13 @@ function writesGitConfig(call: NormalCall): boolean {
  * True when a call before the push writes the repository config: the stored push options the
  * check reads are then not the ones the push uses (security N1). A read, or a write after the
  * push, does not count (fix round 2, code N2); a write in a loop or another flow whose order the
- * reader does not tell counts.
+ * reader does not tell counts. The order is `seq`, not the index: a resolved alias is appended to
+ * `calls` but keeps the place where it runs.
  */
 function configWrittenBefore(calls: readonly NormalCall[], push: number): boolean {
   const pushSeq = calls[push]?.seq ?? null;
   return calls.some(
-    (c, i) =>
-      i !== push &&
-      writesGitConfig(c) &&
-      (i < push || pushSeq === null || (c.seq ?? null) === null),
+    (c, i) => i !== push && writesGitConfig(c) && (pushSeq === null || (c.seq ?? 0) <= pushSeq),
   );
 }
 

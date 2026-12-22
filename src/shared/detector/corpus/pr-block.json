@@ -2534,5 +2534,68 @@
     },
     "source": "m3-wave1",
     "note": "C1 fix 2 (code N4 twin): -nv is one option"
+  },
+  {
+    "id": "pr-241",
+    "tool": "Bash",
+    "cmd": "git -c include.path=/c/work/mr.cfg push origin upload-fix",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 closing (security c): the push options may come from the included file"
+  },
+  {
+    "id": "pr-242",
+    "tool": "Bash",
+    "cmd": "git -c includeIf.onbranch:upload-fix.path=../mr.cfg push origin upload-fix",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 closing (security c): a conditional include on the push"
+  },
+  {
+    "id": "pr-243",
+    "tool": "Bash",
+    "cmd": "CFG=../mr.cfg git --config-env=include.path=CFG push origin upload-fix",
+    "expect": {
+      "verdict": "hold",
+      "rules": ["unreadable-command"]
+    },
+    "source": "m3-wave1",
+    "note": "C1 closing (security c): the include comes from the environment"
+  },
+  {
+    "id": "pr-244",
+    "tool": "Bash",
+    "cmd": "git -c include.path=../mr.cfg status",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1 closing (security c twin): no push"
+  },
+  {
+    "id": "pr-245",
+    "tool": "Bash",
+    "cmd": "curl 'https://api.github.com/repos/acme/acme-app/pulls?home=1'",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1 closing (code F4): a URL parameter named like a config variable"
+  },
+  {
+    "id": "pr-246",
+    "tool": "Bash",
+    "cmd": "curl -X POST 'http://localhost:3000/api/items?filter[a]=1' -d x",
+    "expect": {
+      "verdict": "pass"
+    },
+    "source": "m3-wave1",
+    "note": "C1 closing (code F5): a bracket in the query cannot change the path"
   }
 ]

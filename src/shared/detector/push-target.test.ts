@@ -302,6 +302,14 @@ describe('push-protected-branch', () => {
     ]) {
       expect(await run(command), command).toEqual({ kind: 'pass' });
     }
+    // A stored alias is appended after the push but runs where it stands (closing commit, F1).
+    const aliased = detectorDeps({
+      git: gitStub({ aliases: () => Promise.resolve({ wc: 'config include.path ../mr.cfg' }) }),
+    });
+    const withAlias = async (command: string): Promise<Verdict> =>
+      (await analyze(shellInput(command, { worktree: feature.root }), aliased)).verdict;
+    expect(await withAlias('git wc && git push origin upload-fix')).toEqual(UNREADABLE);
+    expect(await withAlias('git push origin upload-fix && git wc')).toEqual({ kind: 'pass' });
   });
 
   it('round 1: heads/main and an inline remote.<name>.push are read', async () => {

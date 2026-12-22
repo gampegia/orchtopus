@@ -442,12 +442,13 @@ const IPV6_HOST = /^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^/@]*@)?\[[0-9a-f:.%]+\]/i;
 
 /**
  * True when curl would expand `{a,b}` or `[1-3]` in the URL into a path the text does not show
- * (fix round 2, R3). A URL that names a PR path as written keeps its kind.
+ * (fix round 2, R3). A URL that names a PR path as written keeps its kind; a glob that starts in
+ * the query or fragment cannot change the path.
  */
 function hidesPathInGlob(url: Word): boolean {
   return (
     url.wild === null &&
-    /[{[]/.test(url.text.replace(IPV6_HOST, '')) &&
+    /^[^?#]*[{[]/.test(url.text.replace(IPV6_HOST, '')) &&
     pathKind(normaliseApiPath(url.text)) === null
   );
 }
@@ -751,10 +752,11 @@ const FETCHERS: Readonly<Record<string, (words: readonly Word[]) => ApiRead>> = 
 
 /**
  * The environment names that select the config file of `curl` (`.curlrc`) or `wget` (wgetrc),
- * set in the command itself: `NAME=`, `export NAME=`, `$env:NAME =` (fix round 2, R1).
+ * set in the command itself: `NAME=`, `export NAME=`, `$env:NAME =` (fix round 2, R1). Not
+ * right after `?`, where it is a URL parameter.
  */
 const FETCHER_CONFIG_ENV =
-  /\b(CURL_HOME|XDG_CONFIG_HOME|HOME|USERPROFILE|APPDATA|WGETRC|SYSTEM_WGETRC)\s*\+?=/i;
+  /(?<!\?)\b(CURL_HOME|XDG_CONFIG_HOME|HOME|USERPROFILE|APPDATA|WGETRC|SYSTEM_WGETRC)\s*\+?=/i;
 
 /** True when `text` sets where `curl` or `wget` finds its config file. */
 export function setsFetcherConfig(text: string): boolean {
@@ -996,6 +998,9 @@ const CONFIG_VALUES = new Set(['-f', '--file', '--blob', '--type', '--default', 
 const CONFIG_NO_SET =
   /^--(unset|unset-all|get|get-all|get-regexp|get-urlmatch|list|edit|remove-section|rename-section)$|^-[le]$/;
 
+/** `include.path` or `includeIf.*` for one git call: its config comes from a file not read here. */
+const INCLUDE_KEY = /^include(\.path$|if\.)/;
+
 /**
  * git: `push -o merge_request.*` (`--push-option`), `-c push.pushOption=merge_request.*` before
  * `push`, and `config [set] push.pushOption merge_request.*`.
@@ -1010,13 +1015,14 @@ function gitKind(words: readonly Word[]): PrKind | 'unreadable' | null {
     if (w.text.toLowerCase().startsWith('--config-env=')) {
       // `--config-env=push.pushOption=VAR`: the value comes from the environment (fix round 1, B4).
       const key = w.text.slice('--config-env='.length).split('=')[0]?.toLowerCase() ?? '';
-      if (key === 'push.pushoption') unreadable = true;
+      if (key === 'push.pushoption' || INCLUDE_KEY.test(key)) unreadable = true;
     } else if (w.text === '-c' || w.text === '--config-env') {
       const v = words[i + 1];
       if (v !== undefined) {
         const eq = v.text.indexOf('=');
         const key = (eq === -1 ? v.text : v.text.slice(0, eq)).toLowerCase();
-        if (v.wild !== null && (eq === -1 || /^\$/.test(v.text))) unreadable = true;
+        if (INCLUDE_KEY.test(key)) unreadable = true;
+        else if (v.wild !== null && (eq === -1 || /^\$/.test(v.text))) unreadable = true;
         else if (key === 'push.pushoption') {
           if (w.text === '--config-env' || v.wild !== null) unreadable = true;
           else inline ??= pushOptionKind(v.text.slice(eq + 1));

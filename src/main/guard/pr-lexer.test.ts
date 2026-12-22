@@ -152,6 +152,26 @@ describe('the guard PR lexer', () => {
     }
   });
 
+  /**
+   * On purpose: the lexer does not know the shell, so it reads an unquoted `$x` as Bash does
+   * (maybe more options) and hands the call over. PowerShell passes `$x` as one argument, so the
+   * helper and the app hard-block the same call; null here is never a pass.
+   */
+  it('PowerShell: a literal PR call beside an unquoted $x is left to the helper and the app', async () => {
+    for (const cmd of [
+      'gh api -X POST repos/acme/acme-app/pulls $x',
+      'curl.exe $x -X POST https://api.github.com/repos/acme/acme-app/pulls',
+      'irm https://api.github.com/repos/acme/acme-app/pulls $x -Method Post',
+    ]) {
+      expect(await detectPrCommand(cmd, 'PowerShell', parsers), cmd).toEqual({
+        kind: 'gh-pr-create',
+      });
+      expect(await lexPrCommand(cmd), cmd).toBeNull();
+    }
+    // A sub-command the variable cannot change is still denied here.
+    expect(await lexPrCommand('gh pr create --title $x')).toEqual({ kind: 'gh-pr-create' });
+  });
+
   it('passes ordinary commands', async () => {
     for (const cmd of ['gh pr list', 'git push -u origin upload-fix', 'echo glab mr']) {
       expect(await lexPrCommand(cmd)).toBeNull();

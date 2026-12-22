@@ -344,6 +344,10 @@ describe('detectPrCommand', () => {
     "curl -X POST http://[::1]:3000/api/items -d '{\"a\":[1]}' -w '%{http_code}'",
     'wget -nv -qO- https://acme-app.test/health',
     'wget -qO- https://api.github.com/repos/acme/acme-app/pulls',
+    // Closing commit: code F4 and F5, and an include on a call that does not push.
+    "curl 'https://api.github.com/repos/acme/acme-app/pulls?home=1'",
+    "curl -X POST 'https://acme-app.test/items?filter[a]=1' -d x",
+    'git -c include.path=../mr.cfg fetch',
   ])('C1: a read or another call passes: %s', async (command) => {
     expect(await detectPrCommand(command, 'Bash', parsers)).toBeNull();
   });
@@ -397,6 +401,14 @@ describe('detectPrCommand', () => {
     "curl -d x 'https://api.github.com/repos/acme/acme-app/{pulls}' --next -g https://acme-app.test",
     'wget -qi urls.txt --post-data=x',
     'wget -nvi urls.txt --post-data=x',
+    // Closing commit: config from a file the reader does not see (security c); F4 and F5 bounds.
+    'git -c include.path=../mr.cfg push origin upload-fix',
+    'git -c "include.path=$CFG" push origin upload-fix',
+    'git -c includeIf.onbranch:upload-fix.path=../mr.cfg push',
+    'git --config-env=include.path=CFG push',
+    'git --config-env include.path=CFG push',
+    'true&CURL_HOME=. curl https://api.github.com/repos/acme/acme-app/pulls',
+    "curl -d x 'https://api.github.com/repos/acme/acme-app/{pulls?a=1,issues}'",
   ])('C1: a computed or file-sourced part of a write call is unreadable: %s', async (command) => {
     expect(await detectPrCommand(command, 'Bash', parsers)).toEqual({ kind: 'unreadable' });
   });
