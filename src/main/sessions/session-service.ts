@@ -252,6 +252,10 @@ const NO_SUCH_START = 'This start does not exist.';
 const CANCEL_STEP = 'cancel';
 /** Logged in the same tick as the last checkpoint: from here on a cancel is too late. */
 const CANCEL_CLOSED_STEP = 'cancel-closed';
+/** Allowed clock skew between this app and the start times Claude Code lists. */
+export const TAKEOVER_SKEW_MS = 5_000;
+/** Agents list states of a session that a resumed start never adopts. */
+const ENDED_STATES: ReadonlySet<string> = new Set(['stopped', 'done', 'failed']);
 /** Thrown at a start's checkpoint once a cancel is logged. */
 class StartCancelled extends Error {
   constructor() {
@@ -359,6 +363,32 @@ function message(error: unknown): string {
 /** The remote the base is fetched from: origin when there is one, else the first. */
 function baseRemote(config: ProjectConfig): string | null {
   return (config.remotes.find((r) => r.name === 'origin') ?? config.remotes[0])?.name ?? null;
+}
+
+/** Newest background entry in a folder, from the agents list. */
+function newestIn(entries: readonly AgentEntry[], cwd: string): AgentEntry | undefined {
+  return filterByCwd(entries, cwd)
+    .filter((e) => e.kind === 'background' && e.sessionId !== null)
+    .sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0];
+}
+
+/**
+ * The session in `cwd` that a start may have launched itself: not ended, and started at or after
+ * `since` (when its cancel window first closed) minus the clock skew. An entry without a start
+ * time is not adopted.
+ */
+export function takeoverCandidate(
+  entries: readonly AgentEntry[],
+  cwd: string,
+  since: number,
+): AgentEntry | undefined {
+  const own = entries.filter(
+    (e) =>
+      !ENDED_STATES.has(e.state ?? '') &&
+      e.startedAt !== null &&
+      e.startedAt >= since - TAKEOVER_SKEW_MS,
+  );
+  return newestIn(own, cwd);
 }
 
 export function createSessionService(deps: SessionServiceDeps): SessionService {
@@ -722,12 +752,6 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     return mods;
   };
 
-  /** Newest background entry in a folder, from the agents list. */
-  const newestIn = (entries: readonly AgentEntry[], cwd: string): AgentEntry | undefined =>
-    filterByCwd(entries, cwd)
-      .filter((e) => e.kind === 'background' && e.sessionId !== null)
-      .sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0];
-
   const runStart = async (actionId: string): Promise<SessionView> => {
     const record = actions.get(actionId);
     if (!record) throw new Error(`unknown action ${actionId}`);
@@ -817,34 +841,34 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       );
       const createdRow = getSession(db, p.sessionId);
       if (createdRow) await catchUpRules(createdRow, prep);
-      cancelPoint(actionId);
-      // A crash between claude --bg and its log entry: the session is found by its folder and
-      // adopted, so a resume never starts a second one. Checked once per attempt.
-      const attempt = actions.get(actionId)?.attempts ?? 1;
-      const found = await actions.step(actionId, `takeover-check-${String(attempt)}`, async () => {
-        let entries: AgentEntry[];
-        try {
-          entries = await adapter.list();
-        } catch (error) {
-          if (attempt > 1) {
+      // A crash between claude --bg and its log entry: only an attempt that closed the cancel
+      // window can have launched a session, so only then is one looked for and adopted, and a
+      // resume never starts a second one. Checked once per attempt.
+      const logged = actions.get(actionId);
+      const closed = logged?.steps.find((step) => step.name === CANCEL_CLOSED_STEP);
+      let found: StartedIds | null = null;
+      if (closed !== undefined && !hasStep(actionId, 'claude-bg')) {
+        const attempt = String(logged?.attempts ?? 1);
+        found = await actions.step(actionId, `takeover-check-${attempt}`, async () => {
+          let entries: AgentEntry[];
+          try {
+            entries = await adapter.list();
+          } catch (error) {
             throw new Error('Claude Code is not reachable. Try again.', { cause: error });
           }
-          log(`Agents list before the start failed: ${message(error)}`);
-          return null;
-        }
-        const entry = newestIn(entries, p.worktree);
-        if (entry?.sessionId == null) return null;
-        return {
-          claudeSessionId: entry.sessionId,
-          shortId: entry.id,
-          processStartedAt: new Date(entry.startedAt ?? now()).toISOString(),
-          adopted: true,
-        } satisfies StartedIds;
-      });
-      // The last checkpoint: from here on a cancel is too late (same tick as the check). An
-      // adopted session already runs, so it is never cancelled, even by a cancel that came in
-      // during the check.
-      if (found === null) cancelPoint(actionId);
+          const entry = takeoverCandidate(entries, p.worktree, Date.parse(closed.at));
+          if (entry?.sessionId == null) return null;
+          return {
+            claudeSessionId: entry.sessionId,
+            shortId: entry.id,
+            processStartedAt: new Date(entry.startedAt ?? now()).toISOString(),
+            adopted: true,
+          } satisfies StartedIds;
+        });
+      }
+      // The last checkpoint: from here on a cancel is too late (same tick as the check). When an
+      // earlier attempt closed the window already, both lines change nothing.
+      cancelPoint(actionId);
       actions.mark(actionId, CANCEL_CLOSED_STEP, { at: clock() });
       const ids = await actions.step(actionId, 'claude-bg', async (): Promise<StartedIds> => {
         if (found !== null) return found;
