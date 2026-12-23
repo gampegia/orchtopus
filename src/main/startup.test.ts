@@ -353,7 +353,7 @@ describe('restart sequence', { timeout: 60_000 }, () => {
     await seed(async (store) => {
       const projectId = await addProject(store);
       void crashingService(store, 'adapterStart').start(startInput(projectId, requestId));
-      await untilStep(store, requestId, 'takeover-check-1');
+      await untilStep(store, requestId, 'cancel-closed');
     });
     // A deciding mod installed before the restart: the continued start must turn it off.
     const installPath = join(fake.root, 'plugins', 'acme-notes');
