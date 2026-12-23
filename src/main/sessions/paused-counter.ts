@@ -8,9 +8,13 @@ export const PAUSE_IN_A_ROW = 3;
 /** D: Claude Code auto mode pauses after this many classifier blocks in total (EV-I14). */
 export const PAUSE_TOTAL = 20;
 
-const CATEGORY_PATTERN = /^\[([^\]]+)\]/;
+/** A leading `[redacted]` is what `redact` left of a secret, not a category. */
+const CATEGORY_PATTERN = /^\[(?!redacted\])([^\]]+)\]/;
 
-/** Extracts the bracketed classifier category from a `PermissionDenied.reason`, or null. */
+/**
+ * Extracts the bracketed classifier category from a stored `PermissionDenied.reason`, or null.
+ * The one reader of the category: the pause counter and the case signals both use it.
+ */
 export function autoBlockCategory(reason: unknown): string | null {
   if (typeof reason !== 'string') return null;
   const match = CATEGORY_PATTERN.exec(reason);

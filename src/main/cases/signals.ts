@@ -1,6 +1,7 @@
 // Bridges hook envelopes and `agents --json` observations into case signals and derived cases
 // (spec 4.1, 4.2, K11). Memory-only fields such as `Stop.last_assistant_message` stay in memory.
 import type { HookEnvelope, MemoryOnlyFields } from '../../shared/hook-envelope';
+import { autoBlockCategory } from '../sessions/paused-counter';
 import type { ObservedTriple } from '../sessions/state-rules';
 import type { Db } from '../store/db';
 import { hasOpenCase, lastLeftOpenAt } from '../store/projections';
@@ -33,8 +34,6 @@ interface SessionState {
 
 /** Case kinds that wait for the user in a session. */
 const WAITING_KINDS = ['permission', 'question', 'danger'] as const;
-
-const CATEGORY_PATTERN = /^\[([^\]]+)\]/;
 
 function str(fields: HookEnvelope['fields'], key: string): string | undefined {
   const v = fields[key];
@@ -185,8 +184,7 @@ export function createCaseSignals(deps: CaseSignalsDeps): CaseSignals {
         case 'PermissionDenied': {
           s.hadPermissionDeniedInTurn = true;
           const turn = s.turnEpoch;
-          const reason = str(envelope.fields, 'reason');
-          const category = reason ? (CATEGORY_PATTERN.exec(reason)?.[1] ?? null) : null;
+          const category = autoBlockCategory(envelope.fields['reason']);
           const toolName = str(envelope.fields, 'tool_name') ?? null;
           const derivedId = str(envelope.fields, 'tool_use_id') ?? `denied:${envelope.id}`;
           // A1: the checked tool call (hooks route); null when the hook gave none or it was

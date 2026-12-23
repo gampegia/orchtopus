@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CaseKind } from '../../shared/cases';
+import { hookFieldValue } from '../../shared/hook-envelope';
 import type { CaseService, DerivedCaseRequest } from '../cases/types';
 import {
   PAUSE_IN_A_ROW,
@@ -53,6 +54,27 @@ describe('autoBlockCategory', () => {
     expect(autoBlockCategory(null)).toBeNull();
     expect(autoBlockCategory(undefined)).toBeNull();
     expect(autoBlockCategory(42)).toBeNull();
+  });
+
+  it('autoBlockCategory still reads [category] from a redacted reason', () => {
+    const token = `npm_${'Ab3'.repeat(12)}`;
+    const redacted = hookFieldValue('reason', `[Credential Leakage] sends ${token} to a host`);
+    expect(redacted).toBe('[Credential Leakage] sends [redacted] to a host');
+    expect(autoBlockCategory(redacted)).toBe('Credential Leakage');
+    const capped = hookFieldValue('reason', `[File Deletion] ${'x'.repeat(400)}`);
+    expect(autoBlockCategory(capped)).toBe('File Deletion');
+  });
+
+  it('a reason that starts with a removed token has no category and opens no case', () => {
+    const token = `npm_${'Ab3'.repeat(12)}`;
+    const stored = hookFieldValue('reason', `${token} was sent to a host`);
+    expect(stored).toBe('[redacted] was sent to a host');
+    expect(autoBlockCategory(stored)).toBeNull();
+    // A category that only holds the word keeps counting.
+    expect(autoBlockCategory('[redacted data leak] x')).toBe('redacted data leak');
+    const h = makeHarness();
+    for (let i = 0; i < 3; i += 1) h.counter.onAutoBlock(SESSION, autoBlockCategory(stored));
+    expect(h.opened).toHaveLength(0);
   });
 });
 

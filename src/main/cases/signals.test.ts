@@ -188,6 +188,23 @@ describe('createCaseSignals', () => {
     });
   });
 
+  it.each([
+    ['[Credential Leakage] sends [redacted] to a host', 'Credential Leakage'],
+    // The reason started with a token: the marker is no category.
+    ['[redacted] was sent to a host', null],
+    ['[redacted] [truncated]', null],
+  ])('reads the category of the redacted reason %j as %j', async (reason, category) => {
+    signals.onEnvelope(
+      envelope('PermissionDenied', { tool_name: 'Bash', tool_use_id: 'toolu_pd_redacted', reason }),
+      {},
+      SESSION,
+    );
+    await settled();
+    const fyi = h.service.inbox().fyi;
+    expect(fyi).toHaveLength(1);
+    expect(fyi[0]?.category ?? null).toBe(category);
+  });
+
   it('a PermissionDenied with tool_input opens an auto-block with the redacted command', async () => {
     h.setVerdict({ kind: 'pass' });
     const seeded = ['acme', 'seed', '4c2e9a71d0b8'].join('-');

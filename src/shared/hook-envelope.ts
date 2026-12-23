@@ -5,6 +5,7 @@
 // Only the fields the app needs are kept. Prompt text, tool input and transcript paths never
 // enter an envelope.
 import { canonicalJson } from './canonical-json';
+import { redact, REDACTED } from './redact';
 import { capText, isIsoTime, isSha256Hex, TRUNCATED_MARKER } from './wire-values';
 
 export type EnvelopeMode = 'hook' | 'statusline';
@@ -26,8 +27,9 @@ export interface HookEnvelope {
 }
 
 /**
- * Fields kept from a hook input. The helper copies plain values as they are and fills the
- * derived ones itself; the raw `tool_input` and `prompt` never enter an envelope.
+ * Fields kept from a hook input. The helper copies plain values as they are (`reason` redacted
+ * and capped, see `hookFieldValue`) and fills the derived ones itself; the raw `tool_input` and
+ * `prompt` never enter an envelope.
  */
 export const HOOK_FIELDS = [
   'source',
@@ -135,6 +137,14 @@ export const MAX_SESSION_ID_LENGTH = 128;
 export const MAX_CWD_LENGTH = 1024;
 export const MAX_FIELD_LENGTH = 256;
 
+/**
+ * The longest `reason` that is redacted, in UTF-16 code units. `redact` runs out of stack on a
+ * text of about 10 million characters, and the throw would lose the whole event.
+ */
+export const MAX_REASON_INPUT_LENGTH = 100_000;
+/** Stored for a longer reason: nothing of its text, because a cut before `redact` could split a token. */
+const OVERSIZED_REASON = `${REDACTED}${TRUNCATED_MARKER}`;
+
 const ID_PATTERN = /^[A-Za-z0-9-]+$/;
 /** The shape of a Claude Code session id (a UUID), as the installed CLI reports it. */
 const CLAUDE_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -175,11 +185,29 @@ function optionalString(value: unknown, max: number): string | null | undefined 
 }
 
 /** A plain value as kept in `fields`; undefined when the value is not one. */
-export function envelopeValue(value: unknown): EnvelopeValue | undefined {
+function envelopeValue(value: unknown): EnvelopeValue | undefined {
   if (value === null || typeof value === 'boolean') return value;
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
   if (typeof value === 'string') return value.length <= MAX_FIELD_LENGTH ? value : undefined;
   return undefined;
+}
+
+/**
+ * The value kept under `key`; undefined when there is none. A text `reason` is free text of the
+ * CLI, so it is redacted and then cut to MAX_FIELD_LENGTH (M3 wave 1, D1), in this order: a
+ * token across the cut would otherwise stay in part. Over MAX_REASON_INPUT_LENGTH it becomes a
+ * fixed text.
+ *
+ * The hook helper (sender) and `parseEnvelope` (receiver, live body and spool line alike) apply
+ * this same rule one after the other. The second pass can still change the value: it redacts a
+ * cut marker that follows a secret name (`KEY= [truncated]`). The receiver's value is stored.
+ */
+export function hookFieldValue(key: string, raw: unknown): EnvelopeValue | undefined {
+  if (key === 'reason' && typeof raw === 'string') {
+    if (raw.length > MAX_REASON_INPUT_LENGTH) return OVERSIZED_REASON;
+    return capText(redact(raw), MAX_FIELD_LENGTH);
+  }
+  return envelopeValue(raw);
 }
 
 /**
@@ -203,7 +231,7 @@ export function parseEnvelope(value: unknown): HookEnvelope | null {
   for (const [key, raw] of Object.entries(rawFields)) {
     if (!KEPT_FIELDS.has(key)) continue;
     if (DIGEST_FIELDS.has(key) && !isSha256Hex(raw)) continue;
-    const kept = envelopeValue(raw);
+    const kept = hookFieldValue(key, raw);
     if (kept !== undefined) fields[key] = kept;
   }
   return { v: 1, id, at, mode, hook, sessionId, cwd, fields };
