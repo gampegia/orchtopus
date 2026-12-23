@@ -16,10 +16,13 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The checks run as independent jobs, each on its own runner. Together the jobs run every step of
+# `npm run check` plus the bench, the smokes, e2e and the audit. The last job, `checks`, turns
+# their results into the one status the ruleset for main requires.
 jobs:
-  checks:
+  static:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -29,13 +32,77 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run check
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm run audit
+        if: success() || failure()
+
+  unit:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run test:unit
+
+  # Two shards: detector-hosts.test.ts alone takes 4 to 6 minutes and a file cannot be split, so
+  # a third shard would not end the run sooner. The shard numbers must run from 1 without a gap.
+  process:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run test:process -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+
+  # A runner of its own: the bench has latency ceilings, so nothing else may load the machine.
+  smoke:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
       - run: npm run bench:hook
       - run: npm run smoke:native
       - run: npm run smoke:packaged
+
+  e2e:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
       - run: npm run e2e
-      - run: npm run audit
-        if: success() || failure()
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -61,3 +128,16 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_COMMENTS: false
+
+  # Required by the ruleset for main, so keep the name. `if: always()` is needed: without it a
+  # failed job above would skip this one, and GitHub counts a skipped required check as passed.
+  # The step fails unless every needed job ended with `success` (not failure, cancelled, skipped).
+  checks:
+    if: always()
+    needs: [static, unit, process, smoke, e2e, secret-scan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: node -e 'const results = Object.values(JSON.parse(process.env.NEEDS)).map((job) => job.result); console.log(process.env.NEEDS); if (results.length === 0 || results.some((result) => result !== "success")) process.exit(1)'
+        env:
+          NEEDS: ${{ toJSON(needs) }}

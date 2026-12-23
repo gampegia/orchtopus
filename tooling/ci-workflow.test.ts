@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 
 const repo = join(import.meta.dirname, '..');
@@ -9,7 +10,25 @@ const scripts = (
     scripts: Record<string, string>;
   }
 ).scripts;
-const runs = [...workflow.matchAll(/^\s*(?:-\s+)?run:\s*(.*)$/gm)].map((m) => (m[1] ?? '').trim());
+// The one argument a CI command may carry: the shard of the process project.
+const SHARD = ' -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}';
+const runsIn = (text: string): string[] =>
+  [...text.matchAll(/^\s*(?:-\s+)?run:\s*(.*)$/gm)].map((m) => (m[1] ?? '').trim());
+
+// Job name -> the text of that job.
+const jobs = new Map(
+  workflow
+    .slice(workflow.indexOf('\njobs:\n') + '\njobs:\n'.length)
+    .split(/^(?= {2}[\w-]+:$)/m)
+    .flatMap((text) => {
+      const name = /^ {2}([\w-]+):$/m.exec(text)?.[1];
+      return name === undefined ? [] : [[name, text] as const];
+    }),
+);
+const job = (name: string): string => jobs.get(name) ?? '';
+const workJobs = [...jobs.keys()].filter((name) => name !== 'checks');
+// Every command except the one of the final job, which has its own tests below.
+const runs = workJobs.flatMap((name) => runsIn(job(name)));
 const uses = [...workflow.matchAll(/^\s*(?:-\s+)?uses:\s*(\S+)/gm)].map((m) => m[1] ?? '');
 
 describe('CI workflow', () => {
@@ -17,29 +36,113 @@ describe('CI workflow', () => {
     expect(runs.length).toBeGreaterThan(0);
     for (const run of runs) {
       if (run === 'npm ci') continue;
-      const script = /^npm run ([\w:-]+)$/.exec(run)?.[1];
+      const script = /^npm run ([\w:-]+)$/.exec(run.replace(SHARD, ''))?.[1];
       expect(script, run).toBeDefined();
       expect(Object.keys(scripts), run).toContain(script);
     }
   });
 
-  it('runs every required check on windows-latest', () => {
-    expect(workflow).toMatch(/runs-on:\s*windows-latest/);
-    expect(runs).toEqual(
-      expect.arrayContaining([
-        'npm ci',
-        'npm run check',
+  it('runs every required check on windows-latest, each job after its own npm ci', () => {
+    const expected = {
+      static: ['npm run lint', 'npm run typecheck', 'npm run build', 'npm run audit'],
+      unit: ['npm run test:unit'],
+      process: [`npm run test:process${SHARD}`],
+      // The bench and the native smoke need the build; the bench measures before the smokes.
+      smoke: [
+        'npm run build',
         'npm run bench:hook',
         'npm run smoke:native',
         'npm run smoke:packaged',
-        'npm run e2e',
-        'npm run audit',
-      ]),
-    );
+      ],
+      e2e: ['npm run e2e'],
+    };
+    for (const [name, commands] of Object.entries(expected)) {
+      expect(runsIn(job(name)), name).toEqual(['npm ci', ...commands]);
+      expect(job(name), name).toMatch(/^ {4}runs-on: windows-latest$/m);
+    }
+    expect([...jobs.keys()]).toEqual([...Object.keys(expected), 'secret-scan', 'checks']);
   });
 
-  it('runs the hook cold-start check after the build that npm run check ends with', () => {
-    expect(runs.indexOf('npm run bench:hook')).toBeGreaterThan(runs.indexOf('npm run check'));
+  it('covers every step of npm run check', () => {
+    const steps = (name: string): string[] => (scripts[name] ?? '').split(' && ');
+    expect(steps('check')).toEqual([
+      'npm run lint',
+      'npm run typecheck',
+      'npm run test',
+      'npm run build',
+    ]);
+    expect(steps('test')).toEqual([scripts['test:unit'], scripts['test:process']]);
+  });
+
+  it('runs every shard of the process project, also when one fails', () => {
+    const shards = /^ {8}shard: \[(.*)\]$/m.exec(job('process'))?.[1]?.split(', ').map(Number);
+    expect(shards?.length).toBeGreaterThan(0);
+    expect(shards).toEqual(shards?.map((_shard, index) => index + 1));
+    expect(job('process')).toMatch(/^ {6}fail-fast: false$/m);
+    // job-total counts every matrix job, so it is the shard count only with one dimension.
+    expect(job('process')).toMatch(/^ {6}matrix:\n {8}shard: .*\n {4}steps:$/m);
+  });
+
+  it('audits even when an earlier step failed', () => {
+    expect(job('static')).toMatch(/run: npm run audit\n {8}if: success\(\) \|\| failure\(\)$/m);
+  });
+
+  it('skips no job and hides no failure', () => {
+    for (const name of workJobs) expect(job(name), name).not.toMatch(/^ {4}(?:if|needs):/m);
+    expect(workflow).not.toContain('continue-on-error');
+  });
+
+  describe('the final job checks', () => {
+    // The step runs in bash; the script sits in single quotes, so it may hold none itself.
+    const script = /^node -e '([^']+)'$/.exec(runsIn(job('checks')).join('\n'))?.[1] ?? '';
+
+    function exitCode(needs: string): number {
+      let code = 0;
+      const exit = (value: number): void => {
+        code = value;
+      };
+      runInNewContext(script, {
+        process: { env: { NEEDS: needs }, exit },
+        console: { log: () => undefined },
+      });
+      return code;
+    }
+    const withResult = (name: string, result: string): string =>
+      JSON.stringify(
+        Object.fromEntries(
+          workJobs.map((other) => [
+            other,
+            { result: other === name ? result : 'success', outputs: {} },
+          ]),
+        ),
+      );
+
+    it('always runs and needs every other job', () => {
+      expect(job('checks')).toMatch(/^ {4}if: always\(\)$/m);
+      const needs = /^ {4}needs: \[(.*)\]$/m.exec(job('checks'))?.[1]?.split(', ');
+      expect(needs).toEqual(workJobs);
+      expect(job('checks')).toMatch(/^ {10}NEEDS: \$\{\{ toJSON\(needs\) \}\}$/m);
+      // One step without a condition of its own.
+      expect(job('checks').match(/^ {6}- /gm)).toHaveLength(1);
+      expect(job('checks').match(/^\s*if:/gm)).toHaveLength(1);
+    });
+
+    it('passes when every job succeeded', () => {
+      expect(script).not.toBe('');
+      expect(exitCode(withResult('', ''))).toBe(0);
+    });
+
+    it.each(['failure', 'cancelled', 'skipped', ''])(
+      'fails when one job ended with "%s"',
+      (bad) => {
+        for (const name of workJobs) expect(exitCode(withResult(name, bad)), name).toBe(1);
+      },
+    );
+
+    it('fails without results', () => {
+      expect(exitCode('{}')).toBe(1);
+      expect(() => exitCode('')).toThrow();
+    });
   });
 
   it('runs for pull requests and for pushes to main', () => {
