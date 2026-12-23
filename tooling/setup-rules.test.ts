@@ -129,8 +129,13 @@ function checkCommandsAreScripts(cmds: string[], pkgScripts: Record<string, stri
   return errors;
 }
 
+// The final job `checks` only reads the results of the others (tooling/ci-workflow.test.ts tests
+// its one command), and the process tests carry their shard as an argument.
 function ciCommands(yml: string): string[] {
-  return [...yml.matchAll(/^\s*(?:-\s+)?run:\s*(.*)$/gm)].map((m) => (m[1] ?? '').trim());
+  const work = yml.replace(/^ {2}checks:\n(?:(?: {3,}.*)?\n)*/m, '');
+  return [...work.matchAll(/^\s*(?:-\s+)?run:\s*(.*)$/gm)].map((m) =>
+    (m[1] ?? '').replace(' -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}', '').trim(),
+  );
 }
 
 function checkCiListed(runs: string[], tableCmds: string[]): string[] {
