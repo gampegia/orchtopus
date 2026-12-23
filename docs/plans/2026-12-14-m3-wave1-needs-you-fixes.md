@@ -337,7 +337,11 @@ Crossings, each a named hunk with its order:
 
 **Files:** Modify `src/main/sessions/session-service.ts` (`newestIn` `:720-723`, takeover `:817-842`). Test `src/main/sessions/session-service.test.ts` (`:1759` changes to the crash-and-resume form).
 
-**Interfaces:** `TAKEOVER_SKEW_MS = 5_000`; `takeoverCandidate(entries: readonly AgentEntry[], cwd: string, since: number): AgentEntry | undefined` (state not `stopped`, `done`, `failed`; `startedAt >= since - TAKEOVER_SKEW_MS`). The check runs only when an earlier attempt logged `CANCEL_CLOSED_STEP` and no `claude-bg` step; `since` is the first logged `CANCEL_CLOSED_STEP` time; a later mark does not move it. Attempt 1 skips it and always runs `cancelPoint`.
+**Interfaces:** `TAKEOVER_SKEW_MS = 5_000`; `TAKEOVER_WINDOW_MS = START_TIMEOUT_MS + TAKEOVER_SKEW_MS` (65 s); `takeoverCandidate(entries: readonly AgentEntry[], worktree: string, since: number, name: string, checkedAt: number): AgentEntry | undefined`; `hasEnded(entry)` in `state-rules.ts`, used there too.
+A candidate has not ended (`stopped`, `failed`, or `done` without a status), its folder is exactly the worktree, its `name` is `name`, and its `startedAt` lies from `since - TAKEOVER_SKEW_MS` to `since + TAKEOVER_WINDOW_MS` and not after `checkedAt + TAKEOVER_SKEW_MS`; the oldest match wins.
+The check runs only when an earlier attempt logged `CANCEL_CLOSED_STEP` and no `claude-bg` step; `since` is the first logged `CANCEL_CLOSED_STEP` time; a later mark does not move it.
+Attempt 1 skips it and always runs `cancelPoint`.
+Amended in Task 3.2 after review (2026-12-23): the first rule dropped this start's own session once its first turn had ended, and could adopt a session the user started in the worktree after the crash.
 
 - [ ] **Step 1: Tests** (process, fake CLI; every name starts with `takeover:`): `takeover: a stopped entry in the folder, attempt 1: a fresh --bg runs, nothing adopted`; `takeover: a crash after CANCEL_CLOSED_STEP with a live entry started after it: attempt 2 adopts it, no second --bg`; `takeover: the same with the entry stopped: attempt 2 starts a new one`; `takeover: cancel answered 204, crash, resume: no session row, no worktree, no branch`; `takeover: an entry started 6 s before the step is not adopted, 4 s before is`; the renamed `:1759` test also starts with `takeover:`.
 - [ ] **Step 2:** Run `npm run test:process -- src/main/sessions/session-service.test.ts -t "takeover:"` → FAIL on the new tests. **Step 3:** Implement. **Step 4:** PASS; `npm run check`.

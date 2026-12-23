@@ -141,9 +141,24 @@ Names, types and behaviour-neutral refactors only; every consumer compiles and e
 **B1. The takeover check adopts only its own session (S).**
 - Now: `newestIn` (`src/main/sessions/session-service.ts:720-723`) takes the newest background entry in the worktree folder with no state or time filter, and the takeover check runs on attempt 1 too (`:817-837`). A stopped session of an earlier task with the same folder is adopted: the start reports success and the session shows `stopped`. A Cancel answered 204 (`:1036`, `src/main/api/routes/sessions.ts:55`) is then skipped, because `cancelPoint` runs only when nothing was adopted (`:841`).
 - Required: the check can adopt only a session this start may have launched, and a Cancel answered 204 never ends in a session.
-- Fix: the takeover check runs only when an earlier attempt of this action logged `CANCEL_CLOSED_STEP` and no `claude-bg` step (only then can a `claude --bg` of this start exist). It adopts an entry only when its state is not `stopped`, `done` or `failed` and its `startedAt` is at or after the first logged `CANCEL_CLOSED_STEP` time of this action minus 5 s (**O**: clock skew between our clock and the CLI's). A later attempt that marks the step again does not move that time. On attempt 1 the step is skipped and `cancelPoint` always runs; this also removes one agents call from every first start.
+- Fix: the takeover check runs only when an earlier attempt of this action logged `CANCEL_CLOSED_STEP` and no `claude-bg` step (only then can a `claude --bg` of this start exist).
+  It adopts an entry only when all of these hold:
+  - it has not ended: its state is not `stopped` or `failed`, and not `done` without a status (`done` with a status is a live session whose turn ended; one predicate shared with `state-rules.ts`);
+  - its folder is exactly the start's worktree, not a subfolder;
+  - its `name` is the name this start gave its session (the task);
+  - its `startedAt` is at most 5 s before (**O**: clock skew between our clock and the CLI's) and at most 65 s after the first logged `CANCEL_CLOSED_STEP` time of this action, and not later than the check itself plus the same 5 s.
+    The 65 s are the 60 s after which a `claude --bg` call is cut off, plus the 5 s.
+
+  Among several matches the oldest wins, because this start launched right after the step.
+  A later attempt that marks the step again does not move that time.
+  On attempt 1 the step is skipped and `cancelPoint` always runs; this also removes one agents call from every first start.
+- Amended in Task 3.2 after review (2026-12-23).
+  The first version excluded every `done` entry, so a start whose first turn had ended before the restart got a second session in the same worktree.
+  It also had no upper time bound, name or exact-folder condition, so a session the user started in the worktree after the crash could be adopted without Orchtopus' settings and guard.
 - The test "a session the takeover check finds is adopted, even when a cancel came during the check" (`session-service.test.ts:1759`) pins attempt-1 adoption; it changes to the crash-and-resume form below.
-- Acceptance: process tests on the fake CLI: (1) a stopped entry in the folder, attempt 1: a fresh `--bg` runs, nothing adopted; (2) a crash after `CANCEL_CLOSED_STEP` with a live entry started after it: attempt 2 adopts it, no second `--bg`; (3) the same with the entry `stopped`: attempt 2 starts a new one; (4) cancel answered 204, crash, resume: no session row, no worktree, no branch. The F1 leftovers (Cancel waiting up to 15 s, the 404 race) are not changed.
+- Acceptance: process tests on the fake CLI: (1) a stopped entry in the folder, attempt 1: a fresh `--bg` runs, nothing adopted; (2) a crash after `CANCEL_CLOSED_STEP` with a live entry started after it: attempt 2 adopts it, no second `--bg`; (3) the same with the entry stopped (`stopped`, or `done` without a status): attempt 2 starts a new one; (4) cancel answered 204, crash, resume: no session row, no worktree, no branch; (5) as (2) with the entry `done` / `idle`: attempt 2 adopts it, no second `--bg`; (6) as (2) with a foreign session started in the worktree after the step: attempt 2 adopts its own.
+  Unit tests: an entry in a subfolder, with another name, or started past the upper bound is not adopted, and the oldest of two matches wins.
+  The F1 leftovers (Cancel waiting up to 15 s, the 404 race) are not changed.
 
 ### C. Detector and hard blocks
 
