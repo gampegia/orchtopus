@@ -285,6 +285,7 @@ export interface CaseView {
   openedAt: string;
   /** When the asker stops waiting (danger: the park), or null when nobody waits. */
   waitUntil: string | null;
+  /** A decision came after the asker stopped waiting (A7): only the terminal can answer. */
   answerInTerminal: boolean;
   terminalOnly: boolean;
   /** Part of the needs-you count. */

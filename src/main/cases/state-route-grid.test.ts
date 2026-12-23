@@ -681,12 +681,6 @@ describe('the route grid (spec 1.2, 1.6)', () => {
 
   it('a decision on a case in every state answers by the table: one final state, 409 otherwise, no event on a 409', async () => {
     await startGrid();
-    const decide = (caseId: string, body: unknown) =>
-      api.request(`/v1/cases/${caseId}/decision`, {
-        method: 'POST',
-        headers: JSON_HEADERS,
-        body: JSON.stringify(body),
-      });
     // [state, body, expected status]
     const grid: [CaseState, unknown, number][] = [
       ['open', DENY, 200],
@@ -700,7 +694,7 @@ describe('the route grid (spec 1.2, 1.6)', () => {
       // A decided case is decided with the other decision first (the same one is a no-op).
       const { caseId } = await dangerIn(state, `git push --force origin case-${nonce()}`);
       const events = h.events().length;
-      const res = await decide(caseId, body);
+      const res = await decideByApi(caseId, body);
       expect(res.status, `${state} ${JSON.stringify(body)}`).toBe(status);
       if (status === 409) expect(h.events(), state).toHaveLength(events);
       else expect(h.service.get(caseId)?.state).toBe('decided');
@@ -708,29 +702,23 @@ describe('the route grid (spec 1.2, 1.6)', () => {
     // A hold shorter than the hold time is refused in every state and appends nothing.
     const { caseId } = await dangerIn('open');
     const events = h.events().length;
-    const short = await decide(caseId, { decision: { kind: 'allow' }, holdMs: HOLD_MS - 1 });
+    const short = await decideByApi(caseId, { decision: { kind: 'allow' }, holdMs: HOLD_MS - 1 });
     expect(short.status).toBe(422);
     expect(h.events()).toHaveLength(events);
   });
 
   it('an auto-block without its text: allow 422 with the A1 text and nothing logged, dismiss 200', async () => {
     await startGrid();
-    const decide = (caseId: string, body: unknown) =>
-      api.request(`/v1/cases/${caseId}/decision`, {
-        method: 'POST',
-        headers: JSON_HEADERS,
-        body: JSON.stringify(body),
-      });
     const block = h.derived('auto-block', null).caseId;
     const blockEvents = h.events().length;
-    const allow = await decide(block, { decision: { kind: 'allow' }, holdMs: null });
+    const allow = await decideByApi(block, { decision: { kind: 'allow' }, holdMs: null });
     expect(allow.status, 'auto-block, no text × allow').toBe(422);
     expect(await allow.json()).toEqual({
       error: 'The command of this block was not kept. Dismiss it, or run it again in the session.',
       field: 'decision',
     });
     expect(h.events()).toHaveLength(blockEvents);
-    const dismiss = await decide(block, { decision: { kind: 'dismiss' }, holdMs: null });
+    const dismiss = await decideByApi(block, { decision: { kind: 'dismiss' }, holdMs: null });
     expect(dismiss.status, 'auto-block, no text × dismiss').toBe(200);
     expect(h.service.get(block)?.state).toBe('decided');
   });
@@ -758,19 +746,39 @@ describe('the route grid (spec 1.2, 1.6)', () => {
     }
   });
 
-  it('an auto-block without its text past a deadline × allow: the A1 refusal, not wait-ended', async () => {
+  it('past a deadline, what a card never takes is refused first, and an auto-block has no wait to end', async () => {
     await startGrid();
-    const waitUntil = h.now().toISOString();
-    const block = h.derived('auto-block', null, { waitUntil }).caseId;
-    h.advance(1);
-    const events = h.events().length;
-    const res = await decideByApi(block, { decision: { kind: 'allow' }, holdMs: null });
-    expect(res.status).toBe(422);
-    expect(await res.json()).toEqual({
-      error: 'The command of this block was not kept. Dismiss it, or run it again in the session.',
-      field: 'decision',
-    });
-    expect(h.events()).toHaveLength(events);
+    const A1 =
+      'The command of this block was not kept. Dismiss it, or run it again in the session.';
+    const ended = { waitUntil: h.now().toISOString() };
+    const permission = await openCase(h.permission());
+    const allow = { decision: { kind: 'allow' }, holdMs: null };
+    const dismiss = { decision: { kind: 'dismiss' }, holdMs: null };
+    const noText = h.derived('auto-block', null, ended).caseId;
+    const withText = h.derived('auto-block', 'rm -rf build', ended).caseId;
+    h.advance(HOLD_DEADLINE_S);
+    // [row, case, body, status, error body or null]
+    const grid: [string, string, unknown, number, unknown][] = [
+      // The wait check above the 422s would answer 409 here.
+      [
+        'permission × dismiss',
+        permission,
+        dismiss,
+        422,
+        { error: 'Only an auto mode card can be dismissed', field: 'decision' },
+      ],
+      ['auto-block, no text × allow', noText, allow, 422, { error: A1, field: 'decision' }],
+      // The wait check for auto-blocks as well would answer 409 here.
+      ['auto-block with text × allow', withText, allow, 200, null],
+    ];
+    for (const [row, caseId, body, status, error] of grid) {
+      const events = h.events().length;
+      const res = await decideByApi(caseId, body);
+      expect(res.status, row).toBe(status);
+      if (error === null) continue;
+      expect(await res.json(), row).toEqual(error);
+      expect(h.events(), row).toHaveLength(events);
+    }
   });
 
   it('a permission closed by session-removed × allow and deny: 409 without wait-ended, nothing logged', async () => {

@@ -1116,6 +1116,52 @@ describe('A7: a late decision is refused with a reason', () => {
     expect(h.events('case.decided')).toHaveLength(0);
   });
 
+  it('a late Always allow with a refused rule gives wait-ended and checks no rule', async () => {
+    const caseId = await openCase(h.permission({ command: 'npm test' }));
+    const rule = h.service.get(caseId)?.suggestedRule;
+    if (rule == null) throw new Error('no suggested rule');
+    let checks = 0;
+    h.deps.rules.refusal = () => {
+      checks += 1;
+      return Promise.resolve('This rule is too wide');
+    };
+    h.advance(HOLD_DEADLINE_S);
+    await expect(
+      h.service.decide(caseId, { decision: { kind: 'allow-always', rule }, holdMs: null }),
+    ).rejects.toMatchObject(WAIT_ENDED);
+    expect(checks).toBe(0);
+  });
+
+  it('the case says that its wait ended: published at the refusal, kept by the sweep, gone once closed', async () => {
+    const caseId = await openCase(h.permission());
+    expect(h.service.get(caseId)?.answerInTerminal).toBe(false);
+    h.advance(HOLD_DEADLINE_S);
+    const before = h.published.length;
+    await expect(h.service.decide(caseId, ALLOW_ONCE)).rejects.toMatchObject(WAIT_ENDED);
+    const views = h.published.slice(before).flatMap((m) => (m.kind === 'case' ? [m.case] : []));
+    expect(views).toHaveLength(1);
+    expect(views[0]).toMatchObject({ id: caseId, state: 'open', answerInTerminal: true });
+    h.service.sweep();
+    expect(h.service.get(caseId)?.answerInTerminal).toBe(true);
+    h.service.signal({ origin: 'app', sessionId: SESSION, kind: 'terminal-answer' });
+    expect(h.service.get(caseId)).toMatchObject({
+      state: 'closed-elsewhere',
+      answerInTerminal: false,
+    });
+  });
+
+  it('an asker that rejoins late, inside its deadline, makes the case answerable again', async () => {
+    const req = h.permission();
+    const caseId = await openCase(req);
+    h.restart();
+    h.advance(REJOIN_S);
+    await expect(h.service.decide(caseId, ALLOW_ONCE)).rejects.toMatchObject(WAIT_ENDED);
+    expect(h.service.get(caseId)?.answerInTerminal).toBe(true);
+    await h.service.open(req, hookCaller(SESSION));
+    expect(h.service.get(caseId)?.answerInTerminal).toBe(false);
+    expect((await h.service.decide(caseId, ALLOW_ONCE)).state).toBe('decided');
+  });
+
   it('the same decision again past the deadline stays a no-op, another one stays 409 decided', async () => {
     const caseId = await openCase(h.permission());
     await h.service.decide(caseId, ALLOW_ONCE);

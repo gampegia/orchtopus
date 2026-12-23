@@ -1,6 +1,6 @@
 import { Folder, FolderTree, SquareTerminal, TriangleAlert } from 'lucide-react';
-import { useRef, useState } from 'react';
-import type { CaseView } from '../../shared/api-types';
+import { useEffect, useRef, useState } from 'react';
+import { WAIT_ENDED_TEXT, type CaseView } from '../../shared/api-types';
 import { showHidden } from '../../shared/hidden-chars';
 import { HOLD_MS } from '../../main/timings';
 import { CARD_KEYMAP, cardOptionNumber, resolveKey } from '../keymap';
@@ -59,18 +59,30 @@ function CaseCardBody(props: CaseCardProps): React.JSX.Element {
   const [active, setActive] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The server refused an answer because this wait was over (A7). It holds for the deadline it
-  // was said about: an asker with a new deadline brings the actions back.
-  const [endedWait, setEndedWait] = useState<{ until: string | null; text: string } | null>(null);
+  // The server refused an answer because the wait was over (A7), and the case does not say so
+  // yet. From then on the case itself (`answerInTerminal`) decides, also on a fresh card.
+  const [refused, setRefused] = useState(false);
+  if (refused && view.answerInTerminal) setRefused(false);
   // The release the user held for; the done text shows while the view still has this release.
   const [heldFor, setHeldFor] = useState<string | null>(null);
 
-  const waitEnded =
-    endedWait !== null && view.state === 'open' && endedWait.until === view.waitUntil;
+  const waitEnded = view.state === 'open' && (refused || view.answerInTerminal);
   const model = cardModel(view, now, waitEnded);
-  // The clock can end the wait while the row is open: no Deny left, no deny row.
-  const denying = denyOpen && model.deny !== null;
-  const problem = waitEnded ? endedWait.text : error;
+  // A refusal or the clock can end the wait while the row is open: no Deny left, no deny row.
+  if (denyOpen && model.deny === null) setDenyOpen(false);
+  const problem = waitEnded ? WAIT_ENDED_TEXT : error;
+
+  // When only the terminal is left, the focused field or button may be gone: its focus goes to
+  // Open terminal, so Enter works. Focus anywhere else stays there. A new card is not touched
+  // here (`CaseRegion` focuses it).
+  const terminalOnly = model.primary?.kind === 'open-terminal';
+  const wasTerminalOnly = useRef(terminalOnly);
+  useEffect(() => {
+    const changed = terminalOnly && !wasTerminalOnly.current;
+    wasTerminalOnly.current = terminalOnly;
+    if (!changed || (document.activeElement ?? document.body) !== document.body) return;
+    card.current?.querySelector<HTMLElement>('.case-actions .btn.primary')?.focus();
+  }, [terminalOnly]);
 
   const releaseKey = JSON.stringify(view.release);
   const complete = allAnswered(questions, picks);
@@ -82,12 +94,8 @@ function CaseCardBody(props: CaseCardProps): React.JSX.Element {
     void promise.then((result) => {
       setBusy(false);
       if (result.ok) onOk?.();
-      else if (result.waitEnded) {
-        setEndedWait({ until: view.waitUntil, text: result.message });
-        // The deny row goes with its focused input: keep the card's keys working.
-        if (denyOpen) card.current?.focus();
-        setDenyOpen(false);
-      } else setError(result.message);
+      else if (result.waitEnded) setRefused(true);
+      else setError(result.message);
     });
     return promise;
   };
@@ -124,7 +132,7 @@ function CaseCardBody(props: CaseCardProps): React.JSX.Element {
   };
 
   const pressEnter = (): void => {
-    if (denying) {
+    if (denyOpen) {
       deny(false);
       return;
     }
@@ -150,7 +158,7 @@ function CaseCardBody(props: CaseCardProps): React.JSX.Element {
   };
 
   const pressEscape = (): void => {
-    if (denying) setDenyOpen(false);
+    if (denyOpen) setDenyOpen(false);
     else if (model.keys.esc === 'deny') setDenyOpen(true);
     else if (model.keys.esc === 'dismiss') dismiss();
   };
@@ -170,7 +178,7 @@ function CaseCardBody(props: CaseCardProps): React.JSX.Element {
       if (within(target, INTERACTIVE)) return;
       event.preventDefault();
       pressEnter();
-    } else if (optionNumber !== null && !denying && model.keys.numbers) {
+    } else if (optionNumber !== null && !denyOpen && model.keys.numbers) {
       const option = questions[active]?.options[optionNumber - 1];
       if (option !== undefined) {
         event.preventDefault();
@@ -246,6 +254,14 @@ function CaseCardBody(props: CaseCardProps): React.JSX.Element {
           {view.questions.map((question) => (
             <li key={question.question}>{showHidden(question.question).text}</li>
           ))}
+          {/* A typed answer the wait ended on stays readable, to copy it into the terminal. */}
+          {terminalOnly
+            ? picks.map((pick, index) =>
+                pick.other.trim() === '' ? null : (
+                  <li key={`not-sent-${String(index)}`}>Not sent: {pick.other}</li>
+                ),
+              )
+            : null}
         </ul>
       ) : (
         <QuestionForm
@@ -283,7 +299,7 @@ function CaseCardBody(props: CaseCardProps): React.JSX.Element {
       </ul>
       <CaseChips chips={model.chips} />
 
-      {readOnly ? null : denying ? (
+      {readOnly ? null : denyOpen ? (
         <DenyRow
           note={note}
           busy={busy}

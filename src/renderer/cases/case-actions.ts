@@ -27,7 +27,8 @@ export const STILL_SENDING = 'Still sending the last answer';
 
 /**
  * `caseRoute`: a 409 on a decision or a redelivery means the terminal was first (spec 4.2),
- * unless its body says the wait ended (A7): that one keeps the server's text. Any other route keeps the server's own message (a stop answers 409 for a session still starting).
+ * unless its body says the wait ended (A7): that one keeps the server's text. Any other route
+ * keeps the server's own message (a stop answers 409 for a session still starting).
  */
 function failure(error: unknown, caseRoute: boolean): ActionResult {
   if (error instanceof ApiRequestError) {

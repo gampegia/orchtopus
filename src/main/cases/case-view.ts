@@ -200,7 +200,7 @@ export function caseView(ctx: ViewContext, row: CaseRow): CaseView {
     retryCount: row.retryCount,
     openedAt: row.openedAt,
     waitUntil: row.state === 'open' ? (deadlines.at(-1) ?? row.facts.waitUntil) : null,
-    answerInTerminal: false,
+    answerInTerminal: row.state === 'open' && mem?.waitEnded === true,
     terminalOnly: facts.terminalOnly === true,
     counted: row.counted,
     release: release

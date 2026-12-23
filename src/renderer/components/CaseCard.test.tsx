@@ -601,18 +601,58 @@ describe('a wait that ended before the answer (A7)', () => {
     fireEvent.keyDown(screen.getByLabelText('Note for Claude (optional)'), { key: 'Enter' });
     await screen.findByRole('alert');
     expect(screen.queryByLabelText('Note for Claude (optional)')).toBeNull();
-    expect(document.activeElement).toBe(card);
+    // Enter on the focused button is its native click.
+    expect(document.activeElement).toBe(button(/^Open terminal/));
+    fireEvent.click(button(/^Open terminal/));
     fireEvent.keyDown(card, { key: 'Enter' });
-    expect(openTerminal).toHaveBeenCalledTimes(1);
+    expect(openTerminal).toHaveBeenCalledTimes(2);
     expect(api.calls).toHaveLength(1);
   });
 
-  it('an asker with a new deadline brings the actions back and clears the line', async () => {
+  it('Allow once pressed by keyboard leaves the focus on Open terminal', async () => {
+    renderLate(caseFixture('permission'));
+    button(/Allow once/).focus();
+    fireEvent.click(button(/Allow once/));
+    await screen.findByRole('alert');
+    expect(document.activeElement).toBe(button(/^Open terminal/));
+  });
+
+  it('a late Other answer moves the focus to Open terminal and stays readable', async () => {
+    renderLate(caseFixture('question'));
+    const other = screen.getByLabelText(/^Other answer/);
+    other.focus();
+    fireEvent.change(other, { target: { value: 'teal' } });
+    fireEvent.keyDown(other, { key: 'Enter' });
+    await screen.findByRole('alert');
+    expect(document.activeElement).toBe(button(/^Open terminal/));
+    expect(screen.getByText('Not sent: teal')).toBeTruthy();
+  });
+
+  it('the end of the wait never takes the focus from another field', async () => {
+    const outside = document.body.appendChild(document.createElement('textarea'));
+    renderLate(caseFixture('permission'));
+    fireEvent.click(button(/Allow once/));
+    outside.focus();
+    await screen.findByRole('alert');
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
+  });
+
+  it('a card of a case whose wait ended shows the line and Open terminal from the start', () => {
+    renderCard(caseFixture('permission', { answerInTerminal: true }));
+    expect(screen.getByRole('alert').textContent).toBe(WAIT_ENDED_TEXT);
+    expect(button(/^Open terminal/)).toBeTruthy();
+    expect(queryButton(/Allow once/)).toBeNull();
+  });
+
+  it('an asker that is back brings the actions back and clears the line', async () => {
     const view = caseFixture('permission');
     const { update } = renderLate(view);
     fireEvent.click(button(/Allow once/));
     await screen.findByRole('alert');
-    update({ ...view, waitUntil: new Date(FIXTURE_NOW + 20 * 60_000).toISOString() });
+    update({ ...view, answerInTerminal: true });
+    expect(screen.getByRole('alert').textContent).toBe(WAIT_ENDED_TEXT);
+    update(view);
     expect(button(/Allow once/)).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
   });
@@ -635,6 +675,7 @@ describe('a wait that ended before the answer (A7)', () => {
     fireEvent.keyDown(card, { key: 'Escape' });
     const late = FIXTURE_NOW + 10 * 60_000;
     rerender(<CaseCard view={view} now={late} actions={actions} />);
+    expect(document.activeElement).toBe(button(/^Open terminal/));
     fireEvent.keyDown(card, { key: 'Enter' });
     expect(actions.decide).not.toHaveBeenCalled();
     expect(actions.openTerminal).toHaveBeenCalledTimes(1);
