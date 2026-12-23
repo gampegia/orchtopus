@@ -1,5 +1,5 @@
 {
-  "rulesVersion": "1.1.0",
+  "rulesVersion": "1.2.0",
   "rules": [
     {
       "id": "git-reset-hard",
@@ -1341,6 +1341,18 @@
     "mcp__*__create_merge_request_with_*",
     "mcp__*__merge_merge_request_with_*"
   ],
+  "prApiMutations": {
+    "version": 1,
+    "names": [
+      "createPullRequest",
+      "mergePullRequest",
+      "enablePullRequestAutoMerge",
+      "mergeRequestCreate",
+      "mergeRequestAccept",
+      "mergeRequestSetAutoMerge",
+      "enqueuePullRequest"
+    ]
+  },
   "reasons": {
     "protectedBranch": "Push your own branch instead: `git push -u origin <branch>`.",
     "pr": "Orchtopus does not let sessions create or merge pull requests or merge requests. Commit and push your branch instead; Orchtopus opens the pull request after the user releases the work.",

@@ -438,6 +438,10 @@ Added 2026-12-20. Status: checked and left out of wave 1 with a reason (spec `do
   Of `key=abc;def-rest` the part `;def-rest` stays.
 - Hook rows stored before D1 are not rewritten: a `reason` an earlier build stored stays as it was.
   Those are bracketed categories only [EV-I9].
+- PR block (C1), accepted limit: `CURL_HOME=. curl` with no URL on the line passes, although the whole request comes from the config file.
+- PR block (C1), accepted limit: a write to `.git/config.worktree`, `~/.gitconfig` or an already included file before a push on the same line is not seen, so a push option stored there passes.
+- PR block (C1), accepted limit: `cd .git && cat ../mr.cfg >> config` before a push passes, because the check matches the path as written and not the folder it runs in.
+- PR block (C1), accepted limit: a fully computed argument list (`curl $ARGS`) passes, because nothing on the line names a write or a pull request.
 
 ## Dependency follow-ups
 

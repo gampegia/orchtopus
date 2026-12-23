@@ -12,6 +12,7 @@ import { spawnGitExec } from '../main/git/spawn-exec';
 import type { Classify, ClassifyInput, Verdict } from '../shared/cases';
 import { createClassify } from '../shared/detector';
 import { createParserHost } from '../shared/detector/parser-host';
+import { readProviderAliases } from '../shared/detector/provider-aliases';
 import { activeRules } from '../shared/detector/project-rules';
 import { DEFAULT_READER_SETTINGS } from '../shared/detector/read';
 import { asClause, ruleErrors, SHIPPED_RULES } from '../shared/detector/rules-schema';
@@ -188,6 +189,7 @@ const NULL_GIT: DetectorGit = {
   upstreamBranch: () => Promise.resolve(null),
   pushDefault: () => Promise.resolve(null),
   aliases: () => Promise.resolve(null),
+  pushOptions: () => Promise.resolve('unreadable'),
 };
 
 function resolveContextGit(context: SessionContext, paths: StatePaths): DetectorGit {
@@ -258,6 +260,8 @@ export function loadClassify(
       protectedBranches: () => Promise.resolve(protectedBranches),
       selfConfigRoots: { home, dataDir, stateDir },
       secretPaths: { home, secretDir },
+      // The session's own environment finds the alias files (EV-I26); no `gh alias list` spawn.
+      providerAliases: (program) => readProviderAliases(program, runtime.env),
     });
     return detector(input);
   };

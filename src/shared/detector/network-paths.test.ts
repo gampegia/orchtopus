@@ -118,7 +118,11 @@ describe('network paths are never touched', () => {
     const share = `${TEST_WORKTREE}\\share`;
     linkedToShare.set(share.toLowerCase(), 'network');
     try {
-      for (const command of ['cd share && npm run build', 'cd share && git push']) {
+      for (const command of [
+        'cd share && npm run build',
+        'cd share && git push',
+        'cd share && git push origin upload-fix',
+      ]) {
         const fs = memoryFs({ [`${share}\\package.json`]: '{"scripts":{"build":"tsc"}}' });
         const git = gitStub();
         await analyze(shellInput(command), detectorDeps({ fs, git }));
@@ -130,8 +134,11 @@ describe('network paths are never touched', () => {
         );
         expect(behind, command).toEqual([]);
       }
-      const push = await run('cd share && git push');
-      expect(push.verdict).toEqual({ kind: 'hold', ruleIds: ['unreadable-command'] });
+      // With a literal target only the stored push options are read there (C1).
+      for (const command of ['cd share && git push', 'cd share && git push origin upload-fix']) {
+        const push = await run(command);
+        expect(push.verdict, command).toEqual({ kind: 'hold', ruleIds: ['unreadable-command'] });
+      }
     } finally {
       linkedToShare.clear();
     }

@@ -69,5 +69,12 @@ export function realGit(): RecordingGit {
       }
       return Promise.resolve(out);
     },
+    pushOptions(cwd) {
+      calls.push('pushOptions');
+      const run = git(cwd, ['config', '-z', '--get-all', 'push.pushOption']);
+      if (run.code === 1) return Promise.resolve([]);
+      if (run.code !== 0) return Promise.resolve('unreadable');
+      return Promise.resolve(run.stdout.split('\0').filter((v) => v !== ''));
+    },
   };
 }

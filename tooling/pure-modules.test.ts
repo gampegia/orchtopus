@@ -21,6 +21,7 @@ const PURE_MODULES = [
   'src/shared/state-layout.ts',
   'src/shared/signed-types.ts',
   'src/shared/wire-values.ts',
+  'src/shared/pr-api.ts',
   'src/main/timings.ts',
 ];
 

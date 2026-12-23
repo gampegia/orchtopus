@@ -58,6 +58,7 @@ export function gitStub(overrides: Partial<DetectorGit> = {}): GitStub {
     upstreamBranch: () => Promise.resolve('origin/upload-fix'),
     pushDefault: () => Promise.resolve('simple'),
     aliases: () => Promise.resolve({}),
+    pushOptions: () => Promise.resolve([]),
     ...overrides,
   };
   return {
@@ -81,6 +82,10 @@ export function gitStub(overrides: Partial<DetectorGit> = {}): GitStub {
     aliases: (cwd) => {
       calls.push(`aliases(${cwd})`);
       return base.aliases(cwd);
+    },
+    pushOptions: (cwd) => {
+      calls.push(`pushOptions(${cwd})`);
+      return base.pushOptions(cwd);
     },
   };
 }
@@ -122,6 +127,7 @@ export function detectorDeps(options: DepsOptions = {}): DetectorDeps {
     protectedBranches: () => Promise.resolve(protectedList ?? ['main']),
     secretPaths: { home: TEST_HOME, secretDir: `${TEST_STATE}\\secret` },
     selfConfigRoots: { home: TEST_HOME, dataDir: TEST_STATE, stateDir: TEST_STATE },
+    providerAliases: () => Promise.resolve({}),
     fs: memoryFs({}),
     ...rest,
   };

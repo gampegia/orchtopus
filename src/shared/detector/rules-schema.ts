@@ -192,6 +192,15 @@ export function parseRuleFile(value: unknown): RuleFile {
     errors.push('shellInitAllow must be { version: 1, forms }');
   }
   if (!isStrings(value.prToolNames)) errors.push('prToolNames must be tool name patterns');
+  const mutations = value.prApiMutations;
+  if (
+    !isObject(mutations) ||
+    mutations.version !== 1 ||
+    !isStrings(mutations.names) ||
+    !mutations.names.every((n) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n))
+  ) {
+    errors.push('prApiMutations must be { version: 1, names } with GraphQL field names');
+  }
   const reasons = value.reasons;
   if (
     !isObject(reasons) ||

@@ -11,6 +11,8 @@ import { hashToolInput } from '../../shared/hash';
 import { capParkCommand, PARK_REASON, parseParkRecord } from '../../shared/park-record';
 import { detectPrCommand } from '../../guard-mod/pr-lexer';
 import { CORPUS_FILES, type CorpusCase } from '../../shared/detector/corpus-schema';
+import { createParserHost } from '../../shared/detector/parser-host';
+import { detectPrCommand as helperPrCommand } from '../../shared/pr-block';
 import { redact } from '../../shared/redact';
 import { STATE_LAYOUT, stateJoin } from '../../shared/state-layout';
 import { makeTempDir, type TempDir } from '../store/testing';
@@ -68,6 +70,34 @@ afterAll(() => {
 });
 
 describe('guard parity with the shared modules', () => {
+  it('the lexer blocks every literal C1 form the helper blocks', async () => {
+    const parsers = createParserHost({
+      powershellWasm: join(
+        resolve(import.meta.dirname, '../../..'),
+        'node_modules',
+        'tree-sitter-powershell',
+        'tree-sitter-powershell.wasm',
+      ),
+    });
+    const c1 = (
+      JSON.parse(readFileSync(join(CORPUS_DIR, 'pr-block.json'), 'utf8')) as CorpusCase[]
+    ).filter(
+      (c) =>
+        c.source === 'm3-wave1' &&
+        c.expect.verdict === 'hard-block' &&
+        (c.tool === 'Bash' || c.tool === 'PowerShell'),
+    );
+    expect(c1.length).toBeGreaterThan(50);
+    const missed: string[] = [];
+    for (const c of c1) {
+      const helper = await helperPrCommand(c.cmd, c.tool as 'Bash' | 'PowerShell', parsers);
+      const blocked = helper !== null && helper.kind !== 'unreadable' && helper.kind !== 'too-deep';
+      if (!blocked) missed.push(`${c.id}: the helper's PR check gives ${String(helper?.kind)}`);
+      else if ((await detectPrCommand(c.cmd)) === null) missed.push(`${c.id}: the lexer passes it`);
+    }
+    expect(missed).toEqual([]);
+  });
+
   it('park records carry hashToolInput, redact and pass parseParkRecord', async () => {
     const stateRoot = join(temp.dir, 'state');
     const clock = fakeClock();

@@ -10,6 +10,7 @@ import type { ClassifyInput, Verdict } from '../../shared/cases';
 import { analyze } from '../../shared/detector/analyze';
 import { fillPlaceholders, type CorpusCase } from '../../shared/detector/corpus-schema';
 import { createParserHost } from '../../shared/detector/parser-host';
+import { readProviderAliases, type AliasEnv } from '../../shared/detector/provider-aliases';
 import {
   activeRules,
   loadRules as loadProjectRulesFile,
@@ -59,6 +60,8 @@ export interface AppDetectorOptions {
   prTarget?: (sessionId: string) => Promise<string | null> | string | null;
   /** Overrides user RuleSettings for a project. */
   ruleSettings?: (projectId: string) => Promise<Partial<RuleSettings>> | Partial<RuleSettings>;
+  /** The environment the gh and glab alias files are found from (M3 wave 1, C1); `process.env` by default. */
+  env?: AliasEnv;
 }
 
 export interface LoadedProjectRules {
@@ -86,6 +89,7 @@ const NULL_GIT: DetectorGit = {
   upstreamBranch: () => Promise.resolve(null),
   pushDefault: () => Promise.resolve(null),
   aliases: () => Promise.resolve(null),
+  pushOptions: () => Promise.resolve('unreadable'),
 };
 
 const NULL_RUNNER: GitRunner = {
@@ -271,6 +275,8 @@ export function createAppDetector(options: AppDetectorOptions): AppDetector {
         home,
         secretDir: paths.secretDir,
       },
+      // Read fresh on each call, from the files EV-I26 names; no `gh alias list` spawn.
+      providerAliases: (program) => readProviderAliases(program, options.env ?? process.env),
     };
   }
 

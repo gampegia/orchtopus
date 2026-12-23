@@ -7,7 +7,10 @@
 // a detached HEAD, a computed word, an unknown folder, a git failure) is `unreadable-command`.
 // `--tags` alone pushes no branch. A `remote.<name>.push` set with `-c` is the implicit
 // refspec. A `git checkout` or `git switch` earlier in the same command moves HEAD before the
-// push runs: the branch it names counts too (round 1).
+// push runs: the branch it names counts too (round 1). M3 wave 1 (C1): every push also reads the
+// repository's `push.pushOption`; a `merge_request.*` value there is a PR block (`-o` and `-c
+// push.pushOption=` on the command line are read by the PR check itself, src/shared/pr-api.ts).
+import { pushOptionKind } from '../pr-api';
 import { unreadableFinding, specialClauses } from './engine';
 import { gitGlobalCount, sliceArgs } from './triggers';
 import type { DetectorGit, Finding, NormalCall, RuleDef } from './types';
@@ -235,18 +238,133 @@ export interface PushContext {
   rules: readonly RuleDef[];
 }
 
-/** `push-protected-branch` and unresolvable-target findings for every `git push` call. */
+/** A path that is a repository config file (`.git/config`, `.git\\config`). */
+const GIT_CONFIG_FILE = /(^|[\\/])\.git[\\/]+config$/i;
+
+/** True for an argument that names a repository config file, also as `--file=...` or `of=...`. */
+function namesGitConfig(arg: string): boolean {
+  return GIT_CONFIG_FILE.test(arg.replace(/^(-*[a-z][\w-]*=|-f)/i, ''));
+}
+
+/** Programs that only read the files they name; any other program may write them. */
+const FILE_READERS = new Set(
+  (
+    'cat bat less more head tail grep egrep fgrep rg wc ls stat file diff cmp nl cut ' +
+    'sha256sum md5sum test [ echo printf dir type findstr get-content gc select-string sls ' +
+    'get-item gi get-childitem gci test-path resolve-path write-output write-host'
+  ).split(' '),
+);
+/** `git config` options and sub-commands that only read. */
+const GIT_CONFIG_READ = /^(--get(-all|-regexp|-urlmatch)?|--list|-l)$/i;
+
+/** `git config` that sets `include.path` or `includeIf.*`, or writes a repository config file. */
+function gitWritesConfig(call: NormalCall): boolean {
+  const at = call.args.findIndex((a) => a.toLowerCase() === 'config');
+  if (at === -1) return false;
+  const words = call.args.slice(at + 1);
+  if (/^(get|list)$/i.test(words[0] ?? '') || words.some((a) => GIT_CONFIG_READ.test(a))) {
+    return false;
+  }
+  return words.some((a) => /^include(if\.|\.path)/i.test(a) || namesGitConfig(a));
+}
+
+/** True when the call writes the repository config, or points it at another file. */
+function writesGitConfig(call: NormalCall): boolean {
+  if (call.redirects.some((r) => r.op.includes('>') && GIT_CONFIG_FILE.test(r.target))) {
+    return true;
+  }
+  if (call.program === 'git') return gitWritesConfig(call);
+  if (FILE_READERS.has(call.program)) return false;
+  const named = call.args.some(namesGitConfig);
+  // `sed` writes only with `-i`.
+  if (call.program === 'sed')
+    return named && call.args.some((a) => /^(-[a-z]*i|--in-place)/i.test(a));
+  return named;
+}
+
+/**
+ * True when a call before the push writes the repository config: the stored push options the
+ * check reads are then not the ones the push uses (security N1). A read, or a write after the
+ * push, does not count (fix round 2, code N2); a write in a loop or another flow whose order the
+ * reader does not tell counts. The order is `seq`, not the index: a resolved alias is appended to
+ * `calls` but keeps the place where it runs.
+ */
+function configWrittenBefore(calls: readonly NormalCall[], push: number): boolean {
+  const pushSeq = calls[push]?.seq ?? null;
+  return calls.some(
+    (c, i) => i !== push && writesGitConfig(c) && (pushSeq === null || (c.seq ?? 0) <= pushSeq),
+  );
+}
+
+/** `git --git-dir=... push` or `--work-tree`: the push uses a repository the read does not. */
+function usesOtherRepository(call: NormalCall): boolean {
+  for (let i = 0; i < call.args.length; i++) {
+    const arg = call.args[i] ?? '';
+    if (!arg.startsWith('-')) return false;
+    if (/^--(git-dir|work-tree)(=|$)/i.test(arg)) return true;
+    if (['-C', '-c', '--namespace', '--config-env', '--super-prefix'].includes(arg)) i++;
+  }
+  return false;
+}
+
+/**
+ * M3 wave 1 (C1): the repository's stored `push.pushOption` applies to every push, so one
+ * `merge_request.*` value there makes a plain push create a merge request. One read per folder.
+ */
+async function storedPushOptionFindings(
+  call: NormalCall,
+  ctx: PushContext,
+  cache: Map<string, Promise<string[] | 'unreadable'>>,
+  clauses: readonly { rule: RuleDef; index: number }[],
+  configRewritten: boolean,
+): Promise<Finding[]> {
+  // Fix round 1 (security N1): the config the read would see is not the one the push uses.
+  if (configRewritten) {
+    return unreadableFinding(ctx.rules, 'the command changes the git config before the push', call);
+  }
+  if (usesOtherRepository(call)) {
+    return unreadableFinding(ctx.rules, 'the push names another repository', call);
+  }
+  if (call.cwd.kind !== 'known') {
+    return unreadableFinding(ctx.rules, 'the push options are unknown: location unknown', call);
+  }
+  const cwd = call.cwd.path;
+  let pending = cache.get(cwd.toLowerCase());
+  if (pending === undefined) {
+    pending = ctx.git.pushOptions(cwd).catch(() => 'unreadable' as const);
+    cache.set(cwd.toLowerCase(), pending);
+  }
+  const options = await pending;
+  if (options === 'unreadable') {
+    return unreadableFinding(ctx.rules, 'git could not read push.pushOption', call);
+  }
+  const kind = options.map(pushOptionKind).find((k) => k !== null);
+  if (kind === undefined) return [];
+  return clauses.map(({ rule, index }) => ({
+    ruleId: rule.id,
+    clauseIndex: index,
+    why: `the stored push option ${kind} creates or merges a merge request`,
+    call,
+  }));
+}
+
+/**
+ * `push-protected-branch` and unresolvable-target findings for every `git push` call, and the
+ * `pr-command` finding of a stored `merge_request.*` push option.
+ */
 export async function pushFindings(
   calls: readonly NormalCall[],
   ctx: PushContext,
 ): Promise<Finding[]> {
   const clauses = specialClauses(ctx.rules, 'protected-branch');
-  if (clauses.length === 0) return [];
+  const prClauses = specialClauses(ctx.rules, 'pr-command');
+  if (clauses.length === 0 && prClauses.length === 0) return [];
   const protectedNames = new Set(ctx.protectedBranches.map((b) => b.toLowerCase()));
   const out: Finding[] = [];
+  const pushOptions = new Map<string, Promise<string[] | 'unreadable'>>();
   // HEAD per folder, as checkouts earlier in the command leave it.
   const heads = new Map<string, Head[]>();
-  for (const call of calls) {
+  for (const [i, call] of calls.entries()) {
     if (call.program !== 'git') continue;
     const key = call.cwd.kind === 'known' ? call.cwd.path.toLowerCase() : '?';
     const before = heads.get(key) ?? [{ kind: 'disk' }];
@@ -257,6 +375,18 @@ export async function pushFindings(
     }
     const plan = planOf(call);
     if (plan === null) continue;
+    if (prClauses.length > 0) {
+      out.push(
+        ...(await storedPushOptionFindings(
+          call,
+          ctx,
+          pushOptions,
+          prClauses,
+          configWrittenBefore(calls, i),
+        )),
+      );
+    }
+    if (clauses.length === 0) continue;
     for (const target of await resolve(call, plan, ctx.git, before)) {
       if (target.kind === 'unknown') {
         out.push(
