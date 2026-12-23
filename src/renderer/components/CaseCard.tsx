@@ -166,9 +166,12 @@ function CaseCardBody(props: CaseCardProps): React.JSX.Element {
   // One handler for the card's keys. It leaves text fields and the terminal alone, and lets a
   // focused button handle its own Enter, so a key never acts twice.
   const onKeyDown = (event: React.KeyboardEvent<HTMLElement>): void => {
-    if (readOnly || busy || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target instanceof Element ? event.target : null;
     if (within(target, EDITABLE)) return;
+    // A held key acts once. Its repeats must not click the button that took the focus since:
+    // from Open terminal they would go on into Claude Code's prompt, where Enter says yes.
+    if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+    if (readOnly || busy || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
     const action = resolveKey(CARD_KEYMAP, event);
     const optionNumber = cardOptionNumber(action);
     if (action === 'card.deny') {
@@ -251,17 +254,16 @@ function CaseCardBody(props: CaseCardProps): React.JSX.Element {
 
       {view.questions === null ? null : model.primary?.kind !== 'send-answer' ? (
         <ul className="case-details">
-          {view.questions.map((question) => (
-            <li key={question.question}>{showHidden(question.question).text}</li>
-          ))}
-          {/* A typed answer the wait ended on stays readable, to copy it into the terminal. */}
-          {terminalOnly
-            ? picks.map((pick, index) =>
-                pick.other.trim() === '' ? null : (
-                  <li key={`not-sent-${String(index)}`}>Not sent: {pick.other}</li>
-                ),
-              )
-            : null}
+          {view.questions.map((question, index) => {
+            // A typed answer the wait ended on stays readable, to copy it into the terminal.
+            const unsent = terminalOnly ? (picks[index]?.other.trim() ?? '') : '';
+            return (
+              <li key={question.question}>
+                {showHidden(question.question).text}
+                {unsent === '' ? null : <div>Not sent: {unsent}</div>}
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <QuestionForm
@@ -379,9 +381,10 @@ function CardActions(props: CardActionsProps): React.JSX.Element | null {
   const { model, busy } = props;
   const { primary } = model;
   if (primary === null && model.deny === null && !model.stopSession) return null;
+  // Keyed by kind: a focused button never turns into another action under the user's finger.
   return (
     <div className="case-actions">
-      {primary === null ? null : <PrimaryButton primary={primary} {...props} />}
+      {primary === null ? null : <PrimaryButton key={primary.kind} primary={primary} {...props} />}
       {model.alwaysAllow === null ? null : (
         <button
           type="button"

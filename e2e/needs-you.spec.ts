@@ -630,7 +630,7 @@ test.describe('auto-block without its command', () => {
 
 test.describe('permission past its deadline', () => {
   test.describe.configure({ mode: 'serial' });
-  const scenarios = { 'late-perm': 'basic' };
+  const scenarios = { 'late-perm': 'basic', 'late-key': 'basic' };
 
   test.beforeAll(async () => {
     env = await createNeedsYouApp();
@@ -641,9 +641,10 @@ test.describe('permission past its deadline', () => {
     await disposeEnv();
   });
 
-  test('permission case past its deadline: a click via the API, the card shows the line', async () => {
-    await env.startSession('late-perm');
-    const session = await env.sessionByTask('late-perm');
+  /** Opens a permission case past its deadline whose card still offers Allow once. */
+  async function openLateCase(task: string): Promise<string> {
+    await env.startSession(task);
+    const session = await env.sessionByTask(task);
     // The first run's turn has ended: a late Stop would close the case.
     await expect
       .poll(
@@ -699,9 +700,13 @@ test.describe('permission past its deadline', () => {
     });
     expect(opened.status).toBe(200);
     const { caseId } = (await opened.json()) as { caseId: string };
-
-    await openSession('late-perm');
+    await openSession(task);
     await expect(card()).toBeVisible({ timeout: 20_000 });
+    return caseId;
+  }
+
+  test('permission case past its deadline: a click via the API, the card shows the line', async () => {
+    const caseId = await openLateCase('late-perm');
     const refused = page().waitForResponse((res) => res.url().endsWith('/decision'));
     await card()
       .getByRole('button', { name: /^Allow once/ })
@@ -729,6 +734,36 @@ test.describe('permission past its deadline', () => {
     await page().reload();
     await openSession('late-perm');
     await expectRefused();
+  });
+
+  test('a key held across the refusal never presses Open terminal', async () => {
+    await openLateCase('late-key');
+    const keyboard = page().keyboard;
+    const open = card().getByRole('button', { name: /^Open terminal/ });
+    await card()
+      .getByRole('button', { name: /^Allow once/ })
+      .focus();
+    // Enter goes down once and stays down: every further `down` is a key repeat.
+    await keyboard.down('Enter');
+    await expect(open).toBeFocused();
+    for (let repeat = 0; repeat < 5; repeat++) await keyboard.down('Enter');
+    await page().waitForTimeout(500);
+    await expect(open).toBeFocused();
+    await keyboard.up('Enter');
+    // Space clicks a button when it goes up: held from before the button got the focus.
+    await open.evaluate((element) => {
+      (element as HTMLElement).blur();
+    });
+    await keyboard.down('Space');
+    await open.focus();
+    for (let repeat = 0; repeat < 5; repeat++) await keyboard.down('Space');
+    await keyboard.up('Space');
+    await page().waitForTimeout(500);
+    await expect(open).toBeFocused();
+    expect(env.events(['case.decided'])).toHaveLength(0);
+    // A fresh press still opens the terminal.
+    await keyboard.press('Enter');
+    await expect(page().locator('.xterm textarea')).toBeFocused();
   });
 });
 

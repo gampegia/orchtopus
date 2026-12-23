@@ -628,6 +628,59 @@ describe('a wait that ended before the answer (A7)', () => {
     expect(screen.getByText('Not sent: teal')).toBeTruthy();
   });
 
+  it('a key held across the refusal never activates Open terminal', async () => {
+    const { api, card, openTerminal } = renderLate(caseFixture('permission'));
+    fireEvent.keyDown(card, { key: 'Escape' });
+    const note = screen.getByLabelText('Note for Claude (optional)');
+    // Text fields keep their repeats: a held Space types spaces.
+    expect(fireEvent.keyDown(note, { key: ' ', repeat: true })).toBe(true);
+    fireEvent.keyDown(note, { key: 'Enter' });
+    await screen.findByRole('alert');
+    const open = button(/^Open terminal/);
+    expect(document.activeElement).toBe(open);
+    // false: the default action (the button's own click) is prevented.
+    expect(fireEvent.keyDown(open, { key: 'Enter', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(open, { key: ' ', repeat: true })).toBe(false);
+    expect(openTerminal).not.toHaveBeenCalled();
+    expect(api.calls).toHaveLength(1);
+    // A fresh press keeps its native click.
+    expect(fireEvent.keyDown(open, { key: 'Enter' })).toBe(true);
+    expect(fireEvent.keyDown(open, { key: ' ' })).toBe(true);
+  });
+
+  it('an asker that is back never turns the focused Open terminal into Allow once', async () => {
+    const view = caseFixture('permission');
+    const { api, update } = renderLate(view);
+    fireEvent.click(button(/Allow once/));
+    await screen.findByRole('alert');
+    update({ ...view, answerInTerminal: true });
+    const open = button(/^Open terminal/);
+    open.focus();
+    update(view);
+    const allow = button(/Allow once/);
+    expect(allow).not.toBe(open);
+    expect(open.isConnected).toBe(false);
+    expect(document.activeElement).toBe(document.body);
+    // The Enter meant for the terminal, held or fresh, lands on no action.
+    fireEvent.keyDown(document.body, { key: 'Enter', repeat: true });
+    fireEvent.keyDown(document.body, { key: 'Enter' });
+    expect(api.calls).toHaveLength(1);
+  });
+
+  it('each typed answer stays with its own question', async () => {
+    const [first] = caseFixture('question').questions ?? [];
+    if (first === undefined) throw new Error('no question in the fixture');
+    const second = { ...first, question: 'Which size?' };
+    renderLate(caseFixture('question', { questions: [first, second] }));
+    const fields = screen.getAllByLabelText(/^Other answer/);
+    fireEvent.change(fields[0] as HTMLElement, { target: { value: 'teal' } });
+    fireEvent.change(fields[1] as HTMLElement, { target: { value: 'large' } });
+    fireEvent.click(button(/^Send answer/));
+    await screen.findByRole('alert');
+    expect(screen.getByText('Not sent: teal').closest('li')?.textContent).toContain(first.question);
+    expect(screen.getByText('Not sent: large').closest('li')?.textContent).toContain('Which size?');
+  });
+
   it('the end of the wait never takes the focus from another field', async () => {
     const outside = document.body.appendChild(document.createElement('textarea'));
     renderLate(caseFixture('permission'));
