@@ -29,6 +29,8 @@ export interface CaseMemory {
   lastAssistantMessage?: string | null;
   /** Computed blast radius while the command remains in memory, or 'pending' while running. */
   blast?: 'pending' | BlastResult;
+  /** A decision was refused because the wait had ended (A7); an asker that joins clears it. */
+  waitEnded?: boolean;
   askers: Map<string, Asker>;
 }
 
@@ -91,7 +93,9 @@ export function createCaseMemories(): CaseMemories {
       memory.set(caseId, mem);
     },
     addAsker: (caseId, nonce, asker) => {
-      const askers = of(caseId).askers;
+      const mem = of(caseId);
+      delete mem.waitEnded;
+      const askers = mem.askers;
       askers.delete(nonce);
       askers.set(nonce, asker);
       while (askers.size > MAX_ASKERS) {

@@ -1,9 +1,17 @@
 // What a card can do, as calls to the local API. Pure of React: `CaseCard` receives a
 // `CaseActions` and a test passes a fake client.
+import { isWaitEndedError } from '../../shared/api-types';
 import type { Decision } from '../../shared/cases';
 import { ApiRequestError, type ApiClient } from '../api/client';
 
-export type ActionResult = { ok: true } | { ok: false; message: string };
+export type ActionResult =
+  | { ok: true }
+  | {
+      ok: false;
+      message: string;
+      /** True when the asker's wait was over (A7): only the terminal can answer now. */
+      waitEnded: boolean;
+    };
 
 export interface CaseActions {
   /** `holdMs` is the time the button was held: set for a dangerous command, else omitted. */
@@ -18,17 +26,25 @@ export const ALREADY_ANSWERED = 'Already answered in the terminal';
 export const STILL_SENDING = 'Still sending the last answer';
 
 /**
- * `caseRoute`: a 409 on a decision or a redelivery means the terminal was first (spec 4.2). Any
- * other route keeps the server's own message (a stop answers 409 for a session still starting).
+ * `caseRoute`: a 409 on a decision or a redelivery means the terminal was first (spec 4.2),
+ * unless its body says the wait ended (A7): that one keeps the server's text. Any other route
+ * keeps the server's own message (a stop answers 409 for a session still starting).
  */
 function failure(error: unknown, caseRoute: boolean): ActionResult {
   if (error instanceof ApiRequestError) {
+    const conflict = caseRoute && error.status === 409;
+    const waitEnded = conflict && isWaitEndedError(error.body);
     return {
       ok: false,
-      message: caseRoute && error.status === 409 ? ALREADY_ANSWERED : error.message,
+      message: conflict && !waitEnded ? ALREADY_ANSWERED : error.message,
+      waitEnded,
     };
   }
-  return { ok: false, message: error instanceof Error ? error.message : 'The request failed' };
+  return {
+    ok: false,
+    message: error instanceof Error ? error.message : 'The request failed',
+    waitEnded: false,
+  };
 }
 
 /** A deny note is trimmed; an empty one becomes null. */
@@ -52,7 +68,7 @@ export function createCaseActions(
     if (running !== undefined) {
       return running.body === text
         ? running.request
-        : Promise.resolve({ ok: false, message: STILL_SENDING });
+        : Promise.resolve({ ok: false, message: STILL_SENDING, waitEnded: false });
     }
     const request = api
       .post<unknown>(path, body)

@@ -1,6 +1,6 @@
 import { Folder, FolderTree, SquareTerminal, TriangleAlert } from 'lucide-react';
-import { useRef, useState } from 'react';
-import type { CaseView } from '../../shared/api-types';
+import { useEffect, useRef, useState } from 'react';
+import { WAIT_ENDED_TEXT, type CaseView } from '../../shared/api-types';
 import { showHidden } from '../../shared/hidden-chars';
 import { HOLD_MS } from '../../main/timings';
 import { CARD_KEYMAP, cardOptionNumber, resolveKey } from '../keymap';
@@ -50,7 +50,6 @@ export function CaseCard(props: CaseCardProps): React.JSX.Element {
 function CaseCardBody(props: CaseCardProps): React.JSX.Element {
   const { view, now, actions } = props;
   const readOnly = props.readOnly === true;
-  const model = cardModel(view, now);
   const questions = view.questions ?? [];
 
   const card = useRef<HTMLElement>(null);
@@ -60,8 +59,30 @@ function CaseCardBody(props: CaseCardProps): React.JSX.Element {
   const [active, setActive] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The server refused an answer because the wait was over (A7), and the case does not say so
+  // yet. From then on the case itself (`answerInTerminal`) decides, also on a fresh card.
+  const [refused, setRefused] = useState(false);
+  if (refused && view.answerInTerminal) setRefused(false);
   // The release the user held for; the done text shows while the view still has this release.
   const [heldFor, setHeldFor] = useState<string | null>(null);
+
+  const waitEnded = view.state === 'open' && (refused || view.answerInTerminal);
+  const model = cardModel(view, now, waitEnded);
+  // A refusal or the clock can end the wait while the row is open: no Deny left, no deny row.
+  if (denyOpen && model.deny === null) setDenyOpen(false);
+  const problem = waitEnded ? WAIT_ENDED_TEXT : error;
+
+  // When only the terminal is left, the focused field or button may be gone: its focus goes to
+  // Open terminal, so Enter works. Focus anywhere else stays there. A new card is not touched
+  // here (`CaseRegion` focuses it).
+  const terminalOnly = model.primary?.kind === 'open-terminal';
+  const wasTerminalOnly = useRef(terminalOnly);
+  useEffect(() => {
+    const changed = terminalOnly && !wasTerminalOnly.current;
+    wasTerminalOnly.current = terminalOnly;
+    if (!changed || (document.activeElement ?? document.body) !== document.body) return;
+    card.current?.querySelector<HTMLElement>('.case-actions .btn.primary')?.focus();
+  }, [terminalOnly]);
 
   const releaseKey = JSON.stringify(view.release);
   const complete = allAnswered(questions, picks);
@@ -73,6 +94,7 @@ function CaseCardBody(props: CaseCardProps): React.JSX.Element {
     void promise.then((result) => {
       setBusy(false);
       if (result.ok) onOk?.();
+      else if (result.waitEnded) setRefused(true);
       else setError(result.message);
     });
     return promise;
@@ -144,9 +166,12 @@ function CaseCardBody(props: CaseCardProps): React.JSX.Element {
   // One handler for the card's keys. It leaves text fields and the terminal alone, and lets a
   // focused button handle its own Enter, so a key never acts twice.
   const onKeyDown = (event: React.KeyboardEvent<HTMLElement>): void => {
-    if (readOnly || busy || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target instanceof Element ? event.target : null;
     if (within(target, EDITABLE)) return;
+    // A held key acts once. Its repeats must not click the button that took the focus since:
+    // from Open terminal they would go on into Claude Code's prompt, where Enter says yes.
+    if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+    if (readOnly || busy || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
     const action = resolveKey(CARD_KEYMAP, event);
     const optionNumber = cardOptionNumber(action);
     if (action === 'card.deny') {
@@ -229,9 +254,16 @@ function CaseCardBody(props: CaseCardProps): React.JSX.Element {
 
       {view.questions === null ? null : model.primary?.kind !== 'send-answer' ? (
         <ul className="case-details">
-          {view.questions.map((question) => (
-            <li key={question.question}>{showHidden(question.question).text}</li>
-          ))}
+          {view.questions.map((question, index) => {
+            // A typed answer the wait ended on stays readable, to copy it into the terminal.
+            const unsent = terminalOnly ? (picks[index]?.other.trim() ?? '') : '';
+            return (
+              <li key={question.question}>
+                {showHidden(question.question).text}
+                {unsent === '' ? null : <div>Not sent: {unsent}</div>}
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <QuestionForm
@@ -269,7 +301,7 @@ function CaseCardBody(props: CaseCardProps): React.JSX.Element {
       </ul>
       <CaseChips chips={model.chips} />
 
-      {readOnly ? null : denyOpen && model.deny !== null ? (
+      {readOnly ? null : denyOpen ? (
         <DenyRow
           note={note}
           busy={busy}
@@ -317,9 +349,9 @@ function CaseCardBody(props: CaseCardProps): React.JSX.Element {
       )}
 
       {resultLine === null ? null : <p className="case-result">{resultLine}</p>}
-      {error === null ? null : (
+      {problem === null ? null : (
         <p className="case-error" role="alert">
-          {error}
+          {problem}
         </p>
       )}
     </article>
@@ -349,9 +381,10 @@ function CardActions(props: CardActionsProps): React.JSX.Element | null {
   const { model, busy } = props;
   const { primary } = model;
   if (primary === null && model.deny === null && !model.stopSession) return null;
+  // Keyed by kind: a focused button never turns into another action under the user's finger.
   return (
     <div className="case-actions">
-      {primary === null ? null : <PrimaryButton primary={primary} {...props} />}
+      {primary === null ? null : <PrimaryButton key={primary.kind} primary={primary} {...props} />}
       {model.alwaysAllow === null ? null : (
         <button
           type="button"

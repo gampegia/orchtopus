@@ -1,6 +1,7 @@
 // Task 5b: decisions, PTY delivery, send again and the restart rules of the case service.
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { WAIT_ENDED_TEXT } from '../../shared/api-types';
 import type { CaseKind } from '../../shared/cases';
 import { verifyAnswer } from '../../shared/decision-signing';
 import type { CaseOpenedPayload } from '../../shared/events';
@@ -1019,5 +1020,168 @@ describe('A1: an auto-block without its command offers only Dismiss', () => {
     const { caseId } = h.derived('auto-block', 'rm -rf build');
     const view = await h.service.decide(caseId, { decision: { kind: 'allow' }, holdMs: null });
     expect(view.state).toBe('decided');
+  });
+});
+
+describe('A7: a late decision is refused with a reason', () => {
+  const ALLOW_ONCE = { decision: { kind: 'allow' as const }, holdMs: null };
+  const DENY_IT = { decision: { kind: 'deny' as const, note: null, stop: false }, holdMs: null };
+  const WAIT_ENDED = { status: 409, message: WAIT_ENDED_TEXT, details: { code: 'wait-ended' } };
+  /** One millisecond, in the seconds `advance` takes. */
+  const MS = 0.001;
+
+  it('allow at deadline + 1 ms gives 409 wait-ended and no case.decided', async () => {
+    const caseId = await openCase(h.permission());
+    h.advance(HOLD_DEADLINE_S);
+    h.advance(MS);
+    const count = h.events().length;
+    await expect(h.service.decide(caseId, ALLOW_ONCE)).rejects.toMatchObject(WAIT_ENDED);
+    expect(h.events()).toHaveLength(count);
+    expect(h.service.get(caseId)?.state).toBe('open');
+  });
+
+  it('a late answer or deny on a question gives 409 wait-ended', async () => {
+    const input = {
+      questions: [{ question: 'Which branch?', header: 'Branch', options: [], multiSelect: false }],
+    };
+    const caseId = await openCase(
+      h.permission({ kind: 'question', tool: 'AskUserQuestion', input }),
+    );
+    h.advance(HOLD_DEADLINE_S);
+    const answers = { 'Which branch?': 'main' };
+    const answer = { decision: { kind: 'answer' as const, answers }, holdMs: null };
+    for (const late of [answer, DENY_IT]) {
+      await expect(h.service.decide(caseId, late)).rejects.toMatchObject(WAIT_ENDED);
+    }
+    expect(h.events('case.decided')).toHaveLength(0);
+  });
+
+  it('allow inside the deadline passes: 1 ms before it yes, at it no', async () => {
+    const req = h.permission();
+    const caseId = await openCase(req);
+    const late = await openCase(h.permission({ command: 'npm test' }));
+    h.advance(HOLD_DEADLINE_S - 1);
+    h.advance(1 - MS);
+    expect((await h.service.decide(caseId, ALLOW_ONCE)).state).toBe('decided');
+    expect(await pollOf(caseId, req.askerNonce)).toMatchObject({ status: 'answered' });
+    h.advance(MS);
+    await expect(h.service.decide(late, ALLOW_ONCE)).rejects.toMatchObject(WAIT_ENDED);
+  });
+
+  it('allow inside the rejoin window with no asker yet passes and is delivered when the asker re-sends', async () => {
+    const req = h.permission();
+    const caseId = await openCase(req);
+    h.restart();
+    h.advance(REJOIN_S - 1);
+    expect((await h.service.decide(caseId, ALLOW_ONCE)).state).toBe('decided');
+    // The sweep between the decision and the re-send takes nothing away.
+    h.service.sweep();
+    expect(h.events('case.delivered')).toHaveLength(0);
+    const again = await h.service.open(req, hookCaller(SESSION));
+    if (again.status !== 'answered') throw new Error(`not answered: ${again.status}`);
+    expect(again.signed.body.hookOutput).toEqual(permissionAllow());
+    expect(countOf('case.delivered', caseId)).toBe(1);
+  });
+
+  it('no asker and the rejoin window over gives 409 wait-ended before the sweep closes the case', async () => {
+    const caseId = await openCase(h.permission());
+    h.restart();
+    h.advance(REJOIN_S);
+    await expect(h.service.decide(caseId, ALLOW_ONCE)).rejects.toMatchObject(WAIT_ENDED);
+    expect(h.events('case.decided')).toHaveLength(0);
+  });
+
+  it('a deadline that passed while the app was down is refused inside the rejoin window too', async () => {
+    const caseId = await openCase(h.permission());
+    h.advance(HOLD_DEADLINE_S);
+    h.restart();
+    await expect(h.service.decide(caseId, ALLOW_ONCE)).rejects.toMatchObject(WAIT_ENDED);
+  });
+
+  it('a wait that ends while the rule of an Always allow is checked is refused, and no rule is kept', async () => {
+    const caseId = await openCase(h.permission({ command: 'npm test' }));
+    const rule = h.service.get(caseId)?.suggestedRule;
+    if (rule == null) throw new Error('no suggested rule');
+    let checks = 0;
+    h.deps.rules.refusal = () => {
+      checks += 1;
+      h.advance(HOLD_DEADLINE_S);
+      return Promise.resolve(null);
+    };
+    await expect(
+      h.service.decide(caseId, { decision: { kind: 'allow-always', rule }, holdMs: null }),
+    ).rejects.toMatchObject(WAIT_ENDED);
+    expect(checks).toBe(1);
+    expect(h.deps.rules.listForProject(PROJECT)).toEqual([]);
+    expect(h.events('case.decided')).toHaveLength(0);
+  });
+
+  it('a late Always allow with a refused rule gives wait-ended and checks no rule', async () => {
+    const caseId = await openCase(h.permission({ command: 'npm test' }));
+    const rule = h.service.get(caseId)?.suggestedRule;
+    if (rule == null) throw new Error('no suggested rule');
+    let checks = 0;
+    h.deps.rules.refusal = () => {
+      checks += 1;
+      return Promise.resolve('This rule is too wide');
+    };
+    h.advance(HOLD_DEADLINE_S);
+    await expect(
+      h.service.decide(caseId, { decision: { kind: 'allow-always', rule }, holdMs: null }),
+    ).rejects.toMatchObject(WAIT_ENDED);
+    expect(checks).toBe(0);
+  });
+
+  it('the case says that its wait ended: published at the refusal, kept by the sweep, gone once closed', async () => {
+    const caseId = await openCase(h.permission());
+    expect(h.service.get(caseId)?.answerInTerminal).toBe(false);
+    h.advance(HOLD_DEADLINE_S);
+    const before = h.published.length;
+    await expect(h.service.decide(caseId, ALLOW_ONCE)).rejects.toMatchObject(WAIT_ENDED);
+    const views = h.published.slice(before).flatMap((m) => (m.kind === 'case' ? [m.case] : []));
+    expect(views).toHaveLength(1);
+    expect(views[0]).toMatchObject({ id: caseId, state: 'open', answerInTerminal: true });
+    h.service.sweep();
+    expect(h.service.get(caseId)?.answerInTerminal).toBe(true);
+    h.service.signal({ origin: 'app', sessionId: SESSION, kind: 'terminal-answer' });
+    expect(h.service.get(caseId)).toMatchObject({
+      state: 'closed-elsewhere',
+      answerInTerminal: false,
+    });
+  });
+
+  it('an asker that rejoins late, inside its deadline, makes the case answerable again', async () => {
+    const req = h.permission();
+    const caseId = await openCase(req);
+    h.restart();
+    h.advance(REJOIN_S);
+    await expect(h.service.decide(caseId, ALLOW_ONCE)).rejects.toMatchObject(WAIT_ENDED);
+    expect(h.service.get(caseId)?.answerInTerminal).toBe(true);
+    await h.service.open(req, hookCaller(SESSION));
+    expect(h.service.get(caseId)?.answerInTerminal).toBe(false);
+    expect((await h.service.decide(caseId, ALLOW_ONCE)).state).toBe('decided');
+  });
+
+  it('the same decision again past the deadline stays a no-op, another one stays 409 decided', async () => {
+    const caseId = await openCase(h.permission());
+    await h.service.decide(caseId, ALLOW_ONCE);
+    h.advance(HOLD_DEADLINE_S);
+    const count = h.events().length;
+    expect((await h.service.decide(caseId, ALLOW_ONCE)).state).toBe('decided');
+    await expect(h.service.decide(caseId, DENY_IT)).rejects.toMatchObject({
+      status: 409,
+      message: 'This case is already decided',
+    });
+    expect(h.events()).toHaveLength(count);
+  });
+
+  it('a danger case past its asker deadline is unchanged (PTY path)', async () => {
+    h.observe(SESSION, IDLE);
+    const caseId = await openCase();
+    h.advance(HOLD_DEADLINE_S);
+    h.advance(MS);
+    expect((await h.service.decide(caseId, ALLOW)).state).toBe('decided');
+    h.service.sweep();
+    expect(h.writes).toHaveLength(1);
   });
 });

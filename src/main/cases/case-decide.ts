@@ -1,5 +1,5 @@
 // Decisions, Send again, PTY delivery confirmation and the asker's long poll (spec 1.5, 4.2).
-import type { AnswerPollResponse, CaseView } from '../../shared/api-types';
+import { WAIT_ENDED_TEXT, type AnswerPollResponse, type CaseView } from '../../shared/api-types';
 import type { Decision, Verdict } from '../../shared/cases';
 import { hasCommandText } from '../../shared/command-text';
 import { HttpError } from '../api/router';
@@ -30,12 +30,7 @@ import type { LifecycleQueries } from './case-lifecycle';
 export const A1_REFUSAL_TEXT =
   'The command of this block was not kept. Dismiss it, or run it again in the session.';
 
-export function createCaseDecide(
-  core: CaseCore,
-  // Lane 2 (A7) calls `deadlineOf` and `rejoinOpen` before the compare-and-set; unread so far.
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  _queries: LifecycleQueries,
-) {
+export function createCaseDecide(core: CaseCore, queries: LifecycleQueries) {
   const {
     deps,
     store,
@@ -91,6 +86,27 @@ export function createCaseDecide(
     return projectId;
   }
 
+  /**
+   * A7: true when nobody would pick a decision up. The wait of an open permission or question
+   * is over once its last known deadline passed, or when no asker waits and none may rejoin
+   * after a restart. A danger case goes on through the PTY; a final case has its own 409.
+   */
+  function hasWaitEnded(row: CaseRow): boolean {
+    if (row.state !== 'open' || (row.kind !== 'permission' && row.kind !== 'question')) {
+      return false;
+    }
+    const deadline = queries.deadlineOf(row);
+    const passed = deadline !== null && deadline <= deps.clock().getTime();
+    return passed || (!askerWaits(row.id) && !queries.rejoinOpen(row.id));
+  }
+
+  /** Refuses the decision and publishes that the case can only be answered in the terminal. */
+  function refuseEndedWait(caseId: string): never {
+    memory.of(caseId).waitEnded = true;
+    settle({ ...newEffects(), touched: [caseId] });
+    throw new HttpError(409, WAIT_ENDED_TEXT, undefined, { code: 'wait-ended' });
+  }
+
   async function decide(
     caseId: string,
     input: { decision: Decision; holdMs: number | null },
@@ -140,6 +156,8 @@ export function createCaseDecide(
     if (before.state === 'decided' && isSameDecidedDecision(before, decision)) {
       if (!newHoldOf(before, decision)) return view(caseId);
     }
+    // Before the rule checks, so a late Always allow gets this reason; `decideNow` asks again.
+    if (hasWaitEnded(before)) refuseEndedWait(caseId);
     if (decision.kind === 'allow-always') {
       // The card offers Always allow only with a rule and without a refusal (S3, C11).
       if (facts.suggestedRule === null) {
@@ -167,9 +185,8 @@ export function createCaseDecide(
       await recheck(before);
     }
     const effects = newEffects();
-    store.transaction(() => {
-      decideNow(caseId, decision, holdMs, effects);
-    });
+    const outcome = store.transaction(() => decideNow(caseId, decision, holdMs, effects));
+    if (outcome === 'wait-ended') refuseEndedWait(caseId);
     settle(effects);
     return view(caseId);
   }
@@ -190,14 +207,15 @@ export function createCaseDecide(
 
   /**
    * The compare-and-set of a decision (spec 4.2): read, check the transition, log. Inside a
-   * transaction; delivery is queued only after the commit (logged before delivered).
+   * transaction; delivery is queued only after the commit (logged before delivered). Writes
+   * nothing when the wait has ended (A7).
    */
   function decideNow(
     caseId: string,
     decision: Decision,
     holdMs: number | null,
     effects: OpenEffects,
-  ): void {
+  ): 'decided' | 'wait-ended' {
     const row = getCase(db, caseId);
     if (!row) throw new HttpError(404, 'Unknown case');
     const dangerAllow = row.kind === 'danger' && decision.kind === 'allow';
@@ -205,11 +223,13 @@ export function createCaseDecide(
       // A new hold after an expired, unused release is `decided → decided` (ruling C4). A
       // release that was used ran its command already: the same allow is a no-op then.
       if (!newHoldOf(row, decision)) {
-        if (isSameDecidedDecision(row, decision)) return;
+        if (isSameDecidedDecision(row, decision)) return 'decided';
         throw new HttpError(409, 'This case is already decided');
       }
     }
     assertTransition(row.state, 'decided', { kind: row.kind, origin: 'app' });
+    // The wait may have ended while a rule was checked.
+    if (hasWaitEnded(row)) return 'wait-ended';
     // Who delivers (spec 1.5): the asker of an open case; the PTY for an auto-block allow, a
     // parked danger case, and a danger case no asker waits for (a new hold, an asker past its
     // deadline before the sweep parked it, an open case after a restart before its asker
@@ -250,6 +270,7 @@ export function createCaseDecide(
       else if (decision.kind !== 'dismiss') awaiting.add(caseId);
     });
     effects.touched.push(caseId);
+    return 'decided';
   }
 
   async function sendAgain(caseId: string, holdMs: number | null): Promise<CaseView> {

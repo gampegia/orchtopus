@@ -3,11 +3,14 @@
 // never inherits the open cases of another. The toast click has no e2e: production code gets no
 // test-only entry point (Task 15 unit tests and the Task 23 contract run cover it).
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { caseKeyString } from '../src/shared/cases';
+import type { OpenCaseRequest } from '../src/shared/api-types';
 import type { CaseOpenedPayload } from '../src/shared/events';
-import { sha256Hex } from '../src/shared/hash';
+import type { PreloadApi } from '../src/shared/preload-api';
+import { hashToolInput, sha256Hex } from '../src/shared/hash';
 import { openStore } from '../src/main/store/event-log';
 import { caseCard, holdButton, selectSession } from './helpers/cards';
 import { createNeedsYouApp, type NeedsYouApp } from './helpers/needs-you-app';
@@ -622,6 +625,145 @@ test.describe('auto-block without its command', () => {
     expect(posts.map((body) => (JSON.parse(body) as { decision: unknown }).decision)).toEqual([
       { kind: 'dismiss' },
     ]);
+  });
+});
+
+test.describe('permission past its deadline', () => {
+  test.describe.configure({ mode: 'serial' });
+  const scenarios = { 'late-perm': 'basic', 'late-key': 'basic' };
+
+  test.beforeAll(async () => {
+    env = await createNeedsYouApp();
+    await env.launch(scenarios);
+  });
+
+  test.afterAll(async () => {
+    await disposeEnv();
+  });
+
+  /** Opens a permission case past its deadline whose card still offers Allow once. */
+  async function openLateCase(task: string): Promise<string> {
+    await env.startSession(task);
+    const session = await env.sessionByTask(task);
+    // The first run's turn has ended: a late Stop would close the case.
+    await expect
+      .poll(
+        () =>
+          env
+            .events(['hook.received'])
+            .some((e) => e.sessionId === session.id && e.payload['hookEventName'] === 'Stop'),
+        { timeout: 20_000 },
+      )
+      .toBe(true);
+    // The page's clock runs behind the app's, so the card still offers its buttons: the click of
+    // a user whose card has not ticked past the deadline yet. The reload makes it count.
+    const deadline = Date.now() - 1_000;
+    await page().clock.setFixedTime(deadline - 60_000);
+    await page().reload();
+    await expect(page().getByRole('contentinfo')).toContainText('API connected', {
+      timeout: 20_000,
+    });
+    // The request a hook helper sends, with a deadline that has passed (a real wait is 570 s).
+    // The app has not restarted, so no rejoin window runs and nothing closes the case.
+    const input = { command: 'npm test' };
+    const request: OpenCaseRequest = {
+      v: 1,
+      kind: 'permission',
+      sessionId: session.id,
+      via: 'helper',
+      toolUseId: null,
+      tool: 'Bash',
+      input,
+      inputHash: hashToolInput('Bash', input),
+      cwd: session.worktreePath,
+      askerNonce: randomUUID().replaceAll('-', ''),
+      commandFull: input.command,
+      commandRedacted: null,
+      description: null,
+      ruleIds: [],
+      permissionSuggestions: [],
+      questions: null,
+      deadlineAt: new Date(deadline).toISOString(),
+      lookupOnly: false,
+    };
+    const { baseUrl } = await page().evaluate(() =>
+      (window as unknown as { orchtopus: PreloadApi }).orchtopus.connection(),
+    );
+    const hookToken = readFileSync(join(env.stateDir, 'secret', `hook-${session.id}`), 'utf8');
+    const opened = await fetch(`${baseUrl}/v1/cases`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${hookToken.trim()}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(request),
+    });
+    expect(opened.status).toBe(200);
+    const { caseId } = (await opened.json()) as { caseId: string };
+    await openSession(task);
+    await expect(card()).toBeVisible({ timeout: 20_000 });
+    return caseId;
+  }
+
+  test('permission case past its deadline: a click via the API, the card shows the line', async () => {
+    const caseId = await openLateCase('late-perm');
+    const refused = page().waitForResponse((res) => res.url().endsWith('/decision'));
+    await card()
+      .getByRole('button', { name: /^Allow once/ })
+      .click();
+    const response = await refused;
+    expect(response.status()).toBe(409);
+    expect(await response.json()).toEqual({
+      error: 'The wait ended before your answer arrived. Answer in the terminal.',
+      code: 'wait-ended',
+    });
+
+    const expectRefused = async (): Promise<void> => {
+      await expect(card().getByRole('alert')).toHaveText(
+        'The wait ended before your answer arrived. Answer in the terminal.',
+      );
+      await expect(card().getByRole('button')).toHaveCount(1);
+      await expect(card().getByRole('button', { name: /^Open terminal/ })).toBeVisible();
+    };
+    await expectRefused();
+    await expect(card().getByRole('button', { name: /^Open terminal/ })).toBeFocused();
+    expect(env.events(['case.decided'])).toHaveLength(0);
+    expect((await env.cases('late-perm')).map((c) => [c.id, c.state])).toEqual([[caseId, 'open']]);
+
+    // The case knows it, not only the card: a fresh page offers no Allow again.
+    await page().reload();
+    await openSession('late-perm');
+    await expectRefused();
+  });
+
+  test('a key held across the refusal never presses Open terminal', async () => {
+    await openLateCase('late-key');
+    const keyboard = page().keyboard;
+    const open = card().getByRole('button', { name: /^Open terminal/ });
+    await card()
+      .getByRole('button', { name: /^Allow once/ })
+      .focus();
+    // Enter goes down once and stays down: every further `down` is a key repeat.
+    await keyboard.down('Enter');
+    await expect(open).toBeFocused();
+    for (let repeat = 0; repeat < 5; repeat++) await keyboard.down('Enter');
+    await page().waitForTimeout(500);
+    await expect(open).toBeFocused();
+    await keyboard.up('Enter');
+    // Space clicks a button when it goes up: held from before the button got the focus.
+    await open.evaluate((element) => {
+      (element as HTMLElement).blur();
+    });
+    await keyboard.down('Space');
+    await open.focus();
+    for (let repeat = 0; repeat < 5; repeat++) await keyboard.down('Space');
+    await keyboard.up('Space');
+    await page().waitForTimeout(500);
+    await expect(open).toBeFocused();
+    expect(env.events(['case.decided'])).toHaveLength(0);
+    // A fresh press still opens the terminal.
+    await keyboard.press('Enter');
+    await expect(page().locator('.xterm textarea')).toBeFocused();
   });
 });
 

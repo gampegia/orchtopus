@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CaseView } from '../../shared/api-types';
+import { WAIT_ENDED_TEXT, type CaseView } from '../../shared/api-types';
 import type { CaseKind } from '../../shared/cases';
 import { ApiRequestError } from '../api/client';
 import { createCaseActions, type CaseActions } from '../cases/case-actions';
@@ -555,6 +555,183 @@ describe('readOnly, errors and hidden characters', () => {
     expect(
       within(screen.getByRole('article')).getByRole('button', { name: /Allow once/ }),
     ).toBeTruthy();
+  });
+});
+
+describe('a wait that ended before the answer (A7)', () => {
+  /** A card whose decisions the server refuses with 409 wait-ended. */
+  function renderLate(view: CaseView) {
+    const api = createFakeApi();
+    const body = { error: WAIT_ENDED_TEXT, code: 'wait-ended' };
+    api.reply(
+      `/v1/cases/${view.id}/decision`,
+      new ApiRequestError(409, WAIT_ENDED_TEXT, undefined, body),
+    );
+    const openTerminal = vi.fn();
+    const actions = createCaseActions(api.client, { openTerminal });
+    const show = (next: CaseView) => <CaseCard view={next} now={FIXTURE_NOW} actions={actions} />;
+    const { rerender } = render(show(view));
+    return {
+      api,
+      openTerminal,
+      card: screen.getByRole('article'),
+      update: (next: CaseView) => {
+        rerender(show(next));
+      },
+    };
+  }
+
+  it('a 409 wait-ended shows the line and Open terminal', async () => {
+    const { api, card, openTerminal } = renderLate(caseFixture('permission'));
+    fireEvent.click(button(/Allow once/));
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'The wait ended before your answer arrived. Answer in the terminal.',
+    );
+    expect(card.querySelector('.case-wait')?.textContent).toBe('Answer in the terminal');
+    expect(within(card).getAllByRole('button')).toHaveLength(1);
+    fireEvent.click(button(/^Open terminal/));
+    fireEvent.keyDown(card, { key: 'Enter' });
+    expect(openTerminal).toHaveBeenCalledTimes(2);
+    expect(api.calls).toHaveLength(1);
+  });
+
+  it('a late Deny closes the deny row, keeps the card keys, and Enter opens the terminal', async () => {
+    const { api, card, openTerminal } = renderLate(caseFixture('permission'));
+    fireEvent.keyDown(card, { key: 'Escape' });
+    fireEvent.keyDown(screen.getByLabelText('Note for Claude (optional)'), { key: 'Enter' });
+    await screen.findByRole('alert');
+    expect(screen.queryByLabelText('Note for Claude (optional)')).toBeNull();
+    // Enter on the focused button is its native click.
+    expect(document.activeElement).toBe(button(/^Open terminal/));
+    fireEvent.click(button(/^Open terminal/));
+    fireEvent.keyDown(card, { key: 'Enter' });
+    expect(openTerminal).toHaveBeenCalledTimes(2);
+    expect(api.calls).toHaveLength(1);
+  });
+
+  it('Allow once pressed by keyboard leaves the focus on Open terminal', async () => {
+    renderLate(caseFixture('permission'));
+    button(/Allow once/).focus();
+    fireEvent.click(button(/Allow once/));
+    await screen.findByRole('alert');
+    expect(document.activeElement).toBe(button(/^Open terminal/));
+  });
+
+  it('a late Other answer moves the focus to Open terminal and stays readable', async () => {
+    renderLate(caseFixture('question'));
+    const other = screen.getByLabelText(/^Other answer/);
+    other.focus();
+    fireEvent.change(other, { target: { value: 'teal' } });
+    fireEvent.keyDown(other, { key: 'Enter' });
+    await screen.findByRole('alert');
+    expect(document.activeElement).toBe(button(/^Open terminal/));
+    expect(screen.getByText('Not sent: teal')).toBeTruthy();
+  });
+
+  it('a key held across the refusal never activates Open terminal', async () => {
+    const { api, card, openTerminal } = renderLate(caseFixture('permission'));
+    fireEvent.keyDown(card, { key: 'Escape' });
+    const note = screen.getByLabelText('Note for Claude (optional)');
+    // Text fields keep their repeats: a held Space types spaces.
+    expect(fireEvent.keyDown(note, { key: ' ', repeat: true })).toBe(true);
+    fireEvent.keyDown(note, { key: 'Enter' });
+    await screen.findByRole('alert');
+    const open = button(/^Open terminal/);
+    expect(document.activeElement).toBe(open);
+    // false: the default action (the button's own click) is prevented.
+    expect(fireEvent.keyDown(open, { key: 'Enter', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(open, { key: ' ', repeat: true })).toBe(false);
+    expect(openTerminal).not.toHaveBeenCalled();
+    expect(api.calls).toHaveLength(1);
+    // A fresh press keeps its native click.
+    expect(fireEvent.keyDown(open, { key: 'Enter' })).toBe(true);
+    expect(fireEvent.keyDown(open, { key: ' ' })).toBe(true);
+  });
+
+  it('an asker that is back never turns the focused Open terminal into Allow once', async () => {
+    const view = caseFixture('permission');
+    const { api, update } = renderLate(view);
+    fireEvent.click(button(/Allow once/));
+    await screen.findByRole('alert');
+    update({ ...view, answerInTerminal: true });
+    const open = button(/^Open terminal/);
+    open.focus();
+    update(view);
+    const allow = button(/Allow once/);
+    expect(allow).not.toBe(open);
+    expect(open.isConnected).toBe(false);
+    expect(document.activeElement).toBe(document.body);
+    // The Enter meant for the terminal, held or fresh, lands on no action.
+    fireEvent.keyDown(document.body, { key: 'Enter', repeat: true });
+    fireEvent.keyDown(document.body, { key: 'Enter' });
+    expect(api.calls).toHaveLength(1);
+  });
+
+  it('each typed answer stays with its own question', async () => {
+    const [first] = caseFixture('question').questions ?? [];
+    if (first === undefined) throw new Error('no question in the fixture');
+    const second = { ...first, question: 'Which size?' };
+    renderLate(caseFixture('question', { questions: [first, second] }));
+    const fields = screen.getAllByLabelText(/^Other answer/);
+    fireEvent.change(fields[0] as HTMLElement, { target: { value: 'teal' } });
+    fireEvent.change(fields[1] as HTMLElement, { target: { value: 'large' } });
+    fireEvent.click(button(/^Send answer/));
+    await screen.findByRole('alert');
+    expect(screen.getByText('Not sent: teal').closest('li')?.textContent).toContain(first.question);
+    expect(screen.getByText('Not sent: large').closest('li')?.textContent).toContain('Which size?');
+  });
+
+  it('the end of the wait never takes the focus from another field', async () => {
+    const outside = document.body.appendChild(document.createElement('textarea'));
+    renderLate(caseFixture('permission'));
+    fireEvent.click(button(/Allow once/));
+    outside.focus();
+    await screen.findByRole('alert');
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
+  });
+
+  it('a card of a case whose wait ended shows the line and Open terminal from the start', () => {
+    renderCard(caseFixture('permission', { answerInTerminal: true }));
+    expect(screen.getByRole('alert').textContent).toBe(WAIT_ENDED_TEXT);
+    expect(button(/^Open terminal/)).toBeTruthy();
+    expect(queryButton(/Allow once/)).toBeNull();
+  });
+
+  it('an asker that is back brings the actions back and clears the line', async () => {
+    const view = caseFixture('permission');
+    const { update } = renderLate(view);
+    fireEvent.click(button(/Allow once/));
+    await screen.findByRole('alert');
+    update({ ...view, answerInTerminal: true });
+    expect(screen.getByRole('alert').textContent).toBe(WAIT_ENDED_TEXT);
+    update(view);
+    expect(button(/Allow once/)).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('once the case closed, its closing text stands alone', async () => {
+    const view = caseFixture('permission');
+    const { update } = renderLate(view);
+    fireEvent.click(button(/Allow once/));
+    await screen.findByRole('alert');
+    update({ ...view, state: 'closed-elsewhere', closedText: 'Answered in the terminal' });
+    expect(screen.getByText('Answered in the terminal')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('a deny row still open when the clock passes the deadline sends nothing on Enter', () => {
+    const actions = fakeActions();
+    const view = caseFixture('permission');
+    const { rerender } = render(<CaseCard view={view} now={FIXTURE_NOW} actions={actions} />);
+    const card = screen.getByRole('article');
+    fireEvent.keyDown(card, { key: 'Escape' });
+    const late = FIXTURE_NOW + 10 * 60_000;
+    rerender(<CaseCard view={view} now={late} actions={actions} />);
+    expect(document.activeElement).toBe(button(/^Open terminal/));
+    fireEvent.keyDown(card, { key: 'Enter' });
+    expect(actions.decide).not.toHaveBeenCalled();
+    expect(actions.openTerminal).toHaveBeenCalledTimes(1);
   });
 });
 
