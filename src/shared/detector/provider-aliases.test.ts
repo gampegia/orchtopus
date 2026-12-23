@@ -245,6 +245,44 @@ describe('stored aliases: limits (fix round 1)', () => {
     );
   });
 
+  it.runIf(onWindows)(
+    'D2: an alias file behind a link to a share is not read and holds',
+    async () => {
+      const stat = vi.fn(() => Promise.resolve({ size: 10 }));
+      const readFile = vi.fn(() => Promise.resolve('aliases:\n'));
+      /** `link` is a link to `target`; every other part is a plain folder. */
+      const linked = (link: string, target: string): AliasFs => ({
+        stat,
+        readFile,
+        links: {
+          lstat: (path) => ({ isSymbolicLink: () => path.toLowerCase() === link.toLowerCase() }),
+          readlink: () => target,
+        },
+      });
+      const share = '\\\\files.acme.test\\home';
+      const roaming = 'C:\\Users\\demo\\AppData\\Roaming';
+      const local = 'C:\\Users\\demo\\AppData\\Local';
+      // The config folder, a folder above it, and the file itself.
+      for (const link of [
+        `${roaming}\\GitHub CLI`,
+        roaming,
+        `${roaming}\\GitHub CLI\\config.yml`,
+      ]) {
+        const fs = linked(link, share);
+        expect(await readProviderAliases('gh', { APPDATA: roaming }, fs), link).toBe('unreadable');
+        expect(await verdict('gh prc', { APPDATA: roaming }, fs), link).toEqual(UNREADABLE);
+      }
+      const glab = linked(`${local}\\glab-cli`, share);
+      expect(await readProviderAliases('glab', { LOCALAPPDATA: local }, glab)).toBe('unreadable');
+      expect(stat).not.toHaveBeenCalled();
+      expect(readFile).not.toHaveBeenCalled();
+      // A link that stays on the drive (a dotfiles folder) is read as before.
+      const dotfiles = linked(`${roaming}\\GitHub CLI`, 'D:\\dotfiles\\gh');
+      expect(await readProviderAliases('gh', { APPDATA: roaming }, dotfiles)).toEqual({});
+      expect(readFile).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('fix round 2 (code N3): an alias read over the time budget holds', async () => {
     vi.useFakeTimers();
     try {

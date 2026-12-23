@@ -5,7 +5,8 @@
 // cannot be read or parsed is `unreadable`: the unknown sub-command then holds, never passes.
 import { readFile, stat } from 'node:fs/promises';
 import { posix, win32 } from 'node:path';
-import { isNetworkPath } from './paths';
+import type { LinkFs } from './links';
+import { isNetworkOrLinked, isNetworkPath } from './paths';
 import type { NormalCall } from './types';
 
 export type AliasProgram = 'gh' | 'glab';
@@ -14,6 +15,8 @@ export type AliasProgram = 'gh' | 'glab';
 export interface AliasFs {
   readFile(path: string, encoding: 'utf8'): Promise<string>;
   stat(path: string): Promise<{ size: number }>;
+  /** What the link walk of `isNetworkOrLinked` reads; the disk by default. */
+  links?: LinkFs;
 }
 
 const nodeFs: AliasFs = { readFile: (path, encoding) => readFile(path, encoding), stat };
@@ -161,7 +164,7 @@ async function glabAliasFile(
   for (const dir of [dirs.legacy, dirs.home, ...dirs.systems]) {
     if (dir === null) continue;
     try {
-      await fs.stat(onThisMachine(path.join(dir, 'config.yml')));
+      await fs.stat(onThisMachine(path.join(dir, 'config.yml'), fs, platform));
       return path.join(dir, 'aliases.yml');
     } catch (error) {
       if (!isMissing(error)) throw error;
@@ -171,12 +174,15 @@ async function glabAliasFile(
 }
 
 /**
- * The network guard of the alias read (M2 spec 5.3 "Network paths"; fix round 2, code N3). Not
+ * The network guard of the alias read (M2 spec 5.3 "Network paths"; fix round 2, code N3): the
+ * detector's one predicate, so a folder or file behind a link to a share is not read either (D2).
+ * Its link walk knows drive paths only, so another platform checks the written path. Not
  * `guardNetwork`'s file system: that reports a network file as missing, which here would mean
  * "no aliases", a pass. The error has no code, so the aliases are `unreadable` and the call holds.
  */
-function onThisMachine(path: string): string {
-  if (isNetworkPath(path)) throw new Error('an alias file on a network path is not read');
+function onThisMachine(path: string, fs: AliasFs, platform: NodeJS.Platform): string {
+  const remote = platform === 'win32' ? isNetworkOrLinked(path, fs.links) : isNetworkPath(path);
+  if (remote) throw new Error('an alias file on a network path is not read');
   return path;
 }
 
@@ -198,7 +204,8 @@ async function readAliases(
   if (file === null) return {};
   let text: string;
   try {
-    if ((await fs.stat(onThisMachine(file))).size > ALIAS_FILE_CAP) return 'unreadable';
+    if ((await fs.stat(onThisMachine(file, fs, platform))).size > ALIAS_FILE_CAP)
+      return 'unreadable';
     text = await fs.readFile(file, 'utf8');
   } catch (error) {
     return isMissing(error) ? {} : 'unreadable';

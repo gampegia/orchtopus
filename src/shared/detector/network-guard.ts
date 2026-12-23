@@ -48,7 +48,7 @@ function guardGit(git: DetectorGit, isRemote: RemoteCheck): DetectorGit {
     pushDefault: (cwd) => local(cwd, () => git.pushDefault(cwd)),
     aliases: (cwd) => local(cwd, () => git.aliases(cwd)),
     pushOptions: (cwd) =>
-      isNetworkPath(cwd) ? Promise.resolve('unreadable' as const) : git.pushOptions(cwd),
+      isRemote(cwd) ? Promise.resolve('unreadable' as const) : git.pushOptions(cwd),
   };
 }
 
