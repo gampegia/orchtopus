@@ -97,6 +97,15 @@ export function overlayWord(
   return derived;
 }
 
+/**
+ * True for a session whose process is over: `stopped`, `failed`, or `done` without a status. `done`
+ * with a status is a live session whose turn ended.
+ */
+export function hasEnded(entry: Pick<ObservedTriple, 'state' | 'status'>): boolean {
+  const { state, status } = entry;
+  return state === 'stopped' || state === 'failed' || (state === 'done' && status === null);
+}
+
 /** Applies the rules of the plan in order; the first match wins. */
 export function deriveState(input: StateInput): DerivedState {
   const keep: DerivedState = { word: input.previous, reason: input.previousReason ?? null };
@@ -109,9 +118,7 @@ export function deriveState(input: StateInput): DerivedState {
   const { state, status } = observed;
   const lastHookAt = input.lastHookAt === undefined ? input.lastActivityAt : input.lastHookAt;
   if (state === 'failed') return { word: 'failed', reason: FAILED_REASON };
-  if (state === 'stopped' || (state === 'done' && status === null)) {
-    return { word: 'stopped', reason: null };
-  }
+  if (hasEnded(observed)) return { word: 'stopped', reason: null };
   if (state === 'blocked') {
     // A session started without a prompt waits as blocked / idle: nothing to answer yet.
     if (status === 'idle' && input.promptSinceProcessStart === false) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deriveState, overlayWord, type StateInput } from './state-rules';
+import { deriveState, hasEnded, overlayWord, type StateInput } from './state-rules';
 import {
   ACTIVITY_WINDOW_MS,
   POLL_INTERVAL_MS,
@@ -365,5 +365,16 @@ describe('overlayWord: the word follows the open cases (M3 A4)', () => {
   it('before ready the derived word shows', () => {
     expect(overlayWord('running', { counted: 2, stalled: true }, false)).toBe('running');
     expect(overlayWord('idle', { counted: 0, stalled: true }, false)).toBe('idle');
+  });
+});
+
+describe('hasEnded', () => {
+  it('stopped, failed and done without a status have ended; done with a status is alive', () => {
+    expect(hasEnded(obs('stopped'))).toBe(true);
+    expect(hasEnded(obs('failed'))).toBe(true);
+    expect(hasEnded(obs('done'))).toBe(true);
+    expect(hasEnded(obs('done', 'idle'))).toBe(false);
+    expect(hasEnded(obs('working', 'busy'))).toBe(false);
+    expect(hasEnded(obs('blocked', 'idle'))).toBe(false);
   });
 });

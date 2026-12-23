@@ -24,6 +24,7 @@ import type { RuleDef, RuleSettings } from '../../shared/detector/types';
 import { sha256Hex } from '../../shared/hash';
 import { validateTaskName } from '../../shared/task-name';
 import type { AgentAdapter, SessionRef, TerminalSize } from '../adapter/agent-adapter';
+import { START_TIMEOUT_MS } from '../adapter/background-adapter';
 import type { TerminalRegistry } from '../adapter/terminals';
 import type { HookTokens } from '../api/hook-tokens';
 import type { RemovalEffects } from '../cases/types';
@@ -42,6 +43,7 @@ import { debugLogFile, sessionFiles, type DataPaths } from '../data-folder';
 import * as worktrees from '../git/worktrees';
 // Git is resolved the way the git runner does.
 import { findGitOnPath } from '../git/git';
+import { samePath } from '../git/repo-info';
 import type { AllowedMod } from '../base-setup/fallback-c';
 import { gateClaudeVersion } from '../base-setup/version-gate';
 import { projectConfigSchema, type ProjectConfig } from '../projects/project-config';
@@ -63,6 +65,7 @@ import {
 } from '../store/projections';
 import { splitStartParams, type StoredStartParams } from './start-params';
 import type { ModsScan, PreparedMods, SessionStartChecks } from './start-checks';
+import { hasEnded } from './state-rules';
 import type { StateTracker } from './state-tracker';
 
 export interface StartSessionInput {
@@ -254,8 +257,8 @@ const CANCEL_STEP = 'cancel';
 const CANCEL_CLOSED_STEP = 'cancel-closed';
 /** Allowed clock skew between this app and the start times Claude Code lists. */
 export const TAKEOVER_SKEW_MS = 5_000;
-/** Agents list states of a session that a resumed start never adopts. */
-const ENDED_STATES: ReadonlySet<string> = new Set(['stopped', 'done', 'failed']);
+/** `claude --bg` runs in the same tick as the step and is cut off after START_TIMEOUT_MS. */
+export const TAKEOVER_WINDOW_MS = START_TIMEOUT_MS + TAKEOVER_SKEW_MS;
 /** Thrown at a start's checkpoint once a cancel is logged. */
 class StartCancelled extends Error {
   constructor() {
@@ -373,22 +376,33 @@ function newestIn(entries: readonly AgentEntry[], cwd: string): AgentEntry | und
 }
 
 /**
- * The session in `cwd` that a start may have launched itself: not ended, and started at or after
- * `since` (when its cancel window first closed) minus the clock skew. An entry without a start
- * time is not adopted.
+ * The session a start launched itself, found again after a crash: alive, in exactly the start's
+ * worktree, with the name the start gave it, and started within the launch window after `since`
+ * (when its cancel window first closed). A start time later than `checkedAt` is not believed. Only
+ * one attempt can have launched before the check, right after `since`, so the oldest match wins.
  */
 export function takeoverCandidate(
   entries: readonly AgentEntry[],
-  cwd: string,
+  worktree: string,
   since: number,
+  name: string,
+  checkedAt: number,
 ): AgentEntry | undefined {
-  const own = entries.filter(
-    (e) =>
-      !ENDED_STATES.has(e.state ?? '') &&
-      e.startedAt !== null &&
-      e.startedAt >= since - TAKEOVER_SKEW_MS,
-  );
-  return newestIn(own, cwd);
+  const earliest = since - TAKEOVER_SKEW_MS;
+  const latest = Math.min(since + TAKEOVER_WINDOW_MS, checkedAt + TAKEOVER_SKEW_MS);
+  return entries
+    .filter(
+      (e) =>
+        e.kind === 'background' &&
+        e.sessionId !== null &&
+        e.name === name &&
+        !hasEnded(e) &&
+        e.startedAt !== null &&
+        e.startedAt >= earliest &&
+        e.startedAt <= latest &&
+        samePath(e.cwd, worktree),
+    )
+    .sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0))[0];
 }
 
 export function createSessionService(deps: SessionServiceDeps): SessionService {
@@ -841,22 +855,28 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
       );
       const createdRow = getSession(db, p.sessionId);
       if (createdRow) await catchUpRules(createdRow, prep);
-      // A crash between claude --bg and its log entry: only an attempt that closed the cancel
-      // window can have launched a session, so only then is one looked for and adopted, and a
-      // resume never starts a second one. Checked once per attempt.
-      const logged = actions.get(actionId);
-      const closed = logged?.steps.find((step) => step.name === CANCEL_CLOSED_STEP);
+      // A crash between claude --bg and its log entry: only an earlier attempt that closed the
+      // cancel window can have launched a session, so only then is one looked for. A session that
+      // is still alive is adopted; one that ended meanwhile is not, and a new one starts.
+      const closed = record.steps.find((step) => step.name === CANCEL_CLOSED_STEP);
+      const launchLogged = record.steps.some((step) => step.name === 'claude-bg');
       let found: StartedIds | null = null;
-      if (closed !== undefined && !hasStep(actionId, 'claude-bg')) {
-        const attempt = String(logged?.attempts ?? 1);
-        found = await actions.step(actionId, `takeover-check-${attempt}`, async () => {
+      if (closed !== undefined && !launchLogged) {
+        const step = `takeover-check-${String(record.attempts)}`;
+        found = await actions.step(actionId, step, async () => {
           let entries: AgentEntry[];
           try {
             entries = await adapter.list();
           } catch (error) {
             throw new Error('Claude Code is not reachable. Try again.', { cause: error });
           }
-          const entry = takeoverCandidate(entries, p.worktree, Date.parse(closed.at));
+          const entry = takeoverCandidate(
+            entries,
+            p.worktree,
+            Date.parse(closed.at),
+            p.task,
+            now(),
+          );
           if (entry?.sessionId == null) return null;
           return {
             claudeSessionId: entry.sessionId,

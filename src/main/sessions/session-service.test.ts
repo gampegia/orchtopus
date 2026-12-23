@@ -67,6 +67,7 @@ import {
   INTERRUPTED_TWICE,
   START_CANCELLED,
   TAKEOVER_SKEW_MS,
+  TAKEOVER_WINDOW_MS,
   takeoverCandidate,
   vscodeFileUrl,
   type SessionService,
@@ -1828,29 +1829,6 @@ describe('cancel a start', { timeout: 60_000 }, () => {
     expect(bgCalls()).toHaveLength(0);
   });
 
-  it('a start resumed after claude --bg ran refuses a cancel as too late and adopts', async () => {
-    const req = input();
-    const crashing: AgentAdapter = {
-      ...adapter,
-      start: async (startInput) => {
-        await adapter.start(startInput);
-        return new Promise<never>(() => undefined);
-      },
-    };
-    void service({ adapter: crashing }).start(req);
-    await waitFor(async () => filterByCwd(await adapter.list(), worktree()).length > 0, 20_000);
-    // A new app run: the closed cancel window is in the log.
-    const s = service();
-    expect(() => {
-      s.cancelStart(req.requestId);
-    }).toThrow(expect.objectContaining({ status: 409, message: CANCEL_TOO_LATE }) as Error);
-    const view = await s.start(req);
-    expect(view.state).not.toBe('failed');
-    expect(bgCalls()).toHaveLength(1);
-    expect(existsSync(worktree())).toBe(true);
-    expect(actions.get(req.requestId)?.status).toBe('done');
-  });
-
   it('a cancel while the start is still being checked stops it before anything is logged', async () => {
     const held = gate();
     const s = service({
@@ -1956,26 +1934,103 @@ describe('the takeover check of a resumed start', { timeout: 60_000 }, () => {
     const entry = await crashAfterLaunch(req);
     if (entry.sessionId === null) throw new Error('no session id');
     await adapter.stop({ sessionId: entry.sessionId, shortId: entry.id, cwd: worktree() });
-    await waitFor(async () => (await inWorktree())[0]?.state === 'done');
+    // Without a status: a live session whose turn ended is also listed as done.
+    expect((await inWorktree())[0]).toMatchObject({ state: 'done', status: null });
     const view = await service().start(req);
     expect(view.state).toBe('running');
     expect(getSession(store.db, view.id)?.claudeSessionId).not.toBe(entry.sessionId);
     expect(bgCalls()).toHaveLength(2);
   });
 
+  /** The adapter with the start time of one entry moved to `ms` after the cancel window closed. */
+  function listedAt(req: StartSessionInput, entry: AgentEntry, ms: number): AgentAdapter {
+    const closed = actions.get(req.requestId)?.steps.find((step) => step.name === 'cancel-closed');
+    const startedAt = Date.parse(closed?.at ?? '') + ms;
+    return {
+      ...adapter,
+      list: async () =>
+        (await adapter.list()).map((e) => (e.id === entry.id ? { ...e, startedAt } : e)),
+    };
+  }
+
   it('takeover: a live entry from before the step is not adopted by attempt 2', async () => {
     const req = input();
     const entry = await crashAfterLaunch(req);
-    const closed = actions.get(req.requestId)?.steps.find((step) => step.name === 'cancel-closed');
-    const older = Date.parse(closed?.at ?? '') - 6_000;
-    const shifted: AgentAdapter = {
-      ...adapter,
-      list: async () =>
-        (await adapter.list()).map((e) => (e.id === entry.id ? { ...e, startedAt: older } : e)),
-    };
-    const view = await service({ adapter: shifted }).start(req);
+    const view = await service({ adapter: listedAt(req, entry, -6_000) }).start(req);
     expect(getSession(store.db, view.id)?.claudeSessionId).not.toBe(entry.sessionId);
     expect(bgCalls()).toHaveLength(2);
+  });
+
+  it('takeover: the window counts from the logged step, not from the resume', async () => {
+    const req = input();
+    const entry = await crashAfterLaunch(req);
+    // The resume is more than a second after the step, so from now on -4 s would be too early.
+    await sleep(1_500);
+    const view = await service({ adapter: listedAt(req, entry, -4_000) }).start(req);
+    expect(getSession(store.db, view.id)?.claudeSessionId).toBe(entry.sessionId);
+    expect(bgCalls()).toHaveLength(1);
+  });
+
+  it('takeover: the own session is adopted once its first turn ended (done / idle)', async () => {
+    const req = input({ prompt: 'acme-first-prompt' });
+    await crashAfterLaunch(req);
+    const entry = await waitFor(async () => {
+      const [e] = await inWorktree();
+      return e?.state === 'done' && e.status === 'idle' ? e : undefined;
+    }, 30_000);
+    // The next app run: the prompt text is gone, only its hash is logged.
+    await service().resumePending();
+    const [row] = listSessions(store.db);
+    expect(row?.claudeSessionId).toBe(entry.sessionId);
+    expect(bgCalls()).toHaveLength(1);
+    // The first session got the prompt, so nothing says it was not sent.
+    expect(getSessionState(store.db, row?.id ?? '')?.notice).toBeNull();
+  });
+
+  it('takeover: a foreign session started in the worktree after the step is left alone', async () => {
+    const req = input();
+    const own = await crashAfterLaunch(req);
+    const [row] = listSessions(store.db);
+    const files = sessionFiles(paths, row?.id ?? '');
+    const foreign = await adapter.start({
+      cwd: worktree(),
+      settingsFile: files.settings,
+      systemPromptFile: files.systemPrompt,
+      name: 'my-notes',
+      mode: 'auto',
+      model: null,
+      effort: null,
+      prompt: null,
+      agentsJson: null,
+      pluginDirs: [],
+      launchFlags: [],
+    });
+    const view = await service().start(req);
+    expect(getSession(store.db, view.id)?.claudeSessionId).toBe(own.sessionId);
+    expect(getSession(store.db, view.id)?.claudeSessionId).not.toBe(foreign.sessionId);
+    expect(bgCalls()).toHaveLength(2);
+  });
+
+  it('takeover: a crash after claude-bg was logged uses the logged session, without a list', async () => {
+    const req = input();
+    let recording = false;
+    const crashing: ActionRunner = {
+      ...actions,
+      step: (actionId, name, run) => {
+        if (name !== 'record') return actions.step(actionId, name, run);
+        recording = true;
+        return new Promise<never>(() => undefined);
+      },
+    };
+    void service({ actions: crashing }).start(req);
+    await waitFor(() => recording, 30_000);
+    expect(stepNames(req.requestId)).toContain('claude-bg');
+    const [entry] = await inWorktree();
+    const failing: AgentAdapter = { ...adapter, list: () => Promise.reject(new Error('no list')) };
+    const view = await service({ adapter: failing }).start(req);
+    expect(view.state).not.toBe('failed');
+    expect(getSession(store.db, view.id)?.claudeSessionId).toBe(entry?.sessionId);
+    expect(bgCalls()).toHaveLength(1);
   });
 
   it('takeover: cancel answered 204, crash, resume: no session row, no worktree, no branch', async () => {
@@ -2048,30 +2103,84 @@ describe('the takeover check of a resumed start', { timeout: 60_000 }, () => {
     state: 'working',
     status: null,
     waitingFor: null,
-    name: null,
+    name: 'upload-fix',
     startedAt: SINCE,
     pid: null,
     ...change,
   });
 
+  /** The candidate of a start named upload-fix, looked for an hour after the step. */
+  const candidate = (entries: AgentEntry[], checkedAt = SINCE + 3_600_000) =>
+    takeoverCandidate(entries, CWD, SINCE, 'upload-fix', checkedAt);
+
   it('takeover: an entry started 6 s before the step is not adopted, 4 s before is', () => {
     expect(TAKEOVER_SKEW_MS).toBe(5_000);
-    const at = (startedAt: number | null) =>
-      takeoverCandidate([agent({ startedAt })], CWD, SINCE)?.startedAt;
+    const at = (startedAt: number | null) => candidate([agent({ startedAt })])?.startedAt;
     expect(at(SINCE - 6_000)).toBeUndefined();
     expect(at(SINCE - 5_001)).toBeUndefined();
     expect(at(SINCE - 5_000)).toBe(SINCE - 5_000);
     expect(at(SINCE - 4_000)).toBe(SINCE - 4_000);
-    // A start time the list does not carry proves nothing.
-    expect(at(null)).toBeUndefined();
   });
 
-  it('takeover: ended entries are skipped, and an older live one behind them is found', () => {
+  it('takeover: an entry started past the upper bound is not adopted', () => {
+    expect(TAKEOVER_WINDOW_MS).toBe(65_000);
+    const at = (startedAt: number) => candidate([agent({ startedAt })])?.startedAt;
+    expect(at(SINCE + 65_000)).toBe(SINCE + 65_000);
+    expect(at(SINCE + 65_001)).toBeUndefined();
+    expect(at(SINCE + 7_200_000)).toBeUndefined();
+  });
+
+  it('takeover: a missing, malformed or future start time is not adopted', () => {
+    expect(candidate([agent({ startedAt: null })])).toBeUndefined();
+    expect(candidate([agent({ startedAt: Number.NaN })])).toBeUndefined();
+    // Listed in seconds instead of milliseconds.
+    expect(candidate([agent({ startedAt: SINCE / 1_000 })])).toBeUndefined();
+    // Inside the window, but later than the check itself (beyond the clock skew).
+    const checkedAt = SINCE + 10_000;
+    expect(candidate([agent({ startedAt: SINCE + 15_001 })], checkedAt)).toBeUndefined();
+    expect(candidate([agent({ startedAt: SINCE + 9_000 })], checkedAt)).toBeDefined();
+    // A step time that cannot be read adopts nothing.
+    expect(
+      takeoverCandidate([agent({})], CWD, Number.NaN, 'upload-fix', checkedAt),
+    ).toBeUndefined();
+  });
+
+  it('takeover: ended entries are skipped, done with a status is alive', () => {
     for (const state of ['stopped', 'done', 'failed']) {
-      const ended = agent({ id: 'ended', state, startedAt: SINCE + 2_000 });
-      expect(takeoverCandidate([ended], CWD, SINCE)).toBeUndefined();
-      expect(takeoverCandidate([ended, agent({ id: 'live' })], CWD, SINCE)?.id).toBe('live');
+      const ended = agent({ id: 'ended', state, startedAt: SINCE - 1_000 });
+      expect(candidate([ended])).toBeUndefined();
+      expect(candidate([ended, agent({ id: 'live' })])?.id).toBe('live');
     }
-    expect(takeoverCandidate([agent({ cwd: 'C:\\work\\acme-web' })], CWD, SINCE)).toBeUndefined();
+    expect(candidate([agent({ state: 'done', status: 'idle' })])).toBeDefined();
+    expect(candidate([agent({ state: 'stopped', status: 'idle' })])).toBeUndefined();
+    expect(candidate([agent({ state: 'failed', status: 'idle' })])).toBeUndefined();
+  });
+
+  it('takeover: only the exact worktree folder counts, never a subfolder', () => {
+    for (const cwd of [
+      `${CWD}\\packages\\docs`,
+      `${CWD}\\..\\acme-web`,
+      `${CWD}-2`,
+      'C:\\work',
+      'C:\\work\\acme-web',
+    ]) {
+      expect(candidate([agent({ cwd })]), cwd).toBeUndefined();
+    }
+    // The same folder in another spelling.
+    for (const cwd of ['c:/WORK/acme-app', `${CWD}\\`]) {
+      expect(candidate([agent({ cwd })]), cwd).toBeDefined();
+    }
+  });
+
+  it('takeover: an entry with another name or none is not adopted', () => {
+    expect(candidate([agent({ name: 'my-notes' })])).toBeUndefined();
+    expect(candidate([agent({ name: null })])).toBeUndefined();
+  });
+
+  it('takeover: of two matches the oldest wins, whatever the list order', () => {
+    const own = agent({ id: 'own', startedAt: SINCE + 1_000 });
+    const later = agent({ id: 'later', startedAt: SINCE + 20_000 });
+    expect(candidate([own, later])?.id).toBe('own');
+    expect(candidate([later, own])?.id).toBe('own');
   });
 });
